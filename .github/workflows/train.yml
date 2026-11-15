@@ -103,9 +103,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = 'C:\Users\123\Documents\Warcraft III\Maps\Download\ORDR_S2_2.331[R].w3x'
           $target = '..\waves\ordr-2331-rules\map.w3x'
-          if (-not (Test-Path $source)) { throw "the map is missing at $source" }
+          if (-not (Test-Path -LiteralPath $source)) { throw "the map is missing at $source" }
           New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
-          Copy-Item -Force $source $target
+          Copy-Item -LiteralPath $source -Destination $target -Force
           (Get-FileHash $target -Algorithm SHA256).Hash
 
       # The pinned toolchain is named in `rust/rust-toolchain.toml` (1.93.1). `rustup` installs
