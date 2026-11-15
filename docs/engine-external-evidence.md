@@ -479,7 +479,7 @@ Same sources as the checkpoint-22 block (`vendor/common.j`, jassdoc commit
   `DestroyTrigger` :13959 destroys the trigger's registrations with it. Before checkpoint 23 the add
   natives returned nothing, so the map's stored handles were null and the removals were no-ops.
   Identity is the value added (the code / the boolexpr handle); common.j allows the same function
-  twice on one trigger (:15821) and this script does not do that, so no site can tell the difference.
+  twice on one trigger (:15827) and this script does not do that, so no site can tell the difference.
 - **A script dummy's lifecycle (`Caps::dummy_lifecycle`).** `KillUnit` :16810, `RemoveUnit` :16820
   (with the `ReplaceUnitBJ` note at :16814, "it's sometimes unsafe to remove hidden units" and the
   `KillUnit`-then-`RemoveUnit` workaround), `ShowUnit` :16825, `PauseUnit` :17887, `BlzPauseUnitEx`
@@ -494,7 +494,7 @@ Same sources as the checkpoint-22 block (`vendor/common.j`, jassdoc commit
   `CameraSetSourceNoise` :23914 ("This will not affect the camera's target coordinates"),
   `CameraSetTargetNoiseEx` :23933, `CameraSetSourceNoiseEx` :23946, `QueueUnitAnimation` :17237.
   Blizzard.j wraps each camera call in `if GetLocalPlayer() == whichPlayer` to keep it off the wire
-  (`CameraSetSourceNoiseForPlayer` :4045-:4052, `CameraSetEQNoiseForPlayer` :4070-:4081), i.e. it is
+  (`CameraSetSourceNoiseForPlayer` :4045-:4052, `CameraSetEQNoiseForPlayer` :4069-:4081), i.e. it is
   the client's own view. **Map half:** the script holds no `GetCamera*` and no `GetUnitAnimation*`
   call, so no site can read one back; `QueueUnitAnimation` is the queued form of the
   `SetUnitAnimation` already accepted as presentation.
