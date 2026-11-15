@@ -1769,17 +1769,33 @@ pub struct WorldUnit {
 /// whose only ability is an `AUin` row open under every configuration, and the 13 handlers that
 /// column gains (`H08Y`, `H09G`, `H09H`, `h01Q`, `h032`, `h046`, `h04E`, `h08Q`, `h09Y`, `h0A0`,
 /// `h0A3`, `h0CD`, `h0CK`) are the ones whose dummy the table now admits. The set is pinned exactly because that is a measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 148] = [
+/// Checkpoint 31 answered a world body's `berserk` cast (`Absk`), an `AOae` aura row on a script
+/// dummy (an area the lane walk reads) and the `stop` order, and re-measured under `Caps::CP31`,
+/// finding **153**: `h03B` (`CBt` :7739, `A06N`), `h03Z` (`tht` :70912, `A0GF`), `h09M` (`t1o`
+/// :70129) and `h0CE` (`F1o` :11114) (both `A109`) are the four the aura finishes, and `h02E`
+/// (`Mjo` :20743) is the one `stop` finishes. Nothing dropped. The handlers the same levers moved
+/// deeper rather than finishing are the depth shape every checkpoint since 25 recorded: `h02U`
+/// (`wAF` :74534) 346 -> 346 but its 54 failures are now the timer's `SetUnitX of a world unit`
+/// instead of the berserk order, `H090` (`xpF` :77495) 306 -> 346 likewise, `h0AV` (`XHt` :32906)
+/// 174 -> 200 on `dreadlordinferno out of range`, `H095` (`Eht` :10670) 166 -> 364 on
+/// `IsUnitInRangeLoc`, `H09E` (`Qat` :25178) 280 -> 348 on `GetHeroStr with bonuses`, and `h03N`
+/// (`p6o` :64034) 180 -> 200 on `A0GN`, the `AHad` armour aura the dummy still carries. Two aura
+/// carriers stay refused for a reason this checkpoint could not close: `h00P` (`OYo` :22944,
+/// `e00K`) and `h02P` (`oYo` :63034, `e03Y`) create the carrier with **no timed life**, and the
+/// script can still remove such a unit later (57 `RemoveUnit` sites, several on stored handles), so
+/// the port refuses instead of giving it an unbounded area.
+pub const SAMPLED_CLEAN: [&str; 153] = [
     "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD",
     "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S",
-    "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02G", "h02H", "h02I", "h02J", "h02K",
-    "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035",
-    "h03A", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h041", "h043", "h044", "h045", "h046",
-    "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
-    "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077", "h07G", "h07I", "h07J",
-    "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J",
-    "h09K", "h09L", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A7", "h0A9", "h0B7", "h0BA",
-    "h0BB", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CF", "h0CK", "h0CM", "h0CP",
+    "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J",
+    "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034",
+    "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h03Z", "h041", "h043",
+    "h044", "h045", "h046", "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D",
+    "h05F", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077",
+    "h07G", "h07I", "h07J", "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I",
+    "h08P", "h08Q", "h09J", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3",
+    "h0A7", "h0A9", "h0B7", "h0BA", "h0BB", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF",
+    "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
