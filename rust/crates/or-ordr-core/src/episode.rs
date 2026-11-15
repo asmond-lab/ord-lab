@@ -8463,16 +8463,17 @@ mod tests {
         // finishes - `H05N` and `H0A5`, one `lWF` :58764 body - which dispatch on this lane and
         // start their own timers. Checkpoint 29 adds `h012`, `h058`, `h07Z` (their only stop was a
         // body's `BlzPauseUnitEx`, now accepted), `h07J` (an `A11S` level write) and `h0BF`.
-        println!("WITHTIMERS={with_timers:?}");
-        println!("WITHBUFFS={with_buffs:?}");
-        panic!("lists");
-        #[allow(unreachable_code)]
+        // 78 of the 148 dispatch and start a timer on this lane (FOUNDATION checkpoint 30: the
+        // inferno and level-row handlers are most of the 41 new ones).
         assert_eq!(
             with_timers,
             [
-                "H05N", "H08W", "H0A5", "H0BV", "h012", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h033", "h03J", "h03S",
-                "h043", "h04U", "h058", "h05S", "h05V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h08I", "h09K", "h09L", "h09Q",
-                "h0BF", "h0BI", "h0BQ", "h0C8", "h0CF", "h0CM", "h0CP",
+                "H05N", "H08E", "H08W", "H08Y", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD", "H0BE", "H0BK",
+                "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z",
+                "h032", "h033", "h03J", "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F",
+                "h05S", "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K",
+                "h09L", "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0B7", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CF",
+                "h0CK", "h0CM", "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -8492,16 +8493,60 @@ mod tests {
             with_buffs,
             [
                 ("H05N", stun.clone()),
+                ("H08E", stun.clone()),
+                ("H097", stun.clone()),
+                ("H098", stun.clone()),
+                ("H09G", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+                ("H09H", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+                ("H09I", "B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
                 ("H0A5", stun.clone()),
+                ("H0B1", stun.clone()),
+                ("H0BD", "\\0\\0\\0\\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+                ("H0BE", "\\0\\0\\0\\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+                ("H0BK", "\\0\\0\\0\\0:Stun,B06C:Bloodlust { attack_speed: -2.25 }".to_owned()),
+                ("H0BX", "\\0\\0\\0\\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
+                ("H0BY", "\\0\\0\\0\\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
+                ("H0BZ", "\\0\\0\\0\\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+                ("H0C0", "\\0\\0\\0\\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("H0CL", "B09H:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
+                ("h01Q", stun.clone()),
+                ("h01V", stun.clone()),
+                ("h02A", stun.clone()),
+                ("h02B", stun.clone()),
+                ("h02C", stun.clone()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h02O", stun.clone()),
                 ("h02S", stun.clone()),
-                ("h05G", stun),
+                ("h02W", stun.clone()),
+                ("h02Z", stun.clone()),
+                ("h030", stun.clone()),
+                ("h032", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
+                ("h035", stun.clone()),
+                ("h03L", stun.clone()),
+                ("h03O", stun.clone()),
+                ("h03V", stun.clone()),
+                ("h041", stun.clone()),
+                ("h047", stun.clone()),
+                ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
+                ("h059", "\\0\\0\\0\\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h05C", "\\0\\0\\0\\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+                ("h05F", stun.clone()),
+                ("h05G", stun.clone()),
+                ("h06U", "\\0\\0\\0\\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
+                ("h06V", stun.clone()),
                 ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
                 ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
+                ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h09U", "\\0\\0\\0\\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+                ("h09Y", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
+                ("h0A1", "\\0\\0\\0\\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
+                ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h0BB", stun.clone()),
+                ("h0BM", stun.clone()),
+                ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ]
         );
     }
