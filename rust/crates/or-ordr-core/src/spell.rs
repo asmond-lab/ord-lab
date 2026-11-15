@@ -383,6 +383,13 @@ pub struct Caps {
     /// is [`CP26_NATIVES`]' one new native name; `fPt` (:5228) reads it one line after the order
     /// read, so [`Caps::body_order`] alone would only move the rollback one native later.
     pub acquire_range: bool,
+    /// FOUNDATION checkpoint 27: `IssueImmediateOrder(body,"metamorphosis")` on a world body whose
+    /// own abilities carry an `AEme` row. The cast swaps the body's type to the other form of that
+    /// row's pair for the row's `ahdu` seconds (0 = until it is used again), pays the row's `amcs`
+    /// mana, and is reported as [`Effect::Morph`]. See [`WorldHost::metamorphosis`]. No native name
+    /// is added ([`CP27_NATIVES`] is empty): `IssueImmediateOrder` and `IssueImmediateOrderById` are
+    /// already listed, so this is a widening like checkpoint 26's [`Caps::body_order`].
+    pub body_metamorphosis: bool,
 }
 
 impl Caps {
@@ -403,6 +410,7 @@ impl Caps {
         order_ids: false,
         body_order: false,
         acquire_range: false,
+        body_metamorphosis: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -420,6 +428,7 @@ impl Caps {
         order_ids: false,
         body_order: false,
         acquire_range: false,
+        body_metamorphosis: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -437,6 +446,7 @@ impl Caps {
         order_ids: false,
         body_order: false,
         acquire_range: false,
+        body_metamorphosis: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -456,6 +466,7 @@ impl Caps {
         order_ids: false,
         body_order: false,
         acquire_range: false,
+        body_metamorphosis: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -469,15 +480,21 @@ impl Caps {
         acquire_range: true,
         ..Caps::CP25
     };
+    /// FOUNDATION checkpoint 27: the checkpoint-26 answers, plus a world body's
+    /// `metamorphosis` cast (`Caps::body_metamorphosis`).
+    pub const CP27: Caps = Caps {
+        body_metamorphosis: true,
+        ..Caps::CP26
+    };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP26`] as of checkpoint 26, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-26 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP27`] as of checkpoint 27, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-27 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
-/// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
-/// changes.
-pub const LAYER_CAPS: Caps = Caps::CP26;
+/// describes. Reverting to [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`],
+/// [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier behaviour; the sample must be
+/// re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP27;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -542,6 +559,67 @@ pub struct CastSpec {
     /// `amsp` when the map sets it (a missile ability's travel speed).
     pub missile_speed: Option<f32>,
     pub levels: Vec<CastLevel>,
+}
+
+/// The `war3map.w3a` base of every metamorphosis row (`AEme`, the Demon Hunter's Metamorphosis).
+/// FOUNDATION checkpoint 27: the base whose `metamorphosis` order swaps a unit's type.
+pub const MORPH_BASE: &str = "AEme";
+
+/// The order string an `AEme` row answers. The map overrides `aord` on none of its 16 rows, and
+/// `metamorphosis` is the order `OrderId("metamorphosis")`/`IssueImmediateOrder(u,"metamorphosis")`
+/// name at all 10 of the script's cast sites (`:5288`, `:11084`, `:19439`, `:25195`, `:25371`,
+/// `:30869`, `:52436`, `:64678`, `:70151`, `:76829`).
+pub const MORPH_ORDER: &str = "metamorphosis";
+
+/// One level of an `AEme` row: the two unit types it swaps between and its timing.
+///
+/// Field ids (`war3map.w3a`): `Eme1` and `Emeu` are the row's two form units - the object editor's
+/// "Data - Alternate Form Unit"/"Data - Normal Form Unit" pair (`docs/engine-external-evidence.md`,
+/// `engine-external:metamorphosis-forms`) - `ahdu`/`adur` are its "Duration - Hero"/"Duration -
+/// Normal" numbers, and `amcs` its mana cost.
+///
+/// Which of the two fields is the "alternate" and which the "normal" form is left unnamed on
+/// purpose (`form_a`/`form_b`): the map's own table (`Zco` `:13080-:13106`, `Co` `:85544-:85550`) is a
+/// symmetric pair, and so is the port. A cast swaps to whichever of the pair the caster is not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphLevel {
+    /// `Eme1`@level.
+    pub form_a: i32,
+    /// `Emeu`@level.
+    pub form_b: i32,
+    /// `ahdu`@level: how long the other form lasts; 0 means until the ability is used again
+    /// (`engine-external:metamorphosis-forms`).
+    pub duration: f32,
+    /// `adur`@level: the take-off hold - how long the unit stands before the swap takes effect. The
+    /// map's 16 rows all set it to 0 (instant).
+    pub take_off: f32,
+    /// `amcs`@level: mana the cast costs.
+    pub cost: f32,
+}
+
+/// One `AEme` ability: its order string and its per-level rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MorphSpec {
+    pub order: String,
+    pub levels: Vec<MorphLevel>,
+}
+
+/// A body's live morph: the type it now is and when it goes back (`None` = until used again).
+///
+/// FOUNDATION checkpoint 27. The episode keeps one per world key and presents the form instead of
+/// the body's own type while it is live ([`crate::episode::EpisodeState::spell_morph_raw`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphForm {
+    pub type_id: i32,
+    /// The type the body is again when this expires.
+    pub back_to: i32,
+    pub until: Option<f64>,
+}
+
+impl MorphForm {
+    pub fn active(&self, now: f64) -> bool {
+        self.until.is_none_or(|until| now < until)
+    }
 }
 
 /// A timed buff a dummy cast left on a world unit.
@@ -659,6 +737,13 @@ pub struct SpellLayer {
     /// Dummy types whose own `uabi` holds castable abilities and otherwise only what an inert
     /// dummy may hold (`MapData::spell_dummy_kits`): type -> those abilities (level 1).
     pub dummy_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 27: every `war3map.w3a` `AEme` row by ability id
+    /// (`MapData::spell_morphs`): the two units it swaps between and its `ahdu`/`adur`/`amcs`.
+    pub morphs: BTreeMap<i32, MorphSpec>,
+    /// FOUNDATION checkpoint 27: the own `uabi` of every unit type an `AEme` row names, at level 1
+    /// (`MapData::spell_morph_forms`). A morph presents the form's own abilities, the way a
+    /// `CreateUnit` of that type starts with them.
+    pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
     /// FOUNDATION checkpoint 22: the natives the host answers ([`LAYER_CAPS`]).
     pub caps: Caps,
     /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
@@ -846,14 +931,27 @@ static LAYER: OnceLock<Result<SpellLayer, String>> = OnceLock::new();
 /// The process-wide layer for `script` (the first caller's script wins; the simulator has one map).
 /// `inert(type)` says whether a dummy unit type carries no gameplay ability.
 #[allow(clippy::type_complexity)]
-pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, casts: &dyn Fn() -> (BTreeMap<i32, CastSpec>, BTreeMap<i32, Vec<i32>>)) -> Result<&'static SpellLayer, String> {
+pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> LayerTables) -> Result<&'static SpellLayer, String> {
     match LAYER.get_or_init(|| build(script, inert).map(|mut l| {
-        (l.casts, l.dummy_kits) = casts();
+        let tables = tables();
+        l.casts = tables.casts;
+        l.dummy_kits = tables.dummy_kits;
+        l.morphs = tables.morphs;
+        l.forms = tables.forms;
         l
     })) {
         Ok(l) => Ok(l),
         Err(e) => Err(e.clone()),
     }
+}
+
+/// The map-data tables the layer needs from `war3map.w3a`/`w3u` (FOUNDATION checkpoints 17 and 27).
+#[derive(Debug, Clone, Default)]
+pub struct LayerTables {
+    pub casts: BTreeMap<i32, CastSpec>,
+    pub dummy_kits: BTreeMap<i32, Vec<i32>>,
+    pub morphs: BTreeMap<i32, MorphSpec>,
+    pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
 }
 
 fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, String> {
@@ -953,7 +1051,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -1187,6 +1285,11 @@ pub enum Effect {
     /// no number the episode simulates: the port models no chase for a body, and a body holding
     /// position still attacks a target in range, which is the lane attack the port already runs.
     Order { target: Body, key: u64, id: i32 },
+    /// FOUNDATION checkpoint 27: `IssueImmediateOrder(u,"metamorphosis")` on a world body swapped
+    /// the body's type to `to` (an `AEme` level's other form) until `until` (`None` = until the
+    /// ability is used again). The episode keeps it as [`MorphForm`] and presents that type - its
+    /// abilities, classes, pools, speed, acquisition range and on-attack handler - while it is live.
+    Morph { target: Body, key: u64, from: i32, to: i32, until: Option<f64> },
     /// FOUNDATION checkpoint 22: `SetUnitUserData(u, value)` on a world body. It changes no unit
     /// number (common.j :19417), but the map uses the slot as an array index (the 13 damage meters
     /// of checkpoint 20), so the episode keeps it per body key.
@@ -1215,6 +1318,12 @@ pub struct WorldHost<'w> {
     pub casts: &'w BTreeMap<i32, CastSpec>,
     /// Dummy types that come with castable abilities (`SpellLayer::dummy_kits`).
     pub kits: &'w BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 27: the `AEme` rows a body's own abilities can name
+    /// (`SpellLayer::morphs`).
+    pub morphs: &'w BTreeMap<i32, MorphSpec>,
+    /// FOUNDATION checkpoint 27: the own `uabi` of each morph form type, at level 1
+    /// (`SpellLayer::forms`).
+    pub forms: &'w BTreeMap<i32, BTreeMap<i32, i32>>,
     /// Buffs landed (`Some`) or stripped (`None`) during this dispatch, by unit key and id.
     pub buff_set: BTreeMap<u64, BTreeMap<i32, Option<Buff>>>,
     /// FOUNDATION checkpoint 22: the `Caps` this dispatch answers under ([`LAYER_CAPS`] wins in
@@ -1349,6 +1458,11 @@ impl WorldHost<'_> {
             return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
         };
         let (body, key, held) = w;
+        // FOUNDATION checkpoint 27: the one other order a body answers, and only under
+        // `Caps::body_metamorphosis` ([`Self::metamorphosis`]).
+        if name == "IssueImmediateOrder" && order == MORPH_ORDER && self.caps.body_metamorphosis {
+            return self.metamorphosis(st, caster_v);
+        }
         if name != "IssueImmediateOrder" || order != "holdposition" {
             return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
         }
@@ -1365,6 +1479,105 @@ impl WorldHost<'_> {
             }
             _ => Err(VmError::Unsupported(format!("{name} {order} to a body with no modellable order"))),
         }
+    }
+
+    /// FOUNDATION checkpoint 27: `IssueImmediateOrder(u,"metamorphosis")` on a world body - the
+    /// cast every metamorphosis handler ends with (`:11084`, `:19439`, `:25195`, `:30869`,
+    /// `:52436`, `:70151`, `:76829`, and the two `:25371`/`:64678` bodies that order it on a unit
+    /// they did not create), and the `IssueImmediateOrderById(u,OrderId("metamorphosis"))` form at
+    /// seven of those ten sites (`Caps::order_ids` decodes the id to this same string).
+    ///
+    /// What the engine does, and what the port will therefore claim:
+    ///
+    /// * The order only exists when the unit **has the ability**: `AEme` is the only base with the
+    ///   `metamorphosis` order, and an order for an ability the unit does not carry returns false
+    ///   (`engine-external:metamorphosis-forms`). So a body without an `AEme` row answers
+    ///   `Ok(false)` - the cast does not happen, and the script's `fPt` (`:5224`) runs anyway.
+    /// * The cast swaps the unit's type to the **other form of that row's pair** (`Eme1`/`Emeu`,
+    ///   `[`MorphLevel::form_a`]`/`[`MorphLevel::form_b`]`). The map's own table of pairs (`Zco`
+    ///   `:13080-:13106`, `Co` `:85544-:85550`) is symmetric, and six of the seven caster types are
+    ///   on the `Eme1` side, so the pair is all the port needs: a caster whose type is neither is
+    ///   unmodelled rather than guessed.
+    /// * The other form lasts `ahdu@level` seconds; **0 means until the ability is used again**
+    ///   (`engine-external:metamorphosis-forms`). `adur` is the take-off hold - how long the unit
+    ///   stands before the swap - not the morph's length; every one of the map's 16 rows sets it to
+    ///   0, so a nonzero one is unmodelled instead of being treated as a duration.
+    /// * The cast costs `amcs@level` mana. With less mana than that the engine refuses the order
+    ///   (false); with enough it pays it, so the body's mana is written through [`Effect::Mana`].
+    /// * The new form brings its own abilities on top of the unit's own (`SpellLayer::forms`): the
+    ///   VM unit's type and ability map are updated here so a read later in the same dispatch sees
+    ///   the form, and the episode stores it ([`Effect::Morph`]) so the next dispatch does.
+    ///
+    /// The cast itself is instantaneous in the port (no cast animation, no turn time - the
+    /// checkpoint-17 residual): the order is not left as the body's current order, because an
+    /// instant cast has finished by the time anything could read it.
+    fn metamorphosis(&mut self, st: &mut VmState, caster_v: &Value) -> Result<Value, VmError> {
+        let Some(w) = self.world(st, caster_v).cloned() else {
+            // No unit: the order goes nowhere (and the engine answers false).
+            return Ok(Value::Bool(false));
+        };
+        // The engine looks the order string up among the unit's abilities; a body that does not
+        // carry the ability cannot perform the cast.
+        let mut held: Option<(i32, i32)> = None;
+        for (id, level) in &w.abilities {
+            if *level >= 1 && self.morphs.contains_key(id) {
+                held = Some((*id, *level));
+                break;
+            }
+        }
+        let Some((ability, level)) = held else {
+            return Ok(Value::Bool(false));
+        };
+        let spec = self.morphs.get(&ability).cloned().expect("a morph row");
+        if spec.order != MORPH_ORDER {
+            // A row that renames its order would answer a different string; the port has not read
+            // one, so it refuses rather than answering the wrong order's cast.
+            return Err(VmError::Unsupported(format!("metamorphosis on a row whose order is {}", spec.order)));
+        }
+        let lv = spec.levels[(level.max(1) as usize - 1).min(spec.levels.len().saturating_sub(1))];
+        if lv.take_off > 0.0 {
+            return Err(VmError::Unsupported(format!("metamorphosis with a take-off hold of {}", lv.take_off)));
+        }
+        let to = if w.type_id == lv.form_a {
+            lv.form_b
+        } else if w.type_id == lv.form_b {
+            lv.form_a
+        } else {
+            return Err(VmError::Unsupported(format!("metamorphosis from {} outside its own pair", rawcode(w.type_id))));
+        };
+        if to == 0 {
+            return Err(VmError::Unsupported("metamorphosis to a level with no form unit".into()));
+        }
+        let Some(form_abilities) = self.forms.get(&to).cloned() else {
+            return Err(VmError::Unsupported(format!("metamorphosis to {} whose abilities are not in w3u", rawcode(to))));
+        };
+        if lv.cost > 0.0 {
+            // The row's mana cost: an unmodelled pool cannot be charged, and a pool that is short
+            // refuses the order the way the engine does.
+            let Some((mana, _max)) = w.mana else {
+                return Err(VmError::Unsupported("metamorphosis mana cost on a body with no mana pool".into()));
+            };
+            let current = self.mana_set.get(&w.key).copied().unwrap_or(mana);
+            if f64::from(current) + 1e-3 < f64::from(lv.cost) {
+                return Ok(Value::Bool(false));
+            }
+            let left = (current - lv.cost).max(0.0);
+            self.mana_set.insert(w.key, left);
+            self.effects.push(Effect::Mana { target: w.body, value: left });
+        }
+        let until = if lv.duration > 0.0 { Some(st.now + f64::from(lv.duration)) } else { None };
+        // The form's own abilities, then the unit's own levels on top (a hero keeps its learned
+        // abilities through a morph; the form's own `uabi` is what it adds).
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.type_id = to;
+            let mut abilities = form_abilities;
+            for (id, level) in &w.abilities {
+                abilities.insert(*id, *level);
+            }
+            u.abilities = abilities;
+        }
+        self.effects.push(Effect::Morph { target: w.body, key: w.key, from: w.type_id, to, until });
+        Ok(Value::Bool(true))
     }
 
     /// FOUNDATION checkpoint 17: an order to a dummy. The engine looks the order string up among
@@ -1955,13 +2168,18 @@ impl Host for WorldHost<'_> {
                 };
                 // Only the unit-target form has a modelled cast ([`WorldHost::order`]); the point
                 // and immediate forms are unmodelled there for every order string too, so they
-                // report the same reason their string counterparts do.
-                if name != "IssueTargetOrderById" {
-                    return Err(VmError::Unsupported(format!("{name} {order}")));
-                }
+                // report the same reason their string counterparts do. FOUNDATION checkpoint 27:
+                // the immediate form is now routed as its string counterpart, because a world
+                // body answers one immediate order (`metamorphosis`, and `holdposition` since
+                // checkpoint 26); the point form stays refused.
+                let plain = match name {
+                    "IssueTargetOrderById" => "IssueTargetOrder",
+                    "IssueImmediateOrderById" => "IssueImmediateOrder",
+                    _ => return Err(VmError::Unsupported(format!("{name} {order}"))),
+                };
                 let mut by_string = a.to_vec();
                 by_string[1] = Value::Str(Arc::from(order.as_str()));
-                self.order(st, "IssueTargetOrder", &by_string)?
+                self.order(st, plain, &by_string)?
             }
             "IssueTargetOrder" | "IssuePointOrder" | "IssuePointOrderLoc" | "IssueImmediateOrder" => self.order(st, name, a)?,
             "UnitRemoveBuffs" => {
@@ -2188,7 +2406,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -2258,7 +2476,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
@@ -2315,7 +2533,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
@@ -2363,7 +2581,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -3016,6 +3234,8 @@ mod tests {
             life_set: BTreeMap::new(),
             casts: &layer.casts,
             kits: &layer.dummy_kits,
+            morphs: &layer.morphs,
+            forms: &layer.forms,
             buff_set: BTreeMap::new(),
             caps,
             stage_index: None,
@@ -3980,5 +4200,66 @@ mod tests {
             census.join(" | ")
         );
         print!("{lines}");
+    }
+}
+
+/// FOUNDATION checkpoint 27 measurement probe (temporary: removed before the checkpoint's PR).
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib spell_cp27_probe -- --nocapture
+/// ```
+#[cfg(test)]
+mod cp27_probe {
+    use super::tests::{layer_for_tests, sample_handler_with};
+    use super::*;
+
+    /// The 400-dispatch sample under [`Caps::CP27`] against [`Caps::CP26`], with every rollback the
+    /// handlers that are still not clean stop on. Panics with the summary so a CI log carries the
+    /// measurement (the authoring host has no Rust toolchain).
+    #[test]
+    fn spell_cp27_probe() {
+        let layer = layer_for_tests();
+        let mut clean26: Vec<&str> = Vec::new();
+        let mut clean27: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
+        for h in layer.handlers.values() {
+            let (cp26, _, _) = sample_handler_with(layer, Caps::CP26, &h.unit, 100);
+            let (cp27, rolled, errors) = sample_handler_with(layer, Caps::CP27, &h.unit, 100);
+            if cp26 == 400 {
+                clean26.push(h.unit.as_str());
+            }
+            if cp27 == 400 {
+                clean27.push(h.unit.as_str());
+            }
+            if cp27 != 400 {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
+                }
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                lines.push_str(&format!(
+                    "SPELLCP27\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                    h.unit,
+                    h.name,
+                    h.line,
+                    cp26,
+                    cp27,
+                    errors.len(),
+                    errors.first(),
+                    rolled.join(";")
+                ));
+            }
+        }
+        let added: Vec<&str> = clean27.iter().copied().filter(|u| !clean26.contains(u)).collect();
+        let dropped: Vec<&str> = clean26.iter().copied().filter(|u| !clean27.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP27 clean26={} clean27={} added={added:?} dropped={dropped:?} census={}",
+            clean26.len(),
+            clean27.len(),
+            census.join(" | ")
+        );
+        println!("{lines}");
+        panic!("SPELLCP27 clean26={} clean27={} added={added:?} dropped={dropped:?}", clean26.len(), clean27.len());
     }
 }
