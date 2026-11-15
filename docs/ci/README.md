@@ -91,8 +91,12 @@ always safe; the next run clones again.
 
 | Input | Default | Notes |
 |---|---|---|
+| `command` | `train` | `train` (pure RL from the zero policy) or `train-bc` (behaviour-clone the committed clear-replay corpus). The inputs below marked *train-bc only* are ignored by `train`, and the ones `train-bc` does not read (`algorithm`, `seed_start`, `episodes`, `generations`, `passes`, `threads`, `prior_log`) are ignored by it |
 | `difficulty` | `easy` | `easy` … `nightmare` |
 | `algorithm` | `cem` | `cem` learns from the zero policy; `reinforce` needs a non-zero starting signal and is for diagnosis |
+| `replays` | `../replays/nightmare_isekai_clears` | *train-bc only*: the `.w3g` corpus, as a path inside the checkout |
+| `mode` | `isekai` | *train-bc only*: the episode mode the corpus was recorded in. Keep it equal to the mode the clone will be measured in |
+| `bc_epochs` | `4` | *train-bc only*: passes over the replay corpus |
 | `episodes` | `20` | episodes per pass |
 | `generations` | `30` | CEM generations (`reinforce` ignores it) |
 | `passes` | `3` | passes over the episode set |
@@ -114,6 +118,9 @@ When it finishes, the run page's **Artifacts** section holds `ord-lab-train-<run
 
 - `train-<difficulty>-<algorithm>.json` — the policy checkpoint
 - `train-<difficulty>-<algorithm>.log` — the training output, verbatim
+- `train-bc-<difficulty>.json` / `train-bc-<difficulty>.log` / `train-bc-<difficulty>-report.json` —
+  the BC clone's checkpoint, its verbatim output and its per-epoch report, when `command` was
+  `train-bc`
 - `eval-<difficulty>.jsonl` / `eval-<difficulty>.log` — per-episode rows and the eval output, when
   `evaluate` was on
 
