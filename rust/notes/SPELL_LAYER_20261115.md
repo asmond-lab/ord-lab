@@ -1671,11 +1671,12 @@ auto-cast or aura behaviour, so a unit carrying one does nothing until it is ord
 
 **The admission.** `MapData::spell_order_only_kits` admits a type whose kit is castable rows, an
 admitted aura row or an `ORDER_ONLY_BASES` row, and nothing else: type -> its rows at level 1. That is
-`e01J`, `e01H` (`A0MO`), `e0EU` (`A0EU`) and `e0HU` (`A0SI`). 34 of the census's 38 dummy types stay
-out because their rows are the ones the port cannot call inert on creation: an `AId1` armour bonus
-(`e099`'s `A0ZQ`), an `AIsx` attack-speed item (`h0CD`'s `A13I`, `h07F`'s `A051`), an `AHad` aura
-(`e03D`'s `A0GU`), an `Aimp`/`Aprg`/`Acht`/`ANst`/`Ainf`/`Ascr`-class active the port has no base
-for, and so on.
+`e01J`, `e01H` (`A0MO`), `e0EU` (`A0EU`) and `e0HU` (`A0SI`), and with them out of the census the 38
+dummy types it still names are all refused on creation because their rows are the ones the port cannot
+call inert: an `AId1` armour bonus (`e099`'s `A0ZQ`, `h0CD`'s `A0ZL`), an `AIsx` attack-speed item
+(`h0CD`'s `A13I`, `h07F`'s `A051`), an `AHad` aura (`e03D`'s `A0GU`, `e05Q`'s `A05Y`), an
+`Aimp`/`Aprg`/`Acht`/`ANst`/`Ainf` active the port has no base for (`h07G`'s `A090`, `e051`'s
+`A0MP`, `e05N`'s `A05V`, `e0FY`'s `A0Q0`, `h086`'s `A0UB`), and so on.
 
 **The order.** The refused-cast arm is the point. A dummy that carries `A0TP` ordered to
 `carrionswarm` must **not** be answered `false` - the script would go on as if the wave had fired and
