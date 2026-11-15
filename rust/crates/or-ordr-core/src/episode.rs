@@ -1712,6 +1712,14 @@ pub struct MapData {
     /// the clamp `SetUnitAbilityLevel` applies, so every host builds its `max_level` from it
     /// ([`Self::body_ability_levels`]).
     body_ability_levels: BTreeMap<i32, i32>,
+    /// FOUNDATION checkpoint 32: dummy types a handler may place even though their kit carries an
+    /// **order-only** active the port does not model (`crate::spell::ORDER_ONLY_BASES`): type -> the
+    /// rows, at level 1 ([`spell_order_only_kits`]).
+    pub order_only_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 32: the order string of each [`crate::spell::ORDER_ONLY_BASES`] row the
+    /// map defines, by ability id ([`spell_order_only_rows`]).
+    pub order_only_rows: BTreeMap<i32, String>,
+
     /// `war3map.w3a` `A11Z` `adur@1` (300): the `B07S` berserk duration. FOUNDATION checkpoint 14-D.
     pub a11z_duration: f64,
     /// `war3map.w3a` `A0VF` `adur@1` (500): the `firebolt` stun on a non-hero body.
@@ -1838,6 +1846,11 @@ impl MapData {
         let forms = spell_morph_forms(&units, &morphs);
         let berserks = spell_berserks(&abilities);
         let dummy_auras = spell_dummy_auras(&abilities);
+        // FOUNDATION checkpoint 32: the order-only kit table needs the parent of each type, which
+        // is the w3u entry's original rawcode (the same lookup `MapData::parent` does).
+        let parent_of = |raw: &str| entry_index.get(raw).and_then(|index| entries.get(*index)).map(|entry| entry.original.clone());
+        let order_only_kits = spell_order_only_kits(&units, &abilities, &casts, &dummy_auras, &parent_of);
+        let order_only_rows = spell_order_only_rows(&abilities);
 
         let mut skills = BTreeMap::new();
         for (unit, row) in SKILL_ROWS {
@@ -1951,6 +1964,8 @@ impl MapData {
             forms,
             berserks,
             dummy_auras,
+            order_only_kits,
+            order_only_rows,
         })
     }
 
@@ -2128,6 +2143,9 @@ impl MapData {
                 body_ability_levels: self.body_ability_levels.clone(),
                 berserks: self.berserks.clone(),
                 auras: self.dummy_auras.clone(),
+                collisions: self.spell_collisions(),
+                order_only_kits: self.spell_order_only_kits(),
+                order_only_rows: self.spell_order_only_rows(),
             },
         )
     }
@@ -2175,7 +2193,6 @@ impl MapData {
     /// `uaen`, or 0) and whose own `uabi` is only `Aloc` (Locust: untargetable) and `Avul`
     /// (Invulnerable). Anything else (an own ability such as `A089`, a weapon, another parent) is
     /// unmodelled and keeps the handler unported.
-    ///
     /// FOUNDATION checkpoint 17: a child of another parent is inert too when its own `uaen` is 0
     /// (attacks off whatever the parent's weapon) — `h0F5`/`h0C5` (`hfoo`, `uaen` 0) — and
     /// `Amrf` (Crow Form, koKR `NeutralAbilityStrings.txt` `[Amrf]` :1472) may sit in `uabi`: it
@@ -2196,6 +2213,49 @@ impl MapData {
                 .split(',')
                 .map(str::trim)
                 .all(|ability| matches!(ability, "" | "Aloc" | "Avul" | "Amrf"))
+    }
+
+    /// FOUNDATION checkpoint 32: every unit type's collision size, in game units - the radius
+    /// `IsUnitInRangeLoc` adds to its distance test.
+    ///
+    /// It is the type's own `war3map.w3u` `ucol` ("Collision Size") when the row writes one, else
+    /// its parent's `UnitBalance.slk` `collision` ([`crate::unit::BASE_COLLISION_ROWS`]); `None` for
+    /// a type the map does not define and whose parent is not one of the 16 bases, so a read of
+    /// such a unit rolls back instead of guessing a radius.
+    ///
+    /// The map writes `ucol` on 1,386 of its 1,408 types, 1,015 of those 0 (every script dummy),
+    /// 15 on its lane and army bodies, 12 on `h026`/`h03J`/`h07M`/`h081`/`h0BW` and 31 on
+    /// `h09S`/`e0K0`. Zero is what makes the two `IsUnitInRangeLoc(u,loc,60.)` sites (`Fht` :12746,
+    /// `Interp` :54049) a pure distance test: the flying dummy they test is `e032`, a `ewsp` child
+    /// whose own `ucol` is 0.
+    pub fn spell_collision(&self, raw: &str) -> Option<f32> {
+        if let Some(value) = self.field(raw, "ucol") {
+            return match value {
+                FieldValue::Int(v) => Some(*v as f32),
+                FieldValue::Float(v) => Some(*v),
+                _ => None,
+            };
+        }
+        self.parent(raw).and_then(crate::unit::base_collision)
+    }
+
+    /// [`Self::order_only_kits`] as the layer's table (`crate::spell::LayerTables`).
+    pub fn spell_order_only_kits(&self) -> BTreeMap<i32, Vec<i32>> {
+        self.order_only_kits.clone()
+    }
+
+    /// [`Self::order_only_rows`] as the layer's table.
+    pub fn spell_order_only_rows(&self) -> BTreeMap<i32, String> {
+        self.order_only_rows.clone()
+    }
+
+    /// [`Self::spell_collision`] over every type the map defines, by id: the table the spell layer's
+    /// `IsUnitInRangeLoc` reads (a script dummy's type is whatever `CreateUnit*` was given).
+    pub fn spell_collisions(&self) -> BTreeMap<i32, f32> {
+        self.units
+            .keys()
+            .filter_map(|raw| self.spell_collision(raw).map(|radius| (crate::spell::type_id(raw), radius)))
+            .collect()
     }
 
     /// Mana pool of a non-hero unit type: (initial, maximum, regeneration per second) from its own
@@ -3166,6 +3226,86 @@ fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraS
             type_id(id),
             AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff },
         );
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 32: dummy types a handler may place even though their kit carries an
+/// **order-only** active the port does not model (`crate::spell::ORDER_ONLY_BASES`): type -> the
+/// rows, at level 1.
+///
+/// The map's `e01J` is the shape: `war3map.w3u` `uabi` `A0MN,A0TP,Aloc,Avul`, i.e. `A0MN` (an `AHtb`
+/// storm bolt: `Htb1` 0 damage, `adur` 2.0/`ahdu` 1.0 stun) and `A0TP` (an `AUcs` carrion swarm:
+/// `Ucs1` 6000 in `aare` 250, 1,050 long). Eight of the ten on-attack handlers that create it only
+/// put it on the screen (`SetUnitScale`, `SetUnitFlyHeight`, `UnitApplyTimedLife`); `ioF` :55337 is
+/// the one of them that orders it (`carrionswarm`, :55348).
+///
+/// A unit carrying an active does nothing until it is ordered - the shape checkpoint 31's `Amrf`
+/// note already relies on - so the creation of one changes no number, and the *order* is what the
+/// port must answer: every order for one of these rows is refused at the order arm instead of being
+/// answered `false` (a cast the script would then believe had happened). Passive rows, and every
+/// base outside [`crate::spell::ORDER_ONLY_BASES`], stay out of this table: an `AId1` armour bonus,
+/// an `AIsx` attack-speed item or an `AHad` aura changes a number on creation.
+fn spell_order_only_kits(
+    units: &UnitFields,
+    abilities: &AbilTable,
+    casts: &BTreeMap<i32, crate::spell::CastSpec>,
+    auras: &BTreeMap<i32, crate::spell::AuraSpec>,
+    parent_of: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<i32, Vec<i32>> {
+    use crate::spell::{type_id, ORDER_ONLY_BASES};
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
+        let parent = parent_of(raw);
+        let attacks_off = parent.as_deref().is_some_and(|p| match fields.get("uaen") {
+            Some(FieldValue::Int(0)) => true,
+            None => UNARMED_PARENTS.contains(&p),
+            _ => false,
+        });
+        if !attacks_off {
+            continue;
+        }
+        let mut kit = Vec::new();
+        let mut ok = true;
+        let mut order_only = false;
+        for ability in uabi.split(',').map(str::trim) {
+            match ability {
+                "" | "Aloc" | "Avul" | "Amrf" => {}
+                a if casts.contains_key(&type_id(a)) || auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                a if abilities.get(a).is_some_and(|(base, _)| ORDER_ONLY_BASES.iter().any(|pair| pair.0 == base.as_str())) => {
+                    kit.push(type_id(a));
+                    order_only = true;
+                }
+                _ => ok = false,
+            }
+        }
+        if ok && order_only {
+            out.insert(type_id(raw), kit);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 32: the order string of every [`crate::spell::ORDER_ONLY_BASES`] row the
+/// map defines, by ability id.
+///
+/// The row's own `aord` when it writes one, else the base's order (`thunderbolt` for `AHtb`,
+/// `carrionswarm` for `AUcs`, both [`crate::spell::ORDER_ONLY_BASES`]'s second element). Only the
+/// order name is taken: what the cast would do is exactly what the port refuses to model, so a name
+/// this map cannot produce by either route stays out and the order keeps the ordinary `false`.
+fn spell_order_only_rows(abilities: &AbilTable) -> BTreeMap<i32, String> {
+    use crate::spell::{type_id, ORDER_ONLY_BASES};
+    let mut out = BTreeMap::new();
+    for (id, (base, rows)) in abilities {
+        let Some((_, order)) = ORDER_ONLY_BASES.iter().find(|pair| pair.0 == base.as_str()) else { continue };
+        let name = rows
+            .get(&("aord".to_owned(), 0))
+            .map(AbilValue::as_str)
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| (*order).to_owned());
+        out.insert(type_id(id), name);
     }
     out
 }
@@ -8637,16 +8777,20 @@ mod tests {
         // 78 of the 148 dispatch and start a timer on this lane (FOUNDATION checkpoint 30: the
         // inferno and level-row handlers are most of the 41 new ones); checkpoint 31 adds the five
         // it finishes - `h02E` (the `stop` order), `h03B` and `h09M`/`h0CE` (an `AOae` aura row) and
-        // `h03Z` - of which four start a timer here, for 82 of the 153.
+        // `h03Z` - of which four start a timer here, for 82 of the 153. Checkpoint 32 adds the five
+        // of its thirteen that reach a timer on this lane - `H095` (`Eht` :10670, the flying dummy's
+        // 60-unit test) and the hero-bonus readers `H09A`/`H0AY`, `H09D`, `H09E` and `H0AE`, plus
+        // `h05I`/`h0A6`/`h0BC` from the `e01J` creation - for 91 of the 166.
         assert_eq!(
             with_timers,
             [
-                "H05N", "H08E", "H08W", "H08Y", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD", "H0BE", "H0BK",
-                "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y",
-                "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04G", "h04U", "h058", "h059",
-                "h05C", "h05F", "h05S", "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I",
-                "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0B7", "h0BF", "h0BI", "h0BM", "h0BQ",
-                "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM", "h0CP",
+                "H05N", "H08E", "H08W", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
+                "H0AE", "H0AY", "H0B1", "H0BD", "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y",
+                "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046",
+                "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S", "h05V", "h06V", "h071", "h077", "h07I",
+                "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0",
+                "h0A1", "h0A3", "h0A6", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+                "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -8665,17 +8809,25 @@ mod tests {
         // five it finishes: `h02E` (`Mjo` :20743) reaches an unnamed stun, `h03Z` (`tht` :70912) the
         // same, `h03B` (`CBt` :7739) a `Bslo` slow beside its `A06N` aura, and `h09M` (`t1o`
         // :70129) / `h0CE` (`F1o` :11114) a `B07E` frost armour beside `A109`, for 60 of the 153.
+        // Checkpoint 32 adds nine: `H09A`/`H0AY`/`H09D`/`H09E` reach a `Bslo` slow (the two `XOo`
+        // bodies 0.5, `vat`/`Qat` 2.5), `H095` an unnamed stun, `h03Y`/`h076` an unnamed stun,
+        // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166.
         assert_eq!(
             with_buffs,
             [
                 ("H05N", stun.clone()),
                 ("H08E", stun.clone()),
+                ("H095", stun.clone()),
                 ("H097", stun.clone()),
                 ("H098", stun.clone()),
+                ("H09A", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+                ("H09D", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
+                ("H09E", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
                 ("H09G", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("H09H", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("H09I", "B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
                 ("H0A5", stun.clone()),
+                ("H0AY", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("H0B1", stun.clone()),
                 ("H0BD", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("H0BE", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
@@ -8704,6 +8856,7 @@ mod tests {
                 ("h03L", stun.clone()),
                 ("h03O", stun.clone()),
                 ("h03V", stun.clone()),
+                ("h03Y", stun.clone()),
                 ("h03Z", stun.clone()),
                 ("h041", stun.clone()),
                 ("h047", stun.clone()),
@@ -8713,9 +8866,11 @@ mod tests {
                 ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h05F", stun.clone()),
                 ("h05G", stun.clone()),
+                ("h05I", "Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h06U", "\0\0\0\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h06V", stun.clone()),
                 ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
+                ("h076", stun.clone()),
                 ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
@@ -8725,6 +8880,7 @@ mod tests {
                 ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h0BB", stun.clone()),
+                ("h0BC", stun.clone()),
                 ("h0BM", stun.clone()),
                 ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),

@@ -431,6 +431,50 @@ pub fn base_prop_window(parent: &str) -> Option<f32> {
         .map(|(_, degrees)| *degrees)
 }
 
+/// Base collision size (`UnitBalance.slk` `collision`) for every `w3u` parent, in game units
+/// (FOUNDATION checkpoint 32).
+///
+/// The object editor's "Collision Size" is the `war3map.w3u` override `ucol`; a unit whose row
+/// leaves it alone stands in its parent's `collision` column. `ucol` is that field and nothing else:
+/// the wurst object-editing reference this repository already cites for the ability rows spells it
+/// out verbatim - `function setCollisionSize(real data)  def.setUnreal("ucol", data)`
+/// (wurstscript `WurstStdlib2` `wurst/objediting/UnitObjEditing.wurst`), and the OpenWarcraft3 data
+/// model names the row `UNIT_COLLISION` `ucol` - "collision radius for unit-vs-unit separation
+/// (e.g. Peasant=16)", which is this table's `hpea` value.
+///
+/// Same source and layer order as [`BASE_DEFENSE_ROWS`]: CASC 3.0.1.24371
+/// `Units/UnitBalance.slk` (local extraction `scratch/UnitBalance.slk`, column `collision`, 836
+/// rows), which was checked at authoring against the committed `defType`/`def`, `HP`/`regenHP`/
+/// `regenType` and hero `STR`/`AGI`/`INT` tables and agrees with all of them row for row. The 16
+/// parents: `hbla` 144, `hhou` 72, `hvlt` 50, `nfgo` 50, `Hvwd`/`hrif`/`ogru`/`otbk` 32, `hfoo` 31,
+/// and `ewsp`/`hpea`/`ncp2`/`ndog`/`nfro`/`nrac`/`ushd` 16.
+pub const BASE_COLLISION_ROWS: &[(&str, f32)] = &[
+    ("Hvwd", 32.0),
+    ("ewsp", 16.0),
+    ("hbla", 144.0),
+    ("hfoo", 31.0),
+    ("hhou", 72.0),
+    ("hpea", 16.0),
+    ("hrif", 32.0),
+    ("hvlt", 50.0),
+    ("ncp2", 16.0),
+    ("ndog", 16.0),
+    ("nfgo", 50.0),
+    ("nfro", 16.0),
+    ("nrac", 16.0),
+    ("ogru", 32.0),
+    ("otbk", 32.0),
+    ("ushd", 16.0),
+];
+
+/// The parent's base collision size from [`BASE_COLLISION_ROWS`], or `None` for an unknown parent.
+pub fn base_collision(parent: &str) -> Option<f32> {
+    BASE_COLLISION_ROWS
+        .iter()
+        .find(|(raw, _)| *raw == parent)
+        .map(|(_, radius)| *radius)
+}
+
 /// Base `targType` ("Combat - Targeted As") for every `w3u` parent, in words (FOUNDATION
 /// checkpoint 30).
 ///

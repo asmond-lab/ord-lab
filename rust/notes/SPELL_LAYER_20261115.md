@@ -1588,3 +1588,194 @@ unit's order cancelled.
 * `UnitAddAbility A04Q` on a body that is not the stage stays refused: the row's `Def1/Def2/Def5`
   meanings are not established (`Step43` recorded exactly that), and its `Def5` ladder is not 1.0,
   so admitting it would be a claim about spell damage taken the port has no term for.
+
+## Checkpoint 32 (2026-11-16): the range natives' collision term, the attribute reads with bonuses, and an order-only dummy
+
+### The levers this batch was aimed at
+
+Checkpoint 31 closed with the census naming `timer:SetUnitX on a world unit` (the two handlers `h02U`
+and `H090`), `GetHeroStr with bonuses` (`H09E`, 348 of 400), `timer:IsUnitInRangeLoc` (`H095`, 364 of
+400) and `dreadlordinferno out of range`. This batch takes the last two of those, finds what the
+`dummy e01J carries abilities` cluster actually *is* (a unit whose kit is two engine actives, one of
+them ordered), and reports what each moved. The three items the directive asked to check but not
+necessarily to open - `GetItemCharges`, `UnitCountBuffsEx`, `SetUnitX` of a world body - are answered
+in section 4 with the reason each stays refused.
+
+### 1. `IsUnitInRangeLoc`, with the collision term
+
+**What the engine does.** `IsUnitInRangeLoc(whichUnit, whichLocation, distance)` is true when the
+unit's **origin** is within `distance` **plus the unit's own collision size** of the location. The
+registered sources are Hive 311344 (Dr Super Good: "The unit in range of point function does factor in
+the passed unit's collision size when performing the test"), Hive 347895 (the same author's recipe
+calls `IsUnitInRangeLoc(GetEnumUnit(), point, aoe)` after enumerating `aoe + maximum collision`, i.e.
+the *enumerated* unit's radius is the one added) and Hive 216553/235433 (WaterKnight: "Those
+functions consider collision size"), with the contrast that `GroupEnumUnitsInRange` tests the origin
+and ignores size - the rule jassdoc's :13241 already fixes for the port's enumeration arm. See
+`docs/engine-external-evidence.md` `engine-external:isunitinrange-collision`.
+
+**The radius.** The object editor's "Collision Size" is `war3map.w3u` `ucol` (wurstscript
+`UnitObjEditing.wurst`: `setCollisionSize` writes `ucol`; OpenWarcraft3's data model calls the row
+`UNIT_COLLISION` `ucol`, "collision radius ... e.g. Peasant=16"). A row that leaves it alone stands in
+its parent's `UnitBalance.slk` `collision` ([`crate::unit::BASE_COLLISION_ROWS`], the same CASC
+3.0.1.24371 dump [`BASE_DEFENSE_ROWS`] comes from, which agrees with every committed column).
+
+**What the port claims.** `dist(origin(u), loc) <= distance + collision(u)`, inclusive at the
+boundary, over a script dummy (whose position is the VM's own) or a world body (whose position is the
+episode's). A location with no handle stays unmodelled, like every other location read, and a unit of
+a type with no resolvable radius rolls back rather than borrowing a stock number.
+
+**What it moved.** `H095` (`Eht` :10670): its 36 failing samples were `Fht`'s (:12746) flying-dummy
+march - the machine tests `IsUnitInRangeLoc(dummy, target, 60.)` every 0.01 s, moves the dummy 30
+units with `SetUnitX`/`SetUnitY`, and lands when it is inside. The dummy is `e032`, a `ewsp` child
+with `ucol` 0, so the collision term is modelled but does not move this answer; the `.5`-free
+arithmetic is unaffected.
+
+**Residuals.** The boundary is not quoted by any registered source (the port takes `<=`, and the two
+sites step 30 against a 60 radius, so it cannot matter there); the 22 types whose row leaves `ucol`
+alone and whose parent is not one of the 16 bases (the in-place standard rows, `hpea` among them) have
+no radius, so a read of one rolls back; `IsUnitInRange(u, v, d)` - both units' radii - is not
+answered, because nothing in the script calls it and the two-unit sum has no second source.
+
+### 2. `GetHeroStr`/`GetHeroAgi`/`GetHeroInt` with `includeBonuses`
+
+**What the engine adds.** The bonuses of the hero's items, abilities and buffs, on top of the base
+attribute `includeBonuses=false` already answers (the level's natural value plus permanent script
+changes).
+
+**What this map holds.** Nothing, on any of the three routes, and the test
+`spell::tests::no_source_in_the_map_adds_a_hero_attribute_bonus` pins each over the map's own files:
+no `war3map.w3t` item sets an attribute field (`Istr`/`Iagi`/`Iint`; all 15 derive from the
+charge-counter `soul` row), no `war3map.w3a` row derives from an attribute-bonus base (the
+`AIam`/`AIsm`/`AIi*`/`Aamk` family), and the script calls no `SetHeroStr`/`SetHeroAgi`/`SetHeroInt`.
+`ModifyHeroStat`, which it does call 24 times, writes the **base** - a `SET` from another hero, or
+`AIF`'s `ADD 10` - so both forms of the read see it.
+
+**What it moved.** Six handlers finish: `H09A`/`H0AY` (`XOo` :33047, a timer), `H09D` (`vat` :74001),
+`H09E` (`Qat` :25178), `H0AB` (`gJF` :52632) and `H0AE` (`PJF` :24130). The rest of the readers still
+stop elsewhere (`H09F`/`H0BT` on `h07G`, `H08J`/`H0B5` on `e0EB`, `H0AM` on `A0PU`, `H08B`/`H08V` on
+`e099`).
+
+**Residuals.** A bonus the engine grants outside the map's files (an item an engine system hands out, a
+buff from an engine ability) is not excluded by a file scan, and the port gives a body no inventory and
+casts no engine buff; that is the term it cannot establish. `AIsr` (`Runed Bracers`, magic damage
+reduction) is levelled by the script (`:33913`) and is *not* an attribute bonus - it is a damage
+modifier the port does not apply, recorded here so the two are not conflated.
+
+### 3. The `e01J` cluster: a dummy whose kit is an order-only active
+
+**What the type is.** `e01J` is an `ewsp` child (`ucol` 0, `uabi` `A0MN,A0TP,Aloc,Avul`) whose two
+rows are `A0MN` (an `AHtb` storm bolt: `Htb1` 0 damage, `adur` 2.0 / `ahdu` 1.0) and `A0TP` (an `AUcs`
+carrion swarm: `Ucs1` 6000, `aare` 250, `Ucs3` 1,050). `AHtb` and `AUcs` are the engine's Thunder Bolt
+and Carrion Swarm by the `AbilityData.slk` comment column; both are instant-cast actives with no
+auto-cast or aura behaviour, so a unit carrying one does nothing until it is ordered.
+
+**The admission.** `MapData::spell_order_only_kits` admits a type whose kit is castable rows, an
+admitted aura row or an `ORDER_ONLY_BASES` row, and nothing else: type -> its rows at level 1. That is
+`e01J`, `e01H` (`A0MO`), `e0EU` (`A0EU`) and `e0HU` (`A0SI`), and with them out of the census the 38
+dummy types it still names are all refused on creation because their rows are the ones the port cannot
+call inert: an `AId1` armour bonus (`e099`'s `A0ZQ`, `h0CD`'s `A0ZL`), an `AIsx` attack-speed item
+(`h0CD`'s `A13I`, `h07F`'s `A051`), an `AHad` aura (`e03D`'s `A0GU`, `e05Q`'s `A05Y`), an
+`Aimp`/`Aprg`/`Acht`/`ANst`/`Ainf` active the port has no base for (`h07G`'s `A090`, `e051`'s
+`A0MP`, `e05N`'s `A05V`, `e0FY`'s `A0Q0`, `h086`'s `A0UB`), and so on.
+
+**The order.** The refused-cast arm is the point. A dummy that carries `A0TP` ordered to
+`carrionswarm` must **not** be answered `false` - the script would go on as if the wave had fired and
+the port would have dropped 6000 damage. So `order` checks the caster's own rows against
+`SpellLayer::order_only_rows` (row -> order string from the row's `aord`, else the base's order) and
+rolls back with `carrionswarm on an ability the port does not model` (and the same for
+`thunderbolt`). The script names one of the two in ten places (`:16806`, `:19376`, `:26269`, `:49303`,
+`:55348` for `carrionswarm`; `:21310`, `:21397`, `:27458`, `:38415`, `:49664` for `thunderbolt`).
+
+**What it moved.** Six handlers finish - `h03M` (`J4o` :16644), `h03Y`/`h076` (`fvo` :52165),
+`h05I` (`Oio` :23399), `h0A6` (`tmF` :71034) and `h0BC` (`nAF` :61401) - every one of which only
+scales, floats and time-limits the dummy. `h029` (`ioF` :55337) is the site that *orders* it and now
+stops at the refusal instead of at the creation, which is the honest place to stop.
+
+**Residuals.** The wave's geometry has no registered source, so `A0TP`'s damage is not modelled and
+neither is `A0MN`'s stun (a unit-target `AHtb` cast the port could have modelled as the `Awfb` shape,
+but `A0MN` is only ever ordered `thunderbolt` inside machines the sample reaches four times and the
+port refuses rather than half-claiming). A `thunderbolt`/`carrionswarm` order the port cannot name
+(an `aord` the script does not carry) keeps the ordinary `false`.
+
+### 4. The three items the directive asked to check, and why each stays refused
+
+* **`GetItemCharges`** (4 handlers: `H0BO` 368 of 400, `H0BL` 188, `h083` 174, `H0B4` 0). The items
+  these handlers read (`Yp[player]` souls, `mn[player]`, `on[player]`, `st[player]`) are created in
+  `main` by `CreateItem` and then only written by `SetItemCharges`. The port models no item: the init
+  host answers `CreateItem` with the declared zero, so those globals are null, and `SetItemCharges`
+  during `main` is a no-op. Modelling a charges counter is easy; what is not easy is that the same
+  counter is the **soul** economy the episode already carries separately (`EpisodeState`'s income and
+  `env`'s `EXCHANGE`), and a VM item would start at 0 and never see the episode's own soul flow - a
+  handler's `GetItemCharges(Yp[pid])` would answer 0 while the episode holds 12. Closing it means
+  unifying the two counters (one owner for the soul count), which is a checkpoint of its own; answering
+  the VM item's value today would be a wrong number rather than a missing one.
+* **`UnitCountBuffsEx`** (4 handlers: `h04C` 200 of 400, `H092`, `H094`, `H0CO`). The call is
+  `UnitCountBuffsExBJ(bj_BUFF_POLARITY_EITHER, bj_BUFF_RESIST_EITHER, u, true, true)`, i.e.
+  `UnitCountBuffsEx(u, true, true, true, true, true, true, false)` - every polarity, every resist kind,
+  timed and aura, hidden excluded. The port's buff set per body holds only the buffs **its own cast
+  model landed** (`spell_buffs`); the engine's count also includes every buff from a source the port
+  does not model (an item aura, a hero's own passive, any cast of the ~30 unmodelled bases), and the
+  flags select by magic/physical and timed/permanent, which the port's `BuffKind` does not classify.
+  A count would therefore be a lower bound, and the four readers use it as a multiplier
+  (`:33417`, `:58378`, `:21522`, `:38830`). Refused, not approximated.
+* **`SetUnitX`/`SetUnitY` of a world body** (7 handlers; `h0CB` 0 of 400, `h06H`, `h057`, `H090`,
+  `h02U`, `h0A2`, `h09W`). Checkpoint 31's reason stands: a lane row's position in the port is an arc
+  length along the lane, and a world coordinate cannot be inverted back to it without inventing a
+  projection, while the stage's and the army's positions are the episode's own geometry. The two
+  handlers it is now the *first* stop of (`h02U`, `H090`, both `timer:SetUnitX` 54 of 400) are also the
+  two checkpoint 31 moved off the berserk order, so the sequence continues in the same place.
+  `timer:SetUnitFacingTimed of a world unit` (2) is the same class and stays refused with
+  `SetUnitFacing`.
+
+### The measurement (probe run 43740805351, full crate run 43741415507)
+
+* The 400-dispatch sample goes **153 -> 166** under `Caps::CP32`: `added = ["H095", "H09A", "H09D",
+  "H09E", "H0AB", "H0AE", "H0AY", "h03M", "h03Y", "h05I", "h076", "h0A6", "h0BC"]`, `dropped = []`.
+* The checkpoint-31 column of the same run still reads **153**, so each of the three answers is behind
+  its own `Caps` field and no ability table leaked into the older columns (the shape checkpoint 30's
+  `AUin` table had).
+* The census behind the 106 remaining handlers: `dummy ... carries abilities` over 38 distinct types,
+  `UnitAddAbility <base> on a dummy` over 29 distinct bases, `UnitCountBuffsEx` (1,072 mentions),
+  `GetPlayerState` (800, two handlers), `timer:UnitAddAbility A0PW on a dummy` (800), `location read of
+  null` (696), `timer:ShowUnit of a world unit` (606), `SetUnitX of a world unit` (600) and the
+  `carrionswarm`/`thunderbolt` refusals this batch added (5 mentions).
+* Two pins moved, both honestly:
+  * `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` - `with_timers` 82
+    -> **91** (`H095`, the four hero-bonus readers that arm a timer, and `h05I`/`h0A6`/`h0BC`),
+    `with_buffs` 60 -> **69** (`H09A`/`H0AY`/`H09D`/`H09E` reach a `Bslo` slow, `H095`, `h03Y`,
+    `h076`, `h0BC` an unnamed stun and `h05I` a `Bslo` slow). The pinned rollback map is unchanged -
+    `h0A1`'s `A04Q` write is still the only one - so no new handler rolls back deeper inside a 600-tick
+    episode than the sample says.
+  * `spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses` now pins
+    `LAYER_CAPS == Caps::CP32`, and `IsUnitInRangeLoc` is asserted *not* to be in [`WORLD_NATIVES`]
+    (it is answered behind the cap, the checkpoint-22 shape).
+* Full `or-ordr-core` suite green after those: **341 passed, 0 failed, 11 ignored** (checkpoint 31's
+  337 plus this checkpoint's four tests - the range native, the attribute-source scan, the hero-bonus
+  read and the order-only kit - and one more ignored report); full crate run 43741415507.
+
+### Inside an episode
+
+* `IsUnitInRangeLoc` answers from the VM's own unit list (a script dummy's live position after its
+  `SetUnitX`/`SetUnitY` writes) and from the collision table by type, so the flying-dummy machine's
+  march, its 30-unit step and its 60-unit test run entirely in the interpreter.
+* The hero attribute reads' two forms answer the same number for every body the episode presents, and
+  the reads still refuse a body with no hero state (a lane row, the stage).
+* An `e01J`-class dummy is a placed dummy that does nothing: no aura, no buff, no damage, and no order
+  of its own rows is ever answered `false`.
+
+### Residuals recorded
+
+* `IsUnitInRangeLoc`: the boundary (`<=` vs `<`) has no registered source; a type whose row leaves
+  `ucol` alone off the 16 bases has no radius and rolls back; `IsUnitInRange(u, v, d)` (both radii) is
+  not answered.
+* The attribute reads: an engine-granted attribute source outside the map's own files would be missed;
+  the port's bodies hold no inventory, so an item bonus could not be applied even if one appeared.
+* The order-only kit: `A0TP`'s wave and `A0MN`'s stun are refused, not modelled; the 34 other dummy
+  types the census names are refused on creation; `UnitAddAbility` of a non-castable row on a dummy
+  (`A0PW` 800 mentions, `A0QD`, `A069`, `A176`, ...) is unchanged.
+* The three checked-and-refused items (§4): item charges would need the soul counter unified,
+  `UnitCountBuffsEx` would need the full engine buff set and a magic/physical classification, and a
+  world body's `SetUnitX` would need a world-to-lane projection.
+* The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
+  violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
+  measurement, as at every checkpoint since 22.

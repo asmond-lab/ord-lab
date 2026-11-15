@@ -493,6 +493,19 @@ pub fn world_natives_cp30() -> Vec<&'static str> {
     out
 }
 
+/// [`world_natives_cp30`] with the checkpoint-32 natives added (reporting only; see
+/// [`CP32_NATIVES`]). Checkpoint 31 named no new native ([`CP31_NATIVES`] is empty), so this is the
+/// chain that carries the one name checkpoint 32 adds.
+pub fn world_natives_cp32() -> Vec<&'static str> {
+    let mut out = world_natives_cp30();
+    for name in CP32_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// FOUNDATION checkpoint 30: the two level natives the hero handlers use (`Caps::ability_rows`).
 ///
 /// * `UnitRemoveAbility` (common.j :18739): the `A0V2`/`A0V3` pair's second half; see the arm for
@@ -625,6 +638,28 @@ pub struct Caps {
     /// port clears it and answers true. A world body's recorded order is cleared the same way
     /// ([`Effect::Order`] with id 0). No native name is added.
     pub stop_order: bool,
+    /// FOUNDATION checkpoint 32: `IsUnitInRangeLoc(u, loc, distance)` - true when the unit's origin
+    /// is within `distance` **plus the unit's own collision size** of the location. The collision
+    /// term is the engine rule these natives exist for (Hive "Disparity between AoE", 311344, Dr
+    /// Super Good: "The unit in range of point function does factor in the passed unit's collision
+    /// size when performing the test"; "[Trigger] Range Indicator!", 347895: `IsUnitInRangeLoc` is
+    /// called with `aoe + source collision`); the radius is the type's `ucol`
+    /// ([`crate::unit::BASE_COLLISION_ROWS`] for a parent). A unit whose type the map does not
+    /// define and whose parent is not one of the 16 bases rolls back instead of guessing a radius.
+    pub unit_range: bool,
+    /// FOUNDATION checkpoint 32: `GetHeroStr`/`GetHeroAgi`/`GetHeroInt` with `includeBonuses` true.
+    /// The engine adds the attribute bonuses of the hero's items, abilities and buffs to the base
+    /// attribute ([`WorldUnit::hero`]); this map holds no such source (no `war3map.w3a` row on an
+    /// attribute-bonus base, no `war3map.w3t` row with an attribute field, and no script
+    /// `SetHeroStr`/`AddHeroStat` - pinned by
+    /// `spell::tests::no_source_in_the_map_adds_a_hero_attribute_bonus`), so the answer is the base
+    /// and a later item/ability bonus stays a residual.
+    pub hero_bonus: bool,
+    /// FOUNDATION checkpoint 32: a script dummy whose kit is castable rows, an admitted aura row or
+    /// an [`ORDER_ONLY_BASES`] row (`MapData::spell_order_only_kits`) may be created, and an order
+    /// naming one of those order-only rows is **refused** (rather than answered `false`, which would
+    /// tell the script a cast happened). See the `CreateUnit*` and `order` arms.
+    pub dummy_order_only: bool,
 }
 
 impl Caps {
@@ -656,6 +691,9 @@ impl Caps {
         body_berserk: false,
         dummy_aura: false,
         stop_order: false,
+        unit_range: false,
+        hero_bonus: false,
+        dummy_order_only: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -684,6 +722,9 @@ impl Caps {
         body_berserk: false,
         dummy_aura: false,
         stop_order: false,
+        unit_range: false,
+        hero_bonus: false,
+        dummy_order_only: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -712,6 +753,9 @@ impl Caps {
         body_berserk: false,
         dummy_aura: false,
         stop_order: false,
+        unit_range: false,
+        hero_bonus: false,
+        dummy_order_only: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -742,6 +786,9 @@ impl Caps {
         body_berserk: false,
         dummy_aura: false,
         stop_order: false,
+        unit_range: false,
+        hero_bonus: false,
+        dummy_order_only: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -797,6 +844,15 @@ impl Caps {
         stop_order: true,
         ..Caps::CP30
     };
+    /// FOUNDATION checkpoint 32: the checkpoint-31 answers, plus `IsUnitInRangeLoc`
+    /// (`Caps::unit_range`), the hero attribute reads with `includeBonuses` (`Caps::hero_bonus`) and
+    /// a dummy whose kit carries an order-only active (`Caps::dummy_order_only`).
+    pub const CP32: Caps = Caps {
+        unit_range: true,
+        hero_bonus: true,
+        dummy_order_only: true,
+        ..Caps::CP31
+    };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -804,14 +860,38 @@ impl Caps {
 /// (an `AOae` row on a dummy) - the shape checkpoint 27's `metamorphosis` had.
 pub const CP31_NATIVES: &[&str] = &[];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP31`] as of checkpoint 31, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-31 note in
+/// FOUNDATION checkpoint 32: one new native name, `IsUnitInRangeLoc` (the two `Fht`/`Interp` sites
+/// that chase a flying dummy to within 60 of its target point). The checkpoint's other two answers
+/// widen natives already listed, the shape checkpoint 27 had: `GetHeroStr`/`GetHeroAgi`/
+/// `GetHeroInt` with `includeBonuses`, and the `CreateUnit*`/`Issue*Order` pair the order-only kit
+/// reads ([`Caps::unit_range`], [`Caps::hero_bonus`], [`Caps::dummy_order_only`]).
+pub const CP32_NATIVES: &[&str] = &["IsUnitInRangeLoc"];
+
+/// FOUNDATION checkpoint 32: the ability bases whose only effect is an *order*, so a unit carrying
+/// one is inert until it is ordered (`MapData::spell_order_only_kits`).
+///
+/// Both are the engine's own actives, named by the CASC 3.0.1.24371 `AbilityData.slk` comment column
+/// (`scratch/cp31/AbilityData.slk`): `AHtb` "Mountain King - Thunder Bolt" and `AUcs` "Dreadlord -
+/// Carrion Swarm". Neither is passive or auto-cast: `Cast1` 0 (instant), no `aaut`-style behaviour,
+/// and the row's whole payload is its blast (`Htb1` damage + `Dur`/`HeroDur` stun; `Ucs1` damage in
+/// `aare` over `Ucs3` distance). The dummies that carry them (`e01J`, `e01H`, `e0EU`, `e0HU`) are
+/// ordered in ten places - `carrionswarm` at `:16806`, `:19376`, `:26269`, `:49303` and `:55348`
+/// (`ioF`), `thunderbolt` at `:21310`, `:21397`, `:27458`, `:38415` and `:49664` - and the port
+/// refuses every one of those orders rather than answering `false`, which would drop the blast while
+/// telling the script the cast happened (`docs/engine-external-evidence.md`
+/// `engine-external:order-only-ability`).
+///
+/// The second element is the base's own order string, used only to *name* the refusal.
+pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[("AHtb", "thunderbolt"), ("AUcs", "carrionswarm")];
+
+/// The configuration the layer dispatches with. It is [`Caps::CP32`] as of checkpoint 32, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-32 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`],
-/// [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
+/// describes. Reverting to [`Caps::CP31`], [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`],
+/// [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
 /// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
 /// changes.
-pub const LAYER_CAPS: Caps = Caps::CP31;
+pub const LAYER_CAPS: Caps = Caps::CP32;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -1206,7 +1286,16 @@ pub struct SpellLayer {
     /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
     /// (`MapData::spell_dummy_auras`): an enemy movement slow, by ability id.
     pub auras: BTreeMap<i32, AuraSpec>,
-    /// FOUNDATION checkpoint 22: the natives the host answers ([`LAYER_CAPS`]).
+    /// FOUNDATION checkpoint 32: every unit type's collision size in game units
+    /// (`MapData::spell_collisions`), the radius `IsUnitInRangeLoc` adds to its distance test.
+    pub collisions: BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
+    /// (`MapData::spell_order_only_kits`): type -> its rows, at level 1.
+    pub order_only_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 32: the order string of every [`ORDER_ONLY_BASES`] row, by ability id
+    /// (`MapData::spell_order_only_rows`). An order naming one of these is refused.
+    pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 32: the configuration the layer dispatches with ([`LAYER_CAPS`]).
     pub caps: Caps,
     /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
     /// it was computed from ([`order_names`]). An id outside this table is one the port cannot name,
@@ -1403,6 +1492,9 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.body_ability_levels = tables.body_ability_levels;
         l.berserks = tables.berserks;
         l.auras = tables.auras;
+        l.collisions = tables.collisions;
+        l.order_only_kits = tables.order_only_kits;
+        l.order_only_rows = tables.order_only_rows;
         l
     })) {
         Ok(l) => Ok(l),
@@ -1425,6 +1517,13 @@ pub struct LayerTables {
     /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
     /// (`MapData::spell_dummy_auras`).
     pub auras: BTreeMap<i32, AuraSpec>,
+    /// FOUNDATION checkpoint 32: every unit type's collision size (`MapData::spell_collisions`).
+    pub collisions: BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
+    /// (`MapData::spell_order_only_kits`).
+    pub order_only_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 32: the order string of each such row (`MapData::spell_order_only_rows`).
+    pub order_only_rows: BTreeMap<i32, String>,
 }
 
 fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, String> {
@@ -1524,7 +1623,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -1784,18 +1883,32 @@ pub struct WorldUnit {
 /// `e00K`) and `h02P` (`oYo` :63034, `e03Y`) create the carrier with **no timed life**, and the
 /// script can still remove such a unit later (57 `RemoveUnit` sites, several on stored handles), so
 /// the port refuses instead of giving it an unbounded area.
-pub const SAMPLED_CLEAN: [&str; 153] = [
-    "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD",
-    "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S",
-    "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J",
-    "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034",
-    "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h03Z", "h041", "h043",
-    "h044", "h045", "h046", "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D",
-    "h05F", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077",
-    "h07G", "h07I", "h07J", "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I",
-    "h08P", "h08Q", "h09J", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3",
-    "h0A7", "h0A9", "h0B7", "h0BA", "h0BB", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF",
-    "h0CK", "h0CM", "h0CP",
+/// Checkpoint 32 answered `IsUnitInRangeLoc` (the collision term included), the three hero attribute
+/// reads with `includeBonuses`, and the creation of a dummy whose kit carries an order-only active
+/// (`e01J`'s `AHtb`/`AUcs`), and re-measured under `Caps::CP32`, finding **166**: `H095` (`Eht`
+/// :10670) is the one `IsUnitInRangeLoc` finishes (its 36 rollbacks were the flying dummy's 60-unit
+/// test); `H09A`/`H0AY` (`XOo` :33047, a timer), `H09D` (`vat` :74001), `H09E` (`Qat` :25178),
+/// `H0AB` (`gJF` :52632) and `H0AE` (`PJF` :24130) are the six hero-bonus reads; and `h03M` (`J4o`
+/// :16644), `h03Y`/`h076` (`fvo` :52165), `h05I` (`Oio` :23399), `h0A6` (`tmF` :71034) and `h0BC`
+/// (`nAF` :61401) are the six handlers whose only rollback was the `e01J` creation. `h029` (`ioF`
+/// :55337) does **not** finish: it is one of the two `e01J` sites that order the dummy, and its
+/// `carrionswarm` is now refused at the order (`timer:IssuePointOrderLoc carrionswarm on an ability
+/// the port does not model`), which is the honest place to stop rather than dropping a 6000-damage
+/// wave. Nothing dropped, and the checkpoint-31 column of the same run still reads 153, so every new
+/// answer is behind its own [`Caps`] field.
+pub const SAMPLED_CLEAN: [&str; 166] = [
+    "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H",
+    "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0BD", "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL",
+    "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A",
+    "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
+    "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L",
+    "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E",
+    "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S",
+    "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L",
+    "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K",
+    "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0B7",
+    "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+    "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -1877,6 +1990,16 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
     /// (`SpellLayer::auras`).
     pub auras: &'w BTreeMap<i32, AuraSpec>,
+    /// FOUNDATION checkpoint 32: every unit type's collision size in game units
+    /// (`SpellLayer::collisions`), the radius `IsUnitInRangeLoc` adds to its distance test.
+    pub collisions: &'w BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
+    /// (`SpellLayer::order_only_kits`), and which may therefore be created without the port
+    /// being able to cast their rows ([`Caps::dummy_order_only`]).
+    pub order_only_kits: &'w BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 32: the order string each order-only row answers
+    /// (`SpellLayer::order_only_rows`); an order naming one is refused, not answered `false`.
+    pub order_only_rows: &'w BTreeMap<i32, String>,
     /// FOUNDATION checkpoint 27: the own `uabi` of each morph form type, at level 1
     /// (`SpellLayer::forms`).
     pub forms: &'w BTreeMap<i32, BTreeMap<i32, i32>>,
@@ -2318,6 +2441,14 @@ impl WorldHost<'_> {
         }
         let held = caster.abilities.iter().find_map(|(id, level)| self.casts.get(id).filter(|s| s.order == order).map(|s| (s.clone(), *level)));
         let Some((spec, level)) = held else {
+            // FOUNDATION checkpoint 32: a dummy that carries an order-only active answered with
+            // `false` would tell the script the cast happened when the port dropped its whole
+            // effect (a `carrionswarm` wave of 6000 is the `ioF`/`fvo` shape). So an order naming a
+            // row the unit carries and the port does not model rolls back - the same ground the
+            // static gate uses for a base it cannot cast.
+            if self.caps.dummy_order_only && caster.abilities.keys().any(|id| self.order_only_rows.get(id) == Some(&order)) {
+                return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
+            }
             // The base orders every unit answers (`Amov`/`Aatk`/`Ahld`) would move the dummy.
             if matches!(order.as_str(), "move" | "smart" | "attack" | "patrol" | "holdposition" | "stop" | "attackground") {
                 return Err(VmError::Unsupported(format!("{name} {order} to a dummy")));
@@ -2767,20 +2898,57 @@ impl Host for WorldHost<'_> {
             | "KillSoundWhenDone" => Value::Null,
             // FOUNDATION checkpoint 18: common.j `GetHeroStr/Agi/Int(whichHero, includeBonuses)` and
             // `GetHeroLevel`. The base value is the level's natural attribute plus permanent script
-            // changes (`hero.rs`). Bonus sources (attribute items such as the map's `AIsx` rows,
-            // auras) are not modelled, so `includeBonuses=true` is unmodelled, as is any read of a
-            // body without hero state.
+            // changes (`hero.rs`).
+            //
+            // FOUNDATION checkpoint 32: `includeBonuses` is answered under [`Caps::hero_bonus`]. The
+            // engine adds the attribute bonuses of the hero's items, abilities and buffs to that
+            // base, and this map holds no such source: no `war3map.w3a` row is on an attribute-bonus
+            // base (`AIam`/`AIsm`/`AIi*`/`Aamk`), none of the 15 `war3map.w3t` items sets an
+            // attribute field (`Istr`/`Iagi`/`Iint`; all 15 are `soul`-parented, whose base row the
+            // Step43 decode records as a charge counter), and the script never calls `SetHeroStr`,
+            // `SetHeroAgi` or `SetHeroInt`. (`ModifyHeroStat`, which it does call 24 times, sets the
+            // **base** attributes - a `SET` from another hero or `AIF`'s +10 - and both forms read
+            // that base.) So the bonus the port can establish is 0 for every body, and both forms
+            // answer the base; a source added later (an attribute item, an `Aamk` skill) would have
+            // to be modelled here instead of silently ignored.
             "GetHeroStr" | "GetHeroAgi" | "GetHeroInt" | "GetHeroLevel" => {
                 let Some((level, attrs)) = self.world(st, &arg(0)).and_then(|w| w.hero) else {
                     return Err(VmError::Unsupported(format!("{name} of a body without hero state")));
                 };
                 match name {
                     "GetHeroLevel" => Value::Int(level),
-                    _ if arg(1).truthy() => return Err(VmError::Unsupported(format!("{name} with bonuses"))),
+                    _ if arg(1).truthy() && !self.caps.hero_bonus => return Err(VmError::Unsupported(format!("{name} with bonuses"))),
                     "GetHeroStr" => Value::Int(attrs[0] as i32),
                     "GetHeroAgi" => Value::Int(attrs[1] as i32),
                     _ => Value::Int(attrs[2] as i32),
                 }
+            }
+            "IsUnitInRangeLoc" if self.caps.unit_range => {
+                // FOUNDATION checkpoint 32: `IsUnitInRangeLoc(whichUnit, whichLocation, distance)`
+                // (common.j :18637) is true when the unit's **origin** is within `distance` plus the
+                // unit's own collision size of the location. The collision term is the whole point
+                // of the family (Hive "Disparity between AoE" 311344, Dr Super Good: "The unit in
+                // range of point function does factor in the passed unit's collision size when
+                // performing the test"; Hive "[Trigger] Range Indicator!" 347895 uses
+                // `IsUnitInRangeLoc(u, p, aoe + source collision)`), and the radius is the type's
+                // `ucol` ([`crate::unit::BASE_COLLISION_ROWS`] for a parent). A location with no
+                // handle (a global the unmodelled init never set) is unmodelled, like every other
+                // location read.
+                let (x, y) = st.location(&arg(1)).ok_or_else(|| VmError::Unsupported("location read of null".into()))?;
+                let distance = r(2);
+                let (ux, uy, radius) = match st.unit(&arg(0)) {
+                    Some(u) => {
+                        let radius = self
+                            .collisions
+                            .get(&u.type_id)
+                            .copied()
+                            .ok_or_else(|| VmError::Unsupported("IsUnitInRangeLoc of a type with no collision size".into()))?;
+                        (u.x, u.y, radius)
+                    }
+                    None => return Ok(Value::Bool(false)),
+                };
+                let dist = ((ux - x).powi(2) + (uy - y).powi(2)).sqrt();
+                Value::Bool(dist <= distance + radius)
             }
             "GetUnitState" | "GetWidgetLife" => {
                 let state = if name == "GetWidgetLife" { 0 } else { n(1) };
@@ -2892,7 +3060,13 @@ impl Host for WorldHost<'_> {
                         return Ok(st.host_unit(key, VmUnit { type_id: ty, owner, x: r(2), y: r(3), facing: r(4), ..Default::default() }));
                     }
                 }
-                let kit = self.kits.get(&ty);
+                // FOUNDATION checkpoint 32: a type whose kit carries an order-only active
+                // (`ORDER_ONLY_BASES`) may be placed too - it does nothing until ordered, and every
+                // order for one of its rows is refused in [`Self::order`].
+                let kit = self
+                    .kits
+                    .get(&ty)
+                    .or_else(|| if self.caps.dummy_order_only { self.order_only_kits.get(&ty) } else { None });
                 if !self.inert.contains(&ty) && kit.is_none() {
                     return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(ty))));
                 }
@@ -3384,7 +3558,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -3459,7 +3633,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
@@ -3520,7 +3694,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
@@ -3572,7 +3746,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -4245,6 +4419,9 @@ mod tests {
             order_names: &layer.order_names,
             berserks: &layer.berserks,
             auras: &layer.auras,
+            collisions: &layer.collisions,
+            order_only_kits: &layer.order_only_kits,
+            order_only_rows: &layer.order_only_rows,
         }
     }
 
@@ -4256,7 +4433,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP31);
+        assert_eq!(LAYER_CAPS, Caps::CP32);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -4346,6 +4523,20 @@ mod tests {
         for name in CP30_NATIVES {
             assert!(cp30.contains(name), "{name} is missing from the checkpoint-30 set");
         }
+        // FOUNDATION checkpoint 31 added no name; checkpoint 32 adds `IsUnitInRangeLoc`, and its
+        // other two answers widen natives already listed.
+        let cp32 = world_natives_cp32();
+        let mut cp32_unique = cp32.clone();
+        cp32_unique.sort_unstable();
+        cp32_unique.dedup();
+        assert_eq!(cp32_unique.len(), cp32.len(), "world_natives_cp32 repeats a name");
+        for name in world_natives_cp30() {
+            assert!(cp32.contains(&name), "{name} is missing from the checkpoint-32 set");
+        }
+        for name in CP32_NATIVES {
+            assert!(cp32.contains(name), "{name} is missing from the checkpoint-32 set");
+        }
+        assert!(!WORLD_NATIVES.contains(&"IsUnitInRangeLoc"), "checkpoint 32 answers it behind its cap, not in the pinned set");
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
         let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
@@ -6149,5 +6340,215 @@ mod tests {
         }
         assert!(!map.dummy_auras.contains_key(&type_id("A0VM")), "a friendly buff aura");
         assert!(!map.dummy_auras.contains_key(&type_id("A0GN")), "an `AHad` armour aura");
+    }
+
+    /// FOUNDATION checkpoint 32: `IsUnitInRangeLoc(u, loc, d)` is true when the unit's origin is
+    /// within `d` **plus the unit's own collision size** of the location, so the same point is in
+    /// range for a 15-radius body and out of range for a zero-radius projectile dummy. The radius is
+    /// the type's own `ucol` (a body: 15), `0` for the `ewsp`-child dummies the script chases, and
+    /// the parent's `UnitBalance.slk` `collision` when the row writes none (`hfoo` 31).
+    #[test]
+    fn the_range_native_adds_the_units_own_collision_size() {
+        let layer = layer_for_tests();
+        let map = MapData::global().expect("map");
+        assert_eq!(map.spell_collision("e032"), Some(0.0), "the projectile dummy the 60-unit test chases");
+        assert_eq!(map.spell_collision("e01J"), Some(0.0));
+        assert_eq!(map.spell_collision("h0A1"), Some(15.0), "a body's own `ucol`");
+        // `h0C8` is one of the 22 types whose row leaves `ucol` alone: its parent's `collision`.
+        assert_eq!(map.spell_collision("h0C8"), Some(32.0), "a `hrif` child with no `ucol`");
+        // An in-place entry (`hpea`'s parent is itself) whose standard row is not one of the 16
+        // bases the map's own types derive from has no row here: the read rolls back rather than
+        // guessing the standard unit's collision.
+        assert_eq!(map.spell_collision("hpea"), None, "an in-place entry off the 16 bases");
+        assert_eq!(map.spell_collision("zzzz"), None, "a type with no row and no known parent");
+
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let wide = vm.new_unit(VmUnit { type_id: type_id("h0A1"), owner: 4, x: 0.0, y: 0.0, facing: 0.0, ..Default::default() });
+        let narrow = vm.new_unit(VmUnit { type_id: type_id("e032"), owner: 4, x: 0.0, y: 0.0, facing: 0.0, ..Default::default() });
+        let unknown = vm.new_unit(VmUnit { type_id: type_id("zzzz"), owner: 4, x: 0.0, y: 0.0, facing: 0.0, ..Default::default() });
+        let near = Value::Handle(vm.alloc(HandleObj::Location(74.0, 0.0)));
+        let edge = Value::Handle(vm.alloc(HandleObj::Location(76.0, 0.0)));
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP32);
+        let range = |host: &mut WorldHost<'_>, vm: &mut VmState, ex: &mut Exec<'_>, unit: &Value, loc: &Value| {
+            host.native(ex, vm, "IsUnitInRangeLoc", &[unit.clone(), loc.clone(), Value::Real(60.0)])
+        };
+        // 74 <= 60 + 15, and 76 > 75: the collision term is the difference between the two bodies.
+        assert_eq!(range(&mut host, &mut vm, &mut ex, &wide, &near).expect("74 within 75"), Value::Bool(true));
+        assert_eq!(range(&mut host, &mut vm, &mut ex, &wide, &edge).expect("76 past 75"), Value::Bool(false));
+        assert_eq!(range(&mut host, &mut vm, &mut ex, &narrow, &near).expect("74 past 60"), Value::Bool(false));
+        match range(&mut host, &mut vm, &mut ex, &unknown, &near) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("no collision size"), "{why}"),
+            other => panic!("a type with no radius: {other:?}"),
+        }
+        // A null location is unmodelled, like every other location read.
+        match range(&mut host, &mut vm, &mut ex, &wide, &Value::Null) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("location read of null"), "{why}"),
+            other => panic!("a null location: {other:?}"),
+        }
+        // Under the checkpoint-31 caps the native is not answered at all.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
+        match range(&mut host, &mut vm, &mut ex, &wide, &near) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("IsUnitInRangeLoc under the checkpoint-31 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 32: `GetHeroStr/Agi/Int(u, true)` answers the base attribute because
+    /// this map holds no attribute-bonus source at all.
+    ///
+    /// The three sources the engine's `includeBonuses` reads are pinned empty here over the map's
+    /// own files: no `war3map.w3a` row derives from an attribute-bonus base (`AIam`/`AIsm`/`AIi*`/
+    /// `Aamk`), no `war3map.w3t` item sets an attribute field (`Istr`/`Iagi`/`Iint`), and the script
+    /// calls none of `SetHeroStr`/`SetHeroAgi`/`SetHeroInt`. An attribute item or skill added later
+    /// would need its own term here.
+    ///
+    /// `ModifyHeroStat` is **not** a bonus source: its 24 sites (8 x the three stats) either set a
+    /// unit's three attributes to another hero's (`bj_MODIFYMETHOD_SET`: `:13154-:13156`,
+    /// `:21883-:21885`, `:28833`, `:37956`, `:53974`, `:70069`, `:76881`) or add ten
+    /// (`:5402-:5404`, `AIF`), and both forms of the reads see a base-attribute change.
+    #[test]
+    fn no_source_in_the_map_adds_a_hero_attribute_bonus() {
+        let map = MapData::global().expect("map");
+        for call in ["SetHeroStr(", "SetHeroAgi(", "SetHeroInt("] {
+            assert_eq!(map.script.matches(call).count(), 0, "{call}");
+        }
+        assert_eq!(map.script.matches("ModifyHeroStat(").count(), 24, "the base-attribute writes");
+        let Some(unpack) = unpack_dir() else {
+            eprintln!("SKIP no_source_in_the_map_adds_a_hero_attribute_bonus: unpack missing");
+            return;
+        };
+        let abilities = crate::objects::parse_w3a(&std::fs::read(unpack.join("war3map.w3a")).expect("w3a")).expect("w3a");
+        const ATTRIBUTE_BASES: &[&str] = &[
+            "AIa1", "AIa3", "AIa4", "AIa6", "AIam", "AIaz", "AIgm", "AIi1", "AIi3", "AIi4", "AIi6",
+            "AIim", "AInm", "AIs1", "AIs3", "AIs4", "AIs6", "AIsm", "AItm", "Aamk",
+        ];
+        let bonus_rows: Vec<&str> = abilities
+            .entries
+            .iter()
+            .filter(|entry| ATTRIBUTE_BASES.contains(&entry.original.as_str()))
+            .map(|entry| entry.new_id.as_str())
+            .collect();
+        assert!(bonus_rows.is_empty(), "attribute-bonus rows in w3a: {bonus_rows:?}");
+        let items = crate::objects::parse_w3t(&std::fs::read(unpack.join("war3map.w3t")).expect("w3t")).expect("w3t");
+        let attribute_fields = ["Istr", "Iagi", "Iint", "istr", "iagi", "iint", "str", "agi", "int"];
+        let items_with_attributes: Vec<&str> = items
+            .entries
+            .iter()
+            .filter(|entry| attribute_fields.iter().any(|field| entry.fields.contains_key(*field)))
+            .map(|entry| entry.new_id.as_str())
+            .collect();
+        assert!(items_with_attributes.is_empty(), "items with an attribute field: {items_with_attributes:?}");
+        // Every one of the 15 items derives from the charge-counter `soul` row.
+        assert!(items.entries.iter().all(|entry| entry.original == "soul"), "an item off another base");
+    }
+
+    /// FOUNDATION checkpoint 32: the bonus form answers the base value (the map has no bonus
+    /// source), the reading body must still be a hero, and the checkpoint-31 caps keep refusing it.
+    #[test]
+    fn hero_stat_bonus_reads_answer_the_base_and_only_under_the_new_caps() {
+        let layer = layer_for_tests();
+        // `H09E` is a hero type, so the sample's attacker carries hero state.
+        let units = sample_world(layer, "H09E", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = Value::Handle(handles[&body_key(Body::Army(1))].handle().expect("army handle"));
+        let plain = Value::Handle(handles[&lane_key(0, 1)].handle().expect("lane handle"));
+        let mut ex = Exec { prog: &layer.prog };
+        let base = units.iter().find(|u| matches!(u.body, Body::Army(_))).and_then(|u| u.hero).expect("hero state");
+        let read = |host: &mut WorldHost<'_>, vm: &mut VmState, ex: &mut Exec<'_>, name: &str, unit: &Value, bonus: bool| {
+            host.native(ex, vm, name, &[unit.clone(), Value::Bool(bonus)])
+        };
+        for (name, index) in [("GetHeroStr", 0usize), ("GetHeroAgi", 1), ("GetHeroInt", 2)] {
+            let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP32);
+            assert_eq!(read(&mut host, &mut vm, &mut ex, name, &army, true).expect("with bonuses"), Value::Int(base.1[index] as i32));
+            assert_eq!(read(&mut host, &mut vm, &mut ex, name, &army, false).expect("without"), Value::Int(base.1[index] as i32));
+            // A body with no hero state still refuses both forms.
+            match read(&mut host, &mut vm, &mut ex, name, &plain, true) {
+                Err(VmError::Unsupported(why)) => assert!(why.contains("without hero state"), "{why}"),
+                other => panic!("{name} of a lane row: {other:?}"),
+            }
+            let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
+            match read(&mut host, &mut vm, &mut ex, name, &army, true) {
+                Err(VmError::Unsupported(why)) => assert!(why.contains("with bonuses"), "{why}"),
+                other => panic!("{name} with bonuses under the checkpoint-31 caps: {other:?}"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 32: `e01J` (`A0MN` `AHtb` + `A0TP` `AUcs`) is a dummy the port can
+    /// place - eight of its ten handler sites only scale, float and time-limit it - and the one thing
+    /// it can be ordered to do, `carrionswarm`, is refused rather than answered `false` (the wave's
+    /// 6000 damage must not be dropped silently). A type whose kit carries a passive row stays out:
+    /// `e099`'s `A0ZQ` is an `AId1` armour bonus, `h07G`'s `A090` an `Aimp`.
+    #[test]
+    fn a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused() {
+        let layer = layer_for_tests();
+        let map = MapData::global().expect("map");
+        let kits = map.spell_order_only_kits();
+        assert_eq!(kits.get(&type_id("e01J")), Some(&vec![type_id("A0MN"), type_id("A0TP")]));
+        for refused in ["e099", "h07G", "h06N", "e03T", "e051"] {
+            assert!(!kits.contains_key(&type_id(refused)), "{refused}");
+        }
+        assert_eq!(map.order_only_rows.get(&type_id("A0TP")).map(String::as_str), Some("carrionswarm"));
+        assert_eq!(map.order_only_rows.get(&type_id("A0MN")).map(String::as_str), Some("thunderbolt"));
+
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        SpellLayer::present(&mut vm, &units);
+        let mut ex = Exec { prog: &layer.prog };
+        let player = vm.player(4);
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP32);
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e01J")), Value::Real(100.0), Value::Real(50.0), Value::Real(0.0)])
+            .expect("the carrier is placed");
+        let point = Value::Handle(vm.alloc(HandleObj::Location(100.0, 50.0)));
+        match host.native(&mut ex, &mut vm, "IssuePointOrder", &[dummy.clone(), Value::Str(Arc::from("carrionswarm")), point.clone()]) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{why}"),
+            other => panic!("carrionswarm: {other:?}"),
+        }
+        match host.native(&mut ex, &mut vm, "IssuePointOrder", &[dummy.clone(), Value::Str(Arc::from("thunderbolt")), point]) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{why}"),
+            other => panic!("thunderbolt: {other:?}"),
+        }
+        // Under the checkpoint-31 caps the type cannot be created at all.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
+        match host.native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)]) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("carries abilities"), "{why}"),
+            other => panic!("e01J under the checkpoint-31 caps: {other:?}"),
+        }
+    }
+
+    /// The unpack directory the map's own object files are read from (`war3map.w3a`/`w3t`), the same
+    /// upward walk `crate::objects`' tests do.
+    fn unpack_dir() -> Option<std::path::PathBuf> {
+        let mut starts: Vec<std::path::PathBuf> = Vec::new();
+        starts.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        if let Ok(cwd) = std::env::current_dir() {
+            starts.push(cwd);
+        }
+        for start in starts {
+            let mut here = start;
+            loop {
+                let candidate = here.join("waves/ordr-2331-rules/unpack");
+                if candidate.join("war3map.w3u").is_file() {
+                    return Some(candidate);
+                }
+                if !here.pop() {
+                    break;
+                }
+            }
+        }
+        None
     }
 }
