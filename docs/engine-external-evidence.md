@@ -602,3 +602,84 @@ Same sources as the earlier blocks (`vendor/common.j`, jassdoc commit
   `IssueImmediateOrderById(barracks, FourCC("hfoo"))`, i.e. the same integer space also carries
   unit-type ids (the `String2OrderIdBJ` fallback), so the port decodes only the six ids its
   registered order table names and rolls back for every other id instead of inventing a name.
+
+## Foundation checkpoint 26 (2026-11-15): a world body's current order, and its acquisition range
+
+### engine-external:hive-getunitcurrentorder (decision record)
+
+Sources read 2026-11-15:
+
+* Hive Workshop thread 300401, "GetUnitCurrentOrder not detecting automated orders"
+  (https://www.hiveworkshop.com/threads/getunitcurrentorder-not-detecting-automated-orders.300401/,
+  posts 2017-10-27). Verbatim: "So I've noticed that if you right-click on a target and your unit
+  begins to attack, the order that is caught it smart, rather than attack. Similarly, if the target
+  was acquired automatically, the order id returned is 0, meaning there wasn't even an order event
+  that fired. It's only after specifically telling the unit to attack by pressing the attack icon
+  and clicking on a target that the order will return 851983, the order id for attack." And, after
+  a test: "From my tests, attacking upon auto-acquisition returns 0 on the attacker."
+  The thread's own test is this map's read shape exactly - a trigger on
+  `EVENT_PLAYER_UNIT_ATTACKED` whose action is `BJDebugMsg(I2S(GetUnitCurrentOrder(GetAttacker())))`.
+* Hive Workshop thread 84533, "Interesting discovery" (2008-05-24): "if you right click then its
+  current order is smart", and, quoting the two natives, "the order of a unit that is not doing
+  anything is orderid 0".
+* XGM thread 243550, "Текущий приказ юнита" (2020-03-25): `GetUnitCurrentOrder` answers 0 when the
+  unit does nothing, is dead or does not exist, and "if the unit is executing an order, it usually
+  returns exactly that order".
+
+Established: 0 is the answer for a unit attacking on acquisition and for a unit with no order; an
+explicitly issued order answers its own id (`holdposition` 851993, `move` 851986, `attack` 851983,
+`smart` 851971 - `engine-external:jassdoc-order-ids`).
+
+Not established, and therefore refused rather than guessed: what a body answers **while it walks
+under a player order** (the port's own army order), and what it answers after that order completes.
+`WorldUnit::order = None` covers both - a read or an order write on such a body stays unmodelled.
+
+### Map half (NOT engine-external - `war3map-recovered.j`)
+
+* `fPt` (:5224-:5234) is the map's restore-the-previous-order helper, called at the end of the
+  metamorphosis handlers after `IssueImmediateOrder(u,"metamorphosis")`:
+
+  ```text
+  function fPt takes unit VPt,unit HPt,integer BPt returns nothing
+  local real dPt=GetUnitX(VPt)-GetUnitX(HPt)
+  local real qPt=GetUnitY(VPt)-GetUnitY(HPt)
+  set dPt=SquareRoot(dPt*dPt+qPt*qPt)
+  set qPt=GetUnitAcquireRange(VPt)+200.
+  if BPt==0 or dPt>qPt or BPt==OrderId("holdposition") then
+  call IssueImmediateOrder(VPt,"holdposition")
+  return
+  endif
+  if (not IsUnitType(HPt,UNIT_TYPE_DEAD))and GetWidgetLife(HPt)>.405 and BPt==OrderId("attack") or(BPt==OrderId("smart") and IsUnitEnemy(HPt,GetOwningPlayer(VPt))) then
+  call IssueTargetOrder(VPt,"attack",HPt)
+  return
+  endif
+  call IssueImmediateOrder(VPt,"holdposition")
+  endfunction
+  ```
+
+* `VPt` is always the attacker: `:11075` `local integer fft=GetUnitCurrentOrder(lft)` -> `:11085
+  fPt(lft,aft,fft)` and `:19436` `local integer Pbt=GetUnitCurrentOrder(ibt)` -> `:19440
+  fPt(ibt,cbt,Pbt)` read `GetAttacker()` directly, and the instanced family stores the same read
+  (`call dHF(as,10,GetUnitCurrentOrder(LoadUnitHandle(KR,0,as*$1f4)))`, ~65 sites) and passes it back
+  through `LoadInteger(RR,0,as*$1f4+10)`.
+* The map's own expectation versus the engine: the author wrote the `attack`/`smart` branches for
+  what a *player-issued* attack answers, but every one of these handlers fires from an attack the
+  engine acquired, so the engine answers 0 and `fPt`'s first branch (`holdposition`) is the one
+  taken. The port follows the engine's answer, not the author's expectation.
+* `GetUnitAcquireRange` (:5228) is the read on the next line. It is the script's only acquisition
+  native - one read, and **no** `SetUnitAcquireRange` anywhere in the script - so it is a static
+  per-type value.
+
+### The acquisition-range value
+
+* common.j :17065 carries the signature only; the field's meaning is the object-editor definition
+  already registered in the Step43 block of this document: "Combat - Acquisition Range (Real) The
+  range at which a unit/building/hero will automatically look for targets, and move or attack the
+  target as necessary."
+* The value is the type's `war3map.w3u` `uacq` when it overrides it, else the base row of its `w3u`
+  parent (`unit.rs` `BASE_WEAPON_ROWS`, the installed Warcraft III 3.0.1.24371
+  `Units/UnitWeapons.slk`, merged base -> `_Balance/Custom_V0` -> `_Balance/Custom_V1`; the same
+  table Step43 quotes `hrif` acquire 600 from). Unlike `umvs`, that base row is in the port, so a
+  type that overrides nothing still resolves.
+* A parent whose row carries no `acquire` (a weaponless base such as `ewsp`, which is the parent of
+  every script dummy) answers nothing: the read is unmodelled rather than guessed.

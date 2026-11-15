@@ -747,3 +747,114 @@ claiming a cluster it cannot pin.
 * The literal table is keyed by the whole script's string literals, so a hash collision between two
   literals would keep the first. Measured over this script's literals with the same hash: no pair
   collides, so every id the script can compute decodes to exactly one string.
+
+## Checkpoint 26 (2026-11-15): a world body's current order, and the acquisition range behind it
+
+### The lever this batch was aimed at
+
+Checkpoint 23 and 25 both ended on the same line: `GetUnitCurrentOrder` of a world body blocked 39
+handlers, "the largest single blocker", and answering it "would only move the rollback one native
+later" because the map's two body reads (`:11075`, `:19436`) feed `fPt` (`:5224`), which then *orders
+that body*. This batch takes that whole chain instead of the read alone: the read, the acquisition
+range `fPt` reads on its next line, and the one order `fPt` issues.
+
+### What the map actually does (`war3map-recovered.j`)
+
+```text
+function fPt takes unit VPt,unit HPt,integer BPt returns nothing
+local real dPt=GetUnitX(VPt)-GetUnitX(HPt)
+local real qPt=GetUnitY(VPt)-GetUnitY(HPt)
+set dPt=SquareRoot(dPt*dPt+qPt*qPt)
+set qPt=GetUnitAcquireRange(VPt)+200.
+if BPt==0 or dPt>qPt or BPt==OrderId("holdposition") then
+call IssueImmediateOrder(VPt,"holdposition")
+return
+endif
+if (not IsUnitType(HPt,UNIT_TYPE_DEAD))and GetWidgetLife(HPt)>.405 and BPt==OrderId("attack") or(BPt==OrderId("smart") and IsUnitEnemy(HPt,GetOwningPlayer(VPt))) then
+call IssueTargetOrder(VPt,"attack",HPt)
+return
+endif
+call IssueImmediateOrder(VPt,"holdposition")
+endfunction
+```
+
+* `VPt` is always the attacker: `:11075` `local integer fft=GetUnitCurrentOrder(lft)` -> `:11085
+  fPt(lft,aft,fft)`, `:19436` `local integer Pbt=GetUnitCurrentOrder(ibt)` -> `:19440
+  fPt(ibt,cbt,Pbt)`; the instanced family does the same through the instance table
+  (`call dHF(as,10,GetUnitCurrentOrder(LoadUnitHandle(KR,0,as*$1f4)))`, ~65 sites, read back as
+  `LoadInteger(RR,0,as*$1f4+10)`). Every read in the script is of `GetAttacker()` inside the attack
+  event.
+* `fPt` runs after `IssueImmediateOrder(u,"metamorphosis")`: it restores the order the unit had
+  before it transformed.
+* `GetUnitAcquireRange` (`:5228`) is the script's only acquisition native - one read, and **no**
+  `SetUnitAcquireRange` anywhere - so it is a static per-type value.
+
+### What the engine answers (the point this batch turns on)
+
+`GetUnitCurrentOrder` of a unit that is **attacking on acquisition is 0**, not `attack`. Hive thread
+300401 ("GetUnitCurrentOrder not detecting automated orders", 2017-10-27) is that measurement, made
+with exactly this map's read shape - a trigger on `EVENT_PLAYER_UNIT_ATTACKED` printing
+`GetUnitCurrentOrder(GetAttacker())`: "Similarly, if the target was acquired automatically, the order
+id returned is 0, meaning there wasn't even an order event that fired", and "From my tests, attacking
+upon auto-acquisition returns 0 on the attacker." A unit with no order also answers 0 (same thread;
+Hive 84533). Full quotes in `docs/engine-external-evidence.md`
+(`engine-external:hive-getunitcurrentorder`).
+
+So the map's own two `attack`/`smart` branches in `fPt` are written for a *player-issued* attack; the
+handlers that reach `fPt` all fire from an acquired attack, so the branch the engine takes is the
+first one, `holdposition`. The port follows the engine's answer, not the author's expectation.
+
+### What was implemented
+
+| piece | answer | why it is not invention |
+|---|---|---|
+| `GetUnitCurrentOrder` of a world body under `Caps::body_order` | the order the episode holds for that body ([`WorldUnit::order`]): the script's own last write to it, else 0 | the port issues no attack order to a body - its lane and stage attacks are the engine's auto-acquisition, whose answer is cited above. A body the episode is *walking* under the player's own order answers `None` (rollback): the engine would report that order's id and the port does not hold it. A lane row answers `None` for the same reason (its walk is the lane model, not an order). |
+| `IssueImmediateOrder(body,"holdposition")` under `Caps::body_order` | recorded as the body's order (`Effect::Order` -> `EpisodeState::spell_body_orders`) and `true` | a held unit stands and still attacks what is in range, and the port models no chase for a body, so the order changes no simulated number; the recorded id is what `fPt`'s own `BPt==OrderId("holdposition")` branch then reads back. |
+| `GetUnitAcquireRange` under `Caps::acquire_range` (the one new native name, `CP26_NATIVES`) | the type's `w3u` `uacq`, else the base weapon row of its `w3u` parent (`unit::BASE_WEAPON_ROWS`, CASC 3.0.1.24371 `UnitWeapons.slk`) | the object-editor definition registered in Step43 ("the range at which a unit/building/hero will automatically look for targets"); a parent whose row carries no `acquire` (`ewsp`, every script dummy) is refused. |
+| every other order to a body | still unmodelled | in particular `IssueTargetOrder(body,"attack",...)` (the alternative `fPt` branch) and the movement orders, which would need a per-body chase the port does not have. |
+| `PauseUnit`/`BlzPauseUnitEx` of a body | still unmodelled - and now with a measured reason | the metamorphosis machines pause the body in one timer phase and unpause it in a later one (`:54450` `BlzPauseUnitEx(..,true)` / `:54481` `false`). A pause the port holds state for would freeze a lane row or an army unit for the rest of the episode whenever the *unpause* phase is itself unmodelled - so the state has to wait until the whole machine runs. |
+
+`Caps::CP26` is `Caps::CP25` plus `body_order` and `acquire_range`; `LAYER_CAPS` selects it.
+
+### The measurement (CI run 43710743676, probe `spell_cp26_report`)
+
+* The 400-dispatch sample: **81** handlers never roll back, one more than checkpoint 25's 80
+  (`h09V`); nothing dropped.
+* The pair is closed for every handler that names it - `GetUnitCurrentOrder of a world body` and
+  `GetUnitAcquireRange` no longer appear in the rollback census at all. What it bought the rest is
+  *depth*, not a finish:
+
+  | handler | function | line | CP25 | CP26 | next blocker |
+  |---|---|---|---|---|---|
+  | H08Y | `F0t` | :11068 | 0 | **360** | `dummy e03O carries abilities` |
+  | h01X | `sGo` | :69523 | 0 | **336** | `timer:BlzPauseUnitEx of a world unit` |
+  | H091 | `Lbt` | :19433 | 0 | **200** | `IssueImmediateOrder metamorphosis to a world unit` |
+  | h08Q | `Lit` | :19645 | 0 | **200** | `timer:IssuePointOrderById dreadlordinferno` |
+  | H0B2 | `UxF` | :30838 | 0 | **176** | metamorphosis, `GetUnitMoveSpeed` in a timer, a null location |
+  | H0BL | `g6o` | :52419 | 0 | **160** | metamorphosis, `UnitAddAbility A14Z on a dummy` |
+  | H09E | `Qat` | :25178 | 0 | **140** | `GetHeroStr with bonuses`, metamorphosis, `A0CH on a dummy` |
+
+  (`F0t` and `Lbt` are the two direct reads; `sGo`, `UxF`, `g6o` and `Qat` are instanced-family
+  handlers whose first read was the same one.)
+* So the honest reading is the checkpoint-25 result one level deeper: **39 handlers named the pair,
+  one is finished by it, and the rest are blocked by the metamorphosis cast**
+  (`IssueImmediateOrder(body,"metamorphosis")`, 8 handlers, and 23 more by the pause/unpause of the
+  same machine). That cast is a unit *replacement* - the unit's type, stats and therefore its handler
+  change - and it is the next checkpoint's item, not a native.
+* Episode pins did not move: no handler that newly dispatches in the sample fires in the story or lane
+  path the suite walks, and `h09V` adds no lane tick timer or buff.
+
+### Residuals recorded
+
+* A body's order is the one the script wrote, or 0. The port does not model "the order stays `move`
+  after the player's order completes": reads during a live army order are refused, and after it
+  completes the answer is 0 again.
+* `holdposition` on a body changes no episode number because the port has no chase to cancel; a held
+  lane row would be a different claim and lane rows refuse every order (their walk is the lane model).
+* The recorded order survives until the *player* issues an army order (`issue_army_order` clears it,
+  the way a new order replaces a unit's current one) - but not until a script `stop`, which the port
+  does not model on a body.
+* `GetUnitAcquireRange` is the type's static value: the engine's aura/buff terms and any
+  `SetUnitAcquireRange` (none in this script) are unmodelled.
+* A script dummy's acquisition range stays unmodelled (`ewsp` carries no `acquire`), so the one path
+  that calls `fPt` with a *dummy* as `VPt` (`:33144`) still rolls back there.

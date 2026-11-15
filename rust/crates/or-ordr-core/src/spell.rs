@@ -306,6 +306,25 @@ pub const CP25_NATIVES: &[&str] = &[
 ///   `SetPlayerController` write from `config` (:84125-:84134), carried on [`VmState`].
 pub const CP24_NATIVES: &[&str] = &["GetPlayerController"];
 
+/// FOUNDATION checkpoint 26: the one native name this checkpoint adds. `GetUnitCurrentOrder` and
+/// `IssueImmediateOrder` are already in [`WORLD_NATIVES`] (their pinned answers refuse a world
+/// body), so [`Caps::body_order`] widens them; the acquisition range is a new name, because `fPt`
+/// (`:5228`) reads it immediately after the order and answering only the order would leave the same
+/// handlers rolling back one native later.
+pub const CP26_NATIVES: &[&str] = &["GetUnitAcquireRange"];
+
+/// [`world_natives_cp25`] with the checkpoint-26 natives added (reporting only; see
+/// [`CP26_NATIVES`]).
+pub fn world_natives_cp26() -> Vec<&'static str> {
+    let mut out = world_natives_cp25();
+    for name in CP26_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// FOUNDATION checkpoint 22 (extended at checkpoint 23 and 24): which of the newer world natives
 /// [`WorldHost`] answers.
 ///
@@ -352,6 +371,18 @@ pub struct Caps {
     /// `String2OrderIdBJ`, `UnitId`, the two `*2String` string reads, and the three
     /// `Issue*OrderById` forms (decoded only through [`ENGINE_ORDER_IDS`]).
     pub order_ids: bool,
+    /// FOUNDATION checkpoint 26: a **world body's** current order - `GetUnitCurrentOrder` of an
+    /// army body or the stage answers the order the script itself wrote to it (0 when it wrote
+    /// none), and `IssueImmediateOrder(body,"holdposition")` is recorded instead of refused. No
+    /// native name is added by this checkpoint: both natives are already in [`WORLD_NATIVES`] with
+    /// a dummy-only answer, so this is a widening, like the checkpoint-22 `SetUnitUserData` and
+    /// `GetUnitCurrentOrder` pair. See [`WorldUnit::order`] for what the port can and cannot claim.
+    pub body_order: bool,
+    /// FOUNDATION checkpoint 26: `GetUnitAcquireRange` (:17065) of a world body, from the type's
+    /// own `uacq` or the base weapon row of its `w3u` parent ([`WorldUnit::acquire_range`]). This
+    /// is [`CP26_NATIVES`]' one new native name; `fPt` (:5228) reads it one line after the order
+    /// read, so [`Caps::body_order`] alone would only move the rollback one native later.
+    pub acquire_range: bool,
 }
 
 impl Caps {
@@ -370,6 +401,8 @@ impl Caps {
         stage_script: false,
         player_controller: false,
         order_ids: false,
+        body_order: false,
+        acquire_range: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -385,6 +418,8 @@ impl Caps {
         stage_script: false,
         player_controller: false,
         order_ids: false,
+        body_order: false,
+        acquire_range: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -400,6 +435,8 @@ impl Caps {
         stage_script: false,
         player_controller: false,
         order_ids: false,
+        body_order: false,
+        acquire_range: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -417,20 +454,30 @@ impl Caps {
         stage_script: true,
         player_controller: true,
         order_ids: false,
+        body_order: false,
+        acquire_range: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
         order_ids: true,
         ..Caps::CP24
     };
+    /// FOUNDATION checkpoint 26: the checkpoint-25 answers, plus a world body's order
+    /// (`Caps::body_order`) and its acquisition range (`Caps::acquire_range`).
+    pub const CP26: Caps = Caps {
+        body_order: true,
+        acquire_range: true,
+        ..Caps::CP25
+    };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP25`] as of checkpoint 25, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-25 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP26`] as of checkpoint 26, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-26 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`]
-/// restores the earlier behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP25;
+/// describes. Reverting to [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
+/// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
+/// changes.
+pub const LAYER_CAPS: Caps = Caps::CP26;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -552,6 +599,8 @@ pub struct OnAttackHandler {
     pub missing_cp24: Vec<String>,
     /// FOUNDATION checkpoint 25: the same reasons against [`world_natives_cp25`]. Reporting only.
     pub missing_cp25: Vec<String>,
+    /// FOUNDATION checkpoint 26: the same reasons against [`world_natives_cp26`]. Reporting only.
+    pub missing_cp26: Vec<String>,
 }
 
 impl OnAttackHandler {
@@ -577,6 +626,11 @@ impl OnAttackHandler {
     /// Statically complete under [`Caps::CP25`] (reporting only; a superset of [`Self::ported_cp24`]).
     pub fn ported_cp25(&self) -> bool {
         self.missing_cp25.is_empty()
+    }
+
+    /// Statically complete under [`Caps::CP26`] (reporting only; a superset of [`Self::ported_cp25`]).
+    pub fn ported_cp26(&self) -> bool {
+        self.missing_cp26.is_empty()
     }
 }
 
@@ -867,15 +921,20 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
         let cp25 = world_natives_cp25();
         let mut missing_cp25: Vec<String> = world.iter().filter(|n| !cp25.contains(&n.as_str())).cloned().collect();
         missing_cp25.extend(violations.clone());
+        // FOUNDATION checkpoint 26: and with the acquisition-range native on.
+        let cp26 = world_natives_cp26();
+        let mut missing_cp26: Vec<String> = world.iter().filter(|n| !cp26.contains(&n.as_str())).cloned().collect();
+        missing_cp26.extend(violations.clone());
         if funcs.len() != 1 {
             missing.push(format!("{} conditions", funcs.len()));
             missing_cp22.push(format!("{} conditions", funcs.len()));
             missing_cp23.push(format!("{} conditions", funcs.len()));
             missing_cp24.push(format!("{} conditions", funcs.len()));
             missing_cp25.push(format!("{} conditions", funcs.len()));
+            missing_cp26.push(format!("{} conditions", funcs.len()));
         }
         let f = &prog.funcs[func as usize];
-        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world, missing_cp22, missing_cp23, missing_cp24, missing_cp25 });
+        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world, missing_cp22, missing_cp23, missing_cp24, missing_cp25, missing_cp26 });
     }
     let attack_triggers = [Exec::player_unit_triggers(&st, attacked, 5), Exec::player_unit_triggers(&st, attacked, 6)];
     let mut inert_types = BTreeSet::new();
@@ -1031,10 +1090,31 @@ pub struct WorldUnit {
     /// FOUNDATION checkpoint 18: a hero body's level and current STR/AGI/INT (the level's natural
     /// attribute plus permanent script changes, `hero::HeroStats::attribute`); `None` otherwise.
     pub hero: Option<(i32, [i64; 3])>,
+    /// FOUNDATION checkpoint 26: the body's current order as the port can claim it
+    /// (`GetUnitCurrentOrder`, common.j :19184).
+    ///
+    /// `Some(id)` is the order the engine holds for this body *as far as the port can establish it*:
+    /// the last order the script itself wrote to it (851993 `holdposition`), or 0 when it has
+    /// written none. 0 is not a placeholder: the port issues no attack order to a body - its lane
+    /// and stage attacks are the engine's auto-acquired attack - and the engine answers 0 for a unit
+    /// attacking on acquisition (`engine-external:hive-getunitcurrentorder`: the thread's own test
+    /// prints `GetUnitCurrentOrder(GetAttacker())` inside `EVENT_PLAYER_UNIT_ATTACKED` and gets 0;
+    /// the same thread, and Hive 84533, also give 0 for a unit with no order at all).
+    ///
+    /// `None` means the port cannot claim one: an army body the episode is walking under the
+    /// player's own order (the engine would answer that order's id, `move` 851986 or `smart`
+    /// 851971), or a lane row, whose walk is the lane model rather than an order. A read of such a
+    /// body stays unmodelled instead of answering a value the port does not hold.
+    pub order: Option<i32>,
     /// FOUNDATION checkpoint 22: the unit's `SetUnitUserData` slot (common.j :19417: "This value is
     /// not used by any standard mechanisms in Warcraft III nor in the blizzard.j"), as the episode
     /// last saw it. A write during a dispatch comes back as [`Effect::UserData`].
     pub user_data: i32,
+    /// FOUNDATION checkpoint 26: the body's acquisition range (`GetUnitAcquireRange`, common.j
+    /// :17065), the type's own `uacq` or its base weapon row ([`crate::episode::MapData::spell_acquire_range`]).
+    /// `None` when neither carries it (a weaponless base such as `ewsp`, which is what every script
+    /// dummy is), so the read stays unmodelled instead of guessing.
+    pub acquire_range: Option<f32>,
     /// FOUNDATION checkpoint 22: the type's own `umvs` movement speed (`war3map.w3u"), `None`
     /// when the type does not override it - then the base SLK row the .w3x does not carry would
     /// decide the speed, so [`WorldHost`] answers `GetUnitMoveSpeed` as unmodelled instead of
@@ -1066,15 +1146,21 @@ pub struct WorldUnit {
 /// more handlers finish - `H0CL` and `h00U`, both of which ride the `frostarmor`/`bloodlust` by-id
 /// casts the port already models. Every other handler that names a checkpoint-25 native still
 /// reaches a native the port does not model (`GetUnitCurrentOrder` of a body, an attribute-bonus
-/// read, an unmodelled dummy base), so it stays out. The set is pinned exactly because that is a
-/// measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 80] = [
+/// read, an unmodelled dummy base), so it stays out. Checkpoint 26 re-measured under `Caps::CP26`
+/// and found **81**: the body's current order (`GetUnitCurrentOrder` of an army body) and its
+/// acquisition range (`GetUnitAcquireRange`, the read on the next line of `fPt` :5224) close every
+/// rollback of that pair - `h09V` is the one handler they finish. The eleven handlers that name the
+/// pair but still roll back (the metamorphosis family) move far further than before - `F0t` :11068
+/// from 0 to 360 of 400, `sGo` from 0 to 336, `Lbt` :19433 and `Lit` from 0 to 200 - and stop at the
+/// next real model: the body's own `IssueImmediateOrder(u,"metamorphosis")`, a unit replacement.
+/// The set is pinned exactly because that is a measurement, not an assumption.
+pub const SAMPLED_CLEAN: [&str; 81] = [
     "H08W", "H093", "H0BV", "H0CL", "h00U", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
     "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
     "h02X", "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044",
     "h045", "h04H", "h04I", "h04U", "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W",
     "h06N", "h071", "h072", "h073", "h077", "h07G", "h07I", "h07N", "h07R", "h085", "h086", "h08H",
-    "h08I", "h08P", "h09K", "h09L", "h09Q", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BI", "h0BJ",
+    "h08I", "h08P", "h09K", "h09L", "h09Q", "h09V", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BI", "h0BJ",
     "h0BQ", "h0C8", "h0CA", "h0CF", "h0CM", "h0CP",
 ];
 
@@ -1095,6 +1181,12 @@ pub enum Effect {
     Buff { target: Body, key: u64, id: i32, buff: Buff },
     /// `UnitRemoveBuffs(u, positive, negative)`.
     Unbuff { target: Body, key: u64, positive: bool, negative: bool },
+    /// FOUNDATION checkpoint 26: `IssueImmediateOrder(u,"holdposition")` on a world body. The
+    /// order becomes the body's current order (that is what `fPt` :5224 then reads back, and why a
+    /// body that has been held answers `holdposition` to a later `GetUnitCurrentOrder`). It changes
+    /// no number the episode simulates: the port models no chase for a body, and a body holding
+    /// position still attacks a target in range, which is the lane attack the port already runs.
+    Order { target: Body, key: u64, id: i32 },
     /// FOUNDATION checkpoint 22: `SetUnitUserData(u, value)` on a world body. It changes no unit
     /// number (common.j :19417), but the map uses the slot as an array index (the 13 damage meters
     /// of checkpoint 20), so the episode keeps it per body key.
@@ -1230,6 +1322,51 @@ impl WorldHost<'_> {
         }
     }
 
+    /// FOUNDATION checkpoint 26: an order to a **world body**. The map's only such site is `fPt`
+    /// (`:5224`), the restore-the-previous-order helper every metamorphosis handler ends with:
+    ///
+    /// ```text
+    /// function fPt takes unit VPt,unit HPt,integer BPt returns nothing
+    ///   if BPt==0 or dPt>qPt or BPt==OrderId("holdposition") then
+    ///     call IssueImmediateOrder(VPt,"holdposition")
+    ///     return
+    /// ```
+    ///
+    /// `VPt` is the attacker it was just handed (`GetAttacker()`, `:11075` `fft`, `:19436` `Pbt`),
+    /// `HPt` the unit it attacked and `BPt` the attacker's current order captured a moment earlier.
+    /// Since that read now answers 0 for an auto-acquired attack, the branch taken is
+    /// `holdposition`.
+    ///
+    /// `holdposition` is the one order this port can honour on a body: a held unit stands and still
+    /// attacks what is in range, and the port models no chase to cancel. So it is recorded as the
+    /// body's order ([`Effect::Order`]); a read after it answers `holdposition`, exactly as `fPt`'s
+    /// own `BPt==OrderId("holdposition")` branch expects. Every other order form stays unmodelled:
+    /// in particular `IssueTargetOrder(body,"attack",…)` (the reachable alternative branch) and the
+    /// point/immediate movement orders, which would need a per-body chase the port does not have.
+    fn body_order(&mut self, st: &mut VmState, caster_v: &Value, name: &str, order: &str) -> Result<Value, VmError> {
+        // A lane row walks under the port's lane model, not under an order (`WorldUnit::order`).
+        let Some(w) = self.world(st, caster_v).map(|w| (w.body, w.key, w.order)) else {
+            return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
+        };
+        let (body, key, held) = w;
+        if name != "IssueImmediateOrder" || order != "holdposition" {
+            return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
+        }
+        match (held, body) {
+            (Some(_), Body::Army(_) | Body::Stage) => {
+                let id = order_id("holdposition");
+                // The VM's own unit keeps the order too, so a read later in the same dispatch sees
+                // what the engine would see (the episode stores it as well, for the next one).
+                if let Some(u) = st.unit_mut(caster_v) {
+                    u.order = id;
+                }
+                self.effects.push(Effect::Order { target: body, key, id });
+                Ok(Value::Bool(true))
+            }
+            _ => Err(VmError::Unsupported(format!("{name} {order} to a body with no modellable order"))),
+        }
+    }
+
     /// FOUNDATION checkpoint 17: an order to a dummy. The engine looks the order string up among
     /// the unit's abilities; a unit-target cast is validated against the level's targets allowed
     /// (Hive "Targets Allowed - Categorized", thread 370653: AND across categories, OR within one,
@@ -1242,6 +1379,9 @@ impl WorldHost<'_> {
         let Some(caster) = st.unit(&caster_v).cloned() else { return Ok(Value::Bool(false)) };
         let order = a.get(1).map(Value::string).unwrap_or_default();
         if caster.host_key.is_some() {
+            if self.caps.body_order {
+                return self.body_order(st, &caster_v, name, &order);
+            }
             return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
         }
         if caster.removed {
@@ -1746,13 +1886,33 @@ impl Host for WorldHost<'_> {
                     None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a non-world unit".into())),
                 }
             }
+            // FOUNDATION checkpoint 26: `GetUnitAcquireRange` (:17065) of a world body, the read
+            // `fPt` (:5228) makes to turn the attacker's order into a target check.
+            "GetUnitAcquireRange" if self.caps.acquire_range => match self.world(st, &arg(0)) {
+                Some(w) => match w.acquire_range {
+                    Some(range) => Value::Real(range),
+                    None => return Err(VmError::Unsupported("GetUnitAcquireRange of a type with no uacq".into())),
+                },
+                // A script dummy's type is a weaponless base (`ewsp`), whose row carries no
+                // acquisition range; nothing in the sample reads one either.
+                None => return Err(VmError::Unsupported("GetUnitAcquireRange of a non-world unit".into())),
+            },
             "GetUnitCurrentOrder" if self.caps.current_order => {
                 let target = arg(0);
                 match st.unit(&target).map(|u| (u.host_key, u.order)) {
-                    // `GetUnitCurrentOrder` (common.j :19184) of a world body: the port issues no
-                    // order to one, and the map's two body reads (`:11075`, `:19436`) feed `fPt`
-                    // (:5224), which orders that same body - the order issue is unmodelled too, so
-                    // there is no port state to answer from.
+                    // `GetUnitCurrentOrder` (common.j :19184) of a world body. Since checkpoint 26
+                    // the answer is the order the episode holds for that body
+                    // ([`WorldUnit::order`]): the script's own last write to it, or 0 when the
+                    // port, which issues an attack order to nobody, has nothing else to report.
+                    Some((Some(_), _)) if self.caps.body_order => {
+                        match self.world(st, &target).and_then(|w| w.order) {
+                            Some(id) => Value::Int(id),
+                            // The episode is walking this body under the player's own order, so the
+                            // engine's answer would be that order and the port does not hold its id.
+                            None => return Err(VmError::Unsupported("GetUnitCurrentOrder of a body the episode is moving".into())),
+                        }
+                    }
+                    // Under an earlier caps set a body's order is not answered at all.
                     Some((Some(_), _)) => return Err(VmError::Unsupported("GetUnitCurrentOrder of a world body".into())),
                     Some((None, order)) => Value::Int(order),
                     // A null unit has no order.
@@ -1972,9 +2132,9 @@ impl SpellLayer {
                 user_data: u.user_data,
                 removed: false,
                 timed_life: None,
-                // The port issues no order to a world body (`WorldHost::order` refuses one), so a
-                // body's current order stays 0.
-                order: 0,
+                // FOUNDATION checkpoint 26: the order the episode can claim for this body
+                // (`WorldUnit::order`); `None` keeps a read unmodelled.
+                order: u.order.unwrap_or(0),
                 // A body's fly height is the episode's, not the VM's (checkpoint 23 refuses a
                 // `GetUnitFlyHeight` read of one).
                 fly_height: 0.0,
@@ -2467,7 +2627,7 @@ mod tests {
         for a in map.text(attacker, "uabi").split(',').map(str::trim).filter(|a| !a.is_empty()) {
             att_abil.insert(type_id(a), 1);
         }
-        let unit = |body: Body, key: u64, raw: &str, owner: i32, x: f32, y: f32, abilities: BTreeMap<i32, i32>| WorldUnit {
+        let unit = |body: Body, key: u64, raw: &str, owner: i32, x: f32, y: f32, abilities: BTreeMap<i32, i32>, order: Option<i32>| WorldUnit {
             body,
             key,
             type_id: type_id(raw),
@@ -2484,11 +2644,15 @@ mod tests {
             buffs: BTreeMap::new(),
             hero: None,
             user_data: 0,
+            // FOUNDATION checkpoint 26: only the attacker of a dispatch claims an order
+            // (`WorldUnit::order`); every other body in the sample refuses the read.
+            order,
             move_speed: map.spell_move_speed(raw),
+            acquire_range: map.spell_acquire_range(raw),
         };
         let lane_abil = BTreeMap::from([(type_id("A901"), 1), (type_id("A11S"), 21)]);
         let stage_abil = BTreeMap::from([(type_id("A904"), 1), (type_id("A04Q"), 21)]);
-        let mut att = unit(Body::Army(1), body_key(Body::Army(1)), attacker, 0, ax, ay, att_abil);
+        let mut att = unit(Body::Army(1), body_key(Body::Army(1)), attacker, 0, ax, ay, att_abil, Some(0));
         att.mana = map.spell_mana(attacker).map(|(i, m, _)| (i as f32, m as f32));
         att.hero = map.hero_stats(attacker).map(|h| (h.level as i32, [h.attribute(0), h.attribute(1), h.attribute(2)]));
         match map.spell_life(attacker) {
@@ -2501,9 +2665,10 @@ mod tests {
         };
         vec![
             att,
-            no_mana(unit(Body::Lane(0), lane_key(0, 1), &lane_raw, 6, 2100.0, 0.0, lane_abil.clone())),
-            no_mana(unit(Body::Lane(1), lane_key(1, 2), &lane_raw, 6, 2150.0, 50.0, lane_abil)),
-            no_mana(unit(Body::Stage, body_key(Body::Stage), crate::story::STAGES[0].unit, 5, sx, sy, stage_abil)),
+            no_mana(unit(Body::Lane(0), lane_key(0, 1), &lane_raw, 6, 2100.0, 0.0, lane_abil.clone(), None)),
+            no_mana(unit(Body::Lane(1), lane_key(1, 2), &lane_raw, 6, 2150.0, 50.0, lane_abil, None)),
+            // The stage body never moves, so "no order" is the whole claim.
+            no_mana(unit(Body::Stage, body_key(Body::Stage), crate::story::STAGES[0].unit, 5, sx, sy, stage_abil, Some(0))),
         ]
     }
 
@@ -2632,7 +2797,9 @@ mod tests {
             buffs: BTreeMap::new(),
             hero: None,
             user_data: 0,
+            order: None,
             move_speed: None,
+            acquire_range: None,
         };
         let words = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
         let a096 = words("air,invulnerable,organic,self,neutral,ground,friend,player");
@@ -2864,7 +3031,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP25);
+        assert_eq!(LAYER_CAPS, Caps::CP26);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -2888,11 +3055,24 @@ mod tests {
         for name in CP25_NATIVES {
             assert!(cp25.contains(name), "{name} is missing from the checkpoint-25 set");
         }
+        // FOUNDATION checkpoint 26: the acquisition-range name, one link further out still.
+        let cp26 = world_natives_cp26();
+        let mut cp26_unique = cp26.clone();
+        cp26_unique.sort_unstable();
+        cp26_unique.dedup();
+        assert_eq!(cp26_unique.len(), cp26.len(), "world_natives_cp26 repeats a name");
+        for name in world_natives_cp25() {
+            assert!(cp26.contains(&name), "{name} is missing from the checkpoint-26 set");
+        }
+        for name in CP26_NATIVES {
+            assert!(cp26.contains(name), "{name} is missing from the checkpoint-26 set");
+        }
         for h in layer.handlers.values() {
             assert!(!h.ported() || h.ported_cp22(), "{} {:?}", h.unit, h.missing_cp22);
             assert!(!h.ported_cp22() || h.ported_cp23(), "{} {:?}", h.unit, h.missing_cp23);
             assert!(!h.ported_cp23() || h.ported_cp24(), "{} {:?}", h.unit, h.missing_cp24);
             assert!(!h.ported_cp24() || h.ported_cp25(), "{} {:?}", h.unit, h.missing_cp25);
+            assert!(!h.ported_cp25() || h.ported_cp26(), "{} {:?}", h.unit, h.missing_cp26);
         }
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
@@ -2901,6 +3081,8 @@ mod tests {
         let order: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp25()).map(|h| h.unit.as_str()).collect();
         assert!(pinned.is_subset(&extended) && extended.is_subset(&widest) && widest.is_subset(&latest));
         assert!(latest.is_subset(&order), "the order-id set is the widest of the chain");
+        let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp26()).map(|h| h.unit.as_str()).collect();
+        assert!(order.is_subset(&widest), "the checkpoint-26 set is the widest of the chain");
     }
 
     /// FOUNDATION checkpoint 22: under the pinned caps every checkpoint-22 answer stays shut, which
@@ -2994,6 +3176,82 @@ mod tests {
             match pinned.native(&mut ex, &mut vm, name, &[]) {
                 Err(VmError::Unsupported(reached)) => assert_eq!(reached, *name),
                 other => panic!("{name} under the pinned caps: {other:?}"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 26: a world body answers its current order and the script's
+    /// `holdposition` is recorded, and both stay shut under the checkpoint-25 caps (which is what
+    /// keeps the 400-dispatch sample where checkpoint 25 measured it).
+    ///
+    /// The value 0 for the attacker is not a placeholder: the port issues no attack order to a
+    /// body, and the engine answers 0 for an attack made on acquisition
+    /// (`engine-external:hive-getunitcurrentorder`, whose own test prints
+    /// `GetUnitCurrentOrder(GetAttacker())` inside `EVENT_PLAYER_UNIT_ATTACKED`).
+    #[test]
+    fn a_body_answers_the_order_the_script_wrote_and_nothing_else() {
+        let layer = layer_for_tests();
+        let mut units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+        let mut ex = Exec { prog: &layer.prog };
+        let hold = Value::Str(Arc::from("holdposition"));
+        {
+            let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP26);
+            // The attacker holds no order the port could report, so it answers 0.
+            assert_eq!(host.native(&mut ex, &mut vm, "GetUnitCurrentOrder", &[Value::Handle(army)]).expect("order"), Value::Int(0));
+            // `fPt` (:5224) then issues `holdposition`; the order is recorded for the body.
+            assert_eq!(
+                host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), hold.clone()]).expect("holdposition"),
+                Value::Bool(true)
+            );
+            assert_eq!(host.effects, [Effect::Order { target: Body::Army(1), key: body_key(Body::Army(1)), id: 851_993 }]);
+            // A lane row walks under the lane model, so an order to it is not claimed.
+            for (name, args) in [
+                ("GetUnitCurrentOrder", vec![Value::Handle(lane)]),
+                ("IssueImmediateOrder", vec![Value::Handle(lane), hold.clone()]),
+            ] {
+                match host.native(&mut ex, &mut vm, name, &args) {
+                    Err(VmError::Unsupported(_)) => {}
+                    other => panic!("{name} on a lane row: {other:?}"),
+                }
+            }
+            // The stage never moves, so "no order" is the whole claim it makes.
+            assert_eq!(host.native(&mut ex, &mut vm, "GetUnitCurrentOrder", &[Value::Handle(stage)]).expect("stage order"), Value::Int(0));
+            // Every other order form on a body is still unmodelled: the reachable `attack` branch of
+            // `fPt` would need a per-body chase the port does not have.
+            match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[Value::Handle(army), Value::Str(Arc::from("attack")), Value::Handle(lane)]) {
+                Err(VmError::Unsupported(_)) => {}
+                other => panic!("attack order to a body: {other:?}"),
+            }
+        }
+        // An army body the episode is walking under the player's own order answers nothing: the
+        // engine would report that order's id, and the port does not hold it.
+        units[0].order = None;
+        {
+            let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP26);
+            match host.native(&mut ex, &mut vm, "GetUnitCurrentOrder", &[Value::Handle(army)]) {
+                Err(VmError::Unsupported(_)) => {}
+                other => panic!("order of a moved body: {other:?}"),
+            }
+        }
+        // Under the checkpoint-25 caps a body's order stays unmodelled, which is what keeps the
+        // pinned sample where it was measured.
+        units[0].order = Some(0);
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP25);
+        for (name, args) in [
+            ("GetUnitCurrentOrder", vec![Value::Handle(army)]),
+            ("IssueImmediateOrder", vec![Value::Handle(army), hold]),
+        ] {
+            match host.native(&mut ex, &mut vm, name, &args) {
+                Err(VmError::Unsupported(_)) => {}
+                other => panic!("{name} under the checkpoint-25 caps: {other:?}"),
             }
         }
     }
@@ -3669,5 +3927,58 @@ mod tests {
                 rolled.join(";")
             );
         }
+    }
+
+    /// FOUNDATION checkpoint 26 report: the same 400-dispatch sample under [`Caps::CP26`] next to
+    /// [`Caps::CP25`], with the rollbacks that remain.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp26_report -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore]
+    fn spell_cp26_report() {
+        let layer = layer_for_tests();
+        let mut clean25: Vec<&str> = Vec::new();
+        let mut clean26: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
+        for h in layer.handlers.values() {
+            let (cp25, _, _) = sample_handler_with(layer, Caps::CP25, &h.unit, 100);
+            let (cp26, rolled, errors) = sample_handler_with(layer, Caps::CP26, &h.unit, 100);
+            if cp25 == 400 {
+                clean25.push(h.unit.as_str());
+            }
+            if cp26 == 400 {
+                clean26.push(h.unit.as_str());
+            }
+            if cp26 != 400 {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
+                }
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                lines.push_str(&format!(
+                    "SPELLCP26\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                    h.unit,
+                    h.name,
+                    h.line,
+                    cp25,
+                    cp26,
+                    errors.len(),
+                    errors.first(),
+                    rolled.join(";")
+                ));
+            }
+        }
+        let added: Vec<&str> = clean26.iter().copied().filter(|u| !clean25.contains(u)).collect();
+        let dropped: Vec<&str> = clean25.iter().copied().filter(|u| !clean26.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP26 clean25={} clean26={} added={added:?} dropped={dropped:?} census={}",
+            clean25.len(),
+            clean26.len(),
+            census.join(" | ")
+        );
+        print!("{lines}");
     }
 }
