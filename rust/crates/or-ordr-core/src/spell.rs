@@ -1251,9 +1251,19 @@ pub struct WorldUnit {
 /// pair but still roll back (the metamorphosis family) move far further than before - `F0t` :11068
 /// from 0 to 360 of 400, `sGo` from 0 to 336, `Lbt` :19433 and `Lit` from 0 to 200 - and stop at the
 /// next real model: the body's own `IssueImmediateOrder(u,"metamorphosis")`, a unit replacement.
-/// The set is pinned exactly because that is a measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 81] = [
-    "H08W", "H093", "H0BV", "H0CL", "h00U", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
+/// Checkpoint 27 modelled that replacement (the `AEme` row's other form, its `ahdu` duration and
+/// its `amcs` cost) and re-measured under `Caps::CP27`, finding **82**: `H091` (`Lbt` :19433) is the
+/// one handler the cast finishes - its every rollback was `IssueImmediateOrder metamorphosis`.
+/// Every other handler that named the cast moves deeper but still stops on something else: `H09E`
+/// (`Qat` :25178) 140 -> 280 on `GetHeroStr with bonuses` and `UnitAddAbility A0CH on a dummy`,
+/// `H0B2` (`UxF` :30838) 176 -> 193 on a timer's `GetUnitMoveSpeed`/null location, `H0BL` (`g6o`
+/// :52419) now runs its cast branch and stops on `GetItemCharges`, and the four `xPF` :76810 bodies
+/// (`H0BD`/`H0BE`/`H0BZ`/`H0C0`) reach their post-cast `TriggerExecute` machine, whose timers hit
+/// `BlzPauseUnitEx of a world unit` and `UnitAddAbility A16L on a dummy`. The census no longer
+/// names the metamorphosis order at all. The set is pinned exactly because that is a measurement, not
+/// an assumption.
+pub const SAMPLED_CLEAN: [&str; 82] = [
+    "H08W", "H091", "H093", "H0BV", "H0CL", "h00U", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
     "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
     "h02X", "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044",
     "h045", "h04H", "h04I", "h04U", "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W",
@@ -3251,7 +3261,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP26);
+        assert_eq!(LAYER_CAPS, Caps::CP27);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -3293,6 +3303,14 @@ mod tests {
             assert!(!h.ported_cp23() || h.ported_cp24(), "{} {:?}", h.unit, h.missing_cp24);
             assert!(!h.ported_cp24() || h.ported_cp25(), "{} {:?}", h.unit, h.missing_cp25);
             assert!(!h.ported_cp25() || h.ported_cp26(), "{} {:?}", h.unit, h.missing_cp26);
+        }
+        // FOUNDATION checkpoint 27: no new native name (the metamorphosis cast rides
+        // `IssueImmediateOrder` and `IssueImmediateOrderById`, both already listed), so the chain's
+        // last link is the same name set as checkpoint 26.
+        let cp27 = world_natives_cp27();
+        assert_eq!(cp27, cp26, "checkpoint 27 adds no native name");
+        for name in CP27_NATIVES {
+            assert!(cp27.contains(name), "{name} is missing from the checkpoint-27 set");
         }
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
@@ -3473,6 +3491,149 @@ mod tests {
                 Err(VmError::Unsupported(_)) => {}
                 other => panic!("{name} under the checkpoint-25 caps: {other:?}"),
             }
+        }
+    }
+
+    /// FOUNDATION checkpoint 27: a world body answers `metamorphosis` with the `AEme` row its own
+    /// abilities carry, and the cast is a **type swap** - the other form of that row's pair, for the
+    /// row's `ahdu` seconds (4.0 on `A0ON`), with the row's mana cost paid.
+    ///
+    /// `H091` is the `Eme1` side of `A0ON@1` and `H0B6` the `Emeu` side (both carry the row, which is
+    /// why the map's own table `Co` :85544-:85550 and `Zco` :13080-:13106 is a symmetric pair). A
+    /// second cast from the form swaps back, and the VM's own unit carries the swap so a read later
+    /// in the same dispatch - `xPF`'s `GetUnitTypeId(BcF)` at :76821, say - sees the form.
+    #[test]
+    fn a_body_swaps_to_the_other_form_of_its_metamorphosis_row() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "H091", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let key = body_key(Body::Army(1));
+        let mut ex = Exec { prog: &layer.prog };
+        let morph = Value::Str(Arc::from(MORPH_ORDER));
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP27);
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), morph.clone()]).expect("cast"),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            host.effects,
+            [Effect::Morph { target: Body::Army(1), key, from: type_id("H091"), to: type_id("H0B6"), until: Some(4.0) }]
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "GetUnitTypeId", &[Value::Handle(army)]).expect("type"),
+            Value::Int(type_id("H0B6"))
+        );
+        // The form's own `uabi` is what the unit carries now; `H0B6` still names the pair's row.
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "GetUnitAbilityLevel", &[Value::Handle(army), Value::Int(type_id("A0ON"))]).expect("level"),
+            Value::Int(1)
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), morph]).expect("cast back"),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            host.effects[1],
+            Effect::Morph { target: Body::Army(1), key, from: type_id("H0B6"), to: type_id("H091"), until: Some(4.0) },
+            "a body back on the other side of the pair"
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "GetUnitTypeId", &[Value::Handle(army)]).expect("type"),
+            Value::Int(type_id("H091"))
+        );
+    }
+
+    /// FOUNDATION checkpoint 27: the row's mana cost. `A15F` (the `g6o` `:52419` machine's row) costs
+    /// 130 and its carrier `H0BL` has a 130 maximum, so the cast is the unit's whole pool: with less
+    /// mana the order is refused (the engine's answer for an order a unit cannot perform, which is
+    /// why the script's own mana counter gates the cast) and nothing is emitted; with enough it pays
+    /// the cost through `SetUnitState`'s channel ([`Effect::Mana`]).
+    #[test]
+    fn a_metamorphosis_cast_pays_the_rows_mana_cost() {
+        let layer = layer_for_tests();
+        let mut units = sample_world(layer, "H0BL", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let key = body_key(Body::Army(1));
+        let mut ex = Exec { prog: &layer.prog };
+        let morph = Value::Str(Arc::from(MORPH_ORDER));
+        // `H0BL` starts at 0 mana (`umpi` 0), so the order cannot be paid.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP27);
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), morph.clone()]).expect("short"),
+            Value::Bool(false)
+        );
+        assert!(host.effects.is_empty(), "a refused order changes nothing");
+        units[0].mana = Some((130.0, 130.0));
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP27);
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), morph]).expect("paid"),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            host.effects,
+            [
+                Effect::Mana { target: Body::Army(1), value: 0.0 },
+                Effect::Morph { target: Body::Army(1), key, from: type_id("H0BL"), to: type_id("H0BO"), until: Some(7.0) },
+            ]
+        );
+    }
+
+    /// FOUNDATION checkpoint 27: what the cast refuses to claim. A body without an `AEme` row cannot
+    /// perform the order (the engine answers false for an ability it does not have), a body whose
+    /// type is neither side of its row's pair is unmodelled rather than guessed, and under the
+    /// checkpoint-26 caps the whole order stays unmodelled - which is what keeps the pinned sample
+    /// where checkpoint 26 measured it.
+    #[test]
+    fn a_metamorphosis_cast_claims_nothing_it_cannot_read() {
+        let layer = layer_for_tests();
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let morph = Value::Str(Arc::from(MORPH_ORDER));
+        // `h013` carries no `AEme` row.
+        let plain = sample_world(layer, "h013", false);
+        let handles = SpellLayer::present(&mut vm, &plain);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        {
+            let mut host = world_host(layer, &plain, &unit_types, &max_level, &mut rng, Caps::CP27);
+            assert_eq!(
+                host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), morph.clone()]).expect("no ability"),
+                Value::Bool(false)
+            );
+            assert!(host.effects.is_empty());
+        }
+        // A body that carries the row but is neither of its two forms.
+        let mut odd = sample_world(layer, "H091", false);
+        odd[0].type_id = type_id("h013");
+        let handles = SpellLayer::present(&mut vm, &odd);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        {
+            let mut host = world_host(layer, &odd, &unit_types, &max_level, &mut rng, Caps::CP27);
+            match host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), morph.clone()]) {
+                Err(VmError::Unsupported(_)) => {}
+                other => panic!("a type outside its pair: {other:?}"),
+            }
+        }
+        // Under the checkpoint-26 caps the order is not answered at all.
+        let units = sample_world(layer, "H091", false);
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP26);
+        match host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), morph]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("metamorphosis under the checkpoint-26 caps: {other:?}"),
         }
     }
 
@@ -4201,28 +4362,16 @@ mod tests {
         );
         print!("{lines}");
     }
-}
 
-/// FOUNDATION checkpoint 27 measurement probe (temporary: removed before the checkpoint's PR).
-///
-/// ```text
-/// cargo test -p or-ordr-core --lib spell_cp27_probe -- --nocapture
-/// ```
-#[cfg(test)]
-mod cp27_probe {
-    use super::tests::sample_handler_with;
-    use super::*;
-    use crate::episode::MapData;
-
-    fn layer_for_tests() -> &'static SpellLayer {
-        MapData::global().expect("map").spell_layer().expect("spell layer")
-    }
-
-    /// The 400-dispatch sample under [`Caps::CP27`] against [`Caps::CP26`], with every rollback the
-    /// handlers that are still not clean stop on. Panics with the summary so a CI log carries the
-    /// measurement (the authoring host has no Rust toolchain).
+    /// FOUNDATION checkpoint 27 coverage report: the same 400-dispatch sample under [`Caps::CP27`]
+    /// next to [`Caps::CP26`], with the rollbacks that remain.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp27_report -- --ignored --nocapture
+    /// ```
     #[test]
-    fn spell_cp27_probe() {
+    #[ignore]
+    fn spell_cp27_report() {
         let layer = layer_for_tests();
         let mut clean26: Vec<&str> = Vec::new();
         let mut clean27: Vec<&str> = Vec::new();
@@ -4264,7 +4413,6 @@ mod cp27_probe {
             clean27.len(),
             census.join(" | ")
         );
-        println!("{lines}");
-        panic!("SPELLCP27 clean26={} clean27={} added={added:?} dropped={dropped:?}", clean26.len(), clean27.len());
+        print!("{lines}");
     }
 }

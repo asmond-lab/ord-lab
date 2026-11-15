@@ -8314,6 +8314,28 @@ mod tests {
         );
     }
 
+    /// FOUNDATION checkpoint 27: a live `metamorphosis` form is what the layer sees of the body -
+    /// the form's own type id and its own `uabi` - for as long as the row's `ahdu` says. `A0ON`
+    /// swaps `H091` and `H0B6`, both of which carry the row itself.
+    #[test]
+    fn a_morph_presents_its_form_to_the_spell_layer() {
+        use crate::spell::{body_key, type_id, Body, MorphForm};
+        let mut state = aura_state("H091");
+        lane_at(&mut state, 2176.0);
+        let key = body_key(Body::Army(state.army.units[0].uid));
+        state.spell_morphs.insert(key, MorphForm { type_id: type_id("H0B6"), back_to: type_id("H091"), until: Some(100.0) });
+        let combat = RoundCombat::new(&mut state);
+        let layer = state.map.spell_layer().expect("layer");
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+        assert_eq!(units[0].type_id, type_id("H0B6"), "the form is the body's type");
+        assert_eq!(units[0].abilities.get(&type_id("A0ON")), Some(&1), "the form's own uabi");
+        assert_eq!(state.spell_morph_raw(key, "H091", 10.0), "H0B6");
+        // Past the row's `ahdu` the body is its own type again, and the presentation follows.
+        assert_eq!(state.spell_morph_raw(key, "H091", 100.0), "H091");
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 100.0);
+        assert_eq!(units[0].type_id, type_id("H091"));
+    }
+
     /// FOUNDATION checkpoint 17: a dummy `firebolt` stun on a lane row stops its walk until it
     /// expires, and `UnitRemoveBuffs(u, false, true)` (the A11Y `N3o` strip, `:21005`) lifts it.
     #[test]
