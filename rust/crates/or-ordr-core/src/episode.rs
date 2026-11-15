@@ -2099,6 +2099,7 @@ impl MapData {
                 dummy_kits: self.spell_dummy_kits(),
                 morphs: self.morphs.clone(),
                 forms: self.forms.clone(),
+                body_ability_levels: self.body_ability_levels.clone(),
             },
         )
     }
