@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="Rust 1.93.1" src="https://img.shields.io/badge/rust-1.93.1-dea584?logo=rust&logoColor=white">
   <img alt="100% Rust" src="https://img.shields.io/badge/stack-100%25%20Rust-2ea44f">
-  <img alt="No unsafe" src="https://img.shields.io/badge/unsafe-forbidden-important">
+  <img alt="Map ORDR 2.331" src="https://img.shields.io/badge/map-ORDR%202.331-6f42c1">
   <img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
 </p>
 
@@ -55,7 +55,7 @@
 
 | | |
 |---|---|
-| **100% Pure Rust**<br>순수 Rust 스택 | 시뮬레이터·학습기·CLI·리플레이 분석기·CI까지 전부 Rust입니다. 초기 포팅에 쓰인 Python 오라클은 저장소에서 제거되었고, 남은 것은 그때 동결된 JSON 고정물(`rust/oracle/*.json`)뿐입니다. 모든 크레이트가 `#![forbid(unsafe_code)]`입니다. |
+| **100% Pure Rust**<br>순수 Rust 스택 | 시뮬레이터·학습기·CLI·리플레이 분석기·CI까지 전부 Rust입니다. 초기 포팅에 쓰인 Python 오라클은 저장소에서 제거되었고, 남은 것은 그때 동결된 JSON 고정물(`rust/oracle/*.json`)뿐입니다. `or-ordr-core`와 `or-ordr-learn`은 `#![forbid(unsafe_code)]`입니다. |
 | **Map-Cited Rules**<br>원문 인용 규칙 | 규칙마다 `war3map-recovered.j:LINE`, 엔진 동작마다 `docs/engine-external-evidence.md`의 인용을 답니다. `or-ordr-cli audit`이 인용문을 원문과 다시 대조하고, 한 줄이라도 어긋나면 non-zero로 종료합니다. |
 | **Replay + RL Pipeline**<br>리플레이·RL 파이프라인 | `replay-probe`가 실제 악몽 클리어 리플레이(`replays/`)의 주문 로그를 집계하고, `or-ordr-learn::replay_prior`가 그 빈도를 정책의 편향으로 옮깁니다. 학습 자체는 고정 폭 특징 스키마 위에서 CEM(기본) 또는 REINFORCE로 돌고, 보상은 오직 승/패입니다. |
 | **Self-Hosted CI**<br>셀프호스팅 CI | `docs/ci/`의 순수 Rust 워크플로를 Windows PC의 self-hosted runner에 연결하면, `cargo test --workspace`와 학습 실행을 그 PC에서 돌리고 체크포인트·로그를 아티팩트로 회수합니다. |
