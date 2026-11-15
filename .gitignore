@@ -13,11 +13,6 @@ target/
 /scratch/
 /probe_scratch/
 
-# Python
-__pycache__/
-*.pyc
-*.pyo
-
 # Large local artifacts (kept on disk, not in git)
 /logs/
 /ordr_frozen_*/

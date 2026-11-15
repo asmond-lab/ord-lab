@@ -1,4 +1,17 @@
-# Frozen oracle (Python `ordr` -> Rust port)
+# Frozen oracle (the Python `ordr` tree -> Rust port)
+
+> **Status (2026-11-15): the Python tree is gone.** `ordr/`, `tests/`, `scripts/` and every `.py`
+> tool that used to live in this directory (`golden.py`, `snapshot.py`, `verify.py`, `diff.py`,
+> `diff_jass_rng.py`, `golden_actions.py`, `autonomous_golden.py`) were removed when the repository
+> went pure Rust, together with `frozen_sources/`. What remains is the frozen JSON record:
+> `golden.json`, `golden_actions.json`, `autonomous_golden.json`, `freeze.json`, `snapshot.json`,
+> and the notes beside them.
+>
+> Those files are still the parity authority. `cargo run -p or-ordr-cli -- golden-episodes` and
+> `-- golden-actions` replay them on every test run, and `meta.source_sha256` / `snapshot.json`
+> still hold the sha256 chain that names the removed sources. Everything below is the freeze-time
+> operating manual, kept as the provenance record for those hashes: the `python ...` commands in
+> it no longer run, and `git log` is where the removed sources now live.
 
 The Python implementation under `ordr/` is the oracle. The Rust port is correct only
 when it reproduces `golden.json` field-for-field.
