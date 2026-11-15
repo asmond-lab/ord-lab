@@ -1604,13 +1604,14 @@ pub struct WorldUnit {
 /// `H0B1`, `H0BD`, `H0BE`, `H0BK`, `H0BX`, `H0BY`, `H0BZ`, `H0C0`, `h01V`, `h02A`, `h02B`, `h02C`,
 /// `h02W`, `h02Z`, `h030`, `h035`, `h03A`, `h03L`, `h03O`, `h03V`, `h041`, `h047`, `h048`, `h04G`,
 /// `h059`, `h05C`, `h05F`, `h06U`, `h06V`, `h081`, `h08F`, `h09J`, `h09U`, `h0A1`, `h0BB`, `h0BM` are the
-/// 41 the batch finishes, and nothing dropped. The checkpoint-29 column of the same run reads 105,
+/// 41 the batch finishes, and nothing dropped; the dummy-facing lever (§4) then adds `h087` and
+/// `h0B7`, for **148** (probe run 43730492143). The checkpoint-29 column of the same run reads 105,
 /// not checkpoint 29's 92: the ability tables (`casts`, `dummy_kits`, the presented `uabi`) are not
 /// behind a [`Caps`] field - the shape checkpoint 17's four bases also had - so the 34 dummy types
 /// whose only ability is an `AUin` row open under every configuration, and the 13 handlers that
 /// column gains (`H08Y`, `H09G`, `H09H`, `h01Q`, `h032`, `h046`, `h04E`, `h08Q`, `h09Y`, `h0A0`,
 /// `h0A3`, `h0CD`, `h0CK`) are the ones whose dummy the table now admits. The set is pinned exactly because that is a measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 146] = [
+pub const SAMPLED_CLEAN: [&str; 148] = [
     "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD",
     "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S",
     "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02G", "h02H", "h02I", "h02J", "h02K",
@@ -1618,9 +1619,9 @@ pub const SAMPLED_CLEAN: [&str; 146] = [
     "h03A", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h041", "h043", "h044", "h045", "h046",
     "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
     "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077", "h07G", "h07I", "h07J",
-    "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K",
-    "h09L", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A7", "h0A9", "h0BA", "h0BB", "h0BF",
-    "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CF", "h0CK", "h0CM", "h0CP",
+    "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J",
+    "h09K", "h09L", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A7", "h0A9", "h0B7", "h0BA",
+    "h0BB", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CF", "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
