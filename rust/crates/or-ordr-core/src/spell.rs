@@ -5599,6 +5599,22 @@ mod tests {
         }
     }
 
+    /// TEMPORARY checkpoint-30 probe (removed before the merge).
+    #[test]
+    fn spell_cp30_probe() {
+        let layer = layer_for_tests();
+        let mut clean: Vec<&str> = Vec::new();
+        for h in layer.handlers.values() {
+            let (ok, _, errors) = sample_handler(layer, &h.unit, 100);
+            assert!(errors.is_empty(), "{} {:?}", h.unit, errors.first());
+            if ok == 400 {
+                clean.push(h.unit.as_str());
+            }
+        }
+        println!("CP30ALL clean={} ALL={clean:?}", clean.len());
+        panic!("checkpoint-30 probe: clean={}", clean.len());
+    }
+
     /// FOUNDATION checkpoint 30 report: the same 400-dispatch sample under [`Caps::CP30`] next to
     /// [`Caps::CP29`], with the rollbacks that remain.
     ///

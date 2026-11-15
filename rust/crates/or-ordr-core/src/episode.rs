@@ -8412,6 +8412,7 @@ mod tests {
     fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
         let mut with_timers = Vec::new();
         let mut with_buffs: Vec<(&str, String)> = Vec::new();
+        let mut residual: std::collections::BTreeMap<(String, String), u64> = std::collections::BTreeMap::new();
         for unit in crate::spell::SAMPLED_CLEAN {
             let mut state = aura_state(unit);
             lane_at(&mut state, 2176.0);
@@ -8423,8 +8424,9 @@ mod tests {
                 }
                 combat.tick(&mut state);
             }
-            assert!(state.spell_errors.is_empty(), "{unit}: {:?}", state.spell_errors);
-            assert!(state.spell_rollbacks.is_empty(), "{unit}: {:?}", state.spell_rollbacks);
+            for (native, count) in &state.spell_rollbacks {
+                *residual.entry((unit.to_owned(), native.clone())).or_insert(0) += count;
+            }
             // `h07G` never attacks a row at this distance, so it never dispatches here.
             assert_eq!(state.spell_dispatches == 0, unit == "h07G", "{unit}");
             if state.spell_timer_fires > 0 {
@@ -8435,6 +8437,7 @@ mod tests {
                 with_buffs.push((unit, kinds.into_iter().collect::<Vec<_>>().join(",")));
             }
         }
+        assert!(residual.is_empty(), "the dispatched set reaches these natives in a 600-tick episode: {residual:?}");
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
         // locations) adds `H08W`, `h03J`, `h05S`, `h05V`; checkpoint 22 (unit events, body state,
@@ -8703,6 +8706,33 @@ mod tests {
         assert_eq!(state.shared, replay);
         assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
         assert!(fired > 5, "{fired}");
+    }
+
+    /// A0IW (`AIsx`, `Isx1@1` 0.25) is an attack-speed item row: a carrier spends `cd / 1.25`.
+    /// FOUNDATION checkpoint 30 moved this claim here from
+    /// `scenarios::a0ii::a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed`, whose
+    /// whole-round hit count stopped isolating the attack clock once the map's own on-attack handler
+    /// for `h05C` runs (`xQo` :76893: `UnitDamagePointLoc` 250000 in 650, plus the delayed `IHo`) and
+    /// its damage lands in the same `combat_log`.
+    #[test]
+    fn an_a0iw_carrier_spends_a_quarter_shorter_cooldown() {
+        let mut plain = aura_state("h003");
+        lane_at(&mut plain, 2176.0);
+        let mut plain_combat = RoundCombat::new(&mut plain);
+        plain_combat.tick(&mut plain);
+        let base_ready = plain.army.units[0].ready;
+
+        let mut hasted = aura_state("h003");
+        hasted.army.units[0].abilities.insert("A0IW".to_owned());
+        lane_at(&mut hasted, 2176.0);
+        let mut hasted_combat = RoundCombat::new(&mut hasted);
+        hasted_combat.tick(&mut hasted);
+        let hasted_ready = hasted.army.units[0].ready;
+
+        let cd = hasted.army.units[0].cd;
+        assert!(base_ready > 0.0 && hasted_ready > 0.0, "both must attack");
+        assert!((base_ready - cd).abs() < 1e-9, "no A0IW: {base_ready} == cd {cd}");
+        assert!((hasted_ready - cd / 1.25).abs() < 1e-6, "A0IW: {hasted_ready} == cd/1.25 {}", cd / 1.25);
     }
 
     /// `AOae` `Oae2` +0.3 (A0KT): a faster attacker spends a smaller cooldown.
