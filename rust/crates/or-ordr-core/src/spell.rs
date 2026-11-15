@@ -2447,9 +2447,9 @@ mod tests {
         // A dummy the port never ordered has no current order.
         assert_eq!(host.native(&mut ex, &mut vm, "GetUnitCurrentOrder", &[dummy.clone()]).expect("order"), Value::Int(0));
         for (name, args) in [
-            ("SetUnitX", vec![army.clone(), Value::Real(0.0)]),
-            ("SetUnitUserData", vec![army.clone(), Value::Int(1)]),
-            ("GetUnitCurrentOrder", vec![army.clone()]),
+            ("SetUnitX", vec![Value::Handle(army), Value::Real(0.0)]),
+            ("SetUnitUserData", vec![Value::Handle(army), Value::Int(1)]),
+            ("GetUnitCurrentOrder", vec![Value::Handle(army)]),
         ] {
             match host.native(&mut ex, &mut vm, name, &args) {
                 Err(VmError::Unsupported(_)) => {}
@@ -2474,7 +2474,7 @@ mod tests {
             let mut rng = || 0.5;
             let mut pinned = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::PINNED);
             let mut ex = Exec { prog: &layer.prog };
-            match pinned.native(&mut ex, &mut vm, "SetUnitUserData", &[lane.clone(), Value::Int(12)]) {
+            match pinned.native(&mut ex, &mut vm, "SetUnitUserData", &[Value::Handle(lane), Value::Int(12)]) {
                 Err(VmError::Unsupported(_)) => {}
                 other => panic!("pinned write on a body: {other:?}"),
             }
@@ -2482,8 +2482,8 @@ mod tests {
         let mut rng = || 0.5;
         let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP22);
         let mut ex = Exec { prog: &layer.prog };
-        host.native(&mut ex, &mut vm, "SetUnitUserData", &[lane.clone(), Value::Int(12)]).expect("write");
-        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitUserData", &[lane.clone()]).expect("read"), Value::Int(12));
+        host.native(&mut ex, &mut vm, "SetUnitUserData", &[Value::Handle(lane), Value::Int(12)]).expect("write");
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitUserData", &[Value::Handle(lane)]).expect("read"), Value::Int(12));
         assert_eq!(host.effects, [Effect::UserData { target: Body::Lane(0), key: lane_key(0, 1), value: 12 }]);
     }
 
@@ -2509,8 +2509,8 @@ mod tests {
             let mut rng = || 0.5;
             let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP22);
             let mut ex = Exec { prog: &layer.prog };
-            assert_eq!(host.native(&mut ex, &mut vm, "GetUnitMoveSpeed", &[army]).expect("speed"), Value::Real(522.0));
-            match host.native(&mut ex, &mut vm, "GetUnitMoveSpeed", &[stage]) {
+            assert_eq!(host.native(&mut ex, &mut vm, "GetUnitMoveSpeed", &[Value::Handle(army)]).expect("speed"), Value::Real(522.0));
+            match host.native(&mut ex, &mut vm, "GetUnitMoveSpeed", &[Value::Handle(stage)]) {
                 Err(VmError::Unsupported(_)) => {}
                 other => panic!("a type with no umvs: {other:?}"),
             }
@@ -2523,7 +2523,7 @@ mod tests {
         let mut rng = || 0.5;
         let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP22);
         let mut ex = Exec { prog: &layer.prog };
-        match host.native(&mut ex, &mut vm, "GetUnitMoveSpeed", &[army]) {
+        match host.native(&mut ex, &mut vm, "GetUnitMoveSpeed", &[Value::Handle(army)]) {
             Err(VmError::Unsupported(_)) => {}
             other => panic!("a slowed body: {other:?}"),
         }
