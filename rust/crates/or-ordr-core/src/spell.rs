@@ -6258,8 +6258,8 @@ mod tests {
     /// ```text
     /// cargo test -p or-ordr-core --lib spell_cp34_report -- --ignored --nocapture
     /// ```
+    // wip: run the probe in the normal fast-test pass; `#[ignore]` goes back on before the pin.
     #[test]
-    #[ignore]
     fn spell_cp34_report() {
         let layer = layer_for_tests();
         let mut clean33: Vec<&str> = Vec::new();
