@@ -109,9 +109,10 @@ pub const A04M: i32 = 0x4130_344d;
 /// so. They are listed apart from [`WORLD_NATIVES`] on purpose: `WORLD_NATIVES` is the set the
 /// 400-dispatch sample behind [`SAMPLED_CLEAN`] was historically measured under, so keeping the two
 /// lists apart is what let the checkpoint-22 natives be implemented, compiled and tested while the
-/// pins still described the old configuration. [`LAYER_CAPS`] now selects [`Caps::CP22`] and
-/// [`SAMPLED_CLEAN`] was re-measured under it; the split stays because a future batch needs the same
-/// two-step (implement, measure, flip).
+/// pins still described the old configuration. Checkpoint 22 then measured the sample under them and
+/// flipped [`LAYER_CAPS`]; checkpoint 23 kept the same split for its own natives
+/// ([`CP23_NATIVES`], one [`Caps`] field each) and now closes with the flip to [`Caps::CP23`], which
+/// was measured the same way.
 ///
 /// Citations for each: `TriggerRegisterUnitEvent` common.j :15715, `GetEventDamage` :15724,
 /// `GetEventDamageSource` :15731, `GetIssuedOrderId` :15185, `GetOrderTargetUnit` :15296,
@@ -214,7 +215,8 @@ pub fn world_natives_cp23() -> Vec<&'static str> {
     out
 }
 
-/// FOUNDATION checkpoint 22: which of the newer world natives [`WorldHost`] answers.
+/// FOUNDATION checkpoint 22 (extended at checkpoint 23): which of the newer world natives
+/// [`WorldHost`] answers.
 ///
 /// The switch exists because of how the layer is gated: which handlers may run is fixed by an
 /// exact sample (`SAMPLED_CLEAN`), and any native that newly lets a path finish changes that
@@ -222,7 +224,8 @@ pub fn world_natives_cp23() -> Vec<&'static str> {
 /// there, and shipping a native into the measured configuration blind would either fail the pin or
 /// silently shrink it. So the natives were implemented behind [`Caps::PINNED`] (the configuration
 /// every existing pin was measured under), the extended sample was measured through CI, and
-/// [`LAYER_CAPS`] then selected [`Caps::CP22`] with the refreshed [`SAMPLED_CLEAN`].
+/// [`LAYER_CAPS`] then selected the extended configuration with the refreshed [`SAMPLED_CLEAN`]:
+/// [`Caps::CP22`] at checkpoint 22, [`Caps::CP23`] at checkpoint 23.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caps {
     /// `TriggerRegisterUnitEvent` and the event-data reads (`GetEventDamage`,
@@ -288,11 +291,12 @@ impl Caps {
     };
 }
 
-/// The configuration the layer dispatches with. Checkpoint 23 leaves it at [`Caps::CP22`] until the
-/// extended sample is measured through CI (the checkpoint-22 two-step); the flip to [`Caps::CP23`]
-/// and the refreshed [`SAMPLED_CLEAN`] land in the same commit, and `LAYER_CAPS` must always be the
-/// configuration the pin was measured under.
-pub const LAYER_CAPS: Caps = Caps::CP22;
+/// The configuration the layer dispatches with. It is [`Caps::CP23`] as of checkpoint 23, because
+/// `SAMPLED_CLEAN` was measured under it (78 handlers, 5 more than the 73 of checkpoint 22), and the
+/// episode's dispatch must be the one the pin describes. Reverting to [`Caps::CP22`] or
+/// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
+/// changes.
+pub const LAYER_CAPS: Caps = Caps::CP23;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -858,15 +862,17 @@ pub struct WorldUnit {
 /// Checkpoint 16 measured this set under `Caps::PINNED` (54). Checkpoint 22 measured it again under
 /// `Caps::CP22` and found 73: the 19 added by the unit-event and body-state natives are `h01Y`,
 /// `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04I`, `h04U`, `h05D`, `h077`, `h07I`, `h07R`,
-/// `h08I`, `h09X`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`.
-pub const SAMPLED_CLEAN: [&str; 73] = [
-    "H08W", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026", "h028", "h02G",
-    "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02X", "h02Y",
-    "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044", "h045", "h04H",
-    "h04I", "h04U", "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h071",
-    "h072", "h073", "h077", "h07G", "h07I", "h07N", "h07R", "h085", "h086", "h08H", "h08I", "h09K",
-    "h09L", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BI", "h0BJ", "h0BQ", "h0C8", "h0CA", "h0CF",
-    "h0CP",
+/// `h08I`, `h09X`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`. Checkpoint 23 measured it under `Caps::CP23`
+/// (which the layer dispatches with) and found 78: `H093`, `H0BV`, `h08P`, `h09Q` and `h0CM` are the
+/// five the trigger-object answers and `IsUnitOwnedByPlayer` added.
+pub const SAMPLED_CLEAN: [&str; 78] = [
+    "H08W", "H093", "H0BV", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
+    "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
+    "h02X", "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044",
+    "h045", "h04H", "h04I", "h04U", "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W",
+    "h06N", "h071", "h072", "h073", "h077", "h07G", "h07I", "h07N", "h07R", "h085", "h086", "h08H",
+    "h08I", "h08P", "h09K", "h09L", "h09Q", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BI", "h0BJ",
+    "h0BQ", "h0C8", "h0CA", "h0CF", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -1926,36 +1932,6 @@ mod tests {
         MapData::global().expect("map").spell_layer().expect("spell layer")
     }
 
-    /// TEMPORARY CP23 probe: prints every handler's static blocker set under the live caps and
-    /// the natives its sample actually rolls back on, then fails so the runner shows the text.
-    #[test]
-    fn tmp_cp23_probe() {
-        let layer = layer_for_tests();
-        let mut clean: Vec<&str> = Vec::new();
-        let mut rolled: BTreeMap<String, u32> = BTreeMap::new();
-        let mut gains: Vec<String> = Vec::new();
-        for h in layer.handlers.values() {
-            let (ok, roll, errors) = sample_handler_with(layer, Caps::CP23, &h.unit, 100);
-            assert!(errors.is_empty(), "{} {:?}", h.unit, errors.first());
-            for k in roll.keys() {
-                *rolled.entry(k.clone()).or_default() += 1;
-            }
-            if ok == 400 {
-                clean.push(h.unit.as_str());
-                if !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
-                    gains.push(h.unit.clone());
-                }
-            }
-        }
-        println!("PROBECLEAN\t{}", clean.join(","));
-        println!("PROBECOUNT\t{} of {}", clean.len(), layer.handlers.len());
-        println!("PROBENEW\t{}", gains.join(","));
-        for (k, v) in &rolled {
-            println!("PROBEROLL\t{k}\t{v}");
-        }
-        panic!("cp23 probe: {} clean", clean.len());
-    }
-
     /// FOUNDATION checkpoint 18: `GetSoundFileDuration` is answered with 0 because its value
     /// cannot reach the simulation: the script calls it once (`DGo` :4183), its local feeds only
     /// `SetSoundDuration`, and no site reads a sound duration back.
@@ -2536,21 +2512,26 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP22);
-        let ext = world_natives_cp22();
+        assert_eq!(LAYER_CAPS, Caps::CP23);
+        let ext = world_natives_cp23();
         let mut unique = ext.clone();
         unique.sort_unstable();
         unique.dedup();
-        assert_eq!(unique.len(), ext.len(), "world_natives_cp22 repeats a name");
-        for name in WORLD_NATIVES.iter().chain(CP22_NATIVES.iter()) {
+        assert_eq!(unique.len(), ext.len(), "world_natives_cp23 repeats a name");
+        for name in WORLD_NATIVES.iter().chain(CP22_NATIVES.iter()).chain(CP23_NATIVES.iter()) {
             assert!(ext.contains(name), "{name} is missing from the extended set");
+        }
+        for name in world_natives_cp22() {
+            assert!(ext.contains(&name), "{name} is missing from the checkpoint-23 set");
         }
         for h in layer.handlers.values() {
             assert!(!h.ported() || h.ported_cp22(), "{} {:?}", h.unit, h.missing_cp22);
+            assert!(!h.ported_cp22() || h.ported_cp23(), "{} {:?}", h.unit, h.missing_cp23);
         }
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
-        assert!(pinned.is_subset(&extended));
+        let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
+        assert!(pinned.is_subset(&extended) && extended.is_subset(&widest));
     }
 
     /// FOUNDATION checkpoint 22: under the pinned caps every checkpoint-22 answer stays shut, which
@@ -2962,9 +2943,9 @@ mod tests {
         }
     }
 
-    /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], which
-    /// is the configuration [`LAYER_CAPS`] now selects, printed per handler next to the pinned
-    /// measurement so a future native's effect on the set is one run away.
+    /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
+    /// configuration checkpoint 22 measured [`SAMPLED_CLEAN`] under, printed per handler next to the
+    /// pinned measurement so a native's effect on the set is one run away.
     /// `cargo test -p or-ordr-core --lib spell_cp22_report -- --ignored --nocapture`
     #[test]
     #[ignore]
