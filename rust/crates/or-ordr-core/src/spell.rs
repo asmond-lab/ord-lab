@@ -4066,10 +4066,12 @@ mod tests {
     #[test]
     fn the_default_values_are_the_types_own_row() {
         let map = MapData::global().expect("map");
-        // `h013` inherits `hrif`'s weapon row (acquisition 600) and its 60° `propWin` base row.
-        assert!(map.field("h013", "uacq").is_none());
-        assert_eq!(map.spell_acquire_range("h013"), Some(600.0));
+        // `h013` carries its own `uacq` 485 and inherits its 60° `propWin` from `hrif`; a type that
+        // overrides neither reads the base row (`hrif` acquisition 600, `nfgo` 60°).
+        assert_eq!(map.spell_acquire_range("h013"), Some(485.0));
         assert_eq!(map.spell_prop_window_degrees("h013"), Some(60.0));
+        assert!(map.field("n000", "uacq").is_none());
+        assert_eq!(map.spell_acquire_range("n000"), Some(600.0), "the stage's `nfgo` weapon row");
         // An own `uprw` override wins: `o032` carries 65°.
         assert_eq!(map.spell_prop_window_degrees("o032"), Some(65.0));
 
