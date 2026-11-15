@@ -503,3 +503,42 @@ Same sources as the checkpoint-22 block (`vendor/common.j`, jassdoc commit
   (`SetUnitFlyHeight(u, GetUnitFlyHeight(u) - k, 0)`) and `:13789-:13794`, all on script dummies; the
   dummy types carry `umvh` 30..150 with `umvt` `fly`, and the port starts a dummy at 0 rather than
   reading that row (recorded as a residual).
+
+## Foundation checkpoint 24 (2026-11-15): the script's own stage body and its damage event
+
+Same sources as the checkpoint-22/23 blocks (`vendor/common.j`, jassdoc commit
+97aa8c57c2d519eeda6cb09e34a599f76d34bcdd; `vendor/Blizzard.j`), each answered only under the matching
+`spell::Caps` field.
+
+- **`GetPlayerController` (`Caps::player_controller`)** :18690, with `MAP_CONTROL_USER` 0 and
+  `MAP_CONTROL_COMPUTER` 1 (common.j). The stage body's damage meter `b7F` branches on
+  `GetPlayerController(GetOwningPlayer(GetEventDamageSource()))` (:36271, :36289), so the first
+  handler the map itself registers on a body the port simulates needs this answer. **Map half:** the
+  value is the map's own `SetPlayerController` writes in `config` (`:84125`-`:84134`); the port
+  carries them on `VmState` instead of only in its initialisation host.
+- **`CreateUnit` of a stage body (`Caps::stage_script`)** :16835 - no behavioural note beyond the
+  signature. **Map half:** every one of the fourteen stage spawn functions creates its body with
+  `CreateUnit(Player(5),$6e30..,GetRectCenterX(Oc),GetRectCenterY(Oc),bj_UNIT_FACING)` (`Z7F` :34048,
+  `A1F` :4167, `T1F` :28083, `n5F` :61311, `f5F` :51201, `Y9Q` :33476, `vtQ` :74379, `VtQ` :31765,
+  `ioQ` :55366, `Z8F` :34064, `W4F` :31796, `e4F` :49814, `C2F` :7507, `d2F` :38659), so the port
+  lets that one call designate the body it is presenting. Every other `CreateUnit` keeps the
+  inert-dummy rule.
+- **`UnitAddAbility` :16725 / `SetUnitAbilityLevel` :16739 on a stage body**: the two literals are
+  `A904` (:34051) and `A04Q` (:34052). The port answers them and leaves the body's presented level
+  alone, because the map's `Rv` is what it is presented at (21 = `story::rv_level`); see the
+  `Rv` finding in the notes for why stage k's engine value would be 21+k.
+- **`TriggerRegisterUnitEvent` :15715** (already checkpoint 22) is what makes the stage's handler
+  reachable: `Z7F` :34055 registers `EVENT_UNIT_DAMAGED` on the body it just created, with `MCt`
+  (:81121 `set MCt=function b7F` inside `mrF`, called from `main` :81169) as the condition. The port
+  fires that same registration (`roundcombat::spell_stage_damaged`) with `GetEventDamage` :15724 and
+  `GetEventDamageSource` :15731.
+- **Ordering.** The damage event precedes the damage in the engine (it is the hook that can modify
+  the incoming amount), so the port fires the subscription before it applies the hit and hands the
+  handler the body's pre-hit life. **Residual:** which side of the attack/defence multiplier the
+  reported amount sits on is not established by any registered source; the only subscribed handler
+  writes no unit number and emits no effect (measured), so no simulated number can depend on it.
+- **Not modelled, recorded:** `TimerStart` on a timer the initialisation created. `KMo` :4152 hands
+  out a timer from the `qr[]` pool that `uvF` :85886 filled during `main`, and the port's
+  initialisation host allocates `CreateTimer` as an opaque handle, so the spawn's 1 s `eCt` tick
+  (`j7F` :55646, `aY` only) does not run. Fixing it means making `main`'s timers real timer objects,
+  which changes which handlers finish the 400-dispatch sample, so it needs its own measurement.

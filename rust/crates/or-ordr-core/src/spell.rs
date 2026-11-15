@@ -946,8 +946,12 @@ pub struct WorldUnit {
 /// `Caps::CP22` and found 73: the 19 added by the unit-event and body-state natives are `h01Y`,
 /// `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04I`, `h04U`, `h05D`, `h077`, `h07I`, `h07R`,
 /// `h08I`, `h09X`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`. Checkpoint 23 measured it under `Caps::CP23`
-/// (which the layer dispatches with) and found 78: `H093`, `H0BV`, `h08P`, `h09Q` and `h0CM` are the
-/// five the trigger-object answers and `IsUnitOwnedByPlayer` added.
+/// (which the layer dispatched with up to checkpoint 24) and found 78: `H093`, `H0BV`, `h08P`,
+/// `h09Q` and `h0CM` are the five the trigger-object answers and `IsUnitOwnedByPlayer` added.
+/// Checkpoint 24 re-measured under `Caps::CP24` and found the same 78: the stage-script answers
+/// (`CreateUnit` of a stage body, `A904`/`A04Q` on one, `GetPlayerController`) are not on any
+/// on-attack handler's path, so the batch's value is the stage body's real subscription, not more
+/// dispatched handlers.
 pub const SAMPLED_CLEAN: [&str; 78] = [
     "H08W", "H093", "H0BV", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
     "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
@@ -1312,12 +1316,12 @@ impl Host for WorldHost<'_> {
                 let castable = !host && self.casts.contains_key(&ability);
                 // FOUNDATION checkpoint 24: the two abilities a stage body carries, written by the
                 // script's own spawn function (`Z7F` :34051-:34052) on the stage body it just
-                // created. The body's presentation is `spell_world`'s (`A904` 1, `A04Q`
-                // `story::rv_level`), and `spell_apply` leaves the presented level alone: the port
-                // does not run the difficulty setup `A5t` (:4916, reached through the code variable
-                // `Gpt` :80807 from a dialog), so the map's `Rv` global reads 0 here and the
-                // script's write would clamp to level 1 - a level neither the presentation nor
-                // `story::stage_damage` uses.
+                // created. The body is presented with them already (`spell_world`: `A904` 1,
+                // `A04Q` `story::rv_level`), and the map's `Rv` reads 21 after `main`, so the
+                // script's write lands on the level the body already has and is a no-op. Residual:
+                // the engine would increment `Rv` per spawn (`set rv=rv+1`, the same identifier
+                // case-insensitively) so stage k would carry 21+k; this parser keeps `rv` (:640) and
+                // `Rv` (:641) apart, which is the story track's existing `rv_level` decision.
                 let stage_ability = host
                     && self.caps.stage_script
                     && (ability == A904 || ability == A04Q)
@@ -3131,19 +3135,34 @@ mod tests {
         let condition = t.conditions.first().and_then(|c| c.handle()).and_then(|h| vm.handles.get(h as usize));
         let Some(HandleObj::BoolExpr(crate::jass_vm::BoolExpr::Func(f))) = condition else { panic!("condition") };
         assert_eq!(layer.prog.funcs[*f as usize].name, "b7F");
-        // The port does not run the difficulty setup `A5t` (:4916, behind the dialog code variable
-        // `Gpt` :80807), so the map's `Rv` reads 0 here and `SetUnitAbilityLevel(…,A04Q,Rv)` clamps
-        // to level 1. The body's presentation and `story::stage_damage` keep `story::rv_level`.
-        assert_eq!(vm.global(&layer.prog, "Rv").map(|v| v.int()), Some(0));
-        assert!(
-            d.effects.iter().any(|e| matches!(e, Effect::Level { target: Body::Stage, ability, level } if *ability == A04Q && *level == 1)),
-            "{:?}",
-            d.effects
-        );
+        // The map's `Rv` is 21 after `main` (the difficulty block `:5001`), which is exactly the
+        // level `spell_world` presents the body with (`story::rv_level`), so the script's own
+        // `UnitAddAbility(A904)` answers false (the body already has it) and
+        // `SetUnitAbilityLevel(…,A04Q,21)` writes the level it already has: no effect to apply.
+        assert_eq!(vm.global(&layer.prog, "Rv").map(|v| v.int()), Some(21));
+        assert_eq!(vm.global(&layer.prog, "rv").map(|v| v.int()), Some(1), "the spawn's `set rv=rv+1`");
+        assert!(d.effects.is_empty(), "the script writes what the body already carries: {:?}", d.effects);
         assert!(
             SpellLayer::present(&mut vm, &units).contains_key(&stage_body_key(0)),
             "the body stays presented under the script's own key"
         );
+        // Residual, pinned with numbers: the decompiled script declares both `rv` (:640) and `Rv`
+        // (:641), and JASS identifiers are case-insensitive, so in the engine each spawn's
+        // `set rv=rv+1` increments `Rv` and stage k's body would carry `A04Q` at 21+k. This parser
+        // resolves identifiers case-sensitively, so `Rv` stays 21 and every stage body is presented
+        // (and damaged, `story::stage_damage`) at 21 - the story track's existing `rv_level`
+        // decision, which this batch leaves alone because changing it moves every autonomous story
+        // golden by 1% of magic damage per stage.
+        let mut second = sample_world(layer, "h013", true);
+        for u in second.iter_mut().filter(|u| matches!(u.body, Body::Stage)) {
+            u.key = stage_body_key(1);
+            u.type_id = type_id(crate::story::STAGES[1].unit);
+        }
+        let d1 = layer.run_stage_spawn(Caps::CP24, &mut vm, &second, &max_level, 1, &mut oi, 0.0, &mut rng);
+        assert!(d1.unsupported.is_none() && d1.error.is_none(), "{:?} {:?}", d1.unsupported, d1.error);
+        assert!(d1.effects.is_empty(), "{:?}", d1.effects);
+        assert_eq!(vm.global(&layer.prog, "Rv").map(|v| v.int()), Some(21), "`rv` and `Rv` are separate slots here");
+        assert_eq!(vm.global(&layer.prog, "rv").map(|v| v.int()), Some(2));
     }
 
     /// FOUNDATION checkpoint 24: a stage hit now fires the trigger the map registered on that body.
@@ -3234,6 +3253,7 @@ mod tests {
     /// checkpoint-23 one, per handler, plus what the stage script does. `cargo test -p or-ordr-core
     /// --lib spell_cp24_report -- --ignored --nocapture`
     #[test]
+    #[ignore]
     fn spell_cp24_report() {
         let layer = layer_for_tests();
         for h in layer.handlers.values() {
@@ -3277,13 +3297,15 @@ mod tests {
             let triggers = SpellLayer::body_handle(&mut vm, &units, stage_body_key(index));
             let triggers = triggers.map(|stage| Exec::unit_triggers(&vm, stage, layer.damaged).len());
             println!(
-                "SPELLCP24STAGE\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}",
+                "SPELLCP24STAGE\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\tRv={:?}\trv={:?}",
                 index,
                 crate::story::STAGES[index].spawn_fn,
                 d.fired,
                 triggers,
                 d.unsupported,
-                d.error
+                d.error,
+                vm.global(&layer.prog, "Rv").map(|v| v.int()),
+                vm.global(&layer.prog, "rv").map(|v| v.int())
             );
             for effect in &d.effects {
                 println!("SPELLCP24EFFECT\t{index}\t{effect:?}");
@@ -3297,7 +3319,6 @@ mod tests {
         let d = layer.on_unit_event(Caps::CP24, &mut vm, &units, &max_level, stage, layer.damaged, ctx, &mut oi, 1.0, &mut rng);
         let after = vm.global(&layer.prog, "lY").map(|v| v.real()).unwrap_or(0.0);
         println!("SPELLCP24EVENT\t{:?}\t{:?}\t{}\t{}\t{}\t{:?}", d.unsupported, d.error, d.fired, before, after, d.effects);
-        panic!("SPELLCP24 report");
     }
 
     /// FOUNDATION checkpoint 23 coverage report: the 400-dispatch sample under [`Caps::CP23`] next to
