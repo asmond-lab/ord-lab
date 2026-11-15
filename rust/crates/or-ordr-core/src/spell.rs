@@ -3283,6 +3283,9 @@ impl SpellLayer {
                 // `GetUnitFlyHeight` read of one).
                 fly_height: 0.0,
                 dead: false,
+                // A presented body is not a dummy the dispatch created: it is what stands in the
+                // world, and the aura scan looks for the carriers a handler makes (checkpoint 31).
+                born: f64::NEG_INFINITY,
             };
             let h = vm.host_unit(u.key, view);
             handles.insert(u.key, h);
@@ -6064,8 +6067,8 @@ mod tests {
         for refused in ["e03D", "e0AE", "e05Q"] {
             assert!(!kits.contains_key(&type_id(refused)), "{refused}");
         }
-        assert!(!map.spell_dummy_auras().contains_key(&type_id("A0VM")), "a friendly buff aura");
-        assert!(!map.spell_dummy_auras().contains_key(&type_id("A0GN")), "an `AHad` armour aura");
+        assert!(!map.dummy_auras.contains_key(&type_id("A0VM")), "a friendly buff aura");
+        assert!(!map.dummy_auras.contains_key(&type_id("A0GN")), "an `AHad` armour aura");
     }
 
     /// TEMPORARY checkpoint-31 probe (removed before the merge).
