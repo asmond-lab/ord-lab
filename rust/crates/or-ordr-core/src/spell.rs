@@ -1736,6 +1736,44 @@ mod tests {
         MapData::global().expect("map").spell_layer().expect("spell layer")
     }
 
+    /// TEMPORARY CP23 probe: prints every handler's static blocker set under the live caps and
+    /// the natives its sample actually rolls back on, then fails so the runner shows the text.
+    #[test]
+    fn tmp_cp23_probe() {
+        let layer = layer_for_tests();
+        let caps = layer.caps;
+        let mut blockers: BTreeMap<String, u32> = BTreeMap::new();
+        let mut rolled: BTreeMap<String, u32> = BTreeMap::new();
+        for h in layer.handlers.values() {
+            for m in &h.missing_cp22 {
+                *blockers.entry(m.clone()).or_default() += 1;
+            }
+            let (clean, roll, errors) = sample_handler(layer, &h.unit, 100);
+            for k in roll.keys() {
+                *rolled.entry(k.clone()).or_default() += 1;
+            }
+            println!(
+                "PROBEH\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                h.unit,
+                h.name,
+                h.line,
+                clean,
+                h.ported_cp22(),
+                h.missing_cp22.join(";"),
+                roll.keys().cloned().collect::<Vec<_>>().join(";")
+            );
+            let _ = errors;
+        }
+        println!("PROBECAPS\t{caps:?}");
+        for (k, v) in &blockers {
+            println!("PROBEBLOCK\t{k}\t{v}");
+        }
+        for (k, v) in &rolled {
+            println!("PROBEROLL\t{k}\t{v}");
+        }
+        panic!("cp23 probe: {} handlers", layer.handlers.len());
+    }
+
     /// FOUNDATION checkpoint 18: `GetSoundFileDuration` is answered with 0 because its value
     /// cannot reach the simulation: the script calls it once (`DGo` :4183), its local feeds only
     /// `SetSoundDuration`, and no site reads a sound duration back.
@@ -2568,9 +2606,10 @@ mod tests {
         let layer = layer_for_tests();
         for h in layer.handlers.values() {
             let (pinned, _, _) = sample_handler_with(layer, Caps::PINNED, &h.unit, 100);
-            let (cp22, _, errors) = sample_handler_with(layer, Caps::CP22, &h.unit, 100);
+            let (cp22, rolled, errors) = sample_handler_with(layer, Caps::CP22, &h.unit, 100);
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
             println!(
-                "SPELLCP22\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "SPELLCP22\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 h.unit,
                 h.name,
                 h.line,
@@ -2578,7 +2617,8 @@ mod tests {
                 cp22,
                 errors.len(),
                 h.ported_cp22(),
-                h.missing_cp22.join(";")
+                h.missing_cp22.join(";"),
+                rolled.join(";")
             );
         }
     }
