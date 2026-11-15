@@ -2113,11 +2113,7 @@ mod tests {
     /// common.j gives `OrderId` an engine-table value (`OrderId("humanbuild") == 851995`), and the
     /// port has no such table. Every use in this map is an equality test against another
     /// `OrderId(...)` or against `GetIssuedOrderId()` (`:5233`), so two different order strings
-    /// must never read the same id. The four-byte encoding did not hold that: the map's `attack` and
-    /// `attackonce` share `atta`, so a FourCC read one id for two orders. (Checkpoint 22 corrected
-    /// this paragraph: it used to say `slow` was three bytes and read 0. `slow` is four bytes and
-    /// reads `0x736C6F77`; the collision above is what survives, measured over the map's 34 order
-    /// strings.)
+    /// must never read the same id, and no name may fold to 0 and match every unmatched order.
     #[test]
     fn order_ids_never_merge_two_different_orders() {
         let strings = [
@@ -2156,12 +2152,11 @@ mod tests {
         ] {
             assert_eq!(order_id(order), id, "{order} must keep the engine's id");
         }
-        // `UnitId` keeps the rawcode encoding (`UnitId2String(FourCC("hfoo"))` in common.j): a
-        // four-byte name reads its bytes, a shorter one has no unit id at all. Checkpoint 22
-        // corrected this assertion - it used `slow`, which is four bytes, as the short example.
+        // `UnitId` keeps the rawcode encoding (`UnitId2String(FourCC("hfoo"))` in common.j), so
+        // a four-byte name is its rawcode and anything shorter has no unit id at all.
         assert_eq!(unit_id("hfoo"), type_id("hfoo"));
-        assert_eq!(unit_id("slow"), type_id("slow"));
-        assert_eq!(unit_id("abc"), 0);
+        assert_eq!(unit_id("slow"), type_id("slow"), "`slow` is four bytes");
+        assert_eq!(unit_id("use"), 0, "three bytes is shorter than a rawcode");
         // Blizzard.j `String2OrderIdBJ` only reaches the unit-id step when the order id is 0.
         assert_eq!(string2_order_id("slow"), order_id("slow"));
         assert_eq!(string2_order_id("hfoo"), order_id("hfoo"));

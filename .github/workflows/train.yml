@@ -1,40 +1,74 @@
-name: Train
+name: Train (self-hosted)
 
-# Training and evaluation run on the repository's own Windows GPU/CPU box, registered as the
-# self-hosted runner labelled `ord-lab`. They do not run on push: a learning run takes hours and
-# rewrites a checkpoint, so it is started by hand (`workflow_dispatch`) or by the weekly schedule.
+# The training workflow, for a Windows PC registered as a GitHub Actions self-hosted runner.
 #
-# The promotion order is enforced by the CLI itself, not by this file: `train` refuses a
-# difficulty whose lower difficulty has no passing holdout log, so a mistake here cannot skip a
-# rung. `--prior-log` carries that evidence between steps.
+# Everything here is pure Rust: `cargo test` proves the tree, `cargo run ... train` runs the
+# learner, and the checkpoint plus its log come back as a build artifact. There is no Python step
+# because there is no Python in the repository.
+#
+# This file lives in `docs/ci/` rather than `.github/workflows/` because the GitHub App that
+# commits here does not hold the `workflows` permission (see `docs/ci/README.md`). Copy it into
+# place on the branch or on `main` from an account that does:
+#
+#   mkdir -p .github/workflows
+#   git mv docs/ci/github-actions-train.yml .github/workflows/train.yml
+#   git commit -m "Run training on the self-hosted runner"
+#   git push
 
 on:
   workflow_dispatch:
     inputs:
       difficulty:
-        description: "Map difficulty (easy, normal, hard, hell, god, nightmare)"
-        required: true
+        description: "Map difficulty"
+        type: choice
         default: easy
-      seed_start:
-        description: "First training seed"
-        required: true
-        default: "2000"
+        options: [easy, normal, hard, hell, god, nightmare]
+      algorithm:
+        description: "cem (search, learns from the zero policy) or reinforce (policy gradient)"
+        type: choice
+        default: cem
+        options: [cem, reinforce]
       episodes:
-        description: "Training episodes per pass"
-        required: true
-        default: "100"
+        description: "Episodes per pass"
+        type: number
+        default: 20
       generations:
-        description: "CEM generations"
-        required: true
-        default: "30"
-  schedule:
-    # 18:00 UTC is 03:00 KST: the box is idle, and a finished run is waiting by morning.
-    - cron: "0 18 * * *"
+        description: "CEM generations (ignored by reinforce)"
+        type: number
+        default: 30
+      passes:
+        description: "Passes over the episode set (reinforce updates once per pass)"
+        type: number
+        default: 3
+      seed_start:
+        description: "First training seed (training seeds only; 3000..3019 is the holdout)"
+        type: number
+        default: 2000
+      threads:
+        description: "Rollout threads"
+        type: number
+        default: 16
+      max_steps:
+        description: "Step cap per episode"
+        type: number
+        default: 2500
+      prior_log:
+        description: "Optional: path inside the checkout to a passing evaluation log of the previous stage (required for difficulty above easy)"
+        type: string
+        default: ""
+      evaluate:
+        description: "Evaluate the checkpoint after training (on the model-selection band, not the holdout)"
+        type: boolean
+        default: true
+      eval_seed_start:
+        description: "First eval seed: 4000 = model-selection split, 3000 = the final holdout (read once per promotion decision)"
+        type: number
+        default: 4000
 
+# Two training runs on the same PC would fight over every core, so a queued run waits instead of
+# cancelling the one already training.
 concurrency:
-  # One training run at a time. A second dispatch waits rather than fighting for the target
-  # directory and the checkpoint file.
-  group: train-${{ github.ref }}
+  group: train-self-hosted
   cancel-in-progress: false
 
 permissions:
@@ -43,6 +77,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  CHECKPOINT: train-${{ inputs.difficulty }}-${{ inputs.algorithm }}.json
+  TRAIN_LOG: train-${{ inputs.difficulty }}-${{ inputs.algorithm }}.log
 
 defaults:
   run:
@@ -50,72 +86,101 @@ defaults:
 
 jobs:
   train:
-    name: train ${{ github.event.inputs.difficulty || 'easy' }}
-    runs-on: [self-hosted, Windows, X64, ord-lab]
-    timeout-minutes: 1440
+    name: cargo test + train (${{ inputs.difficulty }}, ${{ inputs.algorithm }})
+    # The default labels a fresh Windows runner receives. If the runner was registered with a
+    # custom label set, add or replace the labels here to match it.
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
 
-      - name: Versions
-        run: |
-          rustc --version
-          cargo --version
-
-      # The citation tests skip when this file is absent, so a silent skip must not pass as CI.
-      - name: Confirm the map unpack is present
-        run: |
-          if (-not (Test-Path "../waves/ordr-2331-rules/unpack/war3map.w3u")) {
-            throw "the map unpack is missing; the citation tests would skip"
-          }
+      # `*.w3x` is git-ignored, so the map is not in the checkout. The runner box holds the
+      # authoritative copy outside the repository, and the provenance hash in every eval log names
+      # its sha256, so a wrong or stale map fails verification instead of scoring silently.
+      - name: Place the map where the tests hash it
         shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = 'C:\Users\123\Documents\Warcraft III\Maps\Download\ORDR_S2_2.331[R].w3x'
+          $target = '..\waves\ordr-2331-rules\map.w3x'
+          if (-not (Test-Path -LiteralPath $source)) { throw "the map is missing at $source" }
+          New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+          Copy-Item -LiteralPath $source -Destination $target -Force
+          (Get-FileHash $target -Algorithm SHA256).Hash
 
-      - name: Build
-        run: cargo build --workspace --release --locked
+      # The pinned toolchain is named in `rust/rust-toolchain.toml` (1.93.1). `rustup` installs
+      # missing components and the MSVC target from that file on demand; this step only makes sure
+      # a toolchain is actually present, and fails early with a readable message when it is not.
+      - name: Check the Rust toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            throw "cargo is not on PATH. Install rustup and the pinned toolchain first: https://rustup.rs, then 'rustup toolchain install 1.93.1'."
+          }
+          if (Get-Command rustup -ErrorAction SilentlyContinue) {
+            rustup toolchain install 1.93.1 --profile minimal
+          }
+          cargo --version
+          rustc --version
+
+      # The same suite CI runs, on the machine that will do the training: a broken tree must not
+      # spend an hour of the PC's time before saying so.
+      - name: Test the workspace
+        shell: pwsh
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Train
         shell: pwsh
         run: |
-          $difficulty = "${{ github.event.inputs.difficulty }}"
-          if (-not $difficulty) { $difficulty = "easy" }
-          $seedStart = "${{ github.event.inputs.seed_start }}"
-          if (-not $seedStart) { $seedStart = "2000" }
-          $episodes = "${{ github.event.inputs.episodes }}"
-          if (-not $episodes) { $episodes = "100" }
-          $generations = "${{ github.event.inputs.generations }}"
-          if (-not $generations) { $generations = "30" }
+          $ErrorActionPreference = 'Stop'
+          $trainArgs = @(
+            '--difficulty', "${{ inputs.difficulty }}",
+            '--algorithm', "${{ inputs.algorithm }}",
+            '--seed-start', "${{ inputs.seed_start }}",
+            '--episodes', "${{ inputs.episodes }}",
+            '--generations', "${{ inputs.generations }}",
+            '--passes', "${{ inputs.passes }}",
+            '--threads', "${{ inputs.threads }}",
+            '--max-steps', "${{ inputs.max_steps }}",
+            '--out', "$env:CHECKPOINT"
+          )
+          if ("${{ inputs.prior_log }}" -ne '') { $trainArgs += @('--prior-log', "${{ inputs.prior_log }}") }
+          cargo run --release --locked -p or-ordr-cli -- train @trainArgs 2>&1 | Tee-Object -FilePath "$env:TRAIN_LOG"
+          if ($LASTEXITCODE -ne 0) { throw "train exited with $LASTEXITCODE" }
 
-          $policy = "_artifacts/policy_$difficulty.json"
-          New-Item -ItemType Directory -Force -Path "_artifacts" | Out-Null
-
-          ./target/release/or-ordr-cli.exe train `
-            --difficulty $difficulty `
-            --seed-start $seedStart `
-            --episodes $episodes `
-            --generations $generations `
-            --out $policy
-
-      - name: Evaluate on the holdout
+      # The measurement that matters, on the band the contract reserves for it: eval seeds
+      # 4000..4019 are the model-selection split, scored by the policy's argmax (the behaviour CEM
+      # searches on) rather than a softmax draw. The final holdout (3000..3019) is read once per
+      # promotion decision, so it is not the default here; pass 3000 for eval_seed_start when this
+      # run *is* that decision. Above `easy` the promotion gate wants the previous stage's passing
+      # eval log, so the same `prior_log` input is passed here.
+      - name: Evaluate
+        if: ${{ inputs.evaluate }}
         shell: pwsh
         run: |
-          $difficulty = "${{ github.event.inputs.difficulty }}"
-          if (-not $difficulty) { $difficulty = "easy" }
-          $log = "_artifacts/eval_$difficulty.jsonl"
+          $ErrorActionPreference = 'Stop'
+          $evalArgs = @(
+            '--difficulty', "${{ inputs.difficulty }}",
+            '--policy', "$env:CHECKPOINT",
+            '--seed-start', "${{ inputs.eval_seed_start }}",
+            '--selection', 'argmax',
+            '--threads', "${{ inputs.threads }}",
+            '--out', "eval-${{ inputs.difficulty }}.jsonl"
+          )
+          if ("${{ inputs.prior_log }}" -ne '') { $evalArgs += @('--prior-log', "${{ inputs.prior_log }}") }
+          cargo run --release --locked -p or-ordr-cli -- eval @evalArgs 2>&1 | Tee-Object -FilePath "eval-${{ inputs.difficulty }}.log"
+          if ($LASTEXITCODE -ne 0) { throw "eval exited with $LASTEXITCODE" }
 
-          ./target/release/or-ordr-cli.exe eval `
-            --difficulty $difficulty `
-            --seed-start 3000 `
-            --episodes 20 `
-            --policy "_artifacts/policy_$difficulty.json" `
-            --selection argmax `
-            --out $log
-
-          Get-Content $log | Select-Object -Last 1
-
-      # The checkpoint and the holdout log are the run's product.
-      - uses: actions/upload-artifact@v4
+      - name: Upload the checkpoint and the logs
         if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: train-${{ github.event.inputs.difficulty || 'easy' }}-${{ github.run_id }}
-          path: rust/_artifacts/
+          name: ord-lab-train-${{ github.run_number }}
           if-no-files-found: warn
-          retention-days: 90
+          retention-days: 30
+          path: |
+            rust/train-*.json
+            rust/train-*.log
+            rust/eval-*.jsonl
+            rust/eval-*.log
