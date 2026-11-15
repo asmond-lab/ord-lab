@@ -7914,7 +7914,8 @@ mod tests {
         // no `abuf`: an unnamed stun).
         let stun = "\0\0\0\0:Stun".to_owned();
         // Checkpoint 18: `h05G` and `h072` reach their `h04V` (`hhou`, attacks off) dummies: an
-        // unnamed `Awfb` stun and an `Aslo` slow.
+        // unnamed `Awfb` stun and an `Aslo` slow. Checkpoint 22 adds `h07I` (`B05S` bloodlust) and
+        // `h08I` (`B06O` frost armor, `Ufa2` 0 armour - the map's row carries no armour term).
         assert_eq!(
             with_buffs,
             [
@@ -7923,6 +7924,8 @@ mod tests {
                 ("h02S", stun.clone()),
                 ("h05G", stun),
                 ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
+                ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
+                ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
             ]
         );
     }
