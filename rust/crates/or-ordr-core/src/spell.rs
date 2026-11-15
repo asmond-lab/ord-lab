@@ -618,6 +618,13 @@ pub struct Caps {
     /// timed life, read by the lane walk for whatever is inside its radius while it lasts. A row
     /// that is not an enemy movement slow stays unmodelled. See [`WorldHost::collect_auras`].
     pub dummy_aura: bool,
+    /// FOUNDATION checkpoint 31: `IssueImmediateOrder(u,"stop")` on any unit. The engine's order
+    /// is "stop current action" (`docs/engine-external-evidence.md`
+    /// `engine-external:jassdoc-order-ids`: `Stop current action aka "stop", 851972`), so a script
+    /// dummy that carries no movement order has nothing to cancel but the order a script wrote - the
+    /// port clears it and answers true. A world body's recorded order is cleared the same way
+    /// ([`Effect::Order`] with id 0). No native name is added.
+    pub stop_order: bool,
 }
 
 impl Caps {
@@ -648,6 +655,7 @@ impl Caps {
         facing: false,
         body_berserk: false,
         dummy_aura: false,
+        stop_order: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -675,6 +683,7 @@ impl Caps {
         facing: false,
         body_berserk: false,
         dummy_aura: false,
+        stop_order: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -702,6 +711,7 @@ impl Caps {
         facing: false,
         body_berserk: false,
         dummy_aura: false,
+        stop_order: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -731,6 +741,7 @@ impl Caps {
         facing: false,
         body_berserk: false,
         dummy_aura: false,
+        stop_order: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -783,6 +794,7 @@ impl Caps {
     pub const CP31: Caps = Caps {
         body_berserk: true,
         dummy_aura: true,
+        stop_order: true,
         ..Caps::CP30
     };
 }
@@ -1999,6 +2011,17 @@ impl WorldHost<'_> {
         if name == "IssueImmediateOrder" && order == BERSERK_ORDER && self.caps.body_berserk {
             return self.berserk(st, caster_v);
         }
+        // FOUNDATION checkpoint 31: `stop` on a body - "stop current action"
+        // (`engine-external:jassdoc-order-ids`). The port issues no chase to a body, so the only
+        // order it holds is the one the script itself wrote (checkpoint 26); clearing it is the
+        // whole effect.
+        if name == "IssueImmediateOrder" && order == "stop" && self.caps.stop_order {
+            if let Some(u) = st.unit_mut(caster_v) {
+                u.order = 0;
+            }
+            self.effects.push(Effect::Order { target: body, key, id: 0 });
+            return Ok(Value::Bool(true));
+        }
         if name != "IssueImmediateOrder" || order != "holdposition" {
             return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
         }
@@ -2266,6 +2289,16 @@ impl WorldHost<'_> {
         }
         if caster.removed {
             return Ok(Value::Bool(false));
+        }
+        // FOUNDATION checkpoint 31: `stop` on a dummy - the engine's "stop current action"
+        // (`engine-external:jassdoc-order-ids`). A dummy the port never gives a movement order has
+        // no action to interrupt, so clearing the order a script wrote is the whole effect, and the
+        // order answers true the way a generic order every unit has does.
+        if order == "stop" && self.caps.stop_order {
+            if let Some(u) = st.unit_mut(&caster_v) {
+                u.order = 0;
+            }
+            return Ok(Value::Bool(true));
         }
         let held = caster.abilities.iter().find_map(|(id, level)| self.casts.get(id).filter(|s| s.order == order).map(|s| (s.clone(), *level)));
         let Some((spec, level)) = held else {
@@ -6008,6 +6041,37 @@ mod tests {
         match host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), order()]) {
             Err(VmError::Unsupported(_)) => {}
             other => panic!("berserk under the checkpoint-30 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 31: `stop` is the engine's "stop current action"
+    /// (`docs/engine-external-evidence.md` `engine-external:jassdoc-order-ids`, `Stop current action
+    /// aka "stop", 851972`), so a dummy the port gave no movement order answers it and its recorded
+    /// order is cleared. `Mko` (:20754) is the script's own use: a player short of trait points has
+    /// the unit's order cancelled.
+    #[test]
+    fn a_stop_order_cancels_the_order_and_nothing_else() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        SpellLayer::present(&mut vm, &units);
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
+        let player = vm.player(4);
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("dummy");
+        let stop = || Value::Str(Arc::from("stop"));
+        assert_eq!(host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[dummy.clone(), stop()]).expect("stop"), Value::Bool(true));
+        assert!(host.effects.is_empty(), "a dummy's stop changes no number: {:?}", host.effects);
+        // Under the checkpoint-30 caps it is still the refused base order.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP30);
+        match host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[dummy, stop()]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("stop under the checkpoint-30 caps: {other:?}"),
         }
     }
 
