@@ -1,9 +1,9 @@
-//! Synchronous ord-lab simulator core.
+//! Synchronous simulator core for the ord-lab map, in pure Rust.
 //!
-//! The Python tree at the repository root is the frozen oracle. This crate is the rewrite target:
 //! JASS-exact integer and RNG semantics first, then the map rules, each one carrying its
-//! [`cite::Cite`]. Modules with `todo!()` bodies are skeletons whose behaviour is still owned by
-//! the oracle.
+//! [`cite::Cite`] into the recovered script. The frozen fixtures under `rust/oracle/` are the
+//! authority for the rounds they recorded; the Python oracle that produced them was removed when
+//! the repository went pure Rust.
 
 #![forbid(unsafe_code)]
 

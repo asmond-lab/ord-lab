@@ -1396,9 +1396,11 @@ fn run_golden_actions(golden: &Path) -> Result<(), Box<dyn Error>> {
 // golden fixture emission (the parity harness)
 // ---------------------------------------------------------------------------
 
-/// The oracle's port surface, in `golden.py`'s order. Every path is reported in
-/// `meta.source_sha256`; a file absent at emit time is recorded as `null`, exactly as
-/// `golden.py` records `ordr/rule_check.py` at freeze time.
+/// The oracle's port surface, in the frozen `golden.py`'s order, kept as provenance for the
+/// fixtures under `rust/oracle/`. Every path is reported in `meta.source_sha256`; a file absent at
+/// emit time is recorded as `null`. The Python oracle these paths name was removed when the
+/// repository went pure Rust, so a fresh emission records `null` throughout - the map and script
+/// hashes beside them are still real, and `rust/oracle/golden.json` keeps the hashes as frozen.
 const ORACLE_SOURCE_FILES: &[&str] = &[
     "ordr/objects.py",
     "ordr/action_inventory.py",
@@ -1461,11 +1463,16 @@ struct GoldenInputs {
     script: PathBuf,
 }
 
-/// Walk up from the cwd to the repository root holding `waves/` and `ordr/`.
+/// Walk up from the cwd to the repository root holding `waves/` and the Rust workspace.
+///
+/// The root used to be identified by the Python `ordr/` tree as well; that tree is gone (the
+/// repository is pure Rust), so the map copy and `rust/Cargo.toml` are what mark the root now.
 fn repo_root() -> Option<PathBuf> {
     let mut here = std::env::current_dir().ok()?;
     loop {
-        if here.join("waves/ordr-2331-rules/map.w3x").is_file() && here.join("ordr").is_dir() {
+        if here.join("waves/ordr-2331-rules/map.w3x").is_file()
+            && here.join("rust/Cargo.toml").is_file()
+        {
             return Some(here);
         }
         if !here.pop() {
@@ -1476,8 +1483,8 @@ fn repo_root() -> Option<PathBuf> {
 
 fn golden_inputs() -> Result<GoldenInputs, Box<dyn Error>> {
     let root = repo_root().ok_or(
-        "cannot locate the repository root: expected waves/ordr-2331-rules/map.w3x and ordr/ \
-         at or above the working directory",
+        "cannot locate the repository root: expected waves/ordr-2331-rules/map.w3x and \
+         rust/Cargo.toml at or above the working directory",
     )?;
     Ok(GoldenInputs {
         unpack: root.join("waves/ordr-2331-rules/unpack"),
@@ -1931,17 +1938,15 @@ fn golden_episode(seed: u64, actions: &[String]) -> Result<serde_json::Value, Bo
 
 /// `meta`: provenance computed from the live files, never copied from the fixture.
 ///
-/// A source file that is absent is an error unless the frozen oracle's own `meta.source_sha256`
-/// recorded it as `null` (at freeze time exactly one was: `ordr/rule_check.py`). That keeps
-/// `golden.py`'s convention for the files it knew were absent while refusing to emit a partial
-/// provenance map for anything that disappeared later.
+/// The Python oracle's port surface is recorded as `source_sha256`, but those sources no longer
+/// exist in this repository (it is pure Rust), so each of them is written as `null`. The map hash
+/// and the script hash beside them are read from the files at emit time and are always real.
 fn golden_meta(
     inputs: &GoldenInputs,
     counts: serde_json::Value,
 ) -> Result<serde_json::Value, Box<dyn Error>> {
     let map_sha256 = or_ordr_learn::sha256::hex(&std::fs::read(&inputs.map)?);
     let script_sha256 = or_ordr_learn::sha256::hex(&std::fs::read(&inputs.script)?);
-    let known_absent = frozen_absent_sources()?;
     let mut source = serde_json::Map::new();
     for relative in ORACLE_SOURCE_FILES {
         match std::fs::read(inputs.root.join(relative)) {
@@ -1951,17 +1956,13 @@ fn golden_meta(
                     serde_json::json!(or_ordr_learn::sha256::hex(&bytes)),
                 );
             }
+            // The Python oracle was removed when the repository went pure Rust, so every one of
+            // these paths is absent by design now. A null says "there is nothing left to hash"
+            // rather than "the emitter lost a file", which is what the frozen fixture records for
+            // `ordr/rule_check.py` too.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if !known_absent.iter().any(|path| path == relative) {
-                    return Err(format!(
-                        "oracle source {relative} is missing, and the frozen fixture does not \
-                         record it as absent: refusing to emit a partial source_sha256 map"
-                    )
-                    .into());
-                }
                 eprintln!(
-                    "note: {relative} is absent and was already recorded as null by the frozen \
-                     oracle; recording null, not a hash"
+                    "note: {relative} is absent (the Python oracle was removed); recording null"
                 );
                 source.insert((*relative).to_owned(), serde_json::Value::Null);
             }
@@ -1976,24 +1977,6 @@ fn golden_meta(
         "source_sha256": source,
         "counts": counts,
     }))
-}
-
-/// Paths the frozen `golden.json` records with a `null` hash (absent at freeze time).
-fn frozen_absent_sources() -> Result<Vec<String>, Box<dyn Error>> {
-    let path = resolve_golden_path(Path::new("oracle/golden.json"));
-    let text = std::fs::read_to_string(&path)
-        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    let document: serde_json::Value = serde_json::from_str(&text)?;
-    let map = document
-        .get("meta")
-        .and_then(|meta| meta.get("source_sha256"))
-        .and_then(|value| value.as_object())
-        .ok_or("golden.json has no meta.source_sha256")?;
-    Ok(map
-        .iter()
-        .filter(|(_, hash)| hash.is_null())
-        .map(|(path, _)| path.clone())
-        .collect())
 }
 
 fn run_diff(expected: &Path, actual: &Path) -> Result<(), Box<dyn Error>> {
