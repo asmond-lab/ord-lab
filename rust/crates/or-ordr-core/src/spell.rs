@@ -6303,6 +6303,8 @@ mod tests {
             census.join(" | ")
         );
         print!("{lines}");
+        // wip: fail on purpose so cargo prints the captured probe output in the run log.
+        panic!("cp34 probe dump");
     }
 
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
