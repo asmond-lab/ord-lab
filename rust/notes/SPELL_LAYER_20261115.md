@@ -575,6 +575,12 @@ the handle from it." This batch takes that step.
 
 ### The `Rv` finding, recorded with its consequence
 
+*Corrected at checkpoint 25: the premise below - that JASS identifiers are case-insensitive, so `rv`
+and `Rv` are one variable in the engine - is wrong. JASS variable names are case-sensitive, so the
+engine keeps `Rv` at 21 for every stage body and `rv` as the spawn counter, which is what this port
+already does. The paragraph is left as it was written, with the correction and its evidence in the
+checkpoint-25 section; no model changed.*
+
 The decompiled script declares **both** `integer rv=0` (:640) and `integer Rv=21` (:641), and every
 spawn function ends with `set rv=rv+1` (`:34059`, `:4178`, `:28094`, ...). JASS identifiers are
 case-insensitive, so in the engine those are **one** variable: `Rv` is 21 when `Z7F` runs, so the
@@ -620,3 +626,124 @@ this wiring, and it is the first item of the next batch.
   presentation `spell_world` gives it and **no** subscription; it is recorded as
   `spell_rollbacks["stage-spawn:<native>"]` and `spell_stage_subscribed` stays false, so no hit can
   fire an invented handler. Nothing rolls back today (measured).
+
+## Checkpoint 25 (2026-11-15): the order-id runtime arms, and the `Rv` premise corrected
+
+### The gap this batch closed
+
+Checkpoint 21 gave `OrderId` an engine value plus an injective fallback, but only the *initialisation*
+host answered it. `OrderId` and `String2OrderIdBJ` were listed in `WORLD_NATIVES`, so a handler whose
+closure reached them counted as statically complete, while the runtime `WorldHost` had no arm for
+either: every dispatch that got there rolled back as `Unsupported("OrderId")`. `Caps::order_ids`
+(`CP25_NATIVES`) adds the arms:
+
+| native | answer | source |
+|---|---|---|
+| `OrderId` | `order_id` (the engine table, then the injective fallback) | common.j :1749; checkpoint-21 note |
+| `String2OrderIdBJ` | `string2_order_id` (order id, else unit id, else 0) | `Blizzard.j` :7636-:7653 |
+| `UnitId` | `unit_id` (FourCC) | common.j :1777 |
+| `OrderId2String`, `UnitId2String` | the empty string | common.j :1772/:1790 carry `@bug Always returns null after the game is loaded`; `OrderId2String` adds "Returns empty string in this case" |
+| `IssueTargetOrderById` | the decoded order string, then the checkpoint-17 target-cast path | common.j :19103 |
+| `IssuePointOrderById`, `IssueImmediateOrderById` | unmodelled - their string forms already are | common.j :19083/:19053 |
+
+Every id a by-id order can carry is one this port computed, so it decodes exactly: the six registered
+engine orders from the table, and everything else from the script's own string literals
+(`jass_vm::string_literals` → `SpellLayer::order_names`, first literal wins, engine ids inserted
+first). That second half is what the measurement turned on - the sample's remaining by-id rollbacks
+are `OrderId("frostarmor")` = -1091679636 and `OrderId("bloodlust")` = 1032884251, both ability
+orders the port already models, so `IssueTargetOrderById(dummy,OrderId("frostarmor"),target)` casts
+the `AUfa` the cast model knows. An id the script never writes (the unit-id form
+`IssueImmediateOrderById(barracks,FourCC("hfoo"))`, or a value read back from the engine) still rolls
+back rather than being guessed.
+
+### The measurement, and the flip (CI runs 43705920408 and 43706741742)
+
+* With the arms but **without** the literal table (run 43705920408) the 400-dispatch sample stayed
+  **78** and no `OrderId` rollback remained in it: the arms closed every one, but each handler that
+  had one also reaches a native the port does not model, so closing it moved no handler over the
+  line. That is the honest reading of the checkpoint-18/21 "`OrderId` (7)" line: seven handlers *name*
+  it, none was one native away from finishing.
+* With the literal decode as well (run 43706741742) the sample reaches **80**: `H0CL` and `h00U` are
+  new, nothing dropped. Both were one native short: run 43705920408 sampled them at 368/400 and
+  332/400, rolling back on `IssueTargetOrderById of the id 1032884251` (`bloodlust`) - `H0CL` is
+  `wLo` (:74774, the cast at :74791) and `h00U` is `vmo` (:74257, the cast at :74266).
+* `SAMPLED_CLEAN` is those 80, `LAYER_CAPS` is `Caps::CP25`. One episode pin moved with the two:
+  `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` gained their bloodlust
+  buffs (`H0CL` `B09H` `attack_speed` 0.0 - the row's `Blo1` is 0, so the cast is the buff alone -
+  and `h00U` `B00F` 3.6). No story golden and no other number moved: neither handler fires in the
+  story path the suite walks.
+* Map state after `main`, unchanged: `Rv` 21, `rv` 0.
+
+### What still blocks the handlers that name a checkpoint-25 native (run 43705920408, grouped)
+
+| blocker (any rollback of the handler, timers included) | handlers |
+|---|---|
+| `dummy <type> carries abilities` (38 distinct types) | 52 |
+| `UnitAddAbility <base> on a dummy` | 43 |
+| `GetUnitCurrentOrder` of a world body | 39 |
+| `GetHeroStr/Agi/Int with bonuses` | 11 |
+| `IssueTargetOrderById` of an id the script never writes | 8 |
+| an ability write on a world body (`A11S` 7, `A04Q` 3, `A04P` 2, ...) | 8 |
+| `MathRound` of an exact half (in a timer) | 6 |
+| `GetUnitPropWindow` | 4 |
+| `UnitCountBuffsEx` | 3 |
+| a read of a null location / `CreateUnitAtLoc` of one | 3 + 2 |
+| `PauseUnit` / `BlzPauseUnitEx` of a world body | 2 + 1 |
+| `SetUnitX` / `KillUnit` of a world body | 2 + 1 |
+
+### The `Rv` correction, with its evidence
+
+Checkpoint 24 recorded that `rv` (:640) and `Rv` (:641) are one variable in the engine because "JASS
+identifiers are case-insensitive", and that stage *k* would therefore carry `A04Q` at 21+*k*. The
+premise is wrong. JASS is case-sensitive - warcraft.wiki.gg `JASS`: "unlike that language [Delphi], it
+is case sensitive"; Vexorian's "An Introduction to Jass": "typing A is not the same as typing a" - and
+the map's own data settles it without any community source: of its 4,032 globals, 1,327 names collide
+when case is folded and **630 of those collisions are pairs of different types** (`a` `boolean` vs
+`A` `hashtable`, `p` `boolean` vs `P` `integer`, `t` `hashtable` vs `T` `trigger`). One slot cannot
+hold a boolean and a hashtable.
+
+The script's logic agrees: `rv` is the stage counter (`set rv=rv+1` closes each of the 14 spawn
+functions) and the round-35 defeat check reads it (:62255-:62291 `if rv<=9` / `<=11` / `<=12` /
+`<=13`), which could never hold if `rv` started at `Rv`'s 21. So the engine keeps `Rv` at 21 (16 on
+nightmare) for every stage body - the level `story::rv_level` presents and `story::stage_damage`
+scales by. **No model changed at this checkpoint**; the checkpoint-24 paragraph above is annotated,
+the two code comments that repeated the claim are corrected, `docs/engine-external-evidence.md` gains
+`engine-external:jass-case-sensitive`, and
+`spell::tests::globals_that_differ_only_in_case_are_different_globals` pins the property.
+
+### The brief's third priority (another handler cluster): measured, not taken
+
+The census above is the answer to "which cluster can be added without invention". Each candidate the
+directive named is now a number, and each needs a model the port does not have:
+
+* **`GetHeroStr/Agi/Int with bonuses`** (11): needs the attribute-bonus sources the map's items and
+  auras apply, which no registered source gives at row granularity.
+* **`A11S` on a body** (7): measured from `war3map.w3a`, `A11S` is `AId1` with `alev` 46 but `Idef`
+  written only at level 1 (= 0), so what the base ladder leaves at levels 2..46 is not established;
+  and its script role is settled (`.79 + .01 * level`, `LaneRow.a11s`), so admitting the write would
+  land in `LaneRow.a11s` and move every lane damage number - a story-damage model question, not a
+  native one.
+* **The damage-bearing dummy bases** (52 handlers over 38 types): area/chain target selection over the
+  port's bodies, as checkpoint 22 measured.
+* **`GetUnitCurrentOrder` of a world body** (39, the largest single blocker): the map's two body reads
+  feed `fPt` (:5224), which then orders that body, so answering the read only moves the rollback one
+  native later (checkpoint 23's reason, now quantified).
+
+Nothing in this list is a one-line answer, so this batch stops at the order-id family rather than
+claiming a cluster it cannot pin.
+
+### Residuals recorded
+
+* `OrderId2String`/`UnitId2String` answer `""` for every id: common.j's post-load behaviour is null
+  and the empty string is the API's own answer for an id with no text form. No site reads either.
+* An id computed at runtime from a non-literal string (e.g. `SubString`) is not in `order_names`, so a
+  by-id order of it rolls back. The sample shows only `frostarmor` and `bloodlust` as live by-id ids,
+  plus the two unwritten values above.
+* `IssuePointOrderById`/`IssueImmediateOrderById` stay unmodelled even for a decoded id, as their
+  string counterparts are.
+* `String2OrderIdBJ` never reaches its unit-id step, because `order_id` never answers 0 (checkpoint
+  21's injectivity requirement). A handler that relied on the fallback would read the hash instead;
+  none does today.
+* The literal table is keyed by the whole script's string literals, so a hash collision between two
+  literals would keep the first. Measured over this script's literals with the same hash: no pair
+  collides, so every id the script can compute decodes to exactly one string.
