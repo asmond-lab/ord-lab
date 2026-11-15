@@ -18,16 +18,38 @@ name: Train (self-hosted)
 on:
   workflow_dispatch:
     inputs:
+      command:
+        description: "train (pure RL from the zero policy) or train-bc (behaviour-clone the clear replays)"
+        type: choice
+        default: train
+        options: [train, train-bc]
       difficulty:
         description: "Map difficulty"
         type: choice
         default: easy
         options: [easy, normal, hard, hell, god, nightmare]
       algorithm:
-        description: "cem (search, learns from the zero policy) or reinforce (policy gradient)"
+        description: "cem (search, learns from the zero policy) or reinforce (policy gradient); ignored by train-bc"
         type: choice
         default: cem
         options: [cem, reinforce]
+      replays:
+        description: "train-bc only: the replay corpus, as a path inside the checkout"
+        type: string
+        default: "../replays/nightmare_isekai_clears"
+      mode:
+        description: "train-bc only: the episode mode the corpus was recorded in"
+        type: choice
+        default: isekai
+        options: [off, isekai]
+      bc_epochs:
+        description: "train-bc only: passes over the replay corpus"
+        type: number
+        default: 4
+      allow_open_gates:
+        description: "train-bc only: diagnostic run although fidelity families are open (not promotion evidence)"
+        type: boolean
+        default: false
       episodes:
         description: "Episodes per pass"
         type: number
@@ -86,7 +108,7 @@ defaults:
 
 jobs:
   train:
-    name: cargo test + train (${{ inputs.difficulty }}, ${{ inputs.algorithm }})
+    name: cargo test + ${{ inputs.command }} (${{ inputs.difficulty }}, ${{ inputs.algorithm }})
     # The default labels a fresh Windows runner receives. If the runner was registered with a
     # custom label set, add or replace the labels here to match it.
     runs-on: [self-hosted, Windows, X64]
@@ -134,20 +156,38 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $trainArgs = @(
-            '--difficulty', "${{ inputs.difficulty }}",
-            '--algorithm', "${{ inputs.algorithm }}",
-            '--seed-start', "${{ inputs.seed_start }}",
-            '--episodes', "${{ inputs.episodes }}",
-            '--generations', "${{ inputs.generations }}",
-            '--passes', "${{ inputs.passes }}",
-            '--threads', "${{ inputs.threads }}",
-            '--max-steps', "${{ inputs.max_steps }}",
-            '--out', "$env:CHECKPOINT"
-          )
-          if ("${{ inputs.prior_log }}" -ne '') { $trainArgs += @('--prior-log', "${{ inputs.prior_log }}") }
-          cargo run --release --locked -p or-ordr-cli -- train @trainArgs 2>&1 | Tee-Object -FilePath "$env:TRAIN_LOG"
-          if ($LASTEXITCODE -ne 0) { throw "train exited with $LASTEXITCODE" }
+          if ('${{ inputs.command }}' -eq 'train-bc') {
+            # Behaviour-clone from the committed clear-replay corpus. The corpus path is relative to
+            # the `rust/` working directory; the checkout carries `replays/`, so no extra setup step
+            # is needed. The checkpoint is a normal policy JSON, so `eval --policy` scores it.
+            $out = "train-bc-${{ inputs.difficulty }}.json"
+            $bcArgs = @(
+              '--replays', "${{ inputs.replays }}",
+              '--difficulty', "${{ inputs.difficulty }}",
+              '--mode', "${{ inputs.mode }}",
+              '--epochs', "${{ inputs.bc_epochs }}",
+              '--out', "$out",
+              '--report', "train-bc-${{ inputs.difficulty }}-report.json"
+            )
+            if ('${{ inputs.allow_open_gates }}' -eq 'true') { $bcArgs += '--allow-open-gates' }
+            cargo run --release --locked -p or-ordr-cli -- train-bc @bcArgs 2>&1 | Tee-Object -FilePath "train-bc-${{ inputs.difficulty }}.log"
+            if ($LASTEXITCODE -ne 0) { throw "train-bc exited with $LASTEXITCODE" }
+          } else {
+            $trainArgs = @(
+              '--difficulty', "${{ inputs.difficulty }}",
+              '--algorithm', "${{ inputs.algorithm }}",
+              '--seed-start', "${{ inputs.seed_start }}",
+              '--episodes', "${{ inputs.episodes }}",
+              '--generations', "${{ inputs.generations }}",
+              '--passes', "${{ inputs.passes }}",
+              '--threads', "${{ inputs.threads }}",
+              '--max-steps', "${{ inputs.max_steps }}",
+              '--out', "$env:CHECKPOINT"
+            )
+            if ("${{ inputs.prior_log }}" -ne '') { $trainArgs += @('--prior-log', "${{ inputs.prior_log }}") }
+            cargo run --release --locked -p or-ordr-cli -- train @trainArgs 2>&1 | Tee-Object -FilePath "$env:TRAIN_LOG"
+            if ($LASTEXITCODE -ne 0) { throw "train exited with $LASTEXITCODE" }
+          }
 
       # The measurement that matters, on the band the contract reserves for it: eval seeds
       # 4000..4019 are the model-selection split, scored by the policy's argmax (the behaviour CEM
@@ -156,7 +196,7 @@ jobs:
       # run *is* that decision. Above `easy` the promotion gate wants the previous stage's passing
       # eval log, so the same `prior_log` input is passed here.
       - name: Evaluate
-        if: ${{ inputs.evaluate }}
+        if: ${{ inputs.evaluate && inputs.command == 'train' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -182,5 +222,6 @@ jobs:
           path: |
             rust/train-*.json
             rust/train-*.log
+            rust/train-bc-*-report.json
             rust/eval-*.jsonl
             rust/eval-*.log
