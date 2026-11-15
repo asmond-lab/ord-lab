@@ -389,6 +389,48 @@ pub const BASE_ATTACK_TYPE_ROWS: &[(&str, &str)] = &[
     ("ushd", "normal"),
 ];
 
+/// Base `propWin` for every `w3u` parent, in **degrees** (FOUNDATION checkpoint 28).
+///
+/// `propWin` is the column `UnitData.slk` keeps the propulsion window in; the object editor's
+/// `war3map.w3u` override is `uprw` ("Movement - Prop Window"), and a unit whose row leaves it alone
+/// stands in its parent's value. Read from the public mirror
+/// `theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/UnitData.slk` (column `propWin`), the same
+/// repository [`BASE_WEAPON_ROWS`] cross-checks `UnitWeapons.slk` against. Over all 836 rows of that
+/// table the value is 60 for 731, 61 for 76 (the `u`-prefixed undead units, `ushd` among them), 15
+/// for 15, 30 for 13 and 170 once; every one of this map's 16 parents is 60 except `ushd` at 61.
+///
+/// The unit is degrees: `common.j` :17098-:17105 says `GetUnitDefaultPropWindow` returns the default
+/// **in degrees** and calls that "the odd case in the asymmetric prop window API", while
+/// `GetUnitPropWindow` :17073 and `SetUnitPropWindow` :17033 are in radians, and Blizzard.j's
+/// `SetUnitPropWindowBJ` :8380 multiplies its degrees argument by `bj_DEGTORAD` before the call.
+pub const BASE_PROP_WINDOW_ROWS: &[(&str, f32)] = &[
+    ("Hvwd", 60.0),
+    ("ewsp", 60.0),
+    ("hbla", 60.0),
+    ("hfoo", 60.0),
+    ("hhou", 60.0),
+    ("hpea", 60.0),
+    ("hrif", 60.0),
+    ("hvlt", 60.0),
+    ("ncp2", 60.0),
+    ("ndog", 60.0),
+    ("nfgo", 60.0),
+    ("nfro", 60.0),
+    ("nrac", 60.0),
+    ("ogru", 60.0),
+    ("otbk", 60.0),
+    ("ushd", 61.0),
+];
+
+/// The parent's base `propWin` in degrees from [`BASE_PROP_WINDOW_ROWS`], or `None` for an unknown
+/// parent.
+pub fn base_prop_window(parent: &str) -> Option<f32> {
+    BASE_PROP_WINDOW_ROWS
+        .iter()
+        .find(|(raw, _)| *raw == parent)
+        .map(|(_, degrees)| *degrees)
+}
+
 /// The parent's base `atkType1` from [`BASE_ATTACK_TYPE_ROWS`], or `None` for an unknown parent.
 pub fn base_attack_type(parent: &str) -> Option<&'static str> {
     BASE_ATTACK_TYPE_ROWS

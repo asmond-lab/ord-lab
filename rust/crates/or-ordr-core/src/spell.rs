@@ -346,6 +346,32 @@ pub fn world_natives_cp27() -> Vec<&'static str> {
     out
 }
 
+/// FOUNDATION checkpoint 28: the prop-window pair (`Caps::prop_window`).
+///
+/// * `GetUnitPropWindow` (common.j :17073-:17079: "Returns a unit's propulsion window angle in
+///   radians") is the map's own busy flag: all 8 reads are `GetUnitPropWindow(u)*bj_RADTODEG != 64.`
+///   (`:7749`, `:17235`, `:27600`, `:31079`, `:32920`, `:74553`, `:77516`, `:77572`), three of them
+///   on the body being attacked (`GetTriggerUnit()`), i.e. a lane row or the stage.
+/// * `SetUnitPropWindow` (:17014-:17037) is written only through Blizzard.j `SetUnitPropWindowBJ`
+///   (:8380-:8390), which clamps its argument to [1, 359] and multiplies by `bj_DEGTORAD`; every
+///   one of the map's 8 writes is `SetUnitPropWindowBJ(u,64.)` on the next line of such a guard.
+///
+/// The value comes from the type's own `war3map.w3u` `uprw` (degrees) or its parent's `propWin`
+/// ([`crate::unit::BASE_PROP_WINDOW_ROWS`]), and is carried in radians, the native's own unit.
+pub const CP28_NATIVES: &[&str] = &["GetUnitPropWindow", "SetUnitPropWindow"];
+
+/// [`world_natives_cp27`] with the checkpoint-28 natives added (reporting only; see
+/// [`CP28_NATIVES`]).
+pub fn world_natives_cp28() -> Vec<&'static str> {
+    let mut out = world_natives_cp27();
+    for name in CP28_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// FOUNDATION checkpoint 22 (extended at checkpoint 23 and 24): which of the newer world natives
 /// [`WorldHost`] answers.
 ///
@@ -411,6 +437,11 @@ pub struct Caps {
     /// is added ([`CP27_NATIVES`] is empty): `IssueImmediateOrder` and `IssueImmediateOrderById` are
     /// already listed, so this is a widening like checkpoint 26's [`Caps::body_order`].
     pub body_metamorphosis: bool,
+    /// FOUNDATION checkpoint 28: the prop-window pair ([`CP28_NATIVES`]) on a world body. The value
+    /// is the type's `uprw` (degrees) or its parent's `propWin`
+    /// ([`crate::unit::BASE_PROP_WINDOW_ROWS`]), held in radians; a write during a dispatch comes
+    /// back as [`Effect::PropWindow`] and a later read answers it. See [`WorldUnit::prop_window`].
+    pub prop_window: bool,
 }
 
 impl Caps {
@@ -432,6 +463,7 @@ impl Caps {
         body_order: false,
         acquire_range: false,
         body_metamorphosis: false,
+        prop_window: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -450,6 +482,7 @@ impl Caps {
         body_order: false,
         acquire_range: false,
         body_metamorphosis: false,
+        prop_window: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -468,6 +501,7 @@ impl Caps {
         body_order: false,
         acquire_range: false,
         body_metamorphosis: false,
+        prop_window: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -488,6 +522,7 @@ impl Caps {
         body_order: false,
         acquire_range: false,
         body_metamorphosis: false,
+        prop_window: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -507,15 +542,21 @@ impl Caps {
         body_metamorphosis: true,
         ..Caps::CP26
     };
+    /// FOUNDATION checkpoint 28: the checkpoint-27 answers, plus the prop-window pair
+    /// (`Caps::prop_window`).
+    pub const CP28: Caps = Caps {
+        prop_window: true,
+        ..Caps::CP27
+    };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP27`] as of checkpoint 27, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-27 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP28`] as of checkpoint 28, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-28 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`],
-/// [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier behaviour; the sample must be
-/// re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP27;
+/// describes. Reverting to [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`],
+/// [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier behaviour; the sample
+/// must be re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP28;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -1242,6 +1283,13 @@ pub struct WorldUnit {
     /// guessing (`docs/engine-external-evidence.md` Step43 records the same gap for the wave
     /// units' attack range).
     pub move_speed: Option<f32>,
+    /// FOUNDATION checkpoint 28: the body's propulsion window in **radians**, the unit of
+    /// `GetUnitPropWindow` (common.j :17073-:17079). It is the type's own `war3map.w3u` `uprw`
+    /// (degrees) or its parent's `propWin` ([`crate::unit::BASE_PROP_WINDOW_ROWS`]) - both degrees,
+    /// converted at the read - and the episode's last `SetUnitPropWindow` write wins over it
+    /// ([`Effect::PropWindow`]). The map itself uses the value as a per-unit busy flag: it writes
+    /// 64° while a scripted animation runs and tests `*bj_RADTODEG != 64.` before starting one.
+    pub prop_window: Option<f32>,
 }
 
 /// Handlers whose dispatch never reached an unmodelled native over the sample
@@ -1327,6 +1375,11 @@ pub enum Effect {
     /// number (common.j :19417), but the map uses the slot as an array index (the 13 damage meters
     /// of checkpoint 20), so the episode keeps it per body key.
     UserData { target: Body, key: u64, value: i32 },
+    /// FOUNDATION checkpoint 28: `SetUnitPropWindow(u, radians)` on a world body. The engine keeps
+    /// the value as the unit's own propulsion window, so the episode keeps it per body key and a
+    /// later `GetUnitPropWindow` answers it. The map writes 64° through `SetUnitPropWindowBJ` as a
+    /// busy flag (`:7755` and 7 more).
+    PropWindow { target: Body, key: u64, value: f32 },
 }
 
 /// The episode side of the bridge.
@@ -1359,6 +1412,9 @@ pub struct WorldHost<'w> {
     pub forms: &'w BTreeMap<i32, BTreeMap<i32, i32>>,
     /// Buffs landed (`Some`) or stripped (`None`) during this dispatch, by unit key and id.
     pub buff_set: BTreeMap<u64, BTreeMap<i32, Option<Buff>>>,
+    /// FOUNDATION checkpoint 28: the value a dispatch wrote with `SetUnitPropWindow`, by unit key
+    /// (a later read in the same dispatch sees it, like `mana_set`/`life_set`).
+    pub prop_window_set: BTreeMap<u64, f32>,
     /// FOUNDATION checkpoint 22: the `Caps` this dispatch answers under ([`LAYER_CAPS`] wins in
     /// the episode; the checkpoint-22 tests pass [`Caps::CP22`]).
     pub caps: Caps,
@@ -2155,6 +2211,42 @@ impl Host for WorldHost<'_> {
                 // acquisition range; nothing in the sample reads one either.
                 None => return Err(VmError::Unsupported("GetUnitAcquireRange of a non-world unit".into())),
             },
+            // FOUNDATION checkpoint 28: common.j :17073-:17079 `GetUnitPropWindow` of a world body,
+            // "a unit's propulsion window angle in radians". The eight map reads are the freeze
+            // guard `GetUnitPropWindow(u)*bj_RADTODEG != 64.` (:7749, :17235, :27600, :31079,
+            // :32920, :74553, :77516, :77572), so the answer is the value the episode presents: the
+            // value a write in this dispatch set, else the body's own ([`WorldUnit::prop_window`],
+            // the type's `uprw` or its parent's `propWin` in radians).
+            "GetUnitPropWindow" if self.caps.prop_window => match self.world(st, &arg(0)) {
+                Some(w) => match self.prop_window_set.get(&w.key).copied().or(w.prop_window) {
+                    Some(value) => Value::Real(value),
+                    None => return Err(VmError::Unsupported("GetUnitPropWindow of a type with no prop window".into())),
+                },
+                // A script dummy's prop window is not read anywhere in the script (all 8 reads are
+                // of `GetTriggerUnit()`, a world body), so a dummy read stays unmodelled.
+                None => return Err(VmError::Unsupported("GetUnitPropWindow of a non-world unit".into())),
+            },
+            // FOUNDATION checkpoint 28: common.j :17014-:17037 `SetUnitPropWindow(u, radians)`. The
+            // map calls it only as Blizzard.j `SetUnitPropWindowBJ(u, degrees)` (:8380-:8390), which
+            // clamps to [1, 359] and converts; the write lands on the body and is carried back as
+            // [`Effect::PropWindow`] so a later attack's guard reads the same value.
+            "SetUnitPropWindow" if self.caps.prop_window => {
+                match self.world(st, &arg(0)) {
+                    Some(w) => {
+                        let (key, body) = (w.key, w.body);
+                        let value = r(1);
+                        self.prop_window_set.insert(key, value);
+                        self.effects.push(Effect::PropWindow { target: body, key, value });
+                    }
+                    // A script dummy's window is not a state the port holds (a dummy has no
+                    // movement gate to read it back from); a null unit is a no-op.
+                    None if arg(0).handle().is_some() => {
+                        return Err(VmError::Unsupported("SetUnitPropWindow of a non-world unit".into()))
+                    }
+                    None => {}
+                }
+                Value::Null
+            }
             "GetUnitCurrentOrder" if self.caps.current_order => {
                 let target = arg(0);
                 match st.unit(&target).map(|u| (u.host_key, u.order)) {
@@ -2451,7 +2543,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -2521,7 +2613,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
@@ -2578,7 +2670,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
@@ -2626,7 +2718,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -2912,6 +3004,7 @@ mod tests {
             order,
             move_speed: map.spell_move_speed(raw),
             acquire_range: map.spell_acquire_range(raw),
+            prop_window: map.spell_prop_window(raw),
         };
         let lane_abil = BTreeMap::from([(type_id("A901"), 1), (type_id("A11S"), 21)]);
         let stage_abil = BTreeMap::from([(type_id("A904"), 1), (type_id("A04Q"), 21)]);
@@ -3063,6 +3156,7 @@ mod tests {
             order: None,
             move_speed: None,
             acquire_range: None,
+            prop_window: None,
         };
         let words = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
         let a096 = words("air,invulnerable,organic,self,neutral,ground,friend,player");
@@ -3282,6 +3376,7 @@ mod tests {
             morphs: &layer.morphs,
             forms: &layer.forms,
             buff_set: BTreeMap::new(),
+            prop_window_set: BTreeMap::new(),
             caps,
             stage_index: None,
             order_names: &layer.order_names,
@@ -3672,6 +3767,110 @@ mod tests {
         match host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), morph]) {
             Err(VmError::Unsupported(_)) => {}
             other => panic!("metamorphosis under the checkpoint-26 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 28: the propulsion window the engine reports is the type's own
+    /// `war3map.w3u` `uprw` (degrees) or, when the row leaves it alone, its `w3u` parent's
+    /// `propWin` ([`crate::unit::BASE_PROP_WINDOW_ROWS`], `UnitData.slk`, which is 60° for 731 of
+    /// its 836 rows and 61° for the 76 `u`-prefixed undead ones). Checkpoints 22 and 23 read the
+    /// field `ucpt` as the window; `ucpt` is the unit's **cast point** (0.0-0.225 s here, beside
+    /// `ucbs`, the cast backswing), and the window is `uprw`.
+    #[test]
+    fn the_prop_window_is_the_types_uprw_or_its_parents_propwin() {
+        let map = MapData::global().expect("map");
+        // `h013` overrides no window; its parent `hrif` is the 60° base row.
+        assert!(map.field("h013", "uprw").is_none());
+        assert_eq!(map.spell_prop_window("h013"), Some(60.0f32.to_radians()));
+        // ... and what it does carry as `ucpt` is a cast point, not an angle.
+        let ucpt = map.real_or("h013", "ucpt", -1.0);
+        assert!((0.0..1.0).contains(&ucpt), "ucpt {ucpt} is an animation timing");
+        assert!(map.field("h013", "ucbs").is_some(), "the cast backswing beside it");
+        // The map's own overrides are degrees: 65° for 89 types, 180° for 3, 1° for 1.
+        assert_eq!(map.spell_prop_window("o032"), Some(65.0f32.to_radians()));
+        // The undead base row is the one parent that is not 60°.
+        assert_eq!(crate::unit::BASE_PROP_WINDOW_ROWS.len(), 16);
+        assert_eq!(crate::unit::base_prop_window("ushd"), Some(61.0));
+        // The stage body's type has no row of its own either: its parent `nfgo` decides.
+        assert_eq!(map.spell_prop_window(crate::story::STAGES[0].unit), Some(60.0f32.to_radians()));
+        assert_eq!(map.spell_prop_window("nope"), None, "a type that is not in the .w3u");
+    }
+
+    /// FOUNDATION checkpoint 28: `GetUnitPropWindow` answers the body's window in radians and
+    /// `SetUnitPropWindow` lands on the body as [`Effect::PropWindow`], which the same dispatch then
+    /// reads back. The map's own write is `SetUnitPropWindowBJ(u,64.)` - 64° as the native takes it -
+    /// and its next guard is `GetUnitPropWindow(u)*bj_RADTODEG != 64.`, i.e. 60° for a fresh body.
+    #[test]
+    fn a_bodys_prop_window_is_read_and_the_scripts_write_lands_on_it() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+        let mut ex = Exec { prog: &layer.prog };
+        {
+            let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP28);
+            for body in [lane, stage] {
+                let window = host.native(&mut ex, &mut vm, "GetUnitPropWindow", &[Value::Handle(body)]).expect("window");
+                assert_eq!(window, Value::Real(60.0f32.to_radians()), "a fresh body stands in its base row");
+            }
+            // `call SetUnitPropWindowBJ(pBt,64.)`: Blizzard.j :8380-:8390 clamps and converts.
+            let busy = Value::Real(64f32.to_radians());
+            host.native(&mut ex, &mut vm, "SetUnitPropWindow", &[Value::Handle(lane), busy.clone()]).expect("write");
+            assert_eq!(host.effects, [Effect::PropWindow { target: Body::Lane(0), key: lane_key(0, 1), value: 64f32.to_radians() }]);
+            assert_eq!(
+                host.native(&mut ex, &mut vm, "GetUnitPropWindow", &[Value::Handle(lane)]).expect("re-read"),
+                busy,
+                "the write is the next read's answer, the value the map's guard tests against 64"
+            );
+            assert_eq!(
+                host.native(&mut ex, &mut vm, "GetUnitPropWindow", &[Value::Handle(stage)]).expect("the other body"),
+                Value::Real(60.0f32.to_radians()),
+                "a write to one body says nothing about another"
+            );
+        }
+        // Under the checkpoint-27 configuration the pair is not answered at all.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP27);
+        match host.native(&mut ex, &mut vm, "GetUnitPropWindow", &[Value::Handle(lane)]) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "GetUnitPropWindow"),
+            other => panic!("the prop window under the checkpoint-27 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 28: `MathRound` answers an exact half rather than refusing it. The
+    /// engine's own tie rule is still unevidenced (checkpoint 18 held the native back for exactly
+    /// that reason), so the answer is safe only because of where this script's values can go: all
+    /// six call sites compute `K*255*0.01`, clamp the result to 0..255 and pass it as the **alpha**
+    /// of `SetUnitVertexColor`, a presentation write the port models as a no-op and nothing reads
+    /// back. This test pins all six: a seventh site, or one whose value reaches a number, would make
+    /// the answer a different claim.
+    #[test]
+    fn the_math_round_sites_feed_only_the_vertex_colour() {
+        let script = &MapData::global().expect("map").script;
+        let sites: Vec<usize> = script.match_indices("MathRound(").map(|(at, _)| at).collect();
+        assert_eq!(sites.len(), 6, "the script's MathRound sites");
+        for at in sites {
+            let start = script[..at].rfind('\n').map_or(0, |i| i + 1);
+            let end = script[at..].find('\n').map_or(script.len(), |i| at + i);
+            let line = &script[start..end];
+            // `set FYt=MathRound(tYt)` - the integer local the site writes.
+            let local = line
+                .starts_with("set ")
+                .then(|| line["set ".len()..].split('=').next())
+                .flatten()
+                .unwrap_or_else(|| panic!("site shape: {line}"));
+            let rest = &script[end..];
+            let stop = rest.find("endfunction").unwrap_or(rest.len());
+            let body = &rest[..stop];
+            assert!(body.contains(format!("if {local}<0 then").as_str()), "{line}");
+            assert!(body.contains(format!("elseif {local}>$ff then").as_str()), "{line}");
+            let call = body.find("call SetUnitVertexColor(").unwrap_or_else(|| panic!("no vertex colour after {line}"));
+            let call_line = &body[call..body[call..].find('\n').map_or(body.len(), |i| call + i)];
+            assert!(call_line.ends_with(format!(",{local})").as_str()), "{call_line}");
         }
     }
 
@@ -4396,6 +4595,96 @@ mod tests {
             "SPELLCP26 clean25={} clean26={} added={added:?} dropped={dropped:?} census={}",
             clean25.len(),
             clean26.len(),
+            census.join(" | ")
+        );
+        print!("{lines}");
+    }
+
+    /// TEMPORARY measurement probe: prints the same 400-dispatch sample and fails, so cargo shows
+    /// the captured output. Not part of the checkpoint; it is removed before the pull request.
+    #[test]
+    fn spell_cp28_probe() {
+        let layer = layer_for_tests();
+        let mut clean27: Vec<&str> = Vec::new();
+        let mut clean28: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        for h in layer.handlers.values() {
+            let (cp27, _, _) = sample_handler_with(layer, Caps::CP27, &h.unit, 100);
+            let (cp28, rolled, errors) = sample_handler_with(layer, Caps::CP28, &h.unit, 100);
+            if cp27 == 400 {
+                clean27.push(h.unit.as_str());
+            }
+            if cp28 == 400 {
+                clean28.push(h.unit.as_str());
+            }
+            if cp28 != 400 {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
+                }
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                println!(
+                    "SPELLCP28\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}",
+                    h.unit, h.name, h.line, cp27, cp28, errors.len(), errors.first(), rolled.join(";")
+                );
+            }
+        }
+        let added: Vec<&str> = clean28.iter().copied().filter(|u| !clean27.contains(u)).collect();
+        let dropped: Vec<&str> = clean27.iter().copied().filter(|u| !clean28.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!("SPELLCP28SUM\tclean27={}\tclean28={}\tadded={added:?}\tdropped={dropped:?}", clean27.len(), clean28.len());
+        println!("SPELLCP28SUM\tcensus={}", census.join(" | "));
+        println!("SPELLCP28SUM\tclean28_list={:?}", clean28);
+        panic!("probe");
+    }
+
+    /// FOUNDATION checkpoint 28 report: the same 400-dispatch sample under [`Caps::CP28`] next to
+    /// [`Caps::CP27`], with the rollbacks that remain.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp28_report -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore]
+    fn spell_cp28_report() {
+        let layer = layer_for_tests();
+        let mut clean27: Vec<&str> = Vec::new();
+        let mut clean28: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
+        for h in layer.handlers.values() {
+            let (cp27, _, _) = sample_handler_with(layer, Caps::CP27, &h.unit, 100);
+            let (cp28, rolled, errors) = sample_handler_with(layer, Caps::CP28, &h.unit, 100);
+            if cp27 == 400 {
+                clean27.push(h.unit.as_str());
+            }
+            if cp28 == 400 {
+                clean28.push(h.unit.as_str());
+            }
+            if cp28 != 400 {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
+                }
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                lines.push_str(&format!(
+                    "SPELLCP28\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                    h.unit,
+                    h.name,
+                    h.line,
+                    cp27,
+                    cp28,
+                    errors.len(),
+                    errors.first(),
+                    rolled.join(";")
+                ));
+            }
+        }
+        let added: Vec<&str> = clean28.iter().copied().filter(|u| !clean27.contains(u)).collect();
+        let dropped: Vec<&str> = clean27.iter().copied().filter(|u| !clean28.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP28 clean27={} clean28={} added={added:?} dropped={dropped:?} census={}",
+            clean27.len(),
+            clean28.len(),
             census.join(" | ")
         );
         print!("{lines}");
