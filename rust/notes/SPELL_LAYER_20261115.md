@@ -1779,3 +1779,164 @@ port refuses rather than half-claiming). A `thunderbolt`/`carrionswarm` order th
 * The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
   violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
   measurement, as at every checkpoint since 22.
+
+## Checkpoint 33 (2026-11-16): the player's purse, the rows a runtime adds, and a null location
+
+### The levers this batch was aimed at
+
+Checkpoint 32 closed with the census naming `GetPlayerState` (800 mentions over two handlers),
+`timer:UnitAddAbility A0PW on a dummy` (800) and `location read of null` (696) as the three largest
+items left, and the brief for this checkpoint named exactly those three. Each one turned out to be a
+gap of the port's rather than a refusal the map earned: the JASS line each remaining handler stops at
+(a temporary probe, commit `c8c97b3`, run 43743870868) put all three on script lines that are not
+doing anything exotic.
+
+### 1. `GetPlayerState` / `SetPlayerState`: the player's purse
+
+**What the engine does.** `GetPlayerState(whichPlayer, whichPlayerState)` (common.j :18665) reads one
+of the engine's per-player counters and `SetPlayerState` (:18679) writes it; `ConvertPlayerState` is
+an identity (:13008), so the constants in common.j are the integers the script passes. The map's
+263 mentions are all three of `PLAYER_STATE_RESOURCE_GOLD` (47), `.._LUMBER` (80) and
+`.._FOOD_USED` (142).
+
+**Why only two of the three are modelled.** Gold and lumber are *counters*: the script's own
+`SetPlayerState` writes are their whole story (`b9o`'s launch grant is `episode::START_GOLD`, and
+the port already owned that number through the oracle). Food is a *derived* number: the engine
+recomputes it from the units a player owns (common.j :17833 spells the identity out for a revive),
+so it is not a counter at all, and the map's 142 reads are all stack depths (`:6248`
+`if GetPlayerState(...,FOOD_USED)<4`) that a store seeded at 0 would answer wrongly on every call.
+`PLAYER_STATE_GOLD_GATHERED` (`b9o` :36400) is the one other state the script names; it is a
+statistic, refused with the rest. See `docs/engine-external-evidence.md`
+`engine-external:player-state-store`.
+
+**What the port claims.** The store is the VM's own ([`VmState::player_states`]), seeded from the
+episode before every dispatch (`Player(0)`, the army's owner, gets the episode's gold and lumber)
+and written back through the new [`Effect::PlayerState`] when a dispatch lands. A read answers the
+store's value, an unwritten counter reads 0, and a rolled-back dispatch restores the purse like any
+other write. A write to any other player is the map's own computer player's purse: stored, mirrored
+in the effect, and ignored by the episode.
+
+**What it moved.** `h0AC` (`Gso` :14248) finishes - its 400 failures were `GetPlayerState(Lso,
+PLAYER_STATE_RESOURCE_LUMBER)` at :14264, the attacker's own kill reward, and the handler is now in
+the timer pin (92) and the buff pin (a `B02X` bloodlust of 5.0 attack speed beside the stun).
+`h06A` (`ypF` :78547) does **not** finish: its `GetPlayerState` (:7212, `dHF(as,2,...)`) was one arm
+of a machine whose deeper path still stops at the `e0MB` dummy its timer creates.
+
+**Residuals.** `PLAYER_STATE_RESOURCE_FOOD_USED` and every other state keep refusing, with the
+number in the reason (`GetPlayerState of state 5`). A player-local the script leaves null (`p = -1`)
+refuses rather than storing under a key no player has.
+
+### 2. A runtime `UnitAddAbility` of an order-only row on a dummy
+
+**What the map does.** `jko` (:21549-:21555) creates the map's per-player helper `h068` (an `hrif`
+child, `uaen` 0, `uabi` `Aloc,Avul` - inert) and gives it five rows with `UnitAddAbility`;
+`DJF` (:18183-:18188) and `wtF` (:18771-:18775) do the same for two more helpers. The rows are
+written at runtime, so checkpoint 32's `uabi`-kit admission never saw them: every one of these
+handlers was refused at the *write* (`UnitAddAbility A0PW on a dummy`, 800 census mentions),
+not at the order.
+
+**What the rows are.** `A0PW` is an `AHtb` row (`abuf` `B02D`, `Inf1` 0.35, `adur` 11) and `A0PU`
+an `Arej` row - and `AHtb` is already an order-only base ([`ORDER_ONLY_BASES`]), while `Arej`
+("Rejuvination", CASC `AbilityData.slk` comment column) is a unit-target active whose payload is its
+heal-over-time buff, order-only in the same sense. `A0UE` (an `AHtb` row) and `A0VS` (an `AUcs` row)
+were already covered by their bases; `A0QD` (`ACac`, an aura), `A069` (`ANst`), `A176` (`AEfk`),
+`A0PU` (`Arej`), `A0PW`/`A11L`/`A0PV` (`AUfa`) and the rest of the census's bases are a passive or an
+unmodelled active, and stay refused. `Ainf` and `Arej` join [`ORDER_ONLY_BASES`]; the admission is
+the same one checkpoint 32 gave a `uabi` kit ([`Caps::dummy_order_add`]), and every order that names
+one of the rows is refused by [`Caps::dummy_order_only`] exactly as before.
+
+**What it moved.** `H08Z` (`KtF` :18790) finishes - its 200 failures were `UnitAddAbility A0UE on a
+dummy`, and the handler is now in the buff pin (an unnamed stun from the row's `AHtb` order). The
+800-mention `A0PW` cluster itself does **not** finish: `h07M`/`h0BW` (`Qko` :25346) stop at the
+`innerfire` order the row exists for (`IssueTargetOrder(Fko,"innerfire",qjo)` :25368), which is the
+honest place - the buff's armour/agreement term is not modelled.
+
+**Residuals.** Auto-cast: Inner Fire and Frost Armor are both auto-castable in the engine, and the
+port has never modelled auto-cast for any base (`Awfb`/`AUfa`/`Ablo`/`Aslo` are answered only as
+ordered casts, checkpoint 17). A dummy that stands for a second holding one could in principle fire
+it on its own; the port drops that, as it always has. The two rows' own effects (the `B02D` buff's
+agreement/armour, the heal) stay unmodelled with the orders that would carry them.
+
+### 3. A null location reads as the map origin
+
+**What the engine does.** Hive "What can remove your location without you even knowing of it?"
+(thread 274152), Dr Super Good: "null is a valid value and will be returned by many natives when a
+reasonable location is not possible (eg the position of a null unit). For robustness most natives
+treat null as a location of (0,0) which is usually the middle of the playfield." See
+`docs/engine-external-evidence.md` `engine-external:null-location-is-origin`.
+
+**What the port claims.** `GetLocationX(null)`/`GetLocationY(null)` answer `0.0` (which is what
+`AngleBetweenPoints`, `Blizzard.j` :3050, and `DistanceBetweenPoints`, :3059, are made of),
+`GetUnitLoc(null)` answers a null location, and `IsUnitInRangeLoc(u, null, d)` tests against (0,0) -
+all three with the same reading. The citation says "most natives", not which ones, so
+`CreateUnitAtLoc(..., null, ...)` keeps refusing: placing a dummy at the origin is a number the port
+would be inventing, not reading.
+
+**What it moved.** `h04Q` (`oGt` :62764) moves from `location read of null` (its `GetUnitLoc` at
+:62789) to `GetItemCharges` (:61557), `H0B2`/`H0B3` (`UxF` :30838, `cxF` :38588) to a
+`GetUnitMoveSpeed` of a type with no `umvs`, and `h04B` (`FFF` :11827) to `SetUnitMoveSpeed` and the
+`h0BH` dummy. None of the four finishes; all four move deeper, the shape every checkpoint since 25
+recorded. The `location read of null` census key is gone entirely.
+
+**Residuals.** The three `CreateUnitAtLoc of a null location` sites stay refused (`mEF` :60497,
+`pjo` :24631, `Ogo` :38063).
+
+### The measurement (probe run 43749722880, spell tests 43752227002)
+
+* The 400-dispatch sample goes **166 -> 168** under `Caps::CP33`:
+  `added = ["H08Z", "h0AC"]`, `dropped = []`. The remaining census is the 64 keys the
+  `spell_cp33_report` probe prints (run 43749722880), headed by `dummy <type> carries abilities`
+  (31 types), `UnitAddAbility <base> on a dummy` (18 bases), `UnitCountBuffsEx` (4),
+  `GetItemCharges` (5), `dreadlordinferno out of range` (2) and the two `carrionswarm`/`thunderbolt`
+  refusal keys.
+* The sample's timer window is **1.5 s of game time**, down from checkpoint 32's 30 s
+  ([`SAMPLE_WINDOW`]). The window is not what makes a handler clean or dirty - it is how long after
+  the attack the port pumps the machine's own timers - but the null-location answer of this
+  checkpoint lets the map's stage machines run to their own end, and at a 0.02-0.05 s cadence 30 s
+  cost up to 1,500 callbacks per dispatch, which put the sample over seven minutes per handler
+  (`H0B2` 271 s measured, run 43749178662). A dispatch that rolls back also stops the pump at once
+  now, which it never needed not to before. Every handler counted clean was clean through the whole
+  path it can reach in the episode's own 600-tick lane tick (the `dispatched_handlers_...` pin, next).
+* Two pins moved, both honestly:
+  * `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` - `with_timers` 82
+    -> **92** (`h0AC`, whose reward runs on a timer), `with_buffs` 69 -> **71** (`H08Z` an unnamed
+    stun from its dummy's `A0UE` order, `h0AC` a `B02X` bloodlust of 5.0). The pinned rollback map
+    is unchanged, so no new handler rolls back deeper inside a 600-tick episode than the sample
+    says.
+  * `spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses` now pins
+    `LAYER_CAPS == Caps::CP33`, with the native chain one link longer ([`CP33_NATIVES`] =
+    `GetPlayerState`, `SetPlayerState`).
+* The spell tests are green after those: **56 passed, 0 failed, 12 ignored** under `spell::`
+  (checkpoint 32's 53 plus this checkpoint's three - the player-state pair, the null-location
+  origin, and the runtime order-only row; checkpoint 32's `IsUnitInRangeLoc` test now also covers
+  the origin reading), run 43752227002.
+* Windows note: the self-hosted runner cannot build the workspace today (`wgpu-hal` 29.0.4 fails
+  against the `windows` crate versions `gpu-allocator` 0.28 resolves, an upstream conflict of the
+  `or-ordr-mlp` lane, not of this checkpoint); the final gate is the Ubuntu `CI` workflow, which
+  builds the whole workspace on the pinned 1.93.1.
+
+### Inside an episode
+
+* The purse a script sees is the episode's own: gold spent by `SetPlayerState` is gold the episode
+  no longer has, and a read of player 0's gold is the number the oracle tracks.
+* A helper dummy (`h068`) is placed, takes its rows, and stands there; the one thing its rows are
+  for is refused, not dropped.
+* A machine slot nobody wrote reads as the map origin, and the angle between it and anything else is
+  the answer the script computes - not a rollback.
+
+### Residuals recorded
+
+* The player-state pair: food and every other state refused; a null player refused; a write to a
+  computer player's purse is stored but read by nothing.
+* The runtime order-only row: auto-cast is not modelled (as at checkpoint 17); the two new rows'
+  own effects are unmodelled with their orders; the 18 other bases in the census stay refused at the
+  write.
+* The null location: `CreateUnitAtLoc(..., null, ...)` stays refused; the coordinate readers
+  (`GetUnitX/Y/Facing`) of a null unit stay refused (the citation covers the location, not the
+  coordinate readers).
+* The three checked-and-refused items of checkpoint 32 (§4 there) stand: item charges would need the
+  soul counter unified, `UnitCountBuffsEx` the full engine buff set, and a world body's `SetUnitX` a
+  world-to-lane projection.
+* The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
+  violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
+  measurement, as at every checkpoint since 22.

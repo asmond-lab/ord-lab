@@ -977,6 +977,14 @@ pub struct VmState {
     /// initialisation host) because the stage body's damage meter (`b7F` :36289) asks a dispatch
     /// `GetPlayerController` on the damage source's owner.
     pub player_controllers: BTreeMap<i32, i32>,
+    /// FOUNDATION checkpoint 33: the player-state store - `SetPlayerState`'s money counters, by
+    /// (player index, `playerstate`) -> value. The engine keeps one such counter per player and
+    /// state; a read answers the stored value and an unwritten one the type's zero (`GetPlayerState`
+    /// of a state nothing wrote is 0, the way `LoadInteger` of an unsaved key is). Only the two the
+    /// port can own are ever stored ([`crate::spell::PLAYER_STATE_RESOURCE_GOLD`] and
+    /// [`crate::spell::PLAYER_STATE_RESOURCE_LUMBER`]); the episode presents its own purse for
+    /// `Player(0)` before a dispatch and applies a write back.
+    pub player_states: BTreeMap<(i32, i32), i32>,
 }
 
 /// Undo log: a dispatch that reaches an unmodelled native is rolled back, so a handler either
@@ -1000,6 +1008,8 @@ enum Undo {
     Unit(u32, VmUnit),
     Table((u32, i32, i32), Option<Value>),
     HostUnit(u64),
+    /// FOUNDATION checkpoint 33: a `SetPlayerState` write.
+    PlayerState((i32, i32), Option<i32>),
 }
 
 /// The world behind the VM.
@@ -1050,6 +1060,7 @@ impl VmState {
             start_locs: BTreeMap::new(),
             player_starts: BTreeMap::new(),
             player_controllers: BTreeMap::new(),
+            player_states: BTreeMap::new(),
         };
         for p in 0..PLAYER_SLOTS {
             st.alloc(HandleObj::Player(p));
@@ -1103,6 +1114,12 @@ impl VmState {
                     match v {
                         Some(v) => self.tables.insert(k, v),
                         None => self.tables.remove(&k),
+                    };
+                }
+                Undo::PlayerState(k, v) => {
+                    match v {
+                        Some(v) => self.player_states.insert(k, v),
+                        None => self.player_states.remove(&k),
                     };
                 }
                 Undo::HostUnit(k) => {
@@ -1162,6 +1179,19 @@ impl VmState {
             self.log(|st| st.handles.get(h as usize).map(|o| Undo::Handle(h, o.clone())));
         }
         self.handles.get_mut(h as usize)
+    }
+
+    /// FOUNDATION checkpoint 33: one `SetPlayerState` write, journaled like a hashtable insert so a
+    /// dispatch that later rolls back leaves the purse as it was.
+    pub fn set_player_state(&mut self, player: i32, state: i32, value: i32) {
+        let k = (player, state);
+        self.log(|st| Some(Undo::PlayerState(k, st.player_states.get(&k).copied())));
+        self.player_states.insert(k, value);
+    }
+
+    /// The store's value, or the type's zero for a counter nothing wrote.
+    pub fn player_state(&self, player: i32, state: i32) -> i32 {
+        self.player_states.get(&(player, state)).copied().unwrap_or(0)
     }
 
     pub fn table_insert(&mut self, k: (u32, i32, i32), v: Value) {
@@ -1773,12 +1803,18 @@ impl Exec<'_> {
             "Location" => Value::Handle(st.alloc(HandleObj::Location(r(0), r(1)))),
             "GetLocationX" | "GetLocationY" => match a.first().and_then(|v| st.location(v)) {
                 Some((x, y)) => Value::Real(if name == "GetLocationX" { x } else { y }),
-                // A null location is read when a global the script fills outside the modelled
-                // path (an elapsed-time init trigger, an unported handler) is still unset here:
-                // unmodelled, not an engine fault.
-                None if matches!(a.first(), Some(Value::Null) | None) => {
-                    return Err(VmError::Unsupported("location read of null".to_owned()))
-                }
+                // FOUNDATION checkpoint 33: a null location reads as the map origin. The engine
+                // answers 0 for both coordinates rather than refusing: Hive "What can remove your
+                // location without you even knowing of it?" (274152), Dr Super Good: "null is a
+                // valid value and will be returned by many natives when a reasonable location is
+                // not possible (eg the position of a null unit). For robustness most natives treat
+                // null as a location of (0,0) which is usually the middle of the playfield."
+                // (`docs/engine-external-evidence.md` `engine-external:null-location-is-origin`).
+                // The map leans on it: a machine slot's location (`LoadLocationHandle(ZR,..)`)
+                // that its own stage never wrote is read by `AngleBetweenPoints` (`Blizzard.j`
+                // :3050) and `DistanceBetweenPoints` (:3059) in 6 of the 106 remaining handlers, so
+                // checkpoint 32's refusal was the port's gap, not the script's.
+                None if matches!(a.first(), Some(Value::Null) | None) => Value::Real(0.0),
                 None => return Err(st.rt("GetLocation of a non-location")),
             },
             "RemoveLocation" | "RemoveRect" => {

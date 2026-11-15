@@ -6266,6 +6266,18 @@ impl RoundCombat {
                 Effect::Aura { unit, source } => {
                     state.spell_auras.insert(unit, source);
                 }
+                // FOUNDATION checkpoint 33: a `SetPlayerState` write to a money counter. The purse
+                // the episode owns is `Player(0)`'s ([`Body::Army`]'s owner), which is what
+                // [`Self::spell_on_attack`] presents into the VM before the dispatch; a write to any
+                // other player is the map's own computer player's purse and no episode number reads
+                // it. Gold is the episode's `gold`; lumber its `lumber`.
+                Effect::PlayerState { player: 0, state: slot, value } => match slot {
+                    crate::spell::PLAYER_STATE_RESOURCE_GOLD => state.gold = value,
+                    crate::spell::PLAYER_STATE_RESOURCE_LUMBER => state.lumber = value,
+                    _ => {}
+                },
+                // Every other player's purse is the map's own.
+                Effect::PlayerState { .. } => {}
                 // FOUNDATION checkpoint 22: `SetUnitUserData` on a world body. The slot changes no
                 // unit number (common.j :19417); the map keeps per-player tallies in `oM[...]`
                 // indexed by it (the 13 damage meters of checkpoint 20).
@@ -6378,6 +6390,12 @@ impl RoundCombat {
         let max_level = layer.body_ability_levels.clone();
         let mut oi = state.shared.state();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
+        // FOUNDATION checkpoint 33: the purse a dispatch reads is the episode's own. The map's player
+        // 0 is the army's owner (`spell_world` presents it that way), so `GetPlayerState(Player(0),…)`
+        // must answer the episode's gold and lumber, and `SetPlayerState`'s write lands back on them
+        // through [`Effect::PlayerState`] in `spell_apply`.
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.on_attack(vm, &units, target, &max_level, &mut oi, now, &mut draw);
@@ -6422,6 +6440,9 @@ impl RoundCombat {
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else { return };
         let vm = std::sync::Arc::make_mut(arc);
+        // FOUNDATION checkpoint 33: the same presentation a dispatch gets (see `spell_on_attack`).
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.run_timers(vm, &units, now, &max_level, &mut oi, &mut draw);
@@ -8780,7 +8801,8 @@ mod tests {
         // `h03Z` - of which four start a timer here, for 82 of the 153. Checkpoint 32 adds the five
         // of its thirteen that reach a timer on this lane - `H095` (`Eht` :10670, the flying dummy's
         // 60-unit test) and the hero-bonus readers `H09A`/`H0AY`, `H09D`, `H09E` and `H0AE`, plus
-        // `h05I`/`h0A6`/`h0BC` from the `e01J` creation - for 91 of the 166.
+        // `h05I`/`h0A6`/`h0BC` from the `e01J` creation - for 91 of the 166. Checkpoint 33 adds
+        // `h0AC` (its `SetPlayerState` reward runs on a timer), for 92 of the 168.
         assert_eq!(
             with_timers,
             [
@@ -8789,7 +8811,7 @@ mod tests {
                 "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046",
                 "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S", "h05V", "h06V", "h071", "h077", "h07I",
                 "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0",
-                "h0A1", "h0A3", "h0A6", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+                "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
                 "h0CP",
             ]
         );
@@ -8811,12 +8833,15 @@ mod tests {
         // :70129) / `h0CE` (`F1o` :11114) a `B07E` frost armour beside `A109`, for 60 of the 153.
         // Checkpoint 32 adds nine: `H09A`/`H0AY`/`H09D`/`H09E` reach a `Bslo` slow (the two `XOo`
         // bodies 0.5, `vat`/`Qat` 2.5), `H095` an unnamed stun, `h03Y`/`h076` an unnamed stun,
-        // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166.
+        // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166. Checkpoint 33 adds
+        // `H08Z`, whose dummy's `A0UE` `AHtb` row is ordered at a body for an unnamed stun, for 70
+        // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust.
         assert_eq!(
             with_buffs,
             [
                 ("H05N", stun.clone()),
                 ("H08E", stun.clone()),
+                ("H08Z", stun.clone()),
                 ("H095", stun.clone()),
                 ("H097", stun.clone()),
                 ("H098", stun.clone()),
@@ -8879,6 +8904,7 @@ mod tests {
                 ("h09Y", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
                 ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h0AC", "B02X:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("h0BB", stun.clone()),
                 ("h0BC", stun.clone()),
                 ("h0BM", stun.clone()),

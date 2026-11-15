@@ -1110,3 +1110,79 @@ registered engine source, so the cast's damage is not modelled - only its refusa
 stun is refused on the same ground rather than modelled as the zero-damage stun the `Awfb` arm
 already knows, because that arm's shape is a *unit-target* cast the port admits only for the rows it
 has established.
+
+### engine-external:null-location-is-origin
+
+A `location` handle that holds no object reads as the map origin, not as a fault. Hive "What can
+remove your location without you even knowing of it?" (thread 274152), Dr Super Good: "null is a
+valid value and will be returned by many natives when a reasonable location is not possible (eg the
+position of a null unit). For robustness most natives treat null as a location of (0,0) which is
+usually the middle of the playfield." The same post separates the *variable* case that does abort a
+thread ("you never initialize it (only applies to arrays as non-array variables cause a thread crash
+in this case)") from the handle case that does not.
+
+What the port takes from it:
+
+* `GetLocationX(null)` and `GetLocationY(null)` answer `0.0`. That is what makes the map's own
+  machine-store reads work: `AngleBetweenPoints` (`Blizzard.j` :3050) and `DistanceBetweenPoints`
+  (:3059) call those two on the `ZR` slots a stage did not write (`oGt` :62789, `UxF` :30585,
+  `cxF` :38605), and the port's earlier refusal was its own gap rather than the script's.
+* `GetUnitLoc(null)` answers a null location - the post's own example ("the position of a null
+  unit").
+* `IsUnitInRangeLoc(u, null, distance)` tests against `(0,0)` for the same reason.
+
+What it does not: the post says "most natives", not which ones, so `CreateUnitAtLoc(..., null, ...)`
+keeps refusing. Placing a dummy at the origin is a number the port would be inventing; a *read* of
+`(0,0)` is the one the citation names. The map has three such creations in the remaining handlers
+(`mEF` :60497, `pjo` :24631, `Ogo` :38063) and they stay recorded as residuals.
+
+### engine-external:player-state-store
+
+`GetPlayerState`/`SetPlayerState` are the engine's per-player counters, and common.j fixes the two
+the port owns: `PLAYER_STATE_RESOURCE_GOLD = ConvertPlayerState(1)` (:3366) and
+`PLAYER_STATE_RESOURCE_LUMBER = ConvertPlayerState(2)` (:3371), `ConvertPlayerState` being an
+identity (:13008). A counter nothing wrote reads 0 - the same "unset means the type's zero" rule the
+port already applies to an unsaved hashtable key (`LoadInteger` of a missing key is 0, jassdoc
+common.j).
+
+`PLAYER_STATE_RESOURCE_FOOD_USED` (:3386, `ConvertPlayerState(5)`) is a *derived* number, not a
+counter: the engine recomputes it from the units a player owns (common.j :17833 spells the same
+identity for a revive: "PLAYER_STATE_RESOURCE_FOOD_USED + unit's food cost"). The map reads it 142
+times, always as a depth (`:6248` `if GetPlayerState(...,FOOD_USED)<4 then`), so a store seeded at 0
+would answer every one of those tests wrongly. It stays refused, and so does every other state the
+script names (`PLAYER_STATE_GOLD_GATHERED` in `b9o` :36400 is the one other).
+
+What the port does with a write: the value lands in the VM's store (so a later read in the same
+dispatch sees it, and a rollback restores it) and comes back as `Effect::PlayerState`. The episode
+mirrors it on the purse it owns - `Player(0)`, the army's owner - and presents that purse into the
+store before every dispatch, so a `GetPlayerState` of player 0's gold is the episode's gold and not
+a second, drifting counter.
+
+### engine-external:order-only-ability (checkpoint 33 extension)
+
+Two more bases are order-only in the same sense as `AHtb`/`AUcs`: `Ainf` and `Arej`, CASC
+3.0.1.24371 `AbilityData.slk` comments "Inner Fire" and "Rejuvination" (`scratch/cp31/AbilityData.slk`).
+Both are unit-target actives (`X11` 1 = normal target) whose payload is their buff (`B02D` on the
+map's `A0PW` row with `Inf1` 0.35 and `adur` 11; a heal over time for `A0PU`), with no aura behaviour,
+so a unit carrying one does nothing until it is ordered. The map orders them - `innerfire` at
+`:25368`, `:50956`, `:50959`, `:50962`, `:64675`, `rejuvination` at `:35980`, `:35983`, `:35986`,
+`:77391` - and the port refuses each of those orders instead of answering `false`, the checkpoint-32
+rule. What is different is *how the row arrives*: `jko` (:21549-:21555) and `DJF` (:18183-:18188)
+create the map's per-player helper `h068` and add the rows with `UnitAddAbility`, so the row is a
+runtime write on a dummy rather than part of a `uabi` kit. That write is admitted; the row's own
+effect stays unmodelled with the order that would carry it.
+
+One residual the two rows share with the four castable bases: auto-cast. Inner Fire and Frost Armor
+are both auto-castable in the engine, and the port has never modelled auto-cast for any base
+(`Awfb`/`AUfa`/`Ablo`/`Aslo` are answered only as ordered casts, checkpoint 17). A dummy that stands
+for a second holding one could in principle fire it on its own; the port drops that, as it always
+has.
+
+> Windows workspace note (checkpoint 33): the Fast Test (self-hosted) runner cannot build the
+> workspace (`cargo test --workspace`) today - `wgpu-hal` 29.0.4 fails to compile against the
+> windows crate versions `gpu-allocator` 0.28 resolves on that host (`dx12/suballocation.rs:83`,
+> `ID3D12Device`/`ID3D12Heap` trait bounds), an upstream dependency conflict of the
+> `or-ordr-mlp` lane, not of this checkpoint. The checkpoint's own measurement is `or-ordr-core`
+> (56 passed / 0 failed / 12 ignored under `spell::`, plus the rest of the crate through the CI
+> workflow's full run). The final gate is the Ubuntu `CI` workflow, which builds the whole
+> workspace on the pinned 1.93.1 toolchain.
