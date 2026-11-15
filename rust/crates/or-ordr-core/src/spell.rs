@@ -2889,9 +2889,11 @@ impl Host for WorldHost<'_> {
             // base (`AIam`/`AIsm`/`AIi*`/`Aamk`), none of the 15 `war3map.w3t` items sets an
             // attribute field (`Istr`/`Iagi`/`Iint`; all 15 are `soul`-parented, whose base row the
             // Step43 decode records as a charge counter), and the script never calls `SetHeroStr`,
-            // `SetHeroAgi`, `SetHeroInt` or `ModifyHeroStat`. So the bonus the port can establish is
-            // 0 for every body, and both forms answer the base; a source added later (an attribute
-            // item, an `Aamk` skill) would have to be modelled here instead of silently ignored.
+            // `SetHeroAgi` or `SetHeroInt`. (`ModifyHeroStat`, which it does call 24 times, sets the
+            // **base** attributes - a `SET` from another hero or `AIF`'s +10 - and both forms read
+            // that base.) So the bonus the port can establish is 0 for every body, and both forms
+            // answer the base; a source added later (an attribute item, an `Aamk` skill) would have
+            // to be modelled here instead of silently ignored.
             "GetHeroStr" | "GetHeroAgi" | "GetHeroInt" | "GetHeroLevel" => {
                 let Some((level, attrs)) = self.world(st, &arg(0)).and_then(|w| w.hero) else {
                     return Err(VmError::Unsupported(format!("{name} of a body without hero state")));
@@ -6385,14 +6387,20 @@ mod tests {
     /// The three sources the engine's `includeBonuses` reads are pinned empty here over the map's
     /// own files: no `war3map.w3a` row derives from an attribute-bonus base (`AIam`/`AIsm`/`AIi*`/
     /// `Aamk`), no `war3map.w3t` item sets an attribute field (`Istr`/`Iagi`/`Iint`), and the script
-    /// calls none of `SetHeroStr`/`SetHeroAgi`/`SetHeroInt`/`ModifyHeroStat`. An attribute item or
-    /// skill added later would need its own term here.
+    /// calls none of `SetHeroStr`/`SetHeroAgi`/`SetHeroInt`. An attribute item or skill added later
+    /// would need its own term here.
+    ///
+    /// `ModifyHeroStat` is **not** a bonus source: its 24 sites (8 x the three stats) either set a
+    /// unit's three attributes to another hero's (`bj_MODIFYMETHOD_SET`: `:13154-:13156`,
+    /// `:21883-:21885`, `:28833`, `:37956`, `:53974`, `:70069`, `:76881`) or add ten
+    /// (`:5402-:5404`, `AIF`), and both forms of the reads see a base-attribute change.
     #[test]
     fn no_source_in_the_map_adds_a_hero_attribute_bonus() {
         let map = MapData::global().expect("map");
-        for call in ["SetHeroStr(", "SetHeroAgi(", "SetHeroInt(", "ModifyHeroStat("] {
+        for call in ["SetHeroStr(", "SetHeroAgi(", "SetHeroInt("] {
             assert_eq!(map.script.matches(call).count(), 0, "{call}");
         }
+        assert_eq!(map.script.matches("ModifyHeroStat(").count(), 24, "the base-attribute writes");
         let Some(unpack) = unpack_dir() else {
             eprintln!("SKIP no_source_in_the_map_adds_a_hero_attribute_bonus: unpack missing");
             return;
