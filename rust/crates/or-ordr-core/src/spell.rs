@@ -5415,6 +5415,18 @@ mod tests {
                 ));
             }
         }
+        let added: Vec<&str> = clean27.iter().copied().filter(|u| !clean26.contains(u)).collect();
+        let dropped: Vec<&str> = clean26.iter().copied().filter(|u| !clean27.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP27 clean26={} clean27={} added={added:?} dropped={dropped:?} census={}",
+            clean26.len(),
+            clean27.len(),
+            census.join(" | ")
+        );
+        print!("{lines}");
+    }
+
     /// FOUNDATION checkpoint 30: `targets allowed` reads every parent's `targType` from the CASC
     /// `UnitData.slk` column ([`crate::unit::BASE_TARGETED_AS_ROWS`]). `Hvwd` - the parent of every
     /// `H###` hero body - is the one the inline list had left out, which is why a cast at a hero body
