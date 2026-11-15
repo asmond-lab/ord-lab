@@ -1,155 +1,144 @@
-# GitHub Actions (테스트 · 학습)
+# CI and the self-hosted runner
 
-| 경로 | 하는 일 | 도는 곳 |
+Two pure-Rust workflows live in this directory:
+
+| File | Where it runs | What it does |
 |---|---|---|
-| `.github/workflows/ci.yml` | `cargo test --workspace --locked --no-fail-fast` | GitHub 호스팅 러너 (`ubuntu-latest`) |
-| `.github/workflows/train.yml` | `or-ordr-cli train` (+ 홀드아웃 `eval`) → 아티팩트 | 지우 님 PC의 **self-hosted 러너** |
-| `docs/ci/github-actions-train.yml` | 위 학습 워크플로의 **권장판** (아래 2절에서 교체) | — |
+| `github-actions-ci.yml` | GitHub-hosted `ubuntu-latest` | `cargo test --workspace --locked --no-fail-fast` on every push and pull request |
+| `github-actions-train.yml` | a **self-hosted Windows runner** on your own PC | `cargo test --workspace --locked`, then `cargo run --release -p or-ordr-cli -- train` with the inputs you pick, then the holdout `eval`, and uploads the checkpoint and logs as an artifact |
 
-둘 다 **Rust만** 실행합니다(`cargo test`, `cargo build`, `cargo run`). Python·pytest 단계는 없습니다.
+Neither workflow runs Python. There is no Python left in the repository: the simulator, the learner,
+the CLI, the replay probe and the CI itself are Rust.
 
-## 0) 먼저 읽을 것: `train.yml`을 권장판으로 바꿔 주세요
+## Why they are here and not in `.github/workflows/`
 
-저장소에 들어 있는 `train.yml`은 학습을 돌리긴 하지만 세 가지가 걸립니다. `docs/ci/github-actions-train.yml`이
-그걸 고친 판본입니다.
+The GitHub App that commits to this repository does not hold the `workflows` permission, and GitHub
+refuses any push that creates or updates a workflow file without it:
 
-1. **홀드아웃을 매 실행마다 평가합니다.** `eval --seed-start 3000`은 승급 판정용 대역
-   (`3000..=3019`)입니다. 학습 계약은 이 대역을 **승급 판정 1회에만** 쓰라고 정해 두었는데, 매 학습
-   실행마다 돌리면 판정과 무관한 실행들이 대역을 계속 소비합니다. 권장판은 `evaluate_holdout`
-   입력(기본 **꺼짐**)으로 바꿔 이 평가를 선택으로 만듭니다.
-2. **매일 새벽 3시(KST) 스케줄 실행이 있습니다.** 위 평가와 겹치면 자는 동안 홀드아웃이 소비되고,
-   PC가 몇 시간씩 학습에 묶입니다. 권장판에는 스케줄이 없습니다(손으로 실행만).
-3. **`runs-on`에 `ord-lab` 라벨이 필요합니다.** 러너를 기본 라벨로 등록하면 잡히지 않습니다. 권장판은
-   기본 라벨(`self-hosted`, `Windows`, `X64`)만 봅니다.
+```
+! [remote rejected] feat/improve-learner-and-ci -> feat/improve-learner-and-ci
+  (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml`
+   without `workflows` permission)
+error: failed to push some refs to 'https://github.com/asmond-lab/ord-lab.git'
+```
 
-교체는 한 줄입니다(워크플로 파일은 이 저장소에 푸시하는 GitHub App이 쓸 수 없어서, 지우 님 계정으로
-한 번 해 주셔야 합니다):
+So the files are authored here, and installed into place by an account that may write workflows —
+your own machine's git identity, or the GitHub web UI. Grants are not needed for that; a normal
+push from your PC is enough.
 
-```powershell
-cd <ord-lab 경로>
-Copy-Item docs\ci\github-actions-train.yml .github\workflows\train.yml -Force
-git add .github/workflows/train.yml
-git commit -m "Scope the train workflow to a manual run and an opt-in holdout evaluation"
+### Installing a workflow
+
+```sh
+mkdir -p .github/workflows
+git mv docs/ci/github-actions-ci.yml    .github/workflows/ci.yml
+git mv docs/ci/github-actions-train.yml .github/workflows/train.yml
+git commit -m "Run the test suite and the training loop in Actions"
 git push
 ```
 
-웹 UI로 하셔도 됩니다: `.github/workflows/train.yml`을 열고 `docs/ci/github-actions-train.yml`
-내용을 그대로 붙여넣은 뒤 커밋. (교체 전에 스케줄이 먼저 돌지 않게 하려면, 교체 전까지
-`Actions` → `Train` → `...` → `Disable workflow`로 꺼 두시면 됩니다.)
+Or, in the web UI: **Add file → Create new file**, name it `.github/workflows/train.yml`, and paste
+the file's contents. Either way, keep the copy in `docs/ci/` in step with what is installed, so the
+workflow stays reviewable in the pull request that changed it.
 
-> 왜 `docs/ci/`에 사본을 두나: 이 저장소에 푸시하는 GitHub App에 `workflows` 권한이 없어
-> `.github/workflows/` 아래 파일은 App이 만들거나 고칠 수 없습니다:
->
-> ```
-> ! [remote rejected] ... (refusing to allow a GitHub App to create or update workflow
->   `.github/workflows/train.yml` without `workflows` permission)
-> ```
->
-> 그래서 워크플로 내용은 `docs/ci/`에 두고, `.github/workflows/`로 옮기는 한 줄만 지우 님 계정으로
-> 실행합니다. 아니면 <https://github.com/apps/pickle/installations/new>에서 **Workflows** 권한을 주면
-> 다음부터는 이 단계가 필요 없습니다.
+## Installing the runner on a Windows PC
 
-## 1) 지우 님 PC를 러너로 등록하기 (학습용)
+The runner is the machine that actually builds and trains, so it needs the same toolchain a local
+`cargo` run needs: **git**, **Rust 1.93.1 via rustup**, and the **Visual Studio Build Tools** (MSVC
+linker). Give it disk space — `rust/target` for a release build is several GB.
 
-학습은 PC 성능을 다 써야 해서 GitHub 러너가 아니라 지우 님 PC에서 돌립니다.
+1. Open <https://github.com/asmond-lab/ord-lab/settings/actions/runners/new> and choose
+   **Windows** / **x64**.
+2. The page shows a download block pinned to the current runner version. **Copy it as-is** (the
+   version number changes with every runner release, so this document does not repeat it). It is
+   roughly:
 
-**가. 러너 등록** — 저장소 → `Settings` → `Actions` → `Runners` → `New self-hosted runner` →
-`Windows` / `x64`. 그 페이지가 지우 님 저장소 전용 **토큰이 들어간 명령**을 보여줍니다. 버전
-번호(`v2.xxx.x`)와 토큰은 페이지에 있는 값을 그대로 쓰세요.
+   ```powershell
+   mkdir actions-runner; cd actions-runner
+   # copy the exact Invoke-WebRequest line from the page (version-pinned .zip)
+   Add-Type -AssemblyName System.IO.Compression.FileSystem
+   [System.IO.Compression.ZipFile]::ExtractToDirectory("$PWD/actions-runner-win-x64-<version>.zip", "$PWD")
+   ```
 
-```powershell
-# 1. 내려받아 풀기 (URL은 위 페이지에 있는 것을 그대로)
-$ErrorActionPreference = "Stop"
-Invoke-WebRequest -Uri "https://github.com/actions/runner/releases/download/v<버전>/actions-runner-win-x64-<버전>.zip" -OutFile "$env:TEMP\actions-runner.zip"
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::ExtractToDirectory("$env:TEMP\actions-runner.zip", "$env:USERPROFILE\actions-runner")
-cd "$env:USERPROFILE\actions-runner"
+3. Register it. The page generates the token; it expires in an hour.
 
-# 2. 저장소와 연결 (--token은 페이지에 있는 값)
-.\config.cmd --url https://github.com/asmond-lab/ord-lab --token <페이지의 토큰>
+   ```powershell
+   .\config.cmd --url https://github.com/asmond-lab/ord-lab --token <TOKEN>
+   ```
 
-# 3. PC가 켜져 있으면 항상 대기하도록 서비스로 설치 (관리자 PowerShell)
-.\svc.cmd install
-.\svc.cmd start
-```
+   Accept the default runner name and the default label set — the train workflow targets
+   `[self-hosted, Windows, X64]`, which is what a default Windows runner gets. If you add a custom
+   label, change `runs-on` in `github-actions-train.yml` to match.
 
-`config.cmd`가 묻는 러너 이름·라벨은 **기본값 그대로** 두면 됩니다. 권장판 `train.yml`의
-`runs-on: [self-hosted, Windows, X64]`는 모든 self-hosted 러너가 갖는 기본 라벨입니다. (라벨을 더
-넣어도 무방합니다.)
+4. Start it. `.\run.cmd` runs it in the foreground, which is the right way to watch the first run.
+   For a machine that should keep it running, register it as a service from an **elevated**
+   PowerShell instead:
 
-**나. 학습에 필요한 것** (러너로 쓸 PC에 이미 있어야 합니다):
+   ```powershell
+   .\svc.cmd install
+   .\svc.cmd start
+   .\svc.cmd status
+   ```
 
-```powershell
-rustc --version     # rust-toolchain.toml이 1.93.1을 지정합니다. 없으면 rustup이 자동으로 받습니다.
-cargo --version
-```
+5. Back on the runners page, the runner shows as **Idle** with a green dot. If it stays **Offline**,
+   the process is not running (or the token expired and `config.cmd` must be re-run).
 
-Rust가 없다면 <https://rustup.rs> 설치 후 확인하세요. Windows MSVC 타깃
-(`x86_64-pc-windows-msvc`)을 쓰므로 Visual Studio Build Tools가 필요할 수 있습니다.
+The runner keeps its checkouts under `actions-runner\_work\ord-lab\ord-lab`. Deleting that folder is
+always safe; the next run clones again.
 
-## 2) 학습 돌리기
+## Running a training job
 
-`Actions` → `Train` → `Run workflow`에서 값을 넣고 실행합니다(권장판 기준).
+**Actions → Train (self-hosted) → Run workflow**, then pick:
 
-| 입력 | 기본값 | 뜻 |
+| Input | Default | Notes |
 |---|---|---|
-| `difficulty` | `easy` | `easy`/`normal`/`hard`/`hell`/`god`/`nightmare` |
-| `algorithm` | `cem` | `cem`(0 정책에서도 학습됨) 또는 `reinforce` |
-| `generations` | `20` | CEM 세대 수 |
-| `episodes` | `20` | 패스당 학습 에피소드 수 |
-| `threads` | `16` | 롤아웃 스레드 |
-| `seed_start` | `2000` | 학습 시드 시작 (학습 대역 2000..=2999 밖이면 CLI가 거부) |
-| `passes` | `3` | `reinforce`의 패스 수 |
-| `cem_population` / `cem_episodes` / `cem_sigma` | `8` / `8` / `0.1` | CEM 탐색 폭 |
-| `evaluate_holdout` | `false` | 켜면 학습 후 홀드아웃 `3000..=3019`를 `argmax`로 1회 평가 |
-| `prior_log` | (빈 값) | 상위 난이도 승급 근거 로그(JSONL) 경로 |
+| `difficulty` | `easy` | `easy` … `nightmare` |
+| `algorithm` | `cem` | `cem` learns from the zero policy; `reinforce` needs a non-zero starting signal and is for diagnosis |
+| `episodes` | `20` | episodes per pass |
+| `generations` | `30` | CEM generations (`reinforce` ignores it) |
+| `passes` | `3` | passes over the episode set |
+| `seed_start` | `2000` | training seeds. `3000..=3019` is the holdout and `0..300`, `500..700`, `10000..10300` are refused, so leave this at the default unless you know why you are moving it |
+| `threads` | `16` | rollout threads |
+| `max_steps` | `2500` | step cap per episode |
+| `prior_log` | empty | **required for any difficulty above `easy`**: a repo-relative path to a passing evaluation log of the previous stage. The promotion gate refuses `normal` and up without it (`PriorStageNotPassed`), by design |
+| `evaluate` | `true` | also run `eval --selection argmax` on the checkpoint |
+| `eval_seed_start` | `4000` | `4000` is the model-selection split (`4000..4019`). `3000` is the **final holdout** (`3000..3019`): the contract reads it once per promotion decision, so pick it only when this run is that decision |
 
-실제로 실행되는 명령은 이 꼴입니다:
+The promotion gate is not a formality: `easy` trains from nothing, and every stage above it needs
+proof that the stage below cleared its holdout. To train `normal`, first run this workflow on `easy`
+with `evaluate` on and `eval_seed_start` at `3000`, download `eval-easy.jsonl`, put it in the
+runner's checkout (or commit it), and pass its path as `prior_log`. Ordinary runs should leave
+`eval_seed_start` at `4000` and read the holdout only when the question really is "does this stage
+promote".
 
-```
-target\release\or-ordr-cli.exe train --difficulty easy --algorithm cem --generations 20 ^
-  --episodes 20 --threads 16 --seed-start 2000 --passes 3 --cem-population 8 --cem-episodes 8 ^
-  --cem-sigma 0.1 --out target\train\<run id>\policy.json
-```
+When it finishes, the run page's **Artifacts** section holds `ord-lab-train-<run number>` with:
 
-`train`은 `--out`이 필수입니다(체크포인트 JSON). 홀드아웃을 켜면 이어서:
+- `train-<difficulty>-<algorithm>.json` — the policy checkpoint
+- `train-<difficulty>-<algorithm>.log` — the training output, verbatim
+- `eval-<difficulty>.jsonl` / `eval-<difficulty>.log` — per-episode rows and the eval output, when
+  `evaluate` was on
 
-```
-target\release\or-ordr-cli.exe eval --difficulty easy --seed-start 3000 --episodes 20 ^
-  --threads 16 --selection argmax --policy target\train\<run id>\policy.json ^
-  --out target\train\<run id>\holdout.jsonl
-```
+Download the artifact and pass the checkpoint back to `cargo run -p or-ordr-cli -- eval --policy
+<file>` or `--episode --policy <file>` locally; checkpoints are plain JSON and the schema hash is
+recorded next to the weights.
 
-## 3) 결과 받기
+## What the ubuntu workflow runs
 
-실행이 끝나면 그 실행 페이지 아래 `Artifacts`에 `train-<difficulty>-<run id>`가 붙습니다. 안에는:
+`cargo test --workspace --locked --no-fail-fast` from `rust/`, on the `rust-toolchain.toml` pin
+(1.93.1). It builds and runs everything the default feature set contains: the learning contract
+(`tests/learning_contract.rs`), the evaluation contract, the curriculum gates, the map citation
+checks, and the spell-layer pins. The map unpack it needs is committed
+(`waves/ordr-2331-rules/unpack`), so the corpus-dependent tests run rather than skipping:
+`citation_parity` walks up from the crate directory to find it, the same path a local run uses.
 
-- `policy.json` — 학습된 체크포인트
-- `train.log` — 세대별 `generation N: best=... mean=... elite=... sigma=...` 전문
-- (홀드아웃을 켠 경우) `holdout.jsonl`, `eval.log`
+## When a run fails
 
-로그 마지막 60줄은 실행 페이지 `Summary`에도 붙습니다. 아티팩트는 30일 보관됩니다.
-
-받은 체크포인트로 계속할 때는 러너 PC에서:
-
-```powershell
-cd <ord-lab>\rust
-cargo run --release -p or-ordr-cli -- eval --difficulty easy --seed-start 4000 --episodes 20 `
-  --threads 16 --selection argmax --policy target\train\<run id>\policy.json --out selection.jsonl
-```
-
-(`4000..=4019`는 체크포인트 고르기용 대역입니다. 홀드아웃 `3000..=3019`는 승급 판정에만 씁니다.)
-
-## 지켜야 할 선 (학습 계약)
-
-워크플로는 인자만 넘기고 계약은 코드가 강제합니다. 그래도 실행 전에 알고 계셔야 할 것:
-
-- **시드 대역**: 학습 `2000..=2999`, 선택 `4000..=4019`, 홀드아웃 `3000..=3019`. `seed_start`를
-  홀드아웃이나 오염 대역에 두면 `train`이 거부합니다.
-- **홀드아웃은 승급 판정 1회용**입니다. 그래서 권장판은 `evaluate_holdout` 기본 꺼짐, 스케줄 없음
-  입니다.
-- **보상은 승/패뿐**(±1, 시간초과 0), 초기 정책은 0입니다. 워크플로가 이걸 바꾸는 인자를 넘기지
-  않습니다(그런 인자 자체가 없습니다).
-- **패밀리 게이트**가 비어 있지 않은 난이도는 학습이 거부됩니다. 거부되면 게이트를 느슨하게 고치는
-  대신 무엇이 빠졌는지 확인해야 합니다(현재 쉬움 게이트: `["advance", "story_portal", "trait"]`).
-- **승급 순서**: 상위 난이도는 하위 난이도의 홀드아웃 통과 로그가 있어야 합니다(`prior_log`).
+- **`cargo is not on PATH`** — install rustup on the runner machine, then
+  `rustup toolchain install 1.93.1`. The workflow checks this before it does anything expensive.
+- **`No runner matching the specified labels`** — the job waits for a label set that no runner has.
+  Check the labels on <https://github.com/asmond-lab/ord-lab/settings/actions/runners> against
+  `runs-on` in `github-actions-train.yml`.
+- **Tests fail on the runner but pass locally** — the runner checks out the ref the workflow ran on.
+  A local `main` that is ahead of `origin/main` is the usual cause.
+- **The job hangs on the first step** — the runner service is running as a different user than the
+  one that installed Rust, so `cargo` is not on its `PATH`. Re-run `config.cmd` (or `svc.cmd
+  install`) from the account that owns the toolchain.
