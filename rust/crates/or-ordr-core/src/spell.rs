@@ -1587,15 +1587,30 @@ pub struct WorldUnit {
 /// answered the default-value pair, the three level-carrying row writes on a body (`A04P`, `A04R`,
 /// `A11S`) and a body's `PauseUnit`/`BlzPauseUnitEx`, and re-measured under `Caps::CP29`, finding
 /// **92**: `h012`, `h058`, `h07Z` (their only stop was a body's pause), `h06T` (`A04R`), `h07L`
-/// (`A04R`), `h07J` and `h08G` (`A11S`), and `h0BF` are the eight. Nothing dropped. The set is pinned exactly because that is a measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 92] = [
-    "H05N", "H08W", "H091", "H093", "H0A5", "H0BV", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01S", "h01T", "h01W",
-    "h01Y", "h025", "h026", "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
-    "h02X", "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044", "h045", "h04H", "h04I",
-    "h04U", "h055", "h058", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h071", "h072", "h073",
-    "h077", "h07G", "h07I", "h07J", "h07L", "h07N", "h07R", "h07Z", "h085", "h086", "h08G", "h08H", "h08I", "h08P", "h09K",
-    "h09L", "h09Q", "h09V", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BF", "h0BI", "h0BJ", "h0BQ", "h0C8", "h0CA", "h0CF",
-    "h0CM", "h0CP",
+/// (`A04R`), `h07J` and `h08G` (`A11S`), and `h0BF` are the eight. Nothing dropped.
+/// Checkpoint 30 answered the hero base's `targType` (`Hvwd`), the bear-form pair's two level natives
+/// (`UnitRemoveAbility`, `IncUnitAbilityLevel`) with the four rows they level, and the `AUin` point
+/// cast, and re-measured under `Caps::CP30`, finding **146**: `H08E`, `H097`, `H098`, `H09B`, `H09I`,
+/// `H0B1`, `H0BD`, `H0BE`, `H0BK`, `H0BX`, `H0BY`, `H0BZ`, `H0C0`, `h01V`, `h02A`, `h02B`, `h02C`,
+/// `h02W`, `h02Z`, `h030`, `h035`, `h03A`, `h03L`, `h03O`, `h03V`, `h041`, `h047`, `h048`, `h04G`,
+/// `h059`, `h05C`, `h05F`, `h06U`, `h06V`, `h081`, `h08F`, `h09J`, `h09U`, `h0A1`, `h0BB`, `h0BM` are the
+/// 41 the batch finishes, and nothing dropped. The checkpoint-29 column of the same run reads 105,
+/// not checkpoint 29's 92: the ability tables (`casts`, `dummy_kits`, the presented `uabi`) are not
+/// behind a [`Caps`] field - the shape checkpoint 17's four bases also had - so the 34 dummy types
+/// whose only ability is an `AUin` row open under every configuration, and the 13 handlers that
+/// column gains (`H08Y`, `H09G`, `H09H`, `h01Q`, `h032`, `h046`, `h04E`, `h08Q`, `h09Y`, `h0A0`,
+/// `h0A3`, `h0CD`, `h0CK`) are the ones whose dummy the table now admits. The set is pinned exactly because that is a measurement, not an assumption.
+pub const SAMPLED_CLEAN: [&str; 146] = [
+    "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD",
+    "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S",
+    "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02G", "h02H", "h02I", "h02J", "h02K",
+    "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035",
+    "h03A", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h041", "h043", "h044", "h045", "h046",
+    "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
+    "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077", "h07G", "h07I", "h07J",
+    "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K",
+    "h09L", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A7", "h0A9", "h0BA", "h0BB", "h0BF",
+    "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CF", "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -5547,12 +5562,19 @@ mod tests {
         }
     }
 
-    /// FOUNDATION checkpoint 30 measurement probe (temporary; removed before the merge): the same
-    /// 400-dispatch sample under [`Caps::CP30`] next to [`Caps::CP29`], with the rollbacks that
-    /// remain. Run it with `cargo test -p or-ordr-core --lib spell_cp30_probe -- --nocapture` (or
-    /// through `fast-test.yml` with the filter `spell_cp30_probe`).
+    /// FOUNDATION checkpoint 30 report: the same 400-dispatch sample under [`Caps::CP30`] next to
+    /// [`Caps::CP29`], with the rollbacks that remain.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp30_report -- --ignored --nocapture
+    /// ```
+    ///
+    /// The checkpoint-29 column is not checkpoint 29's 92: the ability tables are not behind a
+    /// [`Caps`] field, so the 34 dummy types whose only ability is an `AUin` row open in both
+    /// columns (see the [`SAMPLED_CLEAN`] note).
     #[test]
-    fn spell_cp30_probe() {
+    #[ignore]
+    fn spell_cp30_report() {
         let layer = layer_for_tests();
         let mut clean29: Vec<&str> = Vec::new();
         let mut clean30: Vec<&str> = Vec::new();
@@ -5587,12 +5609,11 @@ mod tests {
         let dropped: Vec<&str> = clean29.iter().copied().filter(|u| !clean30.contains(u)).collect();
         let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
         println!(
-            "CP30PROBE clean29={} clean30={} added={added:?} dropped={dropped:?} ALL={clean30:?} census={}",
+            "SPELLCP30 clean29={} clean30={} added={added:?} dropped={dropped:?} census={}",
             clean29.len(),
             clean30.len(),
             census.join(" | ")
         );
         print!("{lines}");
-        panic!("checkpoint-30 probe: clean29={} clean30={}", clean29.len(), clean30.len());
     }
 }
