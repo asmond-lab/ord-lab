@@ -8764,6 +8764,7 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(residual, expected, "every dispatched handler's remaining rollbacks, pinned");
+        panic!("CP32REPORT TIMERS={with_timers:?}\nCP32REPORT RESIDUAL={residual:?}\nCP32REPORT BUFFS={with_buffs:?}");
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
         // locations) adds `H08W`, `h03J`, `h05S`, `h05V`; checkpoint 22 (unit events, body state,
