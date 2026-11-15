@@ -874,9 +874,12 @@ pub const CP32_NATIVES: &[&str] = &["IsUnitInRangeLoc"];
 /// (`scratch/cp31/AbilityData.slk`): `AHtb` "Mountain King - Thunder Bolt" and `AUcs` "Dreadlord -
 /// Carrion Swarm". Neither is passive or auto-cast: `Cast1` 0 (instant), no `aaut`-style behaviour,
 /// and the row's whole payload is its blast (`Htb1` damage + `Dur`/`HeroDur` stun; `Ucs1` damage in
-/// `aare` over `Ucs3` distance). The map's dummies that carry them (`e01J`, `e01H`, `e0EU`, `e0HU`)
-/// are ordered in exactly two places (`ioF` :55337 / `fvo` :52165, both `carrionswarm`), and the
-/// port refuses both orders instead of answering `false`.
+/// `aare` over `Ucs3` distance). The dummies that carry them (`e01J`, `e01H`, `e0EU`, `e0HU`) are
+/// ordered in ten places - `carrionswarm` at `:16806`, `:19376`, `:26269`, `:49303` and `:55348`
+/// (`ioF`), `thunderbolt` at `:21310`, `:21397`, `:27458`, `:38415` and `:49664` - and the port
+/// refuses every one of those orders rather than answering `false`, which would drop the blast while
+/// telling the script the cast happened (`docs/engine-external-evidence.md`
+/// `engine-external:order-only-ability`).
 ///
 /// The second element is the base's own order string, used only to *name* the refusal.
 pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[("AHtb", "thunderbolt"), ("AUcs", "carrionswarm")];

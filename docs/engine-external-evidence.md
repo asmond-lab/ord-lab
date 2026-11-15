@@ -1003,3 +1003,110 @@ No new source: `engine-external:jassdoc-order-ids` already quotes the engine's o
 `Stop current action aka "stop", 851972`. Checkpoint 31's use is that "stop current action" is the
 whole of what the order does - it cancels the unit's order and moves nothing - which is why a body's
 recorded order becomes 0 (`Effect::Order` id 0) and a dummy's `GetUnitCurrentOrder` answers 0.
+
+## Foundation checkpoint 32 (2026-11-16 KST): the range natives' collision term, and the attribute-bonus sources a map can hold
+
+### engine-external:isunitinrange-collision
+
+Sources read 2026-11-16:
+
+* Hive "Disparity between AoE" (thread 311344, Dr Super Good, 2018-12-30), verbatim: "The unit in
+  range of point function does factor in the passed unit's collision size when performing the test
+  and hence can be used to perfectly emulate area of effect mechanics", and, in the same post, the w
+  list of the three natives that do: `IsUnitInRange`, `IsUnitInRangeXY`, `IsUnitInRangeLoc`.
+  https://www.hiveworkshop.com/threads/disparity-between-aoe.311344/
+* Hive "[Trigger] Range Indicator! [Solved]" (thread 347895, 2023-03-03): the recipe given there is
+  "Pick every unit in ((Your AOE value) + (Maximum Collision size in gameplayconstants))" and then
+  filter with `if IsUnitInRangeLoc(GetEnumUnit(), udg_TempPoint, udg_Your_Aoe_Value) then`. That is
+  a **loc**ation test whose radius is raised by the *enumerated* unit's collision size only - the
+  posting's own summary says `IsUnitInRange` "accounts for the collision size of both units
+  automatically" while the `Loc` form is called with `aoe + source collision`.
+  https://www.hiveworkshop.com/threads/range-indicator-solved.347895/
+* Hive "Size Of Units" (thread 216553, WaterKnight) and "IsUnitInRange performancewise" (thread
+  235433, WaterKnight): "Those functions consider collision size." The same threads establish the
+  contrast that matters here: `GroupEnumUnitsInRange`/`Pick every unit in range` do **not** (they
+  test the unit's origin), which is the rule `docs/engine-external-evidence.md`'s checkpoint-16 note
+  already records from jassdoc (":13241 The collision size of the unit does not matter").
+
+What this establishes: `IsUnitInRangeLoc(whichUnit, whichLocation, distance)` is
+`distance(origin(whichUnit), whichLocation) <= distance + collision(whichUnit)`. A location carries no
+radius, so only the unit's own term enters; the two-unit form `IsUnitInRange` would add both.
+
+What it does not: the engine's comparison is not quoted from a disassembly, and the boundary
+(<= vs <) is not stated by any registered source. The port takes `<=`, the same inclusive reading its
+`GroupEnumUnitsInRange` arm already uses, and the only two map sites test against 60 with a 30-unit
+step, so a one-unit difference at the boundary cannot change which branch runs.
+
+### The collision radius: `ucol` and `UnitBalance.slk` `collision`
+
+* The object editor's "Collision Size" is `war3map.w3u` **`ucol`**: wurstscript `WurstStdlib2`
+  `wurst/objediting/UnitObjEditing.wurst` spells the mapping out in code -
+  `function setCollisionSize(real data)  def.setUnreal("ucol", data)`.
+  https://github.com/wurstscript/WurstStdlib2/blob/master/wurst/objediting/UnitObjEditing.wurst
+* OpenWarcraft3's WC3 data model names the row `UNIT_COLLISION` `ucol`: "collision radius for
+  unit-vs-unit separation (e.g. Peasant=16)", and records that "TFT stores it in `UnitBalance.slk`".
+  https://corepunch.github.io/open-realm/wc3-data-model/
+* The stock value: CASC 3.0.1.24371 `Units/UnitBalance.slk` column `collision` (local extraction
+  `scratch/UnitBalance.slk`, 836 rows). `hpea` reads 16 - the value the OpenWarcraft3 note prints for
+  the Peasant - and the file agrees row for row with the committed `defType`/`def`, `HP`/`regenHP`/
+  `regenType` and hero `STR`/`AGI`/`INT` tables (`unit::BASE_DEFENSE_ROWS`, `episode::spell_life`,
+  `unit::BASE_HERO_ROWS`), which is what makes it the same dump. The 16 `w3u` parents read: `hbla`
+  144, `hhou` 72, `hvlt` 50, `nfgo` 50, `Hvwd`/`hrif`/`ogru`/`otbk` 32, `hfoo` 31,
+  `ewsp`/`hpea`/`ncp2`/`ndog`/`nfro`/`nrac`/`ushd` 16.
+* What the map does with it: 1,386 of its 1,408 types write `ucol`, 1,015 of those 0 (every script
+  dummy), 15 on its lane and army bodies, 12 on `h026`/`h03J`/`h07M`/`h081`/`h0BW` and 31 on
+  `h09S`/`e0K0`. The two `IsUnitInRangeLoc` sites (`Fht` :12746, `Interp` :54049) test `e032`, whose
+  own `ucol` is 0, so the collision term is modelled but does not move either answer.
+* What it does not: the 22 types whose row leaves `ucol` alone and whose parent is not one of the 16
+  bases (the in-place standard rows, `hpea` among them) have no radius here; a read of one rolls back
+  rather than borrowing a stock number the repository does not carry.
+
+### engine-external:no-attribute-bonus-source (decision record)
+
+`GetHeroStr`/`GetHeroAgi`/`GetHeroInt(u, includeBonuses)` adds the attribute bonuses of the hero's
+items, abilities and buffs to the base attribute. This map has no such source, and the checkpoint's
+test (`spell::tests::no_source_in_the_map_adds_a_hero_attribute_bonus`) pins all three routes over
+the map's own files:
+
+* **Items** - none of the 15 `war3map.w3t` rows sets an attribute field (`Istr`/`Iagi`/`Iint`), and all
+  15 derive from the charge-counter `soul` row whose base row the Step43 decode already records
+  ("uses '-', usable 0, abilList '_'", `audit.rs`'s I009 entry).
+* **Abilities** - no `war3map.w3a` row derives from an attribute-bonus base. The bases are the
+  `AbilityData.slk` comments: `AIa1`/`AIa3`/`AIa4`/`AIa6` "AgilityBonus", `AIam` "AgilityMod",
+  `AIaz`/`AIgm`, `AIi1`/`AIi3`/`AIi4`/`AIi6` "IntelligenceBonus", `AIim`, `AInm`/`AIs1`/`AIs3`/
+  `AIs4`/`AIs6`/`AIsm` "StrengthMod", `AItm`, and `Aamk` "Attribute Modifier Skill" (`DataA/B/C` 3,
+  6, 9, 12 by level, the same value in all three slots).
+* **Script** - the script calls no `SetHeroStr`/`SetHeroAgi`/`SetHeroInt`. It does call
+  `ModifyHeroStat` 24 times, but those set (or add to) the **base** attributes - `SET` from another
+  hero at `:13154-:13156`, `:21883-:21885`, `:28833-:28835`, `:37956-:37958`, `:53974-:53976`,
+  `:70069-:70071`, `:76881-:76883`, and `AIF`'s `ADD 10` at `:5402-:5404` - which both forms of the
+  read see.
+
+What it does not: a bonus an engine-granted source could add outside the map's own files (an item
+handed out by an engine system, a buff from an engine ability) is not excluded by a file scan. The
+port gives a body no inventory and casts no engine buff, so the term it can establish is 0; that is
+recorded as the checkpoint's residual rather than as an engine guarantee.
+
+### engine-external:order-only-ability (decision record)
+
+`AHtb` and `AUcs` are the engine's own actives: CASC 3.0.1.24371 `AbilityData.slk` comments
+"Mountain King - Thunder Bolt" and "Dreadlord - Carrion Swarm" (`scratch/cp31/AbilityData.slk`, the
+sheet `engine-external:ability-data-rows` already registers). Both are instant-cast actives
+(`Cast1` 0) whose whole payload is their blast (`Htb1` damage + `Dur`/`HeroDur` stun for `AHtb`;
+`Ucs1` damage in `aare` over `Ucs3` distance for `AUcs`), with no auto-cast or aura behaviour, so a
+unit that carries one does nothing until it is ordered. The map's carriers are `e01J`
+(`uabi` `A0MN,A0TP`: an `AHtb` row with `Htb1` 0 and a 2 s stun, and an `AUcs` row with `Ucs1` 6000 in
+`aare` 250 over 1,050), `e01H` (`A0MO`, `AHtb`), `e0EU` (`A0EU`, `AHtb`) and `e0HU` (`A0SI`, `AUcs`),
+all `ewsp` children with `ucol` 0 that the script places as effect dummies. The script orders one in
+ten places - `carrionswarm` at `:16806`, `:19376`, `:26269`, `:49303` and `:55348` (`ioF`, the one
+on-attack site), `thunderbolt` at `:21310`, `:21397`, `:27458`, `:38415` and `:49664` - and the port
+refuses every one of those orders instead of answering `false`, which is what keeps it from dropping
+a 6000-damage wave or a 2 s stun while telling the script the cast happened. Four of the ten are
+reached inside the measured on-attack sample (`IssueTargetOrder thunderbolt` twice, and once each in
+a timer).
+
+What it does not: the wave's geometry (a 1,050-long widening line, `aare` 250 to `Ucs4` 375) has no
+registered engine source, so the cast's damage is not modelled - only its refusal - and `AHtb`'s
+stun is refused on the same ground rather than modelled as the zero-damage stun the `Awfb` arm
+already knows, because that arm's shape is a *unit-target* cast the port admits only for the rows it
+has established.

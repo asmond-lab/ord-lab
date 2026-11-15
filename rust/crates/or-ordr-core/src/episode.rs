@@ -3237,8 +3237,8 @@ fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraS
 /// The map's `e01J` is the shape: `war3map.w3u` `uabi` `A0MN,A0TP,Aloc,Avul`, i.e. `A0MN` (an `AHtb`
 /// storm bolt: `Htb1` 0 damage, `adur` 2.0/`ahdu` 1.0 stun) and `A0TP` (an `AUcs` carrion swarm:
 /// `Ucs1` 6000 in `aare` 250, 1,050 long). Eight of the ten on-attack handlers that create it only
-/// put it on the screen (`SetUnitScale`, `SetUnitFlyHeight`, `UnitApplyTimedLife`); `ioF` :55337 and
-/// `fvo` :52165 are the two that order it, and both order `carrionswarm`.
+/// put it on the screen (`SetUnitScale`, `SetUnitFlyHeight`, `UnitApplyTimedLife`); `ioF` :55337 is
+/// the one of them that orders it (`carrionswarm`, :55348).
 ///
 /// A unit carrying an active does nothing until it is ordered - the shape checkpoint 31's `Amrf`
 /// note already relies on - so the creation of one changes no number, and the *order* is what the
