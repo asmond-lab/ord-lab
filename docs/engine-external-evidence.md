@@ -421,3 +421,47 @@ All line numbers are in the vendored jassdoc `common.j` (commit `97aa8c57…`).
 - `GetSoundFileDuration` (jassdoc: @async): its only use (`DGo` :4183) feeds only `SetSoundDuration` (:4188/:4198), and the script has 0 `GetSoundDuration` calls, so the value cannot reach game state; it returns 0. The sound natives (`CreateSound`, `SetSound*`, `AttachSoundToUnit`, `StartSound`, `StopSound`, `KillSoundWhenDone`) are presentation no-ops.
 - `GetLocalPlayer` (jassdoc: @async): the sim is a solo game of `Player(0)`, so it is `Player(0)`.
 - `MathRound` (core): the engine's handling of an exact .5 is not evidenced, so an exact half is unsupported (rolled back), everything else rounds to nearest.
+## Foundation checkpoint 22 (2026-11-15): unit events, body state, move speed
+
+All citations are from the vendored engine library (`rust/crates/or-ordr-core/vendor/common.j`,
+jassdoc commit 97aa8c57c2d519eeda6cb09e34a599f76d34bcdd) unless marked "map half". Each is answered
+only under `spell::Caps::CP22`; the measured configuration (`Caps::PINNED`) answers none of them.
+
+- `TriggerRegisterUnitEvent(trigger, unit, event)` :15715. The event fires for that one unit; the
+  trigger's own conditions decide whether the actions run. All 22 map call sites are `call`
+  statements, so the returned `event` handle is never read (`:4174`, `:7514`, `:7849`, `:10079`,
+  `:12327`, `:12328`, `:34055`, `:34071`, ...).
+- `GetEventDamage` :15724 and `GetEventDamageSource` :15731 (`@event EVENT_UNIT_DAMAGED`).
+- `GetIssuedOrderId` :15185, `GetOrderPointX` :15203, `GetOrderTargetUnit` :15296 (`@event`
+  `EVENT_PLAYER_UNIT_ISSUED_*`; the unit-event forms are the same getters).
+- `GetOrderedUnit` :15068: "Same as `GetTriggerUnit` in this context."
+- `GetTriggerPlayer` is **not** answered for a unit event: common.j/jassdoc document the getter for
+  player-unit events, so the port returns null there rather than guess.
+- `SetUnitUserData` :19426 with the doc at :19417-:19424: "Sets a single custom integer for a unit.
+  ... This value is not used by any standard mechanisms in Warcraft III nor in the blizzard.j, so it
+  is free to be harnessed." That sentence is the ground for storing it per world body without it
+  being able to change a unit number. `GetUnitUserData` :19414.
+- `SetUnitX` :16905 / `SetUnitY` :16920: "This is a low level call and ignores all pathing";
+  "This does not cancel orders of the unit. `SetUnitPosition` does cancel orders." Hence the write is
+  exact for a unit whose position the port owns (a script dummy) and refused for a world body, whose
+  position is the episode's.
+- `GetUnitMoveSpeed` :18439 - signature only, no behavioural note. The value therefore comes from
+  the map's own data, and only where that data is complete (below).
+- `GetUnitCurrentOrder` :19184 - signature only. The port answers it only for a script dummy, whose
+  order it issued itself.
+- `GetUnitPropWindow` :17079: "Returns a unit's propulsion window angle in radians." **Not modelled**:
+  the map's 8 reads are `GetUnitPropWindow(u)*bj_RADTODEG != 64.` freeze guards, and the value a fresh
+  unit reports would come from `ucpt`, which the .w3u carries as `0.225` (h001/h013/h02U) or `0`
+  (h0F5); common.j says radians, which 0.225 is only if the SLK row is not degrees. Unresolved, so
+  the native stays unmodelled.
+
+### Map half (NOT engine-external): `war3map.w3u` / `war3map.w3a`
+
+- `umvs` (Movement - Speed Base) is the type's own value in `war3map.w3u`: 522 for the line units and
+  the handlers' own types, 300 for the wave units (the Step43 measurement), and absent for the stage
+  bodies (`n000`, `n002`), which inherit a base SLK row the .w3x does not carry. `MapData::spell_move_speed`
+  therefore answers `None` for a type without its own `umvs`, and `GetUnitMoveSpeed` rolls back.
+- The six damage bases the checkpoint-18 list named, measured over `war3map.w3a`: `Awfb` 44 rows (40
+  with `Htb1@1` 0 or absent), `AUin` 96 rows (every `Uin1@1` 0 - the inferno damage is scripted),
+  `AUcs` 8, `ACfl` 3, `AOcl` 1, `ANfl` 0. Recorded in `rust/notes/SPELL_LAYER_20261115.md`
+  checkpoint 22 with the per-row values; none is modelled yet.

@@ -1,0 +1,193 @@
+name: Train
+
+# Runs a training job on the owner's own machine (a self-hosted runner), so the search can use the
+# whole PC and the resulting checkpoint comes back to the workflow run as an artifact.
+#
+# This file lives under `docs/ci/` for the same reason `github-actions-ci.yml` does: the GitHub App
+# that pushes to this repository does not hold the `workflows` permission, so a workflow file can
+# not be created at `.github/workflows/`. Moving it into place is a one-line copy on a machine that
+# may write workflows - see `docs/ci/README.md`.
+#
+# Everything it runs is Rust: `cargo run --release -p or-ordr-cli -- ...`. No Python.
+
+on:
+  workflow_dispatch:
+    inputs:
+      difficulty:
+        description: "Map difficulty: easy | normal | hard | hell | god | nightmare"
+        type: choice
+        options: [easy, normal, hard, hell, god, nightmare]
+        default: easy
+      algorithm:
+        description: "cem (search, learns from a zero policy) | reinforce (policy gradient)"
+        type: choice
+        options: [cem, reinforce]
+        default: cem
+      generations:
+        description: "CEM generations (ignored by reinforce)"
+        type: string
+        default: "20"
+      episodes:
+        description: "Training episodes per pass (seeds run from seed_start)"
+        type: string
+        default: "20"
+      threads:
+        description: "Rollout threads"
+        type: string
+        default: "16"
+      seed_start:
+        description: "First training seed. The train split is 2000..=2999; anything else is refused."
+        type: string
+        default: "2000"
+      passes:
+        description: "Passes over the seed set (reinforce)"
+        type: string
+        default: "3"
+      cem_population:
+        description: "CEM candidates per generation"
+        type: string
+        default: "8"
+      cem_episodes:
+        description: "CEM episodes scored per candidate"
+        type: string
+        default: "8"
+      cem_sigma:
+        description: "CEM initial sigma around the zero mean"
+        type: string
+        default: "0.1"
+      evaluate_holdout:
+        description: "After training, evaluate the checkpoint on the holdout 3000..=3019 (argmax). The holdout is promotion evidence: run it once per decision."
+        type: boolean
+        default: false
+      artifact_name:
+        description: "Name of the artifact to upload"
+        type: string
+        default: "train-run"
+
+# One training job at a time on this machine: two searches would fight over the CPU and the RAM
+# budget. A new dispatch cancels nothing (a cancelled search has produced nothing), so the group
+# simply queues.
+concurrency:
+  group: train-self-hosted
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  # `rust/rust-toolchain.toml` pins 1.93.1 (and a Windows MSVC target); `RUSTUP_TOOLCHAIN` keeps the
+  # shim on that toolchain instead of re-resolving the file on every `cargo` call.
+  RUSTUP_TOOLCHAIN: "1.93.1"
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  train:
+    name: cargo run --release -p or-ordr-cli -- train
+    # The owner's Windows PC. Registering it: `docs/ci/README.md`.
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB | ForEach-Object { "RAM: {0:N1} GB" -f $_ }
+
+      # `--locked` so the committed Cargo.lock is what this run tested against.
+      - name: Build the CLI
+        shell: pwsh
+        run: cargo build --release --locked -p or-ordr-cli
+
+      - name: Train
+        shell: pwsh
+        env:
+          DIFFICULTY: ${{ inputs.difficulty }}
+          ALGORITHM: ${{ inputs.algorithm }}
+          GENERATIONS: ${{ inputs.generations }}
+          EPISODES: ${{ inputs.episodes }}
+          THREADS: ${{ inputs.threads }}
+          SEED_START: ${{ inputs.seed_start }}
+          PASSES: ${{ inputs.passes }}
+          CEM_POPULATION: ${{ inputs.cem_population }}
+          CEM_EPISODES: ${{ inputs.cem_episodes }}
+          CEM_SIGMA: ${{ inputs.cem_sigma }}
+        run: |
+          $dir = "target/train/$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $checkpoint = "$dir/policy.json"
+          $log = "$dir/train.log"
+
+          $arguments = @(
+            "run", "--release", "--locked", "-p", "or-ordr-cli", "--",
+            "train",
+            "--difficulty", $env:DIFFICULTY,
+            "--algorithm", $env:ALGORITHM,
+            "--generations", $env:GENERATIONS,
+            "--episodes", $env:EPISODES,
+            "--threads", $env:THREADS,
+            "--seed-start", $env:SEED_START,
+            "--passes", $env:PASSES,
+            "--cem-population", $env:CEM_POPULATION,
+            "--cem-episodes", $env:CEM_EPISODES,
+            "--cem-sigma", $env:CEM_SIGMA,
+            "--out", $checkpoint
+          )
+          "cargo $($arguments -join ' ')" | Tee-Object -FilePath $log
+          cargo @arguments 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::training exited with $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+          if (-not (Test-Path $checkpoint)) {
+            Write-Host "::error::no checkpoint at $checkpoint"
+            exit 1
+          }
+
+      # The holdout is the promotion decision band (3000..=3019) and must be spent once per
+      # decision, so this step is opt-in and records `selection: argmax`.
+      - name: Evaluate the checkpoint on the holdout
+        if: ${{ inputs.evaluate_holdout }}
+        shell: pwsh
+        run: |
+          $dir = "target/train/$env:GITHUB_RUN_ID"
+          cargo run --release --locked -p or-ordr-cli -- eval `
+            --difficulty "${{ inputs.difficulty }}" `
+            --seed-start 3000 `
+            --episodes 20 `
+            --threads "${{ inputs.threads }}" `
+            --selection argmax `
+            --policy "$dir/policy.json" `
+            --out "$dir/holdout.jsonl" 2>&1 | Tee-Object -FilePath "$dir/eval.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload the run
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}-${{ github.run_id }}
+          path: |
+            rust/target/train/${{ github.run_id }}/
+          if-no-files-found: warn
+          retention-days: 30
+
+      # A search that ends with nothing to look at is only useful if the reason is on the run page.
+      - name: Summary
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $log = "target/train/$env:GITHUB_RUN_ID/train.log"
+          "## Train run $env:GITHUB_RUN_ID" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "difficulty=${{ inputs.difficulty }} algorithm=${{ inputs.algorithm }} generations=${{ inputs.generations }} episodes=${{ inputs.episodes }} threads=${{ inputs.threads }}" |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "```" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (Test-Path $log) { Get-Content $log -Tail 60 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+          "```" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

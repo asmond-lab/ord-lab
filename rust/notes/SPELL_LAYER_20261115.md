@@ -248,3 +248,145 @@ which the cited sources say it ignores; compat is left unchanged.
   refreshed here; shipping the change blind would either red the pin or silently drop a handler
   from it.
 - Tests added: `order_ids_never_merge_two_different_orders`, `the_order_natives_answer_zero_during_map_init`.
+
+## Checkpoint 22 (2026-11-15): unit events, body state, and a capability gate that cannot move a pin
+
+### The problem this batch had to solve first
+
+Every native that a handler can newly reach changes which handlers finish the 400-dispatch sample,
+and `sampled_dispatch_is_clean_for_exactly_these_handlers` compares that outcome to the exact array
+`SAMPLED_CLEAN`. Checkpoint 21 therefore declined to add any world native. That reasoning holds for
+this batch too, so the batch is built so that the *measured configuration* is untouched:
+
+* `Caps` (`spell::Caps`) says which checkpoint-22 natives the host answers. `Caps::PINNED` (the
+  `Default`) answers none of them, i.e. exactly the behaviour every pin was measured under.
+* `LAYER_CAPS = Caps::PINNED` is what `build()` stores in `SpellLayer::caps`, and the episode keeps
+  calling `SpellLayer::on_attack` / `run_timers`, which dispatch with `self.caps`. So the episode's
+  behaviour, `SAMPLED_CLEAN`, the static `ported` set and the gate are byte-for-byte what they were.
+* `CP22_NATIVES` + `world_natives_cp22()` are separate from `WORLD_NATIVES`, and
+  `OnAttackHandler::missing_cp22` / `ported_cp22()` report the extended static verdict. Reported,
+  never dispatched.
+* `on_attack_with(caps, ..)`, `run_timers_with(caps, ..)` and `on_unit_event(caps, ..)` are the
+  explicit-caps entry points the new tests use.
+
+The flip is one line (`LAYER_CAPS`) and needs a re-measured sample first:
+
+```
+cargo test -p or-ordr-core --lib spell_cp22_report -- --ignored --nocapture
+```
+
+That prints, per handler, `SPELLCP22 <unit> <func> <pinned 400> <cp22 400> <errors> <ported_cp22> <missing_cp22>`
+plus a `SPELLCP22NEW` line with the handlers that reach 400/400 only under `Caps::CP22`. Those are the
+candidates for `SAMPLED_CLEAN`; paste them, review the residuals below, then flip `LAYER_CAPS`.
+
+### What was implemented
+
+1. **Unit-event dispatch** (`jass_vm.rs`). `TriggerRegisterUnitEvent(trigger, unit, event)` (common.j
+   :15715) is stored on the trigger object (`TriggerObj::unit_events`), so the undo journal restores it
+   with the handle. `Exec::unit_triggers(st, unit, event)` finds the registrations for one unit and
+   `Exec::fire_unit_event(..)` runs them through the same `fire_triggers` the player-unit path uses.
+   `EventCtx` gained the event data: `damage`, `damage_source` (`EVENT_UNIT_DAMAGED`) and `order`,
+   `order_target`, `order_point` (`EVENT_UNIT_ISSUED_ORDER` / `_POINT_ORDER` / `_TARGET_ORDER`).
+   Natives: `GetEventDamage` (:15724), `GetEventDamageSource` (:15731), `GetIssuedOrderId` (:15185),
+   `GetOrderTargetUnit` (:15296), `GetOrderPointX`/`GetOrderPointY` (:15203), `GetOrderedUnit`
+   (:15068, "Same as `GetTriggerUnit` in this context").
+   `SpellLayer::on_unit_event` is the journaled entry point (rollback on an unmodelled native, like
+   `on_attack`).
+2. **`SetUnitUserData` / `GetUnitUserData` on a world body.** common.j :19417-:19426: "This value is
+   not used by any standard mechanisms in Warcraft III nor in the blizzard.j, so it is free to be
+   harnessed." The write is carried back as `Effect::UserData { target, key, value }` and stored per
+   world key in `EpisodeState::spell_user_data`, so it survives across dispatches and reads back inside
+   the same one. The 13 damage meters of checkpoint 20 index `oM[...]` with it.
+3. **`SetUnitX` / `SetUnitY`** (:16905/:16920, "low level call ... ignores all pathing") on a script
+   dummy: the VM's own position moves, so a later `IssueTargetOrder` range check sees it. A world body
+   is refused - its position is the episode's (`spell_world`), so a script write would fight the lane
+   model, and which `KR`/`ZR` instance slots hold a body rather than a dummy is not established.
+4. **`GetUnitCurrentOrder`** (:19184) on a script dummy: `VmUnit::order` is set when the port's
+   `order()` accepts a cast order. A world body is refused, with the reason recorded in the code: the
+   two map reads on a body (`:11075`, `:19436`) pass the result to `fPt` (:5224), which then *orders
+   that body* - and an order to a world body is unmodelled, so there is no port state to answer from
+   and jassdoc gives only the signature.
+5. **`GetUnitMoveSpeed`** (:18439): the type's own `umvs` from `war3map.w3u` (`MapData::spell_move_speed`;
+   the line units h001-h009 and the handlers' own types carry 522, the wave units 300 - Step43's
+   measurement). Refused when (a) the type does not override `umvs`, because the base SLK row is not in
+   the .w3x - the same gap Step43 records for the wave units' attack range - or (b) the port holds an
+   active `Aslo` slow on the body, because then the engine's composed value is not the base.
+6. **Tests** (all in `spell::tests`):
+   * `the_pinned_caps_are_the_configuration_the_sample_runs_under` - `layer.caps == Caps::PINNED ==
+     Caps::default()`, `world_natives_cp22()` adds and never repeats, `ported => ported_cp22`.
+   * `the_checkpoint_22_natives_are_unanswered_under_the_pinned_caps` - every `CP22_NATIVES` name still
+     answers `Unsupported` with the pinned caps (the property that keeps the sample where it is).
+   * `a_unit_event_runs_only_the_triggers_registered_on_that_unit` - registration is per unit; the
+     action damages `GetEventDamageSource()` by `GetEventDamage()`, so one `Effect::Damage` pins the
+     amount and the source at once.
+   * `an_issued_order_event_carries_its_order_target_and_point` - the action sums
+     `GetOrderPointX()+GetOrderPointY()+I2R(GetIssuedOrderId())` (1.5 + 2.5 + 4 = 8.0) and damages
+     `GetOrderTargetUnit()`, pinning all four order reads in one number.
+   * `a_dummy_moves_and_keeps_its_own_user_data_while_a_body_refuses`, and
+     `a_body_user_data_write_is_carried_back_as_an_effect` (also asserts the pinned refusal).
+   * `move_speed_comes_from_the_types_own_umvs` - 522 for `h013`, refusal for `n000` (no `umvs`) and for
+     a body carrying a `Slow` buff.
+   * `spell_cp22_report` (ignored) - the measurement command above.
+
+### Not compiled here
+
+The authoring container has no Rust toolchain (`cargo`/`rustc` absent) and no way to link one, so this
+batch was **not** compiled or run here. What was checked: every edited file parses as Rust
+(`tree-sitter-rust`, zero `ERROR`/missing nodes), bracket balance is unchanged from the last green
+commit, and each new call site was read against the type it calls. The first real compile is the `CI`
+workflow (`docs/ci/github-actions-ci.yml`) or `cargo test --workspace` on the user's PC. If the pin
+test fails before `LAYER_CAPS` is flipped, that is a defect in this batch, not a re-pin: the pinned
+configuration is supposed to be untouched.
+
+### Deliberately not done, and why
+
+* **Wiring a DAMAGED dispatch into the episode.** `Z7F` :34047-:34062 creates the stage body and
+  registers its DAMAGED trigger, `A1F` :4166-:4175 and `C2F` :7506 add the same for the other bodies,
+  and `nyF` :7845-:7852 is the instance helper. The port does not run any of them: it presents its own
+  stage body from `story::STAGES`. Firing the meter family on the stage would commit handler state on
+  every stage hit for a handler that was never "registered" by the script, which is invention rather
+  than fidelity. The honest next step is to let the script create those bodies (`Z7F`) and take the
+  handle from it.
+* **`GetUnitPropWindow` / `SetUnitPropWindow`.** The 8 reads are all of the shape
+  `GetUnitPropWindow(u)*bj_RADTODEG != 64.` (`:7749`, `:17235`, `:27600`, `:31079`, `:32920`,
+  `:74553`, `:77516`, `:77572`), i.e. "is this unit still frozen?" - the map freezes units by
+  `SetUnitPropWindowBJ(u,64.)`/`0`. The value the engine reports for a fresh unit would be the type's
+  `ucpt`, which the .w3u carries as `0.225` for h001/h013/h02U and `0` for `h0F5`; whether the engine
+  reads that row as degrees or radians is not established (common.j says the getter is in radians,
+  which 0.225 is not if the field is degrees). Freezing is not modelled at all, so a read cannot be
+  answered either way; it stays out until the CASC `UnitData.slk` `ucpt` row and its unit are cited.
+* **The damage-bearing dummy bases** (`AUcs`, `ANfl`, `AUin`, `ACfl`, `AOcl`, nonzero `Awfb`). Measured
+  from `war3map.w3a` (152 map abilities over those six bases; `ANfl` has **0** rows in this map) so the
+  next batch starts from data:
+  * `Awfb` damage is **not** the blocker it looked like: 44 rows, 40 of them with `Htb1@1` 0 or absent.
+    The damage-bearing ones are `A071` (1.0, `acdn` 85), `A11H` (1.0, `acdn` 70), `A0SW` (5000, `aare`
+    5000) and `A07W` (22500@1 / 50000@2 with `amcs` 100 - a mana cost, which the cast model already
+    refuses).
+  * `AUin` (96 rows: `A001`, `A0NU`, `A0Q6`, `A12Y`...) has `Uin1@1 = 0.0` in **every** row: the
+    inferno's damage in this map is scripted (`IHo`), not the ability's. So `AUin` is blocked by the
+    art/area path, not by damage.
+  * `AUcs` (`Ucs1` damage, 8 rows): `A07K` 8000, `A0TP` 6000, `A0ES` 850 (`Ucs3` 925), `A08D` 600,
+    `A0VS` 150, `A07J`/`A0H1`/`A0SI` 0; `aare` 200-250, `amsp` 1650-3500.
+  * `AOcl` chain lightning: `A054` only (`Ocl1` 6000, `Ocl2` 8 = decay, `Ocl3` -0.1, `aare` 1250,
+    `atar` air/enemies/neutral/ground).
+  * `ACfl` cluster rockets: 3 rows, `A03O`/`A085` (7000) and `A086` (1500), but they override
+    `Ocl1`/`Ocl2` and `Ucs3` - field ids that are not this base's own data fields - so what the engine
+    reads for them is not established. That is a mapping question, not a modelling one.
+  Each of these needs area/chain target selection over the port's bodies (which lane rows a cone, a
+  chain or an area hit), and that would change episode numbers. It cannot be validated in this
+  container, and it is inert until `SAMPLED_CLEAN` is re-measured, so it waits for a batch that can run
+  the suite.
+
+### Residuals recorded
+
+* A unit event's `GetTriggerPlayer` is null: common.j/jassdoc document the getter for player-unit
+  events, so the port does not claim an answer.
+* Enumeration order for a multi-target base is still documented-not-modelled (checkpoint 16).
+* `GetUnitCurrentOrder` of a dummy is left at the order it accepted; the engine clears it when the cast
+  finishes.
+* `SetUnitX`/`SetUnitY` move a dummy without the engine's "does not cancel orders" nuance being
+  observable (the port has no walking model for a dummy).
+* `GetUnitMoveSpeed` does not apply the engine's clamp or any aura/item term.
+* The `oM[...]` damage meters write no unit number (checkpoint 20), so even when they are dispatched
+  under `Caps::CP22` they cannot change a simulation result; their value is the `SetUnitUserData`
+  plumbing being pinned.

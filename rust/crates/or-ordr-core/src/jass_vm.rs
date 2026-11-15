@@ -845,6 +845,10 @@ pub struct VmUnit {
     pub user_data: i32,
     pub removed: bool,
     pub timed_life: Option<f32>,
+    /// The unit's current order id (`GetUnitCurrentOrder`), 0 when it has none (FOUNDATION
+    /// checkpoint 22). A script dummy carries the order the port issued to it; a world body never
+    /// does, because the port issues no order to one (the host answers that read as unmodelled).
+    pub order: i32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -854,6 +858,10 @@ pub struct TriggerObj {
     pub enabled: bool,
     /// (event enum, player index or -1 for any) registrations.
     pub player_unit_events: Vec<(i32, i32)>,
+    /// (unit handle, event enum) registrations: `TriggerRegisterUnitEvent` (common.j :15715),
+    /// FOUNDATION checkpoint 22. Kept on the trigger object, so the undo journal restores it with
+    /// the rest of the handle.
+    pub unit_events: Vec<(u32, i32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -904,6 +912,16 @@ pub struct EventCtx {
     pub event_id: i32,
     pub trigger_player: Option<i32>,
     pub expired_timer: Option<u32>,
+    /// FOUNDATION checkpoint 22: `EVENT_UNIT_DAMAGED` data, read by `GetEventDamage` (:15724) and
+    /// `GetEventDamageSource` (:15731).
+    pub damage: f32,
+    pub damage_source: Option<u32>,
+    /// FOUNDATION checkpoint 22: `EVENT_UNIT_ISSUED_ORDER` / `EVENT_UNIT_ISSUED_POINT_ORDER` /
+    /// `EVENT_UNIT_ISSUED_TARGET_ORDER` data, read by `GetIssuedOrderId` (common.j :15185),
+    /// `GetOrderTargetUnit` (:15296) and `GetOrderPointX`/`GetOrderPointY` (:15203).
+    pub order: i32,
+    pub order_target: Option<u32>,
+    pub order_point: Option<(f32, f32)>,
 }
 
 /// Mutable interpreter state, cloned per episode from the post-initialisation snapshot.
@@ -1593,6 +1611,30 @@ impl Exec<'_> {
             fired += 1;
         }
         Ok(fired)
+    }
+
+    /// Triggers registered for a unit `event` on `unit` (a unit handle), in registration order
+    /// (`TriggerRegisterUnitEvent`, common.j :15715): the unit-event half of
+    /// [`Self::player_unit_triggers`]. FOUNDATION checkpoint 22.
+    pub fn unit_triggers(st: &VmState, unit: u32, event: i32) -> Vec<u32> {
+        st.handles
+            .iter()
+            .enumerate()
+            .filter_map(|(i, h)| match h {
+                HandleObj::Trigger(t) if t.enabled && t.unit_events.iter().any(|e| e.0 == unit && e.1 == event) => Some(i as u32),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Fire a unit event (`EVENT_UNIT_DAMAGED`, `EVENT_UNIT_ISSUED_ORDER`, ...) for `unit` (a unit
+    /// handle): each trigger registered on that unit for the event evaluates its conditions, then
+    /// runs its actions, with `ctx` as the event data. `GetTriggerPlayer` is null here: jassdoc and
+    /// common.j document the getter for player-unit events, and the port does not claim an answer
+    /// for a unit event. FOUNDATION checkpoint 22.
+    pub fn fire_unit_event(&mut self, host: &mut dyn Host, st: &mut VmState, unit: u32, event: i32, ctx: EventCtx) -> Result<u32, VmError> {
+        let triggers = Self::unit_triggers(st, unit, event);
+        self.fire_triggers(host, st, &triggers, event, -1, ctx)
     }
 
     /// Fire one due timer (the earliest at or before `until`; ties in start order): advance the
