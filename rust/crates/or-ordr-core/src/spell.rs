@@ -1771,8 +1771,7 @@ mod tests {
     /// common.j gives `OrderId` an engine-table value (`OrderId("humanbuild") == 851995`), and the
     /// port has no such table. Every use in this map is an equality test against another
     /// `OrderId(...)` or against `GetIssuedOrderId()` (`:5233`), so two different order strings
-    /// must never read the same id. The four-byte encoding did not hold that: `slow` is three
-    /// bytes and read 0, which `GetIssuedOrderId()==OrderId("slow")` would match for every order.
+    /// must never read the same id, and no name may fold to 0 and match every unmatched order.
     #[test]
     fn order_ids_never_merge_two_different_orders() {
         let strings = [
@@ -1812,9 +1811,10 @@ mod tests {
             assert_eq!(order_id(order), id, "{order} must keep the engine's id");
         }
         // `UnitId` keeps the rawcode encoding (`UnitId2String(FourCC("hfoo"))` in common.j), so
-        // a three-byte string has no unit id at all.
+        // a four-byte name is its rawcode and anything shorter has no unit id at all.
         assert_eq!(unit_id("hfoo"), type_id("hfoo"));
-        assert_eq!(unit_id("slow"), 0);
+        assert_eq!(unit_id("slow"), type_id("slow"), "`slow` is four bytes");
+        assert_eq!(unit_id("use"), 0, "three bytes is shorter than a rawcode");
         // Blizzard.j `String2OrderIdBJ` only reaches the unit-id step when the order id is 0.
         assert_eq!(string2_order_id("slow"), order_id("slow"));
         assert_eq!(string2_order_id("hfoo"), order_id("hfoo"));
