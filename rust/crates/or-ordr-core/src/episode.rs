@@ -8100,9 +8100,15 @@ mod tests {
         // Checkpoint 18: `h05G` and `h072` reach their `h04V` (`hhou`, attacks off) dummies: an
         // unnamed `Awfb` stun and an `Aslo` slow. Checkpoint 22 adds `h07I` (`B05S` bloodlust) and
         // `h08I` (`B06O` frost armor, `Ufa2` 0 armour - the map's row carries no armour term).
+        // Checkpoint 25 adds `H0CL` (`wLo` :74791) and `h00U` (`vmo` :74266): both cast bloodlust by
+        // id (`IssueTargetOrderById(dummy,OrderId("bloodlust"),target)`), which the order-id arms
+        // only decode once the script's own literals are in the table. `H0CL`'s row carries
+        // `Blo1` 0 (a bloodlust whose only content is the buff) and `h00U`'s 3.6.
         assert_eq!(
             with_buffs,
             [
+                ("H0CL", "B09H:Bloodlust { attack_speed: 0.0 }".to_owned()),
+                ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h02O", stun.clone()),
                 ("h02S", stun.clone()),

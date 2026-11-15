@@ -667,9 +667,11 @@ back rather than being guessed.
   new, nothing dropped. Both were one native short: run 43705920408 sampled them at 368/400 and
   332/400, rolling back on `IssueTargetOrderById of the id 1032884251` (`bloodlust`) - `H0CL` is
   `wLo` (:74774, the cast at :74791) and `h00U` is `vmo` (:74257, the cast at :74266).
-* `SAMPLED_CLEAN` is those 80, `LAYER_CAPS` is `Caps::CP25`. The episode's own pins did **not** move:
-  `H0CL`/`h00U` do not fire in the story/lane path the suite exercises, so the two new names change no
-  number (measured: every other test in that run passed).
+* `SAMPLED_CLEAN` is those 80, `LAYER_CAPS` is `Caps::CP25`. One episode pin moved with the two:
+  `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` gained their bloodlust
+  buffs (`H0CL` `B09H` `attack_speed` 0.0 - the row's `Blo1` is 0, so the cast is the buff alone -
+  and `h00U` `B00F` 3.6). No story golden and no other number moved: neither handler fires in the
+  story path the suite walks.
 * Map state after `main`, unchanged: `Rv` 21, `rv` 0.
 
 ### What still blocks the handlers that name a checkpoint-25 native (run 43705920408, grouped)
