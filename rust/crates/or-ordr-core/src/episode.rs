@@ -2303,6 +2303,26 @@ impl MapData {
         }
     }
 
+    /// FOUNDATION checkpoint 26: the unit's acquisition range `uacq` (`GetUnitAcquireRange`,
+    /// common.j :17065) - "The range at which a unit/building/hero will automatically look for
+    /// targets, and move or attack the target as necessary"
+    /// (`docs/engine-external-evidence.md` Step43's World Editor entry).
+    ///
+    /// The type's own `war3map.w3u` `uacq` if it overrides it, else the base row of its `w3u`
+    /// parent ([`crate::unit::BASE_WEAPON_ROWS`], the installed Warcraft III 3.0.1.24371
+    /// `UnitWeapons.slk`, the same table Step43 quotes `hrif` acquire 600 from). Unlike `umvs`,
+    /// the base row *is* in the port here, so a type that overrides nothing still resolves. A
+    /// parent whose row carries no `acquire` (a weaponless base such as `ewsp`) stays unmodelled.
+    pub fn spell_acquire_range(&self, raw: &str) -> Option<f32> {
+        match self.field(raw, "uacq") {
+            Some(FieldValue::Int(value)) => return Some(*value as f32),
+            Some(FieldValue::Float(value)) => return Some(*value as f32),
+            _ => {}
+        }
+        let parent = self.parent(raw)?;
+        crate::unit::BASE_WEAPON_ROWS.iter().find(|(base, _)| *base == parent).and_then(|(_, weapon)| weapon.acquire).map(|value| value as f32)
+    }
+
     /// `episode.unit_abilities(raw)`.
     pub fn unit_abilities(&self, raw: &str) -> Vec<String> {
         self.text(raw, "uabi")
@@ -3725,6 +3745,13 @@ pub struct EpisodeState {
     /// per body exactly as read and written.
     #[serde(skip, default)]
     pub spell_user_data: BTreeMap<u64, i32>,
+    /// FOUNDATION checkpoint 26: the order the map's own script has written to each world body, by
+    /// world key (`crate::spell::body_key` / `lane_key`). The map's only such write is `fPt`'s
+    /// `IssueImmediateOrder(attacker,"holdposition")` (`:5224`) at the end of the metamorphosis
+    /// handlers; the engine keeps it as the unit's current order, so it is stored per body and
+    /// answered by `GetUnitCurrentOrder`. A player order clears it ([`EpisodeState::issue_army_order`]).
+    #[serde(skip, default)]
+    pub spell_body_orders: BTreeMap<u64, i32>,
     /// FOUNDATION checkpoint 17: dummy-cast buffs by world key (`crate::spell::body_key` /
     /// `lane_key`) and buff id; expired entries are ignored on read.
     #[serde(skip, default)]
@@ -4039,6 +4066,7 @@ impl EpisodeState {
             spell_mana: BTreeMap::new(),
             spell_life: BTreeMap::new(),
             spell_user_data: BTreeMap::new(),
+            spell_body_orders: BTreeMap::new(),
             spell_buffs: BTreeMap::new(),
             spell_stage_script: None,
             spell_stage_events: 0,
@@ -4697,6 +4725,12 @@ impl EpisodeState {
     pub fn issue_army_order(&mut self, kind: OrderKind, destination: (f64, f64)) {
         if self.army_speed().is_none() {
             return;
+        }
+        // FOUNDATION checkpoint 26: a new order replaces whatever the script last wrote to a body
+        // (`fPt`'s `holdposition`), the way the engine replaces a unit's current order.
+        let keys: Vec<u64> = self.army.units.iter().map(|u| crate::spell::body_key(crate::spell::Body::Army(u.uid))).collect();
+        for key in keys {
+            self.spell_body_orders.remove(&key);
         }
         self.army_order = Some(ArmyOrder {
             kind,
@@ -5499,7 +5533,18 @@ impl RoundCombat {
                 buffs,
                 hero: unit.hero.as_ref().map(|h| (h.level as i32, [h.attribute(0), h.attribute(1), h.attribute(2)])),
                 user_data: state.spell_user_data.get(&body_key(Body::Army(unit.uid))).copied().unwrap_or(0),
+                // FOUNDATION checkpoint 26: the body's current order. The port issues no order to
+                // its army - a lane attack is the engine's auto-acquired attack, which answers 0 -
+                // so the only order it can report is the one the script wrote (`fPt`'s
+                // `holdposition`). While the episode walks the army under the player's own order
+                // that order's id would be the answer, which the port does not hold (`None`).
+                order: if state.army_order.is_none() {
+                    Some(state.spell_body_orders.get(&body_key(Body::Army(unit.uid))).copied().unwrap_or(0))
+                } else {
+                    None
+                },
                 move_speed: map.spell_move_speed(&unit.raw),
+                acquire_range: map.spell_acquire_range(&unit.raw),
             }
         };
         let mut units = Vec::new();
@@ -5558,7 +5603,10 @@ impl RoundCombat {
                 buffs,
                 hero: None,
                 user_data: state.spell_user_data.get(&lane_key(index, row.sid)).copied().unwrap_or(0),
+                // A lane row walks under the lane model, not under an order: no claim.
+                order: None,
                 move_speed: map.spell_move_speed(&raw),
+                acquire_range: map.spell_acquire_range(&raw),
             });
         }
         if stage_up {
@@ -5588,7 +5636,10 @@ impl RoundCombat {
                 buffs,
                 hero: None,
                 user_data: state.spell_user_data.get(&crate::spell::stage_body_key(index)).copied().unwrap_or(0),
+                // The stage body never moves, so "no order" is the whole claim.
+                order: Some(state.spell_body_orders.get(&crate::spell::stage_body_key(index)).copied().unwrap_or(0)),
                 move_speed: map.spell_move_speed(raw),
+                acquire_range: map.spell_acquire_range(raw),
             });
         }
         units
@@ -5650,6 +5701,12 @@ impl RoundCombat {
                 // indexed by it (the 13 damage meters of checkpoint 20).
                 Effect::UserData { key, value, .. } => {
                     state.spell_user_data.insert(key, value);
+                }
+                // FOUNDATION checkpoint 26: `IssueImmediateOrder(body,"holdposition")` from `fPt`
+                // (`:5224`). The engine keeps it as the body's current order; the port records it
+                // per body so a later `GetUnitCurrentOrder` answers it (`spell_body_orders`).
+                Effect::Order { key, id, .. } => {
+                    state.spell_body_orders.insert(key, id);
                 }
                 // `UnitRemoveBuffs(u, false, true)`: the landed negative buffs go, a lane row's
                 // `A0VF` stun with them; a bolt still in flight lands afterwards.
