@@ -1065,7 +1065,8 @@ already contains it.
   handlers (`lWF` :58764) that dispatch on the counted lane, start their own timers and land an
   unnamed `Awfb` stun on the row - a buff the port already models, now reached by two more bodies.
   No other pin moved (story/lane numbers and goldens unchanged), and the full `or-ordr-core` suite
-  is green (323 passed, 0 failed, 9 ignored).
+  is green (324 passed, 0 failed, 9 ignored; corrected at checkpoint 29 from this note's 323, which
+  was read off the spell-only run).
 
 ### Inside an episode
 
@@ -1097,3 +1098,147 @@ already contains it.
   exists in this script.
 * A tie is answered for every configuration, including the pinned one, because the change is in the
   VM rather than behind a `Caps` field (the same shape as checkpoint 23's trigger object).
+
+## Checkpoint 29 (2026-11-15): the default values, three level-carrying rows, and a body's pause
+
+### The lever this batch was aimed at
+
+Checkpoint 28 closed with the census's next items named: `GetUnitDefaultAcquireRange` (first
+appearing, `h040` at 394 of 400), `BlzPauseUnitEx of a world unit` (28 mentions, the largest single
+item) and, held back since checkpoint 23, the `UnitAddAbility`/`SetUnitAbilityLevel` rows
+`A04P`/`A04R`/`A11S` on a world body (13 mentions of the write itself). This batch takes all three
+and reports what each one moved.
+
+### 1. The default-value pair: `GetUnitDefaultAcquireRange`, `GetUnitDefaultPropWindow`
+
+**What the engine answers** (`engine-external:get-unit-default`). `common.j` :17090
+`GetUnitDefaultAcquireRange` carries no doc comment at all; the family's own documentation settles
+what "default" means on its sibling, :17098-:17108 `GetUnitDefaultPropWindow` ("Returns a unit's
+**default** propulsion window angle in degrees", with the note that a reset is
+`SetUnitPropWindow(u, GetUnitDefaultPropWindow(u) * bj_DEGTORAD)`), and :18444 makes the same claim
+for speed by construction (`constant native GetUnitDefaultMoveSpeed`). Hive thread 197142 stores
+`GetUnitDefaultAcquireRange`, the move speed, the turn speed and the fly height in one `run` method
+as "constant unit data", beside the mutable `range` operator that calls `SetUnitAcquireRange`. So
+the default is the **unit type's** value, unaffected by the setter - and this map's script holds no
+`SetUnitAcquireRange` call at all, so for every body here the current and the default range are the
+same number. The port says that rather than inventing a difference: both reads answer
+[`WorldUnit::acquire_range`] (the type's own `uacq`, else its base weapon row).
+
+**What the map does with it.** Two reads, and both turn the number into an index:
+`:36777` `set TJt=GetUnitDefaultAcquireRange(GJt)` / `set XJt=R2I(TJt)-2` and `:74648`
+`set vJt=GetUnitDefaultAcquireRange(AJt)` / `set OJt=R2I(vJt)-Mto(3,5)`, on a group member, feeding
+`iJt`'s spawn-row choice. The value is therefore load-bearing, not a presentation read.
+
+**The second native.** `GetUnitDefaultPropWindow` (:17109) is that same row in **degrees** - the odd
+unit of the prop-window API that checkpoint 28 recorded. Nothing in this script reads it; it is
+answered from the row the checkpoint-28 pair already resolves (the type's `uprw`, else the parent's
+`propWin`, held in [`WorldUnit::prop_window_default`]) so the family is not left half-modelled.
+
+### 2. Three level-carrying rows on a world body: `A04P`, `A04R`, `A11S`
+
+Checkpoint 23 refused these with "admitting them means modelling armour and attack-speed terms on a
+body, which is a bigger claim than this batch can pin", and checkpoint 25 added the reason `A11S`'s
+own data does not answer: `AId1` with eleven levels written only at level 1. This batch separates
+what the script does with each row from what the engine's row does, and takes the part the port can
+carry without inventing a term (`engine-external:ability-level-rows`).
+
+| row | `war3map.w3a` | script role | what the port claims |
+|---|---|---|---|
+| `A04P` | base `AId1` (`DefenseBonus (+1)`, `AIde`), `alev` 41, `Idef` written at every level `0..-40` | `lXt` :58798 and `Fgt` :12605 add it and stack `+10`; `Fgt` branches on `GetUnitAbilityLevel(HXt,$41303450)-1==40` | the level only (the branch, and the reads that follow) |
+| `A04R` | base `AIsr` (`Runed Bracers`), `alev` 26, `isr2` `0..-0.25` | `oUt` :8094-:8100 adds at level 1 and stacks; :10151 reads `1+.01*(level-1)` as a max-life multiplier | the level only |
+| `A11S` | base `AId1`, `alev` 46, `Idef` written **only** at level 1 (`0`) | `qEt` :13056 adds when absent and stacks `+dEt`; every damage site multiplies by `.79+.01*level` | the level, and the row's own damage-taken scale (the port already reads it) |
+
+So a write is answered as the **level** it is: `UnitAddAbility` lands level 1 once (false when the
+body already has the row), `SetUnitAbilityLevel` clamps to the row's `alev` from the same `w3a` the
+map ships, and the level is kept per body key (`EpisodeState::spell_ability_levels`) so the next
+dispatch's world presents it - which is where these handlers' own arithmetic reads it. `A04M`'s and
+`A11S`'s writes also land on the lane row the port's damage model reads (`row.a04m`, `row.a11s`).
+
+What is **not** applied, and why:
+
+* `A04P`'s `Idef` ladder: a second armour term means claiming that two `DefenseBonus` abilities sum
+  on a body, a stacking rule this repository has not registered, so the row's own effect stays a
+  residual (the level is answered; the ladder is not applied).
+* `A04R`'s `isr2` ladder: the port has no magic-damage reduction term at all (its damage model is
+  the `war3mapMisc` attack x defence table plus armour for `DAMAGE_TYPE_NORMAL`).
+* `A11S`'s `Idef` at levels 2..46: the map writes only level 1, so what the base row leaves above it
+  is checkpoint 25's open question and stays one.
+
+### 3. A body's `PauseUnit` / `BlzPauseUnitEx`
+
+The 28 mentions are the map's GX phase machines: a handler pauses the body a spell's animation
+machine owns (`:6209`, `:7221`, `:7900`, `:8941`, `:9770`, ... - the list is one pair per phase
+machine) and unpauses it at phase 4 (`:6238`, `:7289`, `:7924`, `:9003`, `:9797`, ...), with
+`PauseUnit(...,false)`/`true` forms at `:6064`, `:8028`/`:8083`, `:21685`/`:21687`. `common.j`
+:17879-:17884 says what a paused unit is: buffs/effects suspended, orders stored and fired on
+unpause, no powerups accepted; :28725 adds that `BlzPauseUnitEx` "does not update `IsUnitPaused`".
+
+The brief asked whether a structure exists in which a mid-phase rollback cannot leave a body
+permanently frozen, and to hold the item if it takes invention. It exists here, and it is the empty
+one: **the port stores nothing.** A world body has no activity gate for a pause to switch off - the
+lane damage is not per-attack, the same residual checkpoint 28 recorded for the movement gate - so
+the call is accepted and changes no number the port holds, and there is no state a rolled-back
+dispatch could strand. That is also why nothing is answered afterwards: the script's only two
+`IsUnitPaused` reads (`:27133`, `:27142`) sit inside the group-enum action `S1o`, and no handler in
+the 400-dispatch sample reaches one - the census never names `IsUnitPaused` - so there is no value to
+answer; the native itself stays unmodelled, so a path that did read a body's pause state rolls back
+rather than being told a guess. `ShowUnit` of a body stays refused for the reason
+checkpoint 23 gave - hiding one takes a simulated body out of the world - which is what `h040` and
+`h088` now stop on.
+
+### The measurement (probe run 43723296024, CI run 43723752670)
+
+* The 400-dispatch sample goes **84 -> 92**, `added=["h012","h058","h06T","h07J","h07L","h07Z","h08G","h0BF"]`,
+  `dropped=[]`:
+  * a body's pause: `h012` (`fxF` :52200), `h058` and `h07Z` (one `nXo` :61752 body);
+  * `A04R`: `h06T` (`Sbo` :27716), `h07L` (`eet` :50729);
+  * `A11S`: `h07J` (`Bet` :7142, a timer), `h08G` (`Zoo` :34728), and `h0BF` (`dMo` :38911), which
+    was 0 of 400 before - every one of its dispatches stopped at the write.
+* The census no longer names any of the three items. Two of the batch's four natives moved a
+  handler's *stop* rather than finishing it, which is the depth shape earlier checkpoints recorded:
+
+  | handler | function | line | CP28 | CP29 | what it stops on now |
+  |---|---|---|---|---|---|
+  | `h040` | `oJt` | :62793 | 394 | 394 | `timer:ShowUnit of a world unit` (6) - the default range answered, the stop moved one native later |
+  | `h088` | `nUF` | :61730 | 200 | 200 | `timer:ShowUnit of a world unit` (200) - same |
+  | `H0BX` | `lXt` | :58798 | 0 | **154** | `UnitAddAbility A0V2 on a world unit`, `target's targeted-as is unknown` |
+  | `H0BY` | `Fgt` | :12605 | 0 | **132** | `UnitAddAbility A0V3 on a world unit`, `target's targeted-as is unknown` |
+  | `h048` / `h08F` | `abo` | :35750 | 0 | **200** | `timer:dummy e068 carries abilities` |
+  | `H090` | `xpF` | :77495 | 270 | **306** | `timer:UnitAddAbility A0A1 on a world unit` |
+  | `h02U` | `wAF` | :74534 | 310 | **346** | `timer:UnitAddAbility A0A1 on a world unit` |
+  | `h067` | `vUF` | :73878 | 158 | **223** | `UnitAddAbility A04Q on a world unit` and a dummy base |
+
+* The sample's `A04M` clamp now comes from the row's `alev` (76) through
+  [`crate::spell::SpellLayer::body_ability_levels`] instead of the test helper's literal 41, so the
+  sample and the episode clamp alike. The checkpoint-28 column of the same probe run still measures
+  84, so that change moved nothing.
+* One pin moved, honestly: `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`
+  gains `h012`, `h058`, `h07J`, `h07Z`, `h0BF` in its timer list (the handlers the pause and the
+  `A11S` write finish that dispatch on the counted lane). No story or lane number moved, and the
+  full `or-ordr-core` suite is green (328 passed, 0 failed, 10 ignored: checkpoint 28's 324 plus
+  this checkpoint's three layer tests and one episode test, and one more ignored report).
+
+### Inside an episode
+
+* `Effect::Level` now carries the body key, so the episode keeps the level per body
+  (`EpisodeState::spell_ability_levels`) and `spell_world` merges it into every presentation of that
+  body; `episode::tests::an_ability_level_write_survives_into_the_next_attack` pins that the *next*
+  attack's world shows the new `A11S` and `A04P` levels while an unnamed row keeps its own stamp.
+* A lane row's `A11S` write lands on `LaneRow::a11s`, the field `damage_scale` (`0.79+0.01*level`)
+  already reads for the damage that row takes; a row's `A04M` write still lands on `row.a04m`.
+
+### Residuals recorded
+
+* `A04P`'s armour ladder and `A04R`'s `isr2` ladder are not applied to any number; the writes' levels
+  are answered and read back, nothing more.
+* `A11S`'s `Idef` above level 1 is still not established, so nothing reads it as armour.
+* `IsUnitPaused` is unmodelled for every unit, and no body's pause state is stored. A path that read
+  one would roll back rather than be answered; the sample reaches none (the two script sites are
+  inside `S1o`'s group-enum action).
+* `ShowUnit` of a world body stays refused; that is `h040`'s and `h088`'s remaining stop, and 3
+  more mentions in the census (`timer:ShowUnit of a world unit`).
+* The static literal rule still lists a non-`A04M` ability write as a violation, so `ported()` -
+  the pinned static notion - does not move; the dispatchable set is the measurement, as at every
+  checkpoint since 22.
+* `GetUnitDefaultAcquireRange` and `GetUnitDefaultPropWindow` of a **script dummy** stay unmodelled
+  (a dummy's type is `ewsp`, weaponless, and nothing reads one).
