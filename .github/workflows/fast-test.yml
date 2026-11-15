@@ -55,13 +55,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $args = @('test', '--locked', '--no-fail-fast')
+          $cargoArgs = @('test', '--locked', '--no-fail-fast')
           if ('${{ inputs.package }}' -eq 'workspace') {
-            $args += '--workspace'
+            $cargoArgs += '--workspace'
           } else {
-            $args += @('-p', '${{ inputs.package }}')
+            $cargoArgs += @('-p', '${{ inputs.package }}')
           }
           if ('${{ inputs.test_filter }}' -ne '') {
-            $args += '${{ inputs.test_filter }}'
+            $cargoArgs += '${{ inputs.test_filter }}'
           }
-          cargo @args
+          cargo @cargoArgs
