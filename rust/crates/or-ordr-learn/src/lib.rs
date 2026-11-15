@@ -38,11 +38,11 @@ pub use eval::{
     VerifyReport, LOG_SCHEMA_VERSION, NIGHTMARE_THRESHOLD, UNORDERED_WARNING,
 };
 pub use linear::{
-    action_cost, action_supported, army_demand, army_depth_deep, army_depth_max, army_potential,
-    army_power, army_strong, army_top, feature_index, feature_vector, line_limit, prioritize,
-    python_schema_json, schema_names, schema_sha256, shown_damage, ActionId, Checkpoint,
-    FeatureSchema, LinearSoftmaxPolicy, Observation, QuestSlot, UnitObs, FEATURE_WIDTH,
-    SCHEMA_VERSION, STATE_SCALARS,
+    action_cost, action_dependent_slots, action_supported, army_demand, army_depth_deep,
+    army_depth_max, army_potential, army_power, army_strong, army_top, feature_index,
+    feature_vector, line_limit, prioritize, python_schema_json, schema_names, schema_sha256,
+    shown_damage, ActionId, Checkpoint, FeatureSchema, LinearSoftmaxPolicy, Observation, QuestSlot,
+    UnitObs, FEATURE_WIDTH, SCHEMA_VERSION, STATE_SCALARS,
 };
 pub use reinforce::{
     discounted_return, reinforce_batch, rollout, rollout_argmax, step_advantage, step_return,

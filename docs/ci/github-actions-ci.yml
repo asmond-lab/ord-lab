@@ -1,0 +1,70 @@
+name: CI
+
+# The authoring container has no `cargo`, so this workflow is where the suite actually runs. It
+# builds and runs everything the default feature set contains: the learning contract
+# (`tests/learning_contract.rs`), the evaluation contract, the curriculum gates, the map citation
+# checks, and the spell-layer pins.
+#
+# The map unpack (`waves/ordr-2331-rules/unpack`, 7.5 MB) is committed, so the corpus-dependent
+# citation tests run here rather than skipping: `citation_parity` walks up from the crate directory
+# to find it, the same path a local run uses.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+# A force-push or an amend supersedes the previous run of the same ref.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # `rust/rust-toolchain.toml` names 1.93.1 and also a Windows MSVC target. Installing that target
+  # on a Linux runner is pointless work, so the toolchain is installed by name here and
+  # `RUSTUP_TOOLCHAIN` keeps the shim on it instead of re-resolving the file's target list.
+  RUSTUP_TOOLCHAIN: 1.93.1
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  test:
+    name: cargo test --workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.93.1
+
+      - name: Cache the registry and the target directory
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Versions
+        run: |
+          rustc --version
+          cargo --version
+
+      # `--no-fail-fast` so one failure still reports every other failing test in the same run, and
+      # `--locked` so the committed `Cargo.lock` is what CI tested against.
+      - name: Test the whole workspace
+        run: cargo test --workspace --locked --no-fail-fast

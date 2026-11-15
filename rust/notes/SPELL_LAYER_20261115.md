@@ -219,3 +219,32 @@ which the cited sources say it ignores; compat is left unchanged.
 - `ht`'s ISSUED_ORDER/ISSUED_POINT_ORDER (:12327-:12328) belong to the same family as item 2 (`GetUnitCurrentOrder`/OrderId).
 - Conclusion: item 1's real remaining work is `IDt` (creep damage protection) plus the two issued-order registrations, not the 13 meter copies. The meter family is closed by the "writes no unit number" ground.
 - Tests: 757 passed / 0 failed / 68 ignored.
+
+## Checkpoint 21 (2026-11-15): the order-id encoding, and why no native was added
+
+- `OrderId` was answering the first four bytes of the order string (a FourCC). That is `UnitId`'s
+  encoding, not `OrderId`'s: `engine-external:jassdoc-order-ids` registers `stop` 851972,
+  `holdposition` 851993, `move` 851986, `smart` 851971, `patrol` 851990, `attack` 851983, and
+  `OrderId("humanbuild") == 851995` shows the values come from an engine table. Two defects came
+  with the FourCC: `slow` is three bytes and read 0 (the script compares
+  `GetIssuedOrderId()==OrderId("slow")` twelve times, and a zero id matches every order), and
+  `attack`/`attackground` share `atta`.
+- Now: the six registered orders answer the engine's id; every other order string (the ~30 ability
+  orders) answers FNV-1a over the whole string, which is injective, never 0 and cited as an
+  approximation of the *value* only. The only observable of an id in this script is equality
+  against another `OrderId(...)`/`GetIssuedOrderId()` (217 call sites, no literal comparison), so
+  injectivity is the property that has to hold.
+- `String2OrderIdBJ` follows the vendored `Blizzard.j:7636-7653`: order id, else unit id
+  (`UnitId` = FourCC, per `UnitId2String(FourCC("hfoo"))`), else 0.
+- `main` is the map's initialisation and common.j marks `OrderId` there ("returns 0 there"), so the
+  init host answers 0 for `OrderId`/`String2OrderIdBJ`/`UnitId` and `""` for
+  `OrderId2String`/`UnitId2String` instead of computing an id.
+- Not attempted, deliberately: adding a *world* native (`GetUnitMoveSpeed`, `SetUnitUserData` on
+  world units, timer `SetUnitX`, `GetUnitPropWindow`) or the runtime arms for the four order
+  natives that are already in `WORLD_NATIVES` but still fall through to `Unsupported`. Each of
+  those changes which handlers the 400-dispatch sample completes, so it changes `SAMPLED_CLEAN`,
+  which is an exact-set pin (`sampled_dispatch_is_clean_for_exactly_these_handlers`) and needs the
+  sample rerun to update. There is no `cargo` in the authoring container, so that pin cannot be
+  refreshed here; shipping the change blind would either red the pin or silently drop a handler
+  from it.
+- Tests added: `order_ids_never_merge_two_different_orders`, `the_order_natives_answer_zero_during_map_init`.

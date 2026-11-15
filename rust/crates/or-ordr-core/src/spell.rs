@@ -255,13 +255,72 @@ pub fn type_id(raw: &str) -> i32 {
     raw.bytes().fold(0u32, |acc, b| (acc << 8) | u32::from(b)) as i32
 }
 
-/// `OrderId(s)` / `UnitId(s)` (common.j): the first four bytes big-endian, 0 when shorter.
-fn order_id(raw: &str) -> i32 {
+/// `UnitId(s)` / `FourCC(s)` (common.j): the first four bytes big-endian, 0 when shorter.
+///
+/// common.j documents `UnitId2String(FourCC("hfoo")) --> "footman"`, and `UnitId` is the same
+/// encoding: one unit-type id is exactly the type's four rawcode bytes.
+pub fn unit_id(raw: &str) -> i32 {
     let b = raw.as_bytes();
     if b.len() < 4 {
         return 0;
     }
     i32::from_be_bytes([b[0], b[1], b[2], b[3]])
+}
+
+/// The engine's own order ids for the orders this map issues or compares, verbatim from
+/// `docs/engine-external-evidence.md` `engine-external:jassdoc-order-ids` (jassdoc `common.j`,
+/// fetched 2026-11-10): `stop` 851972, `holdposition` 851993, `move` 851986, `smart` 851971,
+/// `patrol` 851990, `attack` 851983. The same note records `OrderId("humanbuild") == 851995`,
+/// which is what shows these are engine-table values rather than the string's bytes.
+const ENGINE_ORDER_IDS: [(&str, i32); 6] = [
+    ("stop", 851_972),
+    ("holdposition", 851_993),
+    ("move", 851_986),
+    ("smart", 851_971),
+    ("patrol", 851_990),
+    ("attack", 851_983),
+];
+
+/// `OrderId(s)`: the engine's id where `engine-external:jassdoc-order-ids` registers it, and a
+/// 32-bit id that keeps two different strings apart everywhere else.
+///
+/// What the script does with the value is only ever equality against another `OrderId(...)` or
+/// against `GetIssuedOrderId()` (`:5233`, `:11857` ... 217 call sites) and passing it to
+/// `IssueTargetOrderById` (`:11883`); no site compares it with a literal
+/// (`grep -c '8519[0-9][0-9]' war3map-recovered.j` is 0). The six generic orders above are the only
+/// ids the registered source gives, so the ~30 ability order strings this map also names
+/// (`bloodlust`, `slow`, `firebolt`, ...) fall through to FNV-1a over the whole string.
+///
+/// The first four bytes are not a usable fallback. `slow` is three bytes, so a FourCC reads 0 - and
+/// the script compares `GetIssuedOrderId()==OrderId("slow")` twelve times, which a zero id would
+/// make true for every order. `attack` and `attackground` share `atta`, so a FourCC cannot tell
+/// them apart either. The hash is deterministic, dependency-free, never 0 and distinct for every
+/// order string in this map (test `order_ids_never_merge_two_different_orders`).
+///
+/// This is an approximation of the engine's *values* for the ability orders only, and it cannot be
+/// avoided without an ability order-id table. Nothing outside an equality comparison can observe
+/// the difference.
+pub fn order_id(raw: &str) -> i32 {
+    if let Some((_, id)) = ENGINE_ORDER_IDS.iter().find(|(name, _)| *name == raw) {
+        return *id;
+    }
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in raw.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash as i32
+}
+
+/// `Blizzard.j` `String2OrderIdBJ` (the vendored `Blizzard.j:7636-7653`): the order id, else the
+/// unit id, else 0. The script's order strings are all generic orders, so the unit-id step is the
+/// engine's documented fallback rather than a live path here.
+pub fn string2_order_id(raw: &str) -> i32 {
+    let id = order_id(raw);
+    if id != 0 {
+        return id;
+    }
+    unit_id(raw)
 }
 
 /// The permissive host `main` runs under: world natives return their declared zero value,
@@ -300,10 +359,13 @@ impl Host for InitHost {
             // string keeps the permissive declared zero during initialisation (the 1.30+ multi-byte
             // rule is not modelled; the world host refuses it).
             "StringHash" => Value::Int(a.first().and_then(|s| crate::jass_vm::string_hash(&s.string())).unwrap_or(0)),
-            "OrderId" => Value::Int(order_id(&a.first().map(Value::string).unwrap_or_default())),
-            "String2OrderIdBJ" => Value::Int(order_id(&a.first().map(Value::string).unwrap_or_default())),
+            // common.j `@bug Do not use this in a global initialisation (map init) as it returns 0
+            // there.` - and the same note on `OrderId2String` says it returns null. `main` is the
+            // map's initialisation, so this host answers the documented zero, not a computed id:
+            // a global filled here must hold what the engine would have left in it.
+            "OrderId" | "String2OrderIdBJ" | "UnitId" => Value::Int(0),
             "GetUnitCurrentOrder" | "GetIssuedOrderId" => Value::Int(0),
-            "OrderId2String" => Value::Str(Arc::from("")),
+            "OrderId2String" | "UnitId2String" => Value::Str(Arc::from("")),
             "DefineStartLocation" => {
                 st.start_locs.insert(a.first().map(Value::int).unwrap_or(-1), (a.get(1).map(Value::real).unwrap_or(0.0), a.get(2).map(Value::real).unwrap_or(0.0)));
                 Value::Null
@@ -1701,6 +1763,82 @@ mod tests {
         // No targeted-as class, or an unknown word, is unmodelled.
         assert!(targets_allow(&awfb, 4, &unit(6, &[]), false, true).is_err());
         assert!(targets_allow(&words("ground,frobnicate"), 4, &unit(6, &["targ:ground"]), false, true).is_err());
+    }
+
+    /// FOUNDATION checkpoint 20, order ids: the encoding has to be injective, because that is the
+    /// only property the script can observe.
+    ///
+    /// common.j gives `OrderId` an engine-table value (`OrderId("humanbuild") == 851995`), and the
+    /// port has no such table. Every use in this map is an equality test against another
+    /// `OrderId(...)` or against `GetIssuedOrderId()` (`:5233`), so two different order strings
+    /// must never read the same id. The four-byte encoding did not hold that: `slow` is three
+    /// bytes and read 0, which `GetIssuedOrderId()==OrderId("slow")` would match for every order.
+    #[test]
+    fn order_ids_never_merge_two_different_orders() {
+        let strings = [
+            "attack",
+            "attackground",
+            "slow",
+            "stop",
+            "smart",
+            "move",
+            "holdposition",
+            "patrol",
+            "bloodlust",
+            "frostarmor",
+            "firebolt",
+            "dreadlordinferno",
+        ];
+        for (index, first) in strings.iter().enumerate() {
+            assert_ne!(order_id(first), 0, "{first} must have an id");
+            for second in &strings[index + 1..] {
+                assert_ne!(
+                    order_id(first),
+                    order_id(*second),
+                    "{first} and {second} read the same order id"
+                );
+            }
+        }
+        // The six generic orders come from the registered engine source, not from a hash.
+        // `docs/engine-external-evidence.md` `engine-external:jassdoc-order-ids`.
+        for (order, id) in [
+            ("stop", 851_972),
+            ("holdposition", 851_993),
+            ("move", 851_986),
+            ("smart", 851_971),
+            ("patrol", 851_990),
+            ("attack", 851_983),
+        ] {
+            assert_eq!(order_id(order), id, "{order} must keep the engine's id");
+        }
+        // `UnitId` keeps the rawcode encoding (`UnitId2String(FourCC("hfoo"))` in common.j), so
+        // a three-byte string has no unit id at all.
+        assert_eq!(unit_id("hfoo"), type_id("hfoo"));
+        assert_eq!(unit_id("slow"), 0);
+        // Blizzard.j `String2OrderIdBJ` only reaches the unit-id step when the order id is 0.
+        assert_eq!(string2_order_id("slow"), order_id("slow"));
+        assert_eq!(string2_order_id("hfoo"), order_id("hfoo"));
+    }
+
+    /// `main` is the map's initialisation, and common.j marks `OrderId` there: "Do not use this in a
+    /// global initialisation (map init) as it returns 0 there".
+    #[test]
+    fn the_order_natives_answer_zero_during_map_init() {
+        let mut host = InitHost { natives: BTreeMap::new(), controllers: BTreeMap::new() };
+        let prog = Program::parse(&[("test", "globals\n    integer i\nendglobals\n")]).expect("program");
+        let mut vm = VmState::new(&prog);
+        let mut ex = Exec { prog: &prog };
+        let who = Value::Str(Arc::from("attack"));
+        for native in ["OrderId", "String2OrderIdBJ"] {
+            let value = host
+                .native(&mut ex, &mut vm, native, &[who.clone()])
+                .expect("permissive host");
+            assert_eq!(value, Value::Int(0), "{native} at init");
+        }
+        let text = host
+            .native(&mut ex, &mut vm, "OrderId2String", &[Value::Int(851_983)])
+            .expect("permissive host");
+        assert_eq!(text, Value::Str(Arc::from("")), "OrderId2String at init");
     }
 
     /// FOUNDATION checkpoint 17: the castable dummy abilities read from `war3map.w3a`, with the
