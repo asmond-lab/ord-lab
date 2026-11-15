@@ -8397,13 +8397,14 @@ mod tests {
         // `h08I`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`; checkpoint 23 (the trigger object, ownership) adds
         // `H0BV`, `h09Q` and `h0CM`. Checkpoint 28 adds the two handlers the `MathRound` tie
         // finishes - `H05N` and `H0A5`, one `lWF` :58764 body - which dispatch on this lane and
-        // start their own timers.
+        // start their own timers. Checkpoint 29 adds `h012`, `h058`, `h07Z` (their only stop was a
+        // body's `BlzPauseUnitEx`, now accepted), `h07J` (an `A11S` level write) and `h0BF`.
         assert_eq!(
             with_timers,
             [
-                "H05N", "H08W", "H0A5", "H0BV", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h033", "h03J", "h03S",
-                "h043", "h04U", "h05S", "h05V", "h071", "h077", "h07I", "h07R", "h08I", "h09K", "h09L", "h09Q",
-                "h0BI", "h0BQ", "h0C8", "h0CF", "h0CM", "h0CP",
+                "H05N", "H08W", "H0A5", "H0BV", "h012", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h033", "h03J", "h03S",
+                "h043", "h04U", "h058", "h05S", "h05V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h08I", "h09K", "h09L", "h09Q",
+                "h0BF", "h0BI", "h0BQ", "h0C8", "h0CF", "h0CM", "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;

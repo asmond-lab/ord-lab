@@ -843,3 +843,52 @@ refuses:
   away from zero (the `R2I(r + 0.5)` / `R2I(r - 0.5)` idiom), and
   `spell::tests::the_math_round_sites_feed_only_the_vertex_colour` pins all six sites so a seventh,
   or one whose value reaches a number, fails the test rather than silently widening the claim.
+
+## Step CP29 (2026-11-15 KST): default-value natives, and the level-carrying ability rows
+
+### engine-external:get-unit-default — the `GetUnitDefault*` family
+
+- `common.j` (vendored, jassdoc commit `97aa8c57c2d519eeda6cb09e34a599f76d34bcdd`) :17090
+  `native GetUnitDefaultAcquireRange takes unit whichUnit returns real` - no doc comment, no note;
+  only `@patch 1.00`. Next to it :17073-:17079 `GetUnitAcquireRange`/`GetUnitPropWindow` are the
+  *current* value.
+- The family's own documentation says what "default" means, on its sibling:
+  :17098-:17108 `GetUnitDefaultPropWindow` "Returns a unit's default propulsion window angle in
+  degrees" with the note "to reset a unit's prop window you need the explicit conversion, i.e.
+  `SetUnitPropWindow(u, GetUnitDefaultPropWindow(u) * bj_DEGTORAD)`" - i.e. the default is the value
+  a reset *returns to*, unaffected by the setter. :18444 makes the speed the same claim by
+  construction: `constant native GetUnitDefaultMoveSpeed`.
+- Community check: Hive thread 197142 ("[Snippet] Unit") stores `GetUnitDefaultAcquireRange`,
+  `GetUnitDefaultMoveSpeed`, `GetUnitDefaultTurnSpeed` and `GetUnitDefaultFlyHeight` in one `run`
+  method as "constant unit data", beside the mutable `range` operator that calls
+  `SetUnitAcquireRange`.
+- Map half: two reads, `:36777` `set TJt=GetUnitDefaultAcquireRange(GJt)` / `set XJt=R2I(TJt)-2` and
+  `:74648` `set vJt=GetUnitDefaultAcquireRange(AJt)` / `set OJt=R2I(vJt)-Mto(3,5)`, both of a group
+  member and both turned into a spawn-row index, and the script holds **no** `SetUnitAcquireRange`
+  call. So for this map a body's current and default acquisition range are the same number, and the
+  port answers the type's `uacq` (else its base weapon row) for both.
+
+### engine-external:ability-level-rows — `A04P`, `A04R`, `A11S`
+
+- `AbilityData.slk` + `AbilityMetaData.slk` (`theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/`,
+  the mirror already registered in Step43):
+  - base `AId1`, code `AIde`, comments `DefenseBonus (+1)`, `DataA1 = 1`; `AbilityMetaData` row
+    `Idef` (`data = 1`, `useSpecific = AIde,AId1,...`). The map's `A04P` is that base with `alev` 41
+    and `Idef` written at **every** level `0, -1, ... -40`; `A11S` is the same base with `alev` 46 and
+    `Idef` written only at level 1 (`0`), so its levels 2..46 are the base row's and are **not
+    established** here.
+  - base `AIsr`, code `AIsr`, comments `Runed Bracers`, `DataA1 = 0`, `DataB1 = 0.33`; `AbilityMetaData`
+    row `isr2` (`data = 2`, `useSpecific = AIsr`, `type = unreal`). The map's `A04R` is that base with
+    `alev` 26 and `isr2` written `0, -0.01, ... -0.25`.
+- Script half (each row's role is its level, read back with `GetUnitAbilityLevel`):
+  `oUt` `:8094-:8100` adds `A04R` at level 1 when absent and then stacks it, and `:10151` reads the
+  stack as `1+.01*(GetUnitAbilityLevel(kGF,$41303452)-1)`; `qEt` `:13056` adds `A11S` when absent
+  (unless `$41393033` is carried) and stacks `+dEt`, with `Fyo` `:13058` computing
+  `300000*(.79+.01*GetUnitAbilityLevel(...))`; `lXt` `:58798` and `Fgt` `:12605` stack `A04P` `+10`
+  and branch on `GetUnitAbilityLevel(HXt,$41303450)-1==40`.
+- What the port claims from this, and what it does not: the **level** (clamped to the row's `alev`
+  from `war3map.w3a`) is recorded per body and answered by a later read; `A04M`'s and `A11S`'s writes
+  also land on the lane row the port's damage model reads (`row.a04m`, `row.a11s`). The rows' own
+  engine effects - `A04P`'s armour ladder, `A04R`'s `isr2` magic-damage ladder, and `A11S`'s Idef at
+  levels 2..46 - are **not** applied, because a second armour term needs an established stacking
+  rule the port has not registered and `A11S`'s upper levels are not in the map's data at all.

@@ -4071,7 +4071,7 @@ mod tests {
         assert_eq!(map.spell_acquire_range("h013"), Some(485.0));
         assert_eq!(map.spell_prop_window_degrees("h013"), Some(60.0));
         assert!(map.field("n000", "uacq").is_none());
-        assert_eq!(map.spell_acquire_range("n000"), Some(600.0), "the stage's `nfgo` weapon row");
+        assert_eq!(map.spell_acquire_range("n000"), Some(650.0), "the stage's `nfgo` weapon row");
         // An own `uprw` override wins: `o032` carries 65°.
         assert_eq!(map.spell_prop_window_degrees("o032"), Some(65.0));
 
