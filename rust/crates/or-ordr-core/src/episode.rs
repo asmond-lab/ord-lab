@@ -8833,12 +8833,15 @@ mod tests {
         // :70129) / `h0CE` (`F1o` :11114) a `B07E` frost armour beside `A109`, for 60 of the 153.
         // Checkpoint 32 adds nine: `H09A`/`H0AY`/`H09D`/`H09E` reach a `Bslo` slow (the two `XOo`
         // bodies 0.5, `vat`/`Qat` 2.5), `H095` an unnamed stun, `h03Y`/`h076` an unnamed stun,
-        // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166.
+        // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166. Checkpoint 33 adds
+        // `H08Z`, whose dummy's `A0UE` `AHtb` row is ordered at a body for an unnamed stun, for 70
+        // of the 168.
         assert_eq!(
             with_buffs,
             [
                 ("H05N", stun.clone()),
                 ("H08E", stun.clone()),
+                ("H08Z", stun.clone()),
                 ("H095", stun.clone()),
                 ("H097", stun.clone()),
                 ("H098", stun.clone()),
