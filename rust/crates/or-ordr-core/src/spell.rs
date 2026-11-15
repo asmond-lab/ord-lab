@@ -4242,7 +4242,7 @@ mod tests {
 
     /// [`sample_handler`] under an explicit [`Caps`] (FOUNDATION checkpoint 22).
     pub(super) fn sample_handler_with(layer: &SpellLayer, caps: Caps, unit: &str, n: u32) -> (u32, BTreeMap<String, u32>, Vec<String>) {
-        Self::sample_handler_window(layer, caps, unit, n, SAMPLE_WINDOW)
+        sample_handler_window(layer, caps, unit, n, SAMPLE_WINDOW)
     }
 
     /// [`Self::sample_handler_with`] with an explicit timer window, so a report can re-check a
@@ -6025,7 +6025,7 @@ mod tests {
         // handler this window newly counts clean is re-sampled at checkpoint 32's 30 s.
         let mut at30: Vec<&str> = Vec::new();
         for unit in &added {
-            let (n, _, _) = SpellLayer::sample_handler_window(layer, Caps::CP33, unit, 100, 30.0);
+            let (n, _, _) = sample_handler_window(layer, Caps::CP33, unit, 100, 30.0);
             println!("SPELLCP33WINDOW\t{unit}\t{n}");
             if n == 400 {
                 at30.push(unit);
