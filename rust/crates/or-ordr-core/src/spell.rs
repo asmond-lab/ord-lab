@@ -719,6 +719,14 @@ pub struct Caps {
     /// will evaluate as 0". A write to a null item is a no-op. A read or write of an item the VM
     /// holds refuses (`CreateItem` is not a dispatch answer, so no sampled path holds one yet).
     pub item_charges: bool,
+    /// FOUNDATION checkpoint 34: a script dummy whose kit carries **stat-free** rows
+    /// (`MapData::spell_noop_kits` - an `AId1` row whose every level's `Idef` is 0, the attachment
+    /// art the visual dummies hang on themselves) may be created, its rows recorded and read by
+    /// nothing. A row with no number in it does not change the unit, so the admission invents no
+    /// value. A kit that carries any row with a data field (an `AIsx` attack-speed row, an `AHbz`
+    /// Blizzard row - the map's `A097` is a zero-damage visual, but the row still names an active)
+    /// stays refused.
+    pub dummy_noop_kit: bool,
 }
 
 impl Caps {
@@ -758,6 +766,7 @@ impl Caps {
         speed_base: false,
         speed_write: false,
         item_charges: false,
+        dummy_noop_kit: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -794,6 +803,7 @@ impl Caps {
         speed_base: false,
         speed_write: false,
         item_charges: false,
+        dummy_noop_kit: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -830,6 +840,7 @@ impl Caps {
         speed_base: false,
         speed_write: false,
         item_charges: false,
+        dummy_noop_kit: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -868,6 +879,7 @@ impl Caps {
         speed_base: false,
         speed_write: false,
         item_charges: false,
+        dummy_noop_kit: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -942,11 +954,13 @@ impl Caps {
     };
     /// FOUNDATION checkpoint 34: the checkpoint-33 answers, plus the parent `spd` row behind
     /// `GetUnitMoveSpeed` (`Caps::speed_base`), `SetUnitMoveSpeed` of a script dummy
-    /// (`Caps::speed_write`) and the item-charges pair (`Caps::item_charges`).
+    /// (`Caps::speed_write`), the item-charges pair (`Caps::item_charges`) and a dummy whose kit
+    /// is stat-free rows (`Caps::dummy_noop_kit`).
     pub const CP34: Caps = Caps {
         speed_base: true,
         speed_write: true,
         item_charges: true,
+        dummy_noop_kit: true,
         ..Caps::CP33
     };
 }
@@ -981,8 +995,9 @@ pub const CP33_NATIVES: &[&str] = &["GetPlayerState", "SetPlayerState"];
 /// * `SetUnitMoveSpeed` (common.j :17006) had no arm before this checkpoint, so its first answer
 ///   (a script dummy's write) is a new name, like checkpoint 33's pair was.
 ///
-/// The checkpoint's other answer adds no native name: the `GetUnitMoveSpeed` base row is a widening
-/// of a native [`WORLD_NATIVES`] already lists, the shape checkpoints 26, 27, 31 and 32 used.
+/// The checkpoint's other two answers add no native name: the `GetUnitMoveSpeed` base row is a
+/// widening of a native [`WORLD_NATIVES`] already lists, and the stat-free dummy kit is a widening
+/// of `CreateUnit*` - the shape checkpoints 26, 27, 31 and 32 used.
 pub const CP34_NATIVES: &[&str] = &["GetItemCharges", "SetItemCharges", "SetUnitMoveSpeed"];
 
 /// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
@@ -1674,6 +1689,7 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.collisions = tables.collisions;
         l.speeds = tables.speeds;
         l.order_only_kits = tables.order_only_kits;
+        l.noop_kits = tables.noop_kits;
         l.order_only_rows = tables.order_only_rows;
         l
     })) {
@@ -1701,11 +1717,17 @@ pub struct LayerTables {
     pub collisions: BTreeMap<i32, f32>,
     /// FOUNDATION checkpoint 34: every unit type's movement speed (`MapData::spell_speeds`).
     pub speeds: BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// (`MapData::spell_noop_kits`).
+    pub noop_kits: BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
     /// (`MapData::spell_order_only_kits`).
     pub order_only_kits: BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: the order string of each such row (`MapData::spell_order_only_rows`).
     pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// (`MapData::spell_noop_kits`).
+    pub noop_kits: BTreeMap<i32, Vec<i32>>,
 }
 
 fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, String> {
@@ -1805,7 +1827,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -2200,6 +2222,9 @@ pub struct WorldHost<'w> {
     /// (`SpellLayer::order_only_kits`), and which may therefore be created without the port
     /// being able to cast their rows ([`Caps::dummy_order_only`]).
     pub order_only_kits: &'w BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// ([`SpellLayer::noop_kits`]), which may be created under [`Caps::dummy_noop_kit`].
+    pub noop_kits: &'w BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: the order string each order-only row answers
     /// (`SpellLayer::order_only_rows`); an order naming one is refused, not answered `false`.
     pub order_only_rows: &'w BTreeMap<i32, String>,
@@ -3288,7 +3313,8 @@ impl Host for WorldHost<'_> {
                 let kit = self
                     .kits
                     .get(&ty)
-                    .or_else(|| if self.caps.dummy_order_only { self.order_only_kits.get(&ty) } else { None });
+                    .or_else(|| if self.caps.dummy_order_only { self.order_only_kits.get(&ty) } else { None })
+                    .or_else(|| if self.caps.dummy_noop_kit { self.noop_kits.get(&ty) } else { None });
                 if !self.inert.contains(&ty) && kit.is_none() {
                     return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(ty))));
                 }
@@ -3858,7 +3884,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits,, noop_kits: &self.noop_kits order_only_rows: &self.order_only_rows };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -3933,7 +3959,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits,, noop_kits: &self.noop_kits order_only_rows: &self.order_only_rows };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
@@ -3994,7 +4020,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits,, noop_kits: &self.noop_kits order_only_rows: &self.order_only_rows };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
@@ -4046,7 +4072,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits,, noop_kits: &self.noop_kits order_only_rows: &self.order_only_rows };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -4742,6 +4768,7 @@ mod tests {
             collisions: &layer.collisions,
             speeds: &layer.speeds,
             order_only_kits: &layer.order_only_kits,
+            noop_kits: &layer.noop_kits,
             order_only_rows: &layer.order_only_rows,
         }
     }
@@ -5801,6 +5828,24 @@ mod tests {
             sites += 1;
         }
         assert_eq!(sites, 9, "the nine reads the checkpoint recorded");
+    }
+
+    /// FOUNDATION checkpoint 34: the stat-free kit table. Every row in these kits is an `AId1`
+    /// whose every level's `Idef` is 0 - the attachment-art carrier the visual dummies hang on
+    /// themselves - beside the trivial `Aloc`/`Avul` pair. A kit with any row that carries a data
+    /// field stays out (`e099`'s `A097` is an `AHbz` Blizzard row: the map zeroed its damage, but
+    /// the row is still an active; `h088`'s `A0D9` is an `AIsx` row whose `Isx1` is 4.0).
+    #[test]
+    fn stat_free_kits_are_exactly_the_zero_idef_rows() {
+        let map = MapData::global().expect("map");
+        let noop = map.spell_noop_kits();
+        let id = |raw: &str| type_id(raw);
+        for raw in ["e0N6", "e0N0", "e0EB", "e0MB", "e0HQ", "h0C7"] {
+            assert!(noop.contains_key(&id(raw)), "{raw} should be admitted");
+        }
+        for raw in ["e099", "h088", "h086", "e0FY", "h04O"] {
+            assert!(!noop.contains_key(&id(raw)), "{raw} should stay refused");
+        }
     }
 
     /// FOUNDATION checkpoint 23: under the pinned caps every checkpoint-23 answer stays shut, which

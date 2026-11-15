@@ -1719,6 +1719,9 @@ pub struct MapData {
     /// FOUNDATION checkpoint 32: the order string of each [`crate::spell::ORDER_ONLY_BASES`] row the
     /// map defines, by ability id ([`spell_order_only_rows`]).
     pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// ([`spell_noop_kits`]): type -> the rows, at level 1.
+    pub noop_kits: BTreeMap<i32, Vec<i32>>,
 
     /// `war3map.w3a` `A11Z` `adur@1` (300): the `B07S` berserk duration. FOUNDATION checkpoint 14-D.
     pub a11z_duration: f64,
@@ -1851,6 +1854,7 @@ impl MapData {
         let parent_of = |raw: &str| entry_index.get(raw).and_then(|index| entries.get(*index)).map(|entry| entry.original.clone());
         let order_only_kits = spell_order_only_kits(&units, &abilities, &casts, &dummy_auras, &parent_of);
         let order_only_rows = spell_order_only_rows(&abilities);
+        let noop_kits = spell_noop_kits(&units, &abilities, &parent_of);
 
         let mut skills = BTreeMap::new();
         for (unit, row) in SKILL_ROWS {
@@ -1965,6 +1969,7 @@ impl MapData {
             berserks,
             dummy_auras,
             order_only_kits,
+            noop_kits,
             order_only_rows,
         })
     }
@@ -2146,6 +2151,7 @@ impl MapData {
                 collisions: self.spell_collisions(),
                 speeds: self.spell_speeds(),
                 order_only_kits: self.spell_order_only_kits(),
+                noop_kits: self.spell_noop_kits(),
                 order_only_rows: self.spell_order_only_rows(),
             },
         )
@@ -2243,6 +2249,11 @@ impl MapData {
     /// [`Self::order_only_kits`] as the layer's table (`crate::spell::LayerTables`).
     pub fn spell_order_only_kits(&self) -> BTreeMap<i32, Vec<i32>> {
         self.order_only_kits.clone()
+    }
+
+    /// [`Self::noop_kits`] as the layer's table (`crate::spell::LayerTables`).
+    pub fn spell_noop_kits(&self) -> BTreeMap<i32, Vec<i32>> {
+        self.noop_kits.clone()
     }
 
     /// [`Self::order_only_rows`] as the layer's table.
@@ -3246,6 +3257,58 @@ fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraS
             type_id(id),
             AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff },
         );
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 34: dummy types whose kit carries only **stat-free** rows - type -> the
+/// rows, at level 1.
+///
+/// The map's visual-effect dummies carry an `AId1` row (the stock "Item Defense Bonus" item skill,
+/// CASC 3.0.1.24371 `AbilityData.slk` Y617: one level, `DataA1` the defense bonus) whose every
+/// level's `Idef` is **0** and whose remaining fields are attachment art (`atat` the model path,
+/// `ata0`/`ata1` the attachment points, `atac` the count). A row with no number in it does not
+/// change the unit: its only effect field is the defense bonus, and that is the stock value. The
+/// row exists to hang the art on the dummy, which is why the dummies carry it (`e0N6`'s `A106`
+/// names `AZ-Ice-Zhendi3.mdx`, `e0EB`'s `A0X5` `YellowBolt.mdx`). A type whose kit is otherwise the
+/// trivial pair (`Aloc`/`Avul`/`Amrf`) may be created with the rows recorded and read by nothing -
+/// the same no-op reading the port's inert dummies get, with the art the port does not draw.
+fn spell_noop_kits(
+    units: &UnitFields,
+    abilities: &AbilTable,
+    parent_of: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<i32, Vec<i32>> {
+    use crate::spell::type_id;
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
+        let parent = parent_of(raw);
+        let attacks_off = parent.as_deref().is_some_and(|p| match fields.get("uaen") {
+            Some(FieldValue::Int(0)) => true,
+            None => UNARMED_PARENTS.contains(&p),
+            _ => false,
+        });
+        if !attacks_off {
+            continue;
+        }
+        let mut kit = Vec::new();
+        let mut rows = 0;
+        let mut ok = true;
+        for ability in uabi.split(',').map(str::trim) {
+            match ability {
+                "" | "Aloc" | "Avul" | "Amrf" => {}
+                a => match abilities.get(a) {
+                    Some((base, levels)) if base == "AId1" && levels.iter().all(|((field, _), value)| field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0))) => {
+                        kit.push(type_id(a));
+                        rows += 1;
+                    }
+                    _ => ok = false,
+                },
+            }
+        }
+        if ok && rows > 0 {
+            out.insert(type_id(raw), kit);
+        }
     }
     out
 }
