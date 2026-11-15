@@ -516,3 +516,107 @@ stops where it does - each number is a count of handlers, not of call sites:
 * A dummy's fly height starts at 0; the type's own `umvh`/movement height is not read (the map's
   dummies carry `umvh` 30..150 and `umvt` `fly`).
 * Camera noise is not applied to any per-player state (there is one local client, `Player(0)`).
+
+## Checkpoint 24 (2026-11-15): the script creates the stage body, and its damage event fires
+
+Checkpoint 22 stopped here on purpose: "Firing the meter family on the stage would commit handler
+state on every stage hit for a handler that was never 'registered' by the script, which is invention
+rather than fidelity. The honest next step is to let the script create those bodies (`Z7F`) and take
+the handle from it." This batch takes that step.
+
+### What runs now, in the map's own order
+
+1. `EpisodeState::story_spawn` sets `spell_stage_script = Some(k)` instead of only writing the port's
+   own body numbers. A reset has neither a game clock nor a VM, so the script cannot run there.
+2. The next combat tick's first act (`RoundCombat::spell_stage_spawn`, before `spell_timers` and
+   before any lane attack) calls `SpellLayer::run_stage_spawn`, which runs `STAGES[k].spawn_fn`
+   (`Z7F` :34047 for `n000`, `A1F` :4166 for `n002`, ... `d2F` :38655 for `n009`) under
+   `Caps::CP24`, journaled like every other entry point.
+3. Inside that call:
+   * `CreateUnit(Player(5),$6e30..,GetRectCenterX/Y(Oc),bj_UNIT_FACING)` (:34048) adopts the body the
+     episode is presenting - it interns `stage_body_key(k)` and returns that handle, so the script's
+     local `R7F` **is** the simulated body. (All fourteen spawn sites use `CreateUnit` with the rect
+     centre; `CreateUnitAtLoc` keeps its old path.)
+   * `UnitAddAbility(R7F,$41393034)` (`A904`) and `SetUnitAbilityLevel(R7F,$41303451,Rv)` (`A04Q`)
+     (:34051-:34052) are answered on a stage body, the only world body a non-`A04M` ability write is
+     allowed on, and only while that body's own spawn function runs.
+   * `CreateTrigger` / `TriggerRegisterUnitEvent(g7F,R7F,EVENT_UNIT_DAMAGED)` / `TriggerAddCondition`
+     with `MCt` (:81121 `set MCt=function b7F` inside `mrF`, called from `main` :81169) are the VM's
+     own objects, so the subscription is the script's.
+   * `KMo(0)` (:4152) takes a timer from the pool (`dS` 1024 after `main`, measured), and
+     `TimerStart(VY,1.,true,eCt)` arms nothing (see residuals).
+4. Every hit the port lands on the stage fires that subscription first, in
+   `RoundCombat::spell_stage_damaged`: `EVENT_UNIT_DAMAGED` with `GetEventDamage` = the hit's amount
+   and `GetEventDamageSource` = the attacking army unit's handle, from the three places the port
+   damages a stage body - the story phase's own attack (`:6813`-era `hit`), a handler's spell damage
+   (`Effect::Damage` on `Body::Stage`), and the fixed proc row. The event runs **before**
+   `damage_story_at`, the way the engine's damage event precedes the damage.
+
+`Caps` grew two fields and one const (`Caps::CP24`, which `LAYER_CAPS` now selects):
+
+| field | what it admits | why it is not invention |
+|---|---|---|
+| `stage_script` | `CreateUnit` of the spawning stage's type adopts the presented body; `UnitAddAbility`/`SetUnitAbilityLevel` of `A904`/`A04Q` on a stage body | the call is the map's own creation line, and the body it names is the one the episode simulates; the port adds no ability the script did not write |
+| `player_controller` | `GetPlayerController` :18690 from the `config` writes (`:84125`-`:84134`, now carried on `VmState`) | the meter `b7F` :36289 branches on it; the value is the map's own write |
+
+### The measurement (CI run 43702299107 and the run that follows it)
+
+* All fourteen spawn functions run to their end under `Caps::CP24` (`SPELLCP24STAGE`: `fired` 1,
+  one `EVENT_UNIT_DAMAGED` trigger on the body it created, no unmodelled native, no runtime error).
+* A stage hit fires exactly that trigger: `lY` (the meter's running total, `:36286`
+  `set lY=lY+GetEventDamage()`) goes 0 -> 1234 for a 1234 hit, with no effect emitted.
+* `SAMPLED_CLEAN` is **unchanged at 78**. The stage-script answers are not on any on-attack
+  handler's path, so this batch adds no dispatched handler: what it adds is that the stage body's
+  `EVENT_UNIT_DAMAGED` handler is now reached the way the map reaches it, from the map's own
+  registration, instead of not at all.
+* The episode pins did not move either (the only failures in the first run were this batch's own two
+  tests, one of which pinned `Rv` from an assumption instead of a measurement - corrected below).
+* Map state after `main`, measured: `Rv` 21, `rv` 0, `HS` true, `dS` 1024, `OI` 0.
+
+### The `Rv` finding, recorded with its consequence
+
+The decompiled script declares **both** `integer rv=0` (:640) and `integer Rv=21` (:641), and every
+spawn function ends with `set rv=rv+1` (`:34059`, `:4178`, `:28094`, ...). JASS identifiers are
+case-insensitive, so in the engine those are **one** variable: `Rv` is 21 when `Z7F` runs, so the
+`n000` body carries `A04Q` at 21, then `Rv` becomes 22 and the `n002` body carries 22, and so on -
+stage k carries 21+k. This port's parser resolves identifiers case-sensitively, so `rv` and `Rv` are
+two slots: `Rv` stays 21 (measured) and `rv` counts 1, 2, 3 ... as the spawns run.
+
+Consequence, and why nothing was changed here: the port presents every stage body's `A04Q` at
+`story::rv_level(difficulty)` (21, or 16 on nightmare) and `story::stage_damage` scales magic damage
+by that same level, so the two agree with each other and the script's write is a no-op on the body
+it just created (measured: the spawn produces no `Effect::Level` at all). Against the engine every
+stage after the first is under-scaled by 0.01 per stage in `Def5` (1% of magic damage per stage).
+Following it means making the story damage model read a per-stage level, which moves every
+autonomous story golden and needs its own measurement - it belongs to the story-damage model, not to
+this wiring, and it is the first item of the next batch.
+
+### Residuals recorded
+
+* **The spawn's 1 s timer does not run.** `KMo(0)` hands back a `qr[]` timer that `uvF` (`:85886`)
+  created during `main`, and the initialisation host allocates `CreateTimer` as an opaque handle, so
+  `TimerStart(VY,1.,true,eCt)` finds no timer object and does nothing. `eCt` = `j7F` (:55646) only
+  does `set aY=aY+1`, and `aY` is read once (`WS[0]=aY` at :71422, the `n000` kill handler). The
+  same is true of the `.25 s` display timer `KY`/`TCt` the meter starts on its first hit.
+* **The event's amount is the port's pre-modifier damage.** `GetEventDamage` carries the amount the
+  port dispatched (the attack's damage before its own `DamageBonus`/armour step, or the handler's
+  `UnitDamageTarget` amount as written). Which side of the attack/defence multiplier the engine
+  reports is not established; nothing can depend on it here, because the only registered handler
+  (the meter `b7F`) writes no unit number (checkpoint 20) and emits no effect (measured).
+* **The port's own meter still runs.** `story_credit` (the reward share's numerator,
+  `story.rs:1220`) is the port's computation of the same quantity the map's `lY` now holds. The two
+  are not unified: `story_credit` feeds payouts, and reading `lY` instead would change every reward
+  number, so that is a later, measured step.
+* **A damage effect from the stage event does not open a second event** (`spell_stage_event_open`).
+  The engine recurses (with its own guard); no handler in this map deals damage from a stage damage
+  event, so the difference is not observable here. A lane effect from a stage event is recorded as
+  `spell_errors` instead of being landed, which is also unreachable today.
+* **Other `Player(5)` bodies are still not created by the script.** `:8473`/`:8475`/`:8477`
+  (`o02Q`/`o02M`/`o02R` at `oc`), `:10076` `n00G`, `:19046` `n00E`, `:36495` `o02N`, `:73613` `n00F`
+  register their own damage handlers (the `IDt` creep-protection family of checkpoint 20) and none
+  of them is a story stage. They are the next batch's target, and the machinery is now in place for
+  them.
+* A spawn that rolls back (an unmodelled native inside the spawn function) leaves the body with the
+  presentation `spell_world` gives it and **no** subscription; it is recorded as
+  `spell_rollbacks["stage-spawn:<native>"]` and `spell_stage_subscribed` stays false, so no hit can
+  fire an invented handler. Nothing rolls back today (measured).

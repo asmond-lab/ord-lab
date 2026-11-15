@@ -105,6 +105,19 @@ pub const WORLD_NATIVES: &[&str] = &[
 /// add to or level on a world unit in batch 1.
 pub const A04M: i32 = 0x4130_344d;
 
+/// `A904`, one of the two abilities every stage body carries: `Z7F` `:34051`
+/// `call UnitAddAbility(R7F,$41393034)` (the other spawn bodies repeat it at `:4170`, `:7510`,
+/// `:28086`, `:31768`, `:31799`, `:33479`, `:34067`, `:38662`, `:49817`, `:51204`, `:55369`,
+/// `:61314`, `:74382`).
+///
+/// FOUNDATION checkpoint 24: this and [`A04Q`] are the only non-`A04M` abilities a dispatch may
+/// write to a world body, and only to a **stage** body whose creator the script is running.
+pub const A904: i32 = 0x4139_3034;
+
+/// `A04Q`, the stage body's damage-taken row: `Z7F` `:34052`
+/// `call SetUnitAbilityLevel(R7F,$41303451,Rv)`.
+pub const A04Q: i32 = 0x4130_3451;
+
 /// FOUNDATION checkpoint 22: the natives [`WorldHost`] answers only when the layer's [`Caps`] say
 /// so. They are listed apart from [`WORLD_NATIVES`] on purpose: `WORLD_NATIVES` is the set the
 /// 400-dispatch sample behind [`SAMPLED_CLEAN`] was historically measured under, so keeping the two
@@ -215,7 +228,31 @@ pub fn world_natives_cp23() -> Vec<&'static str> {
     out
 }
 
-/// FOUNDATION checkpoint 22 (extended at checkpoint 23): which of the newer world natives
+/// [`world_natives_cp23`] with the checkpoint-24 natives added (reporting only; see
+/// [`CP24_NATIVES`]).
+pub fn world_natives_cp24() -> Vec<&'static str> {
+    let mut out = world_natives_cp23();
+    for name in CP24_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 24: the natives the stage-script batch needs. The batch's other two
+/// halves are not new natives but new *answers* for natives the port already lists: `CreateUnit`
+/// of a stage body (`Caps::stage_script`, see [`SpellLayer::run_stage_spawn`]) and
+/// `UnitAddAbility`/`SetUnitAbilityLevel` of [`A904`]/[`A04Q`] on a stage body.
+///
+/// * `GetPlayerController` (`Caps::player_controller`, common.j :18690, `MAP_CONTROL_USER` 0 /
+///   `MAP_CONTROL_COMPUTER` 1). The stage body's damage meter `b7F` (`:36289`) branches on
+///   `GetPlayerController(GetOwningPlayer(GetEventDamageSource()))`, so the first handler that can
+///   be reached *because the map registered it* needs this answer. The value is the map's own
+///   `SetPlayerController` write from `config` (:84125-:84134), carried on [`VmState`].
+pub const CP24_NATIVES: &[&str] = &["GetPlayerController"];
+
+/// FOUNDATION checkpoint 22 (extended at checkpoint 23 and 24): which of the newer world natives
 /// [`WorldHost`] answers.
 ///
 /// The switch exists because of how the layer is gated: which handlers may run is fixed by an
@@ -249,6 +286,14 @@ pub struct Caps {
     pub presentation: bool,
     /// `GetUnitFlyHeight` of a script dummy (a world body keeps refusing the read).
     pub fly_height: bool,
+    /// FOUNDATION checkpoint 24: the script's own stage-spawn functions create the stage body.
+    /// `CreateUnit(Player(5),<stage type>,…)` adopts the episode's live stage body (returning its
+    /// handle) and `UnitAddAbility`/`SetUnitAbilityLevel` of [`A904`]/[`A04Q`] are answered on a
+    /// stage body. See [`SpellLayer::run_stage_spawn`].
+    pub stage_script: bool,
+    /// `GetPlayerController` (:18690) from the `config` writes; the stage damage meter `b7F`
+    /// (:36289) reads it.
+    pub player_controller: bool,
 }
 
 impl Caps {
@@ -264,6 +309,8 @@ impl Caps {
         ownership: false,
         presentation: false,
         fly_height: false,
+        stage_script: false,
+        player_controller: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -276,6 +323,8 @@ impl Caps {
         ownership: false,
         presentation: false,
         fly_height: false,
+        stage_script: false,
+        player_controller: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -288,15 +337,33 @@ impl Caps {
         ownership: true,
         presentation: true,
         fly_height: true,
+        stage_script: false,
+        player_controller: false,
+    };
+    /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
+    /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
+    /// controller.
+    pub const CP24: Caps = Caps {
+        unit_events: true,
+        user_data: true,
+        unit_position: true,
+        current_order: true,
+        move_speed: true,
+        dummy_lifecycle: true,
+        ownership: true,
+        presentation: true,
+        fly_height: true,
+        stage_script: true,
+        player_controller: true,
     };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP23`] as of checkpoint 23, because
-/// `SAMPLED_CLEAN` was measured under it (78 handlers, 5 more than the 73 of checkpoint 22), and the
-/// episode's dispatch must be the one the pin describes. Reverting to [`Caps::CP22`] or
-/// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
-/// changes.
-pub const LAYER_CAPS: Caps = Caps::CP23;
+/// The configuration the layer dispatches with. It is [`Caps::CP24`] as of checkpoint 24, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-24 note in
+/// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
+/// describes. Reverting to [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
+/// behaviour; the sample must be re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP24;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -414,6 +481,8 @@ pub struct OnAttackHandler {
     pub missing_cp22: Vec<String>,
     /// FOUNDATION checkpoint 23: the same reasons against [`world_natives_cp23`]. Reporting only.
     pub missing_cp23: Vec<String>,
+    /// FOUNDATION checkpoint 24: the same reasons against [`world_natives_cp24`]. Reporting only.
+    pub missing_cp24: Vec<String>,
 }
 
 impl OnAttackHandler {
@@ -430,6 +499,11 @@ impl OnAttackHandler {
     pub fn ported_cp23(&self) -> bool {
         self.missing_cp23.is_empty()
     }
+
+    /// Statically complete under [`Caps::CP24`] (reporting only; a superset of [`Self::ported_cp23`]).
+    pub fn ported_cp24(&self) -> bool {
+        self.missing_cp24.is_empty()
+    }
 }
 
 /// The parsed program, the post-`main` snapshot and the on-attack handler table.
@@ -440,6 +514,9 @@ pub struct SpellLayer {
     pub handlers: BTreeMap<String, OnAttackHandler>,
     /// `EVENT_PLAYER_UNIT_ATTACKED` (common.j `ConvertPlayerUnitEvent(18)`).
     pub attacked: i32,
+    /// `EVENT_UNIT_DAMAGED` (common.j `ConvertUnitEvent(52)`): the event every stage body's
+    /// `TriggerRegisterUnitEvent` in the spawn functions subscribes to (`Z7F` :34055).
+    pub damaged: i32,
     /// Natives the permissive initialisation host answered, with call counts.
     pub init_natives: BTreeMap<String, u32>,
     /// `GetRectCenterX/Y(Oc)`: where `Z7F` (`:34048`) creates the stage body.
@@ -541,8 +618,6 @@ pub fn string2_order_id(raw: &str) -> i32 {
 /// `CreateUnit*` records a VM unit, and every call is counted for the audit.
 struct InitHost {
     natives: BTreeMap<String, u32>,
-    /// `SetPlayerController` writes from `config` (`:84125`-`:84134`), by player index.
-    controllers: BTreeMap<i32, i32>,
 }
 
 impl Host for InitHost {
@@ -561,8 +636,10 @@ impl Host for InitHost {
             // layer reads is drawn in `main` (the shared `OI` is synchronised from the episode).
             "GetRandomInt" | "GetRandomReal" => a.first().cloned().unwrap_or(Value::Int(0)),
             "SetPlayerController" => {
+                // FOUNDATION checkpoint 24: the write lives on the state, so a dispatch can answer
+                // `GetPlayerController` from it (the stage's damage meter asks).
                 if let Some(p) = a.first().and_then(|p| st.player_index(p)) {
-                    self.controllers.insert(p, a.get(1).map(Value::int).unwrap_or(0));
+                    st.player_controllers.insert(p, a.get(1).map(Value::int).unwrap_or(0));
                 }
                 Value::Null
             }
@@ -593,13 +670,13 @@ impl Host for InitHost {
             // common.j `MAP_CONTROL_USER` = 0, `MAP_CONTROL_COMPUTER` = 1.
             "GetPlayerController" => {
                 let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
-                Value::Enum(self.controllers.get(&p).copied().unwrap_or(0))
+                Value::Enum(st.player_controllers.get(&p).copied().unwrap_or(0))
             }
             // The simulator runs one user, `Player(0)`; computer slots are filled. common.j
             // `PLAYER_SLOT_STATE_EMPTY` = 0, `PLAYER_SLOT_STATE_PLAYING` = 1.
             "GetPlayerSlotState" => {
                 let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
-                Value::Enum(i32::from(p == 0 || self.controllers.get(&p) == Some(&1)))
+                Value::Enum(i32::from(p == 0 || st.player_controllers.get(&p) == Some(&1)))
             }
             _ => ex.prog.native_default(name),
         })
@@ -624,7 +701,7 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, casts: &dyn Fn() -> (BT
 fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, String> {
     let prog = Program::parse(&[("common.j", COMMON_J), ("Blizzard.j", BLIZZARD_J), ("war3map-recovered.j", script)]).map_err(|e| e.to_string())?;
     let mut st = VmState::new(&prog);
-    let mut host = InitHost { natives: BTreeMap::new(), controllers: BTreeMap::new() };
+    let mut host = InitHost { natives: BTreeMap::new() };
     prog.init_globals(&mut host, &mut st).map_err(|e| format!("globals: {e}"))?;
     // The game runs the map script's `config` (players, teams and the force alliances,
     // `:84090`-) when the map loads, before `main`; FOUNDATION checkpoint 17 runs it first so
@@ -642,6 +719,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     Exec { prog: &prog }.call(&mut host, &mut st, koo, Vec::new()).map_err(|e| format!("koo: {e}"))?;
     st.ops = 0;
     let attacked = st.global(&prog, "EVENT_PLAYER_UNIT_ATTACKED").map(|v| v.int()).ok_or("EVENT_PLAYER_UNIT_ATTACKED")?;
+    let damaged = st.global(&prog, "EVENT_UNIT_DAMAGED").map(|v| v.int()).ok_or("EVENT_UNIT_DAMAGED")?;
     let oc = st.global(&prog, "Oc").ok_or("Oc")?;
     let stage_xy = match oc.handle().and_then(|h| st.handles.get(h as usize)) {
         Some(HandleObj::Rect(x0, y0, x1, y1)) => ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
@@ -676,14 +754,19 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
         // FOUNDATION checkpoint 23: the same again with the checkpoint-23 natives on.
         let cp23 = world_natives_cp23();
         let mut missing_cp23: Vec<String> = world.iter().filter(|n| !cp23.contains(&n.as_str())).cloned().collect();
-        missing_cp23.extend(violations);
+        missing_cp23.extend(violations.clone());
+        // FOUNDATION checkpoint 24: and with the checkpoint-24 natives on.
+        let cp24 = world_natives_cp24();
+        let mut missing_cp24: Vec<String> = world.iter().filter(|n| !cp24.contains(&n.as_str())).cloned().collect();
+        missing_cp24.extend(violations.clone());
         if funcs.len() != 1 {
             missing.push(format!("{} conditions", funcs.len()));
             missing_cp22.push(format!("{} conditions", funcs.len()));
             missing_cp23.push(format!("{} conditions", funcs.len()));
+            missing_cp24.push(format!("{} conditions", funcs.len()));
         }
         let f = &prog.funcs[func as usize];
-        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world, missing_cp22, missing_cp23 });
+        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world, missing_cp22, missing_cp23, missing_cp24 });
     }
     let attack_triggers = [Exec::player_unit_triggers(&st, attacked, 5), Exec::player_unit_triggers(&st, attacked, 6)];
     let mut inert_types = BTreeSet::new();
@@ -702,7 +785,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), caps: LAYER_CAPS })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), caps: LAYER_CAPS })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -863,8 +946,12 @@ pub struct WorldUnit {
 /// `Caps::CP22` and found 73: the 19 added by the unit-event and body-state natives are `h01Y`,
 /// `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04I`, `h04U`, `h05D`, `h077`, `h07I`, `h07R`,
 /// `h08I`, `h09X`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`. Checkpoint 23 measured it under `Caps::CP23`
-/// (which the layer dispatches with) and found 78: `H093`, `H0BV`, `h08P`, `h09Q` and `h0CM` are the
-/// five the trigger-object answers and `IsUnitOwnedByPlayer` added.
+/// (which the layer dispatched with up to checkpoint 24) and found 78: `H093`, `H0BV`, `h08P`,
+/// `h09Q` and `h0CM` are the five the trigger-object answers and `IsUnitOwnedByPlayer` added.
+/// Checkpoint 24 re-measured under `Caps::CP24` and found the same 78: the stage-script answers
+/// (`CreateUnit` of a stage body, `A904`/`A04Q` on one, `GetPlayerController`) are not on any
+/// on-attack handler's path, so the batch's value is the stage body's real subscription, not more
+/// dispatched handlers.
 pub const SAMPLED_CLEAN: [&str; 78] = [
     "H08W", "H093", "H0BV", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
     "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
@@ -925,6 +1012,10 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 22: the `Caps` this dispatch answers under ([`LAYER_CAPS`] wins in
     /// the episode; the checkpoint-22 tests pass [`Caps::CP22`]).
     pub caps: Caps,
+    /// FOUNDATION checkpoint 24: the stage body whose spawn function is running. While it is
+    /// `Some(k)`, `CreateUnit(Player(5),<STAGES[k].unit>,…)` is the script creating that body and
+    /// adopts the presented one ([`stage_body_key`]) instead of making a dummy.
+    pub stage_index: Option<usize>,
 }
 
 /// Targets allowed (Hive "Targets Allowed - Categorized", thread 370653) of `flags` for `t`, cast
@@ -989,6 +1080,13 @@ pub fn body_key(body: Body) -> u64 {
         Body::Lane(i) => (2 << 40) | i as u64,
         Body::Stage => 3 << 40,
     }
+}
+
+/// One stage body's key: each spawn is a new unit (`Z7F` creates one, `A1F` the next), so the
+/// index is part of the identity (FOUNDATION checkpoint 24: `CreateUnit` in the script's own spawn
+/// function interns this key).
+pub fn stage_body_key(index: usize) -> u64 {
+    body_key(Body::Stage) | index as u64
 }
 
 /// A lane row's key: its spawn id when it has one (`LaneRow::sid`), else its index.
@@ -1216,7 +1314,19 @@ impl Host for WorldHost<'_> {
                 // other ability on a dummy, and any non-`A04M` ability on a world unit, is not
                 // modelled.
                 let castable = !host && self.casts.contains_key(&ability);
-                if ability != A04M && !castable {
+                // FOUNDATION checkpoint 24: the two abilities a stage body carries, written by the
+                // script's own spawn function (`Z7F` :34051-:34052) on the stage body it just
+                // created. The body is presented with them already (`spell_world`: `A904` 1,
+                // `A04Q` `story::rv_level`), and the map's `Rv` reads 21 after `main`, so the
+                // script's write lands on the level the body already has and is a no-op. Residual:
+                // the engine would increment `Rv` per spawn (`set rv=rv+1`, the same identifier
+                // case-insensitively) so stage k would carry 21+k; this parser keeps `rv` (:640) and
+                // `Rv` (:641) apart, which is the story track's existing `rv_level` decision.
+                let stage_ability = host
+                    && self.caps.stage_script
+                    && (ability == A904 || ability == A04Q)
+                    && self.world(st, &unit).is_some_and(|w| matches!(w.body, Body::Stage));
+                if ability != A04M && !castable && !stage_ability {
                     let on = if host { "a world unit" } else { "a dummy" };
                     return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
                 }
@@ -1389,12 +1499,33 @@ impl Host for WorldHost<'_> {
                 Value::Bool(true)
             }
             "CreateUnit" | "CreateUnitAtLoc" => {
-                let kit = self.kits.get(&n(1));
-                if !self.inert.contains(&n(1)) && kit.is_none() {
-                    return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(n(1)))));
+                let ty = n(1);
+                let owner = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                // FOUNDATION checkpoint 24: while the script's own spawn function for stage `k`
+                // runs, its `CreateUnit(Player(5),$6e30..,GetRectCenterX(Oc),GetRectCenterY(Oc),
+                // bj_UNIT_FACING)` (`Z7F` :34048 and the other thirteen, all `CreateUnit`) **is**
+                // the creation of that stage body. The episode's body is already presented, so the
+                // call interns its handle (`stage_body_key`) and returns it: everything the spawn
+                // function then does - the two ability writes, the `EVENT_UNIT_DAMAGED`
+                // registration, the `KMo` timer - happens to the body the episode simulates, and
+                // the trigger the script registered is the one a stage hit fires.
+                if self.caps.stage_script && name == "CreateUnit" && owner == 5 {
+                    let adopts = self.stage_index.filter(|k| {
+                        crate::story::STAGES.get(*k).is_some_and(|s| type_id(s.unit) == ty)
+                    });
+                    if let Some(index) = adopts {
+                        let key = stage_body_key(index);
+                        if let Some(&h) = st.host_units.get(&key) {
+                            return Ok(Value::Handle(h));
+                        }
+                        return Ok(st.host_unit(key, VmUnit { type_id: ty, owner, x: r(2), y: r(3), facing: r(4), ..Default::default() }));
+                    }
+                }
+                let kit = self.kits.get(&ty);
+                if !self.inert.contains(&ty) && kit.is_none() {
+                    return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(ty))));
                 }
                 let abilities: BTreeMap<i32, i32> = kit.into_iter().flatten().map(|a| (*a, 1)).collect();
-                let owner = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
                 let (x, y, facing) = if name == "CreateUnit" {
                     (r(2), r(3), r(4))
                 } else {
@@ -1403,7 +1534,7 @@ impl Host for WorldHost<'_> {
                     let (x, y) = st.location(&arg(2)).ok_or_else(|| VmError::Unsupported("CreateUnitAtLoc of a null location".into()))?;
                     (x, y, r(3))
                 };
-                st.new_unit(VmUnit { type_id: n(1), owner, x, y, facing, abilities, ..Default::default() })
+                st.new_unit(VmUnit { type_id: ty, owner, x, y, facing, abilities, ..Default::default() })
             }
             "UnitApplyTimedLife" => {
                 if let Some(u) = st.unit_mut(&arg(0)) {
@@ -1563,6 +1694,13 @@ impl Host for WorldHost<'_> {
                     // A null unit is owned by nobody, and a non-player cannot be an owner.
                     _ => Value::Bool(false),
                 }
+            }
+            // FOUNDATION checkpoint 24: common.j :18690 `GetPlayerController` answers from the
+            // map's own `SetPlayerController` writes in `config` (`:84125`-`:84134`); the stage
+            // body's damage meter `b7F` (`:36289`) branches on it.
+            "GetPlayerController" if self.caps.player_controller => {
+                let p = st.player_index(&arg(0)).unwrap_or(-1);
+                Value::Enum(st.player_controllers.get(&p).copied().unwrap_or(0))
             }
             "KillUnit" | "RemoveUnit" | "PauseUnit" | "BlzPauseUnitEx" | "ShowUnit" if self.caps.dummy_lifecycle => {
                 let target = arg(0);
@@ -1737,7 +1875,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -1775,6 +1913,62 @@ impl SpellLayer {
         out
     }
 
+    /// FOUNDATION checkpoint 24: run the map's own stage-spawn function for the body the episode has
+    /// just brought up (`STAGES[index].spawn_fn`: `Z7F` :34047 for `n000`, `A1F` :4166 for `n002`,
+    /// ...). The function is the script's, so it is what creates the body
+    /// (`CreateUnit(Player(5),…)` adopts the presented stage - `Caps::stage_script`), writes its two
+    /// abilities (`A904`, `A04Q`), starts its 1 s `KMo` timer, and registers
+    /// `EVENT_UNIT_DAMAGED` on it (`:34055`): that registration is the subscription
+    /// [`Self::on_unit_event`] then fires whenever the episode lands damage on that body.
+    ///
+    /// Journaled like every other entry point: a path that reaches an unmodelled native leaves the
+    /// VM exactly as it was, so the body keeps the presentation `spell_world` gives it and has no
+    /// script subscription. That is a rollback the episode records, never a silent half-spawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_stage_spawn(
+        &self,
+        caps: Caps,
+        vm: &mut VmState,
+        units: &[WorldUnit],
+        max_level: &BTreeMap<i32, i32>,
+        index: usize,
+        oi: &mut i32,
+        now: f64,
+        rng: &mut dyn FnMut() -> f64,
+    ) -> Dispatch {
+        let unit_types = self.unit_types();
+        vm.now = vm.now.max(now);
+        let mut out = Dispatch::default();
+        let Some(spawn) = crate::story::STAGES.get(index).and_then(|s| self.prog.func(s.spawn_fn)) else {
+            out.error = Some(format!("no spawn function for stage {index}"));
+            return out;
+        };
+        vm.begin();
+        Self::present(vm, units);
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: Some(index) };
+        vm.set_global(&self.prog, "OI", Value::Int(*oi));
+        vm.ops = 0;
+        let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
+        match r {
+            Ok(_) => {
+                *oi = vm.global(&self.prog, "OI").map(|v| v.int()).unwrap_or(*oi);
+                vm.commit();
+                out.effects = host.effects;
+                out.dropped_army_hits = host.dropped_army_hits;
+                out.fired = 1;
+            }
+            Err(VmError::Unsupported(native)) => {
+                vm.rollback();
+                out.unsupported = Some(native);
+            }
+            Err(e) => {
+                vm.rollback();
+                out.error = Some(e.to_string());
+            }
+        }
+        out
+    }
+
     /// Fire one unit event for the VM unit `unit` (`EVENT_UNIT_DAMAGED`,
     /// `EVENT_UNIT_ISSUED_ORDER`, ...) exactly as the engine's trigger dispatch does: every trigger
     /// registered on that unit for that event (`TriggerRegisterUnitEvent`, common.j :15715)
@@ -1782,12 +1976,14 @@ impl SpellLayer {
     /// (`GetEventDamage`, `GetEventDamageSource`, `GetIssuedOrderId`, ...). Journaled like
     /// [`Self::on_attack`]: a path that reaches an unmodelled native is rolled back whole.
     ///
-    /// FOUNDATION checkpoint 22 does not call this from the episode. No path of the map registers a
-    /// unit event on a body the port simulates: the stage and creep bodies get theirs from the
-    /// script's own creators (`Z7F` :34047-:34062, `A1F` :4166-:4175, the `nyF` instance helper
-    /// :7845-:7852), which the port does not run, so firing one would first require the episode to create
-    /// those bodies through the script. The machinery and its natives are pinned by this module's
-    /// tests, and `spell_cp22_report` measures what they would unblock.
+    /// FOUNDATION checkpoint 22 added this and did not call it from the episode; checkpoint 24 does,
+    /// for the stage. No path of the map registered a unit event on a body the port simulated until
+    /// the script's own spawn functions ran: the stage and creep bodies get theirs from `Z7F`
+    /// :34047-:34062, `A1F` :4166-:4175 and the `nyF` instance helper :7845-:7852. Checkpoint 24
+    /// runs the stage spawn functions ([`Self::run_stage_spawn`]), so a stage hit now fires the
+    /// trigger the map registered on that exact handle and nothing the port invented. The creep
+    /// bodies (`A1F`/`C2F`'s lane half) are still not created by the script, so their registrations
+    /// do not exist yet.
     #[allow(clippy::too_many_arguments)]
     pub fn on_unit_event(
         &self,
@@ -1806,15 +2002,16 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
         let mut out = Dispatch::default();
         match r {
-            Ok(_) => {
+            Ok(fired) => {
                 *oi = vm.global(&self.prog, "OI").map(|v| v.int()).unwrap_or(*oi);
                 vm.commit();
+                out.fired = fired;
                 out.effects = host.effects;
                 out.dropped_army_hits = host.dropped_army_hits;
             }
@@ -1853,7 +2050,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -2362,7 +2559,7 @@ mod tests {
     /// global initialisation (map init) as it returns 0 there".
     #[test]
     fn the_order_natives_answer_zero_during_map_init() {
-        let mut host = InitHost { natives: BTreeMap::new(), controllers: BTreeMap::new() };
+        let mut host = InitHost { natives: BTreeMap::new() };
         let prog = Program::parse(&[("test", "globals\n    integer i\nendglobals\n")]).expect("program");
         let mut vm = VmState::new(&prog);
         let mut ex = Exec { prog: &prog };
@@ -2501,6 +2698,7 @@ mod tests {
             kits: &layer.dummy_kits,
             buff_set: BTreeMap::new(),
             caps,
+            stage_index: None,
         }
     }
 
@@ -2512,26 +2710,28 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP23);
-        let ext = world_natives_cp23();
+        assert_eq!(LAYER_CAPS, Caps::CP24);
+        let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
         unique.dedup();
-        assert_eq!(unique.len(), ext.len(), "world_natives_cp23 repeats a name");
-        for name in WORLD_NATIVES.iter().chain(CP22_NATIVES.iter()).chain(CP23_NATIVES.iter()) {
+        assert_eq!(unique.len(), ext.len(), "world_natives_cp24 repeats a name");
+        for name in WORLD_NATIVES.iter().chain(CP22_NATIVES.iter()).chain(CP23_NATIVES.iter()).chain(CP24_NATIVES.iter()) {
             assert!(ext.contains(name), "{name} is missing from the extended set");
         }
-        for name in world_natives_cp22() {
-            assert!(ext.contains(&name), "{name} is missing from the checkpoint-23 set");
+        for name in world_natives_cp23() {
+            assert!(ext.contains(&name), "{name} is missing from the checkpoint-24 set");
         }
         for h in layer.handlers.values() {
             assert!(!h.ported() || h.ported_cp22(), "{} {:?}", h.unit, h.missing_cp22);
             assert!(!h.ported_cp22() || h.ported_cp23(), "{} {:?}", h.unit, h.missing_cp23);
+            assert!(!h.ported_cp23() || h.ported_cp24(), "{} {:?}", h.unit, h.missing_cp24);
         }
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
         let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
-        assert!(pinned.is_subset(&extended) && extended.is_subset(&widest));
+        let latest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp24()).map(|h| h.unit.as_str()).collect();
+        assert!(pinned.is_subset(&extended) && extended.is_subset(&widest) && widest.is_subset(&latest));
     }
 
     /// FOUNDATION checkpoint 22: under the pinned caps every checkpoint-22 answer stays shut, which
@@ -2873,6 +3073,138 @@ mod tests {
         );
     }
 
+    /// FOUNDATION checkpoint 24: under the pinned caps every checkpoint-24 answer stays shut, which
+    /// is what keeps the earlier samples reproducible for the two-step.
+    #[test]
+    fn the_checkpoint_24_natives_are_unanswered_under_the_pinned_caps() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::PINNED);
+        let mut ex = Exec { prog: &layer.prog };
+        for name in CP24_NATIVES {
+            match host.native(&mut ex, &mut vm, name, &[]) {
+                Err(VmError::Unsupported(reached)) => assert_eq!(reached, *name),
+                other => panic!("{name} answered {other:?} under the pinned caps"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 24: the script's own spawn function (`Z7F` :34047-:34062) is what
+    /// creates the stage body the episode simulates. `CreateUnit(Player(5),'n000',…)` interns the
+    /// presented body's handle instead of making a dummy, the two ability writes are answered, and
+    /// the `EVENT_UNIT_DAMAGED` trigger the function registers on that handle is the map's own
+    /// (`MCt` = `b7F`, `:81121` inside `mrF`, called from `main` :81169). Under the checkpoint-23
+    /// caps the same call is unmodelled, which is the two-step's pinned side.
+    #[test]
+    fn the_script_creates_the_stage_body_and_registers_its_damage_event() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", true);
+        let max_level = BTreeMap::from([(A04M, 41), (A04Q, 41)]);
+        let mut seed = 0x1234_5678u64;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        // The pinned side: without `Caps::stage_script` the stage type is not a dummy the port may
+        // create, so the spawn cannot run.
+        {
+            let mut vm = (*layer.init).clone();
+            let mut oi = 12_345;
+            let d = layer.run_stage_spawn(Caps::CP23, &mut vm, &units, &max_level, 0, &mut oi, 0.0, &mut rng);
+            assert_eq!(d.unsupported.as_deref(), Some("dummy n000 carries abilities"));
+            let stage = SpellLayer::body_handle(&mut vm, &units, stage_body_key(0)).expect("stage handle");
+            assert!(
+                Exec::unit_triggers(&vm, stage, layer.damaged).is_empty(),
+                "a rolled-back spawn registers nothing"
+            );
+        }
+        let mut vm = (*layer.init).clone();
+        let mut oi = 12_345;
+        let d = layer.run_stage_spawn(Caps::CP24, &mut vm, &units, &max_level, 0, &mut oi, 0.0, &mut rng);
+        assert!(d.unsupported.is_none(), "{:?}", d.unsupported);
+        assert!(d.error.is_none(), "{:?}", d.error);
+        assert_eq!(d.fired, 1, "the spawn function ran to its end");
+        let stage = SpellLayer::body_handle(&mut vm, &units, stage_body_key(0)).expect("stage handle");
+        let triggers = Exec::unit_triggers(&vm, stage, layer.damaged);
+        assert_eq!(triggers.len(), 1, "one damage trigger, registered on the body the script created");
+        let Some(HandleObj::Trigger(t)) = vm.handles.get(triggers[0] as usize) else { panic!("trigger") };
+        let condition = t.conditions.first().and_then(|c| c.handle()).and_then(|h| vm.handles.get(h as usize));
+        let Some(HandleObj::BoolExpr(crate::jass_vm::BoolExpr::Func(f))) = condition else { panic!("condition") };
+        assert_eq!(layer.prog.funcs[*f as usize].name, "b7F");
+        // The map's `Rv` is 21 after `main` (the difficulty block `:5001`), which is exactly the
+        // level `spell_world` presents the body with (`story::rv_level`), so the script's own
+        // `UnitAddAbility(A904)` answers false (the body already has it) and
+        // `SetUnitAbilityLevel(…,A04Q,21)` writes the level it already has: no effect to apply.
+        assert_eq!(vm.global(&layer.prog, "Rv").map(|v| v.int()), Some(21));
+        assert_eq!(vm.global(&layer.prog, "rv").map(|v| v.int()), Some(1), "the spawn's `set rv=rv+1`");
+        assert!(d.effects.is_empty(), "the script writes what the body already carries: {:?}", d.effects);
+        assert!(
+            SpellLayer::present(&mut vm, &units).contains_key(&stage_body_key(0)),
+            "the body stays presented under the script's own key"
+        );
+        // Residual, pinned with numbers: the decompiled script declares both `rv` (:640) and `Rv`
+        // (:641), and JASS identifiers are case-insensitive, so in the engine each spawn's
+        // `set rv=rv+1` increments `Rv` and stage k's body would carry `A04Q` at 21+k. This parser
+        // resolves identifiers case-sensitively, so `Rv` stays 21 and every stage body is presented
+        // (and damaged, `story::stage_damage`) at 21 - the story track's existing `rv_level`
+        // decision, which this batch leaves alone because changing it moves every autonomous story
+        // golden by 1% of magic damage per stage.
+        let mut second = sample_world(layer, "h013", true);
+        for u in second.iter_mut().filter(|u| matches!(u.body, Body::Stage)) {
+            u.key = stage_body_key(1);
+            u.type_id = type_id(crate::story::STAGES[1].unit);
+        }
+        let d1 = layer.run_stage_spawn(Caps::CP24, &mut vm, &second, &max_level, 1, &mut oi, 0.0, &mut rng);
+        assert!(d1.unsupported.is_none() && d1.error.is_none(), "{:?} {:?}", d1.unsupported, d1.error);
+        assert!(d1.effects.is_empty(), "{:?}", d1.effects);
+        assert_eq!(vm.global(&layer.prog, "Rv").map(|v| v.int()), Some(21), "`rv` and `Rv` are separate slots here");
+        assert_eq!(vm.global(&layer.prog, "rv").map(|v| v.int()), Some(2));
+    }
+
+    /// FOUNDATION checkpoint 24: a stage hit now fires the trigger the map registered on that body.
+    /// The meter `b7F` reads the event data (`GetEventDamage` :15724, `GetEventDamageSource` :15731)
+    /// and adds the amount to `lY` (`:36286`, "set lY=lY+GetEventDamage()"), so one number pins that
+    /// the event carries the hit's amount. Its `wY[GetPlayerId]` branch needs `GetPlayerController`
+    /// (:18690), which is the checkpoint-24 native.
+    #[test]
+    fn a_stage_hit_fires_the_script_registered_damage_event() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", true);
+        let max_level = BTreeMap::from([(A04M, 41), (A04Q, 41)]);
+        let mut seed = 0xabcdef01u64;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut vm = (*layer.init).clone();
+        let mut oi = 12_345;
+        let spawned = layer.run_stage_spawn(Caps::CP24, &mut vm, &units, &max_level, 0, &mut oi, 0.0, &mut rng);
+        assert!(spawned.unsupported.is_none() && spawned.error.is_none(), "{:?} {:?}", spawned.unsupported, spawned.error);
+        let stage = SpellLayer::body_handle(&mut vm, &units, stage_body_key(0)).expect("stage handle");
+        let army = SpellLayer::body_handle(&mut vm, &units, body_key(Body::Army(1))).expect("army handle");
+        let before = vm.global(&layer.prog, "lY").map(|v| v.real()).unwrap_or(0.0);
+        let ctx = EventCtx { trigger_unit: Some(stage), damage: 250.0, damage_source: Some(army), ..Default::default() };
+        let d = layer.on_unit_event(Caps::CP24, &mut vm, &units, &max_level, stage, layer.damaged, ctx, &mut oi, 0.5, &mut rng);
+        assert!(d.unsupported.is_none(), "{:?}", d.unsupported);
+        assert!(d.error.is_none(), "{:?}", d.error);
+        assert_eq!(d.fired, 1, "the body's own trigger ran");
+        let after = vm.global(&layer.prog, "lY").map(|v| v.real()).unwrap_or(0.0);
+        assert!((after - before - 250.0).abs() < 1e-3, "lY {before} -> {after}");
+        // Under the checkpoint-23 caps the same event reaches `GetPlayerController` and rolls back.
+        let mut vm = (*layer.init).clone();
+        let mut oi = 12_345;
+        let _ = layer.run_stage_spawn(Caps::CP24, &mut vm, &units, &max_level, 0, &mut oi, 0.0, &mut rng);
+        let stage = SpellLayer::body_handle(&mut vm, &units, stage_body_key(0)).expect("stage handle");
+        let army = SpellLayer::body_handle(&mut vm, &units, body_key(Body::Army(1))).expect("army handle");
+        let ctx = EventCtx { trigger_unit: Some(stage), damage: 250.0, damage_source: Some(army), ..Default::default() };
+        let d = layer.on_unit_event(Caps::CP23, &mut vm, &units, &max_level, stage, layer.damaged, ctx, &mut oi, 0.5, &mut rng);
+        assert_eq!(d.unsupported.as_deref(), Some("GetPlayerController"));
+    }
+
     /// FOUNDATION checkpoint 23: the trigger object is the VM's own, so `TriggerAddAction` and
     /// `TriggerAddCondition` return the `triggeraction`/`triggercondition` the map stores, and
     /// `TriggerRemoveAction`/`TriggerRemoveCondition`/`DestroyTrigger` take it away again
@@ -2915,6 +3247,78 @@ mod tests {
         // The condition ran once (the second evaluate had it removed); the action ran once (the
         // second execute had it removed, the third had the trigger destroyed with it).
         assert_eq!((hits, gates), (1, 1));
+    }
+
+    /// FOUNDATION checkpoint 24 report: the 400-dispatch sample under [`Caps::CP24`] next to the
+    /// checkpoint-23 one, per handler, plus what the stage script does. `cargo test -p or-ordr-core
+    /// --lib spell_cp24_report -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn spell_cp24_report() {
+        let layer = layer_for_tests();
+        for h in layer.handlers.values() {
+            let (cp23, _, _) = sample_handler_with(layer, Caps::CP23, &h.unit, 100);
+            let (cp24, rolled, errors) = sample_handler_with(layer, Caps::CP24, &h.unit, 100);
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            println!(
+                "SPELLCP24\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                h.unit,
+                h.name,
+                h.line,
+                cp23,
+                cp24,
+                errors.len(),
+                h.ported_cp24(),
+                h.missing_cp24.join(";"),
+                rolled.join(";")
+            );
+        }
+        // The map state the spawn functions read: the difficulty setup `A5t` (:4916) is reached
+        // through the dialog code variable `Gpt` (:80807), so the port never runs it.
+        for name in ["Rv", "dS", "HS", "OI"] {
+            println!("SPELLCP24GLOBAL\t{name}\t{:?}", layer.init.global(&layer.prog, name));
+        }
+        let units = sample_world(layer, "h013", true);
+        let max_level = BTreeMap::from([(A04M, 41), (A04Q, 41)]);
+        let mut seed = 0x5eedu64;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut vm = (*layer.init).clone();
+        let mut oi = 4_242;
+        for index in 0..crate::story::STAGES.len() {
+            let mut units = sample_world(layer, "h013", true);
+            for u in units.iter_mut().filter(|u| matches!(u.body, Body::Stage)) {
+                u.key = stage_body_key(index);
+                u.type_id = type_id(crate::story::STAGES[index].unit);
+            }
+            let d = layer.run_stage_spawn(Caps::CP24, &mut vm, &units, &max_level, index, &mut oi, 0.0, &mut rng);
+            let triggers = SpellLayer::body_handle(&mut vm, &units, stage_body_key(index));
+            let triggers = triggers.map(|stage| Exec::unit_triggers(&vm, stage, layer.damaged).len());
+            println!(
+                "SPELLCP24STAGE\t{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\tRv={:?}\trv={:?}",
+                index,
+                crate::story::STAGES[index].spawn_fn,
+                d.fired,
+                triggers,
+                d.unsupported,
+                d.error,
+                vm.global(&layer.prog, "Rv").map(|v| v.int()),
+                vm.global(&layer.prog, "rv").map(|v| v.int())
+            );
+            for effect in &d.effects {
+                println!("SPELLCP24EFFECT\t{index}\t{effect:?}");
+            }
+        }
+        let units = sample_world(layer, "h013", true);
+        let stage = SpellLayer::body_handle(&mut vm, &units, stage_body_key(0)).expect("stage handle");
+        let army = SpellLayer::body_handle(&mut vm, &units, body_key(Body::Army(1))).expect("army handle");
+        let before = vm.global(&layer.prog, "lY").map(|v| v.real()).unwrap_or(0.0);
+        let ctx = EventCtx { trigger_unit: Some(stage), damage: 1234.0, damage_source: Some(army), ..Default::default() };
+        let d = layer.on_unit_event(Caps::CP24, &mut vm, &units, &max_level, stage, layer.damaged, ctx, &mut oi, 1.0, &mut rng);
+        let after = vm.global(&layer.prog, "lY").map(|v| v.real()).unwrap_or(0.0);
+        println!("SPELLCP24EVENT\t{:?}\t{:?}\t{}\t{}\t{}\t{:?}", d.unsupported, d.error, d.fired, before, after, d.effects);
     }
 
     /// FOUNDATION checkpoint 23 coverage report: the 400-dispatch sample under [`Caps::CP23`] next to

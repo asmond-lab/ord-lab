@@ -968,6 +968,11 @@ pub struct VmState {
     pub start_locs: BTreeMap<i32, (f32, f32)>,
     /// `SetPlayerStartLocation(player, index)` writes from `config`, by player index.
     pub player_starts: BTreeMap<i32, i32>,
+    /// `SetPlayerController(player, controller)` writes from `config` (`:84125`-`:84134`), by
+    /// player index. FOUNDATION checkpoint 24: kept on the state (rather than only in the
+    /// initialisation host) because the stage body's damage meter (`b7F` :36289) asks a dispatch
+    /// `GetPlayerController` on the damage source's owner.
+    pub player_controllers: BTreeMap<i32, i32>,
 }
 
 /// Undo log: a dispatch that reaches an unmodelled native is rolled back, so a handler either
@@ -1040,6 +1045,7 @@ impl VmState {
             delayed: Vec::new(),
             start_locs: BTreeMap::new(),
             player_starts: BTreeMap::new(),
+            player_controllers: BTreeMap::new(),
         };
         for p in 0..PLAYER_SLOTS {
             st.alloc(HandleObj::Player(p));
