@@ -1714,6 +1714,12 @@ pub struct MapData {
     /// FOUNDATION checkpoint 17: every `war3map.w3a` ability on a castable base
     /// (`crate::spell::CastKind`), by id, for the spell layer's dummy casts.
     pub casts: BTreeMap<i32, crate::spell::CastSpec>,
+    /// FOUNDATION checkpoint 27: every `war3map.w3a` `AEme` row by id (`spell_morphs`): the two
+    /// units a `metamorphosis` cast swaps between and its duration/cost.
+    pub morphs: BTreeMap<i32, crate::spell::MorphSpec>,
+    /// FOUNDATION checkpoint 27: the own `uabi` of each morph form type, at level 1
+    /// (`spell_morph_forms`).
+    pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -1794,6 +1800,8 @@ impl MapData {
         let a11z_duration = level_one("A11Z", "adur");
         let a0vf_stun = level_one("A0VF", "adur");
         let casts = spell_casts(&abilities);
+        let morphs = spell_morphs(&abilities);
+        let forms = spell_morph_forms(&units, &morphs);
 
         let mut skills = BTreeMap::new();
         for (unit, row) in SKILL_ROWS {
@@ -1902,6 +1910,8 @@ impl MapData {
             a11z_duration,
             a0vf_stun,
             casts,
+            morphs,
+            forms,
         })
     }
 
@@ -2068,7 +2078,16 @@ impl MapData {
     /// A dummy type is inert when its own `uabi` lists nothing but `Aloc`; a type that leaves
     /// `uabi` to its parent is not inert (its base abilities are not modelled).
     pub fn spell_layer(&self) -> Result<&'static crate::spell::SpellLayer, String> {
-        crate::spell::layer(&self.script, &|raw: &str| self.spell_inert(raw), &|| (self.casts.clone(), self.spell_dummy_kits()))
+        crate::spell::layer(
+            &self.script,
+            &|raw: &str| self.spell_inert(raw),
+            &|| crate::spell::LayerTables {
+                casts: self.casts.clone(),
+                dummy_kits: self.spell_dummy_kits(),
+                morphs: self.morphs.clone(),
+                forms: self.forms.clone(),
+            },
+        )
     }
 
     /// FOUNDATION checkpoint 17: dummy types that keep attacks off as [`Self::spell_inert`] does
@@ -2865,6 +2884,78 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
             })
             .collect();
         out.insert(type_id(id), CastSpec { kind, order, missile_speed, levels });
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 27: every `war3map.w3a` row on the `AEme` base (`crate::spell::MORPH_BASE`),
+/// by ability id, as the layer's [`crate::spell::MorphSpec`].
+///
+/// The two forms are `Eme1@level`/`Emeu@level` (the object editor's "Data - Alternate Form Unit"/"Data
+/// - Normal Form Unit" pair), the duration is `ahdu@level` ("Duration - Hero", 0 = until re-used),
+/// the take-off hold is `adur@level` ("Duration - Normal": how long the unit stands before the swap,
+/// not how long the morph lasts) and the cost is `amcs@level`. See the checkpoint-27 block in
+/// `docs/engine-external-evidence.md`.
+fn spell_morphs(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::MorphSpec> {
+    use crate::spell::{type_id, MorphLevel, MorphSpec, MORPH_BASE, MORPH_ORDER};
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != MORPH_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        let level_count = get("alev", 0).and_then(AbilValue::as_f64).map_or(1, |v| v as i32).max(1);
+        let order = get("aord", 0).map(AbilValue::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| MORPH_ORDER.to_owned());
+        let levels = (1..=level_count)
+            .map(|l| {
+                // A form field is a four-character unit rawcode; anything else is 0 (no form) and the
+                // layer refuses the cast rather than guessing a type.
+                let form = |f: &str| {
+                    get(f, l)
+                        .map(AbilValue::as_str)
+                        .map(|text| text.trim().to_owned())
+                        .filter(|text| text.len() == 4)
+                        .map(|text| type_id(&text))
+                        .unwrap_or(0)
+                };
+                MorphLevel {
+                    normal: form("Eme1"),
+                    alternate: form("Emeu"),
+                    duration: num("ahdu", l, 0.0),
+                    take_off: num("adur", l, 0.0),
+                    cost: num("amcs", l, 0.0),
+                }
+            })
+            .collect();
+        out.insert(type_id(id), MorphSpec { order, levels });
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 27: the own `uabi` of every unit type an `AEme` row names, at level 1 -
+/// what a unit of that type starts with (`spell::tests::sample_world` reads a type the same way).
+/// A type the map's `war3map.w3u` does not define is left out, so a morph to it is unmodelled.
+fn spell_morph_forms(units: &UnitFields, morphs: &BTreeMap<i32, crate::spell::MorphSpec>) -> BTreeMap<i32, BTreeMap<i32, i32>> {
+    use crate::spell::{rawcode, type_id};
+    let mut out: BTreeMap<i32, BTreeMap<i32, i32>> = BTreeMap::new();
+    for spec in morphs.values() {
+        for level in &spec.levels {
+            for form in [level.normal, level.alternate] {
+                if form == 0 || out.contains_key(&form) {
+                    continue;
+                }
+                let Some(fields) = units.get(&rawcode(form)) else { continue };
+                let Some(FieldValue::Str(text)) = fields.get("uabi") else { continue };
+                let abilities = text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(|entry| (type_id(entry), 1))
+                    .collect();
+                out.insert(form, abilities);
+            }
+        }
     }
     out
 }
@@ -3752,6 +3843,11 @@ pub struct EpisodeState {
     /// answered by `GetUnitCurrentOrder`. A player order clears it ([`EpisodeState::issue_army_order`]).
     #[serde(skip, default)]
     pub spell_body_orders: BTreeMap<u64, i32>,
+    /// FOUNDATION checkpoint 27: the live `metamorphosis` form of each world body, by world key
+    /// (`crate::spell::body_key`). A body whose form has expired is presented as its own type again
+    /// (`MorphForm::active`), so nothing has to clear the entry.
+    #[serde(skip, default)]
+    pub spell_morphs: BTreeMap<u64, crate::spell::MorphForm>,
     /// FOUNDATION checkpoint 17: dummy-cast buffs by world key (`crate::spell::body_key` /
     /// `lane_key`) and buff id; expired entries are ignored on read.
     #[serde(skip, default)]
@@ -4067,6 +4163,7 @@ impl EpisodeState {
             spell_life: BTreeMap::new(),
             spell_user_data: BTreeMap::new(),
             spell_body_orders: BTreeMap::new(),
+            spell_morphs: BTreeMap::new(),
             spell_buffs: BTreeMap::new(),
             spell_stage_script: None,
             spell_stage_events: 0,
@@ -4603,6 +4700,24 @@ impl EpisodeState {
         let (max, regen) = map.spell_life(raw)?;
         let (life, at) = *self.spell_life.get(&uid)?;
         Some(((life + regen * (now - at).max(0.0)).min(max) as f32, max as f32))
+    }
+
+    /// FOUNDATION checkpoint 27: the unit type world key `key` currently *is* - its own type, or
+    /// the other form of an `AEme` row while a `metamorphosis` cast of its is live. `0` when the
+    /// body has no type the episode knows (nothing to present).
+    pub fn spell_morph_now(&self, key: u64, now: f64) -> Option<i32> {
+        self.spell_morphs.get(&key).filter(|morph| morph.active(now)).map(|morph| morph.type_id)
+    }
+
+    /// FOUNDATION checkpoint 27: the rawcode key `key` is presented as at `now` - the morph's form
+    /// while it is live, else `raw` (the body's own type). Every script-visible read of the body's
+    /// type, abilities, classes, pools, speed, acquisition range and on-attack handler goes through
+    /// this, so a morph is one answer in one place.
+    pub fn spell_morph_raw(&self, key: u64, raw: &str, now: f64) -> String {
+        match self.spell_morph_now(key, now) {
+            Some(form) => crate::spell::rawcode(form),
+            None => raw.to_owned(),
+        }
     }
 
     /// FOUNDATION checkpoint 17: the dummy-cast buffs on world key `key` still active at `now`.
@@ -5508,18 +5623,29 @@ impl RoundCombat {
         let stage_up = state.story_enabled() && (0..14).contains(&state.story_stage) && state.story_pending < 0;
         let army_unit = |index: usize, at: (f64, f64), facing: f64| {
             let unit = &state.army.units[index];
-            let mut classes = map.spell_classes(&unit.raw);
+            // FOUNDATION checkpoint 27: a live `metamorphosis` form replaces the body's own type for
+            // every script-visible read - the type id, its abilities and classes, its pools, speed
+            // and acquisition range (and the on-attack handler the caller looks up).
+            let key = body_key(Body::Army(unit.uid));
+            let form = state.spell_morph_now(key, now);
+            let raw = state.spell_morph_raw(key, &unit.raw, now);
+            let mut classes = map.spell_classes(&raw);
             if unit.hero.is_some() {
                 classes.insert("hero".to_owned());
             }
-            let life = state.spell_life_now(map, unit.uid, &unit.raw, now);
-            let buffs = state.spell_buffs_now(body_key(Body::Army(unit.uid)), now);
-            let mut abilities: BTreeMap<i32, i32> = unit.ability_levels.iter().map(|(id, level)| (type_id(id), *level as i32)).collect();
+            let life = state.spell_life_now(map, unit.uid, &raw, now);
+            let buffs = state.spell_buffs_now(key, now);
+            let mut abilities: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
+                // A form's own `uabi` at level 1: what a unit of that type starts with.
+                Some(form_abilities) => form_abilities.clone(),
+                None => BTreeMap::new(),
+            };
+            abilities.extend(unit.ability_levels.iter().map(|(id, level)| (type_id(id), *level as i32)));
             abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
             WorldUnit {
                 body: Body::Army(unit.uid),
-                key: body_key(Body::Army(unit.uid)),
-                type_id: type_id(&unit.raw),
+                key,
+                type_id: type_id(&raw),
                 owner: 0,
                 x: at.0 as f32,
                 y: at.1 as f32,
@@ -5529,22 +5655,22 @@ impl RoundCombat {
                 life_known: life.is_some(),
                 abilities,
                 classes,
-                mana: state.spell_mana_now(map, unit.uid, &unit.raw, now, unit.hero.as_ref().map(|h| h.attribute(2))),
+                mana: state.spell_mana_now(map, unit.uid, &raw, now, unit.hero.as_ref().map(|h| h.attribute(2))),
                 buffs,
                 hero: unit.hero.as_ref().map(|h| (h.level as i32, [h.attribute(0), h.attribute(1), h.attribute(2)])),
-                user_data: state.spell_user_data.get(&body_key(Body::Army(unit.uid))).copied().unwrap_or(0),
+                user_data: state.spell_user_data.get(&key).copied().unwrap_or(0),
                 // FOUNDATION checkpoint 26: the body's current order. The port issues no order to
                 // its army - a lane attack is the engine's auto-acquired attack, which answers 0 -
                 // so the only order it can report is the one the script wrote (`fPt`'s
                 // `holdposition`). While the episode walks the army under the player's own order
                 // that order's id would be the answer, which the port does not hold (`None`).
                 order: if state.army_order.is_none() {
-                    Some(state.spell_body_orders.get(&body_key(Body::Army(unit.uid))).copied().unwrap_or(0))
+                    Some(state.spell_body_orders.get(&key).copied().unwrap_or(0))
                 } else {
                     None
                 },
-                move_speed: map.spell_move_speed(&unit.raw),
-                acquire_range: map.spell_acquire_range(&unit.raw),
+                move_speed: map.spell_move_speed(&raw),
+                acquire_range: map.spell_acquire_range(&raw),
             }
         };
         let mut units = Vec::new();
@@ -5708,6 +5834,12 @@ impl RoundCombat {
                 Effect::Order { key, id, .. } => {
                     state.spell_body_orders.insert(key, id);
                 }
+                // FOUNDATION checkpoint 27: a `metamorphosis` cast swapped the body's type. The
+                // episode keeps the form and presents it until it expires (or for good, when the
+                // row's `ahdu` is 0 - `MorphForm::until` is then `None`).
+                Effect::Morph { key, from, to, until, .. } => {
+                    state.spell_morphs.insert(key, crate::spell::MorphForm { type_id: to, back_to: from, until });
+                }
                 // `UnitRemoveBuffs(u, false, true)`: the landed negative buffs go, a lane row's
                 // `A0VF` stun with them; a bolt still in flight lands afterwards.
                 Effect::Unbuff { target, key, negative: true, .. } => {
@@ -5761,6 +5893,11 @@ impl RoundCombat {
             return false;
         };
         let raw = state.army.units[army_index].raw.clone();
+        // FOUNDATION checkpoint 27: an attacker in a live `metamorphosis` form is that form's type,
+        // so the map's own `tLt` lookup (`:70779`, by the attacker's type id) answers the form's
+        // handler.
+        let key = crate::spell::body_key(crate::spell::Body::Army(state.army.units[army_index].uid));
+        let raw = state.spell_morph_raw(key, &raw, now);
         let Some(handler) = layer.handlers.get(&raw) else {
             return false;
         };
@@ -8175,6 +8312,28 @@ mod tests {
                 ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
             ]
         );
+    }
+
+    /// FOUNDATION checkpoint 27: a live `metamorphosis` form is what the layer sees of the body -
+    /// the form's own type id and its own `uabi` - for as long as the row's `ahdu` says. `A0ON`
+    /// swaps `H091` and `H0B6`, both of which carry the row itself.
+    #[test]
+    fn a_morph_presents_its_form_to_the_spell_layer() {
+        use crate::spell::{body_key, type_id, Body, MorphForm};
+        let mut state = aura_state("H091");
+        lane_at(&mut state, 2176.0);
+        let key = body_key(Body::Army(state.army.units[0].uid));
+        state.spell_morphs.insert(key, MorphForm { type_id: type_id("H0B6"), back_to: type_id("H091"), until: Some(100.0) });
+        let combat = RoundCombat::new(&mut state);
+        let layer = state.map.spell_layer().expect("layer");
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+        assert_eq!(units[0].type_id, type_id("H0B6"), "the form is the body's type");
+        assert_eq!(units[0].abilities.get(&type_id("A0ON")), Some(&1), "the form's own uabi");
+        assert_eq!(state.spell_morph_raw(key, "H091", 10.0), "H0B6");
+        // Past the row's `ahdu` the body is its own type again, and the presentation follows.
+        assert_eq!(state.spell_morph_raw(key, "H091", 100.0), "H091");
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 100.0);
+        assert_eq!(units[0].type_id, type_id("H091"));
     }
 
     /// FOUNDATION checkpoint 17: a dummy `firebolt` stun on a lane row stops its walk until it

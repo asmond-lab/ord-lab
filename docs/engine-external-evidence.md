@@ -683,3 +683,111 @@ under a player order** (the port's own army order), and what it answers after th
   type that overrides nothing still resolves.
 * A parent whose row carries no `acquire` (a weaponless base such as `ewsp`, which is the parent of
   every script dummy) answers nothing: the read is unmodelled rather than guessed.
+
+## Foundation checkpoint 27 (2026-11-15): the metamorphosis cast
+
+### engine-external:metamorphosis-forms (decision record)
+
+Sources read 2026-11-15:
+
+* The field-name list of the vendored 1.31 JASS hints,
+  https://github.com/Leginion/wc3-131-jass-hints-for-lua `common.lua` (fetched 2026-11-15,
+  176,104 bytes), verbatim:
+
+  ```text
+  ABILITY_ILF_MORPHING_FLAGS = ConvertAbilityIntegerLevelField('Eme2')
+  ABILITY_ILF_ALTERNATE_FORM_UNIT_EMEU = ConvertAbilityIntegerLevelField('Emeu')
+  ABILITY_RLF_ALTITUDE_ADJUSTMENT_DURATION = ConvertAbilityRealLevelField('Eme3')
+  ABILITY_RLF_LANDING_DELAY_TIME = ConvertAbilityRealLevelField('Eme4')
+  ABILITY_RLF_ALTERNATE_FORM_HIT_POINT_BONUS = ConvertAbilityRealLevelField('Eme5')
+  ABILITY_SLF_NORMAL_FORM_UNIT_EME1 = ConvertAbilityStringLevelField('Eme1')
+  ```
+
+  So `Eme1` is the row's **normal** form unit and `Emeu` its **alternate** form unit. Tasyen's
+  `AbilityMetaData.slk` test table (https://www.hiveworkshop.com/pastebin/b2769ab71109c3634b3115937deaa34a.24187,
+  2021-12-28) lists the same ids with the same meanings (`Eme1 | Normal Form`, `Eme2 | MorphFlags`,
+  `Eme3 | Height Time`, `Eme4 | Landing Delay`, `Eme5 | Life Bonus`), and its row for `Emeu` is the
+  second unit-code field of `AEme`. The field-id to editor-name mapping is therefore established;
+  the *direction* a cast goes is not, and the map does not need it (see the map half below).
+* Hive Workshop thread 351077, "Unit shapeshift but unit dies" (2023-09-29), Remixer quoting his
+  own draft tutorial: "In order for transformation abilities to work the 'Alternate Form Unit' must
+  have the ability. If the 'Normal Form Unit' has the ability, but the other unit form does not, the
+  unit will die upon casting. Alternate Form Unit does not need the 'Normal Form Unit' to have the
+  ability - it just works as a one-way-shape-shift only then." The map follows it: every one of its
+  15 `AEme` rows is carried by the `Emeu` side, and the four whose `Eme1` side is a lowercase `h…`
+  type (`A0OG`, `A0PS`, `A188`, `A1CE`) do not carry it there at all (`A188` is on `H0BV` = its
+  `Emeu`@1 and not on `H08Y` = its `Eme1`@1).
+* Hive Workshop threads 37025 ("Hero Shapeshifting", 2007-07-18: "when you set the duration to 0, it
+  gives it a permanent duration, so it doesn't revert back to normal form after a minute"; "Go to
+  Gameplay Constants and change Can Deactivate Metamorphosis to True"), 45306 ("Need helpl !",
+  2007-12-22: "The Metamorphosis with 0 duration lasts forever"), 192263 ("Custom Druid
+  Transformation", 2011-03-25: "metamorph with 0 duration will last until its reused"), 178232
+  (2010-09-08) and 250693 (2014-04-16). Five separate posters over seven years give the same rule:
+  **a `0` morph duration means the morph lasts until the ability is used again**, and a nonzero one
+  is how long the morph lasts. 213249 (2012-03-16) settles the other half: the hero and normal
+  durations are independent, not additive ("False. It's independent.").
+* The take-off hold: 194259 (2011-04-26): "you should only set the hero duration to the duration of
+  the morph that you like, the normal duration is the duration on which the transformation occurs
+  ... Duration - Hero: 30.00 Duration - Normal: .3 --> The morph will last 30.00 seconds and will
+  take .3 seconds to take effect", and 178232: "Duration - Hero: this is how long the transformation
+  will last, set to 0 to last infinitely; Duration - Normal: this is the time it needs for the unit
+  to transform". 285589 quotes the same reading from "The Warcraft III Weird Ability Guide"
+  (darkwulfv): "Metamorphosis: The Duration - Normal field determines how long the user 'holds'
+  until the morph takes place." So for `AEme`, `ahdu` is the morph's length and `adur` is the
+  take-off hold - not the two audiences the field names suggest.
+* common.j (vendored, jassdoc `97aa8c57`) documents the order's return: `IssueImmediateOrderById`
+  (:19025-:19052): "Returns: true if basic requirements were met and the order was issued, false if
+  order was not issued", and `IssueImmediateOrder` (:19025-:19030) is the string form. An order a
+  unit has no ability for is therefore `false`, not a fault.
+
+Established: an `AEme` row names two units (`Eme1` normal, `Emeu` alternate), its `ahdu` is the
+morph's length with `0` meaning "until used again", its `adur` is the take-off hold, and the order
+returns false when it cannot be issued.
+
+Not established, and therefore refused rather than guessed: which side the cast swaps *to* (the port
+swaps to the side the caster is not, which is both readings at once, and the map's own pair table is
+symmetric - `Zco` :13080-:13106, `Co` :85544-:85550), what the engine does when a **non-hero** body
+carries an `AEme` row (the port answers only hero-types, see below), and whether the engine copies a
+unit's learned ability levels onto the new form (the port keeps the unit's own levels and adds the
+form's own `uabi`, see the residual in the checkpoint-27 note).
+
+### Map half (NOT engine-external - `war3map.w3a` / `w3u` / `war3map-recovered.j`)
+
+* `war3map.w3a` holds 15 rows on the `AEme` base. All of them carry both form units and `adur@1` = 0
+  (instant take-off); their `ahdu@1` is A188 6.0, A0ON 4.0, A12B/A0OC 3.5, A15F 7.0, A0BM 4.5,
+  A0XH 2.5, A0ZS 6.2, A0OY 5.0, A14L 8.0, A1CE 15.0, A0OG 15.0, and 0.0 on A172/A0PS/A0K7 (a morph
+  that lasts until it is used again). `A15F` costs 130 mana (`amcs@1`), the rest cost none.
+* The map's own form table is symmetric and it is what the script itself uses to pair the forms:
+  `call SaveInteger(Co,$48304256,0,$48303859)` (:85550, `H0BV` -> `H08Y`) and `Zco`
+  (:13080-:13106) mapping each side to the other. Both sides of a pair carry the row's ability
+  (`H08Y` is the one exception: it is the `Eme1` side of `A188`, and Remixer's rule is exactly why
+  it does not need the ability).
+* The cast sites are ten, and every one is `IssueImmediateOrder(u,"metamorphosis")` or the by-id
+  form: :11084 (`F0t`), :19439 (`Lbt`), :25195 (`Qat`), :30869 (`UxF`), :52436 (`g6o`), :76829
+  (`xPF`, four unit types), :5288, :25371, :64678, :70151. `fPt` (:5224) restores the order
+  immediately after, which is the checkpoint-26 chain.
+* What the counters are: `F0t` adds 1 mana per attack and casts at `GetUnitState(lft,MANA) == 150`
+  (`umpm` 150), `Lbt` the same, `g6o` casts at `>= 130` (the row's own cost) and otherwise adds 1,
+  `xPF` casts when `GetUnitState(BcF,LIFE) >= 95` and then writes life back to 1. `A188`'s carrier
+  `H0BV` carries the row on its `Emeu` side, so `F0t`'s other branch (mana 0) is the one H08Y takes.
+
+### The pause/unpause pair (why `PauseUnit`/`BlzPauseUnitEx` of a body still refuses)
+
+The checkpoint-26 note deferred pausing "until the whole machine runs". Checked, and it still
+refuses:
+
+* The script has 132 `BlzPauseUnitEx` calls (68 `true`, 64 `false`) and 23 `PauseUnit` calls (13
+  `true`, 10 `false`), and the pairs sit in **different phases of one instance machine**, not in one
+  statement: `GX[as]==1` pauses (:6209) and `GX[as]==4` unpauses (:6238) with two `NdF`-scheduled
+  phases between them, and the phase bodies create dummies, write fly heights and start region
+  triggers - paths that can reach a native the port does not model.
+* Because a dispatch and each timer callback are journaled whole, a pause that *lands* in a callback
+  whose later native rolls back is dropped with it, but a pause that lands in one callback and whose
+  unpause is in a *later* callback that rolls back would freeze the body for the rest of the
+  episode. That is a number the port would invent, not a map rule (a paused lane row also stops
+  walking, which the lane model would have to learn as a new claim).
+* The measurement says this is not hypothetical: 27 handlers stop on `timer:BlzPauseUnitEx of a
+  world unit` and 3 on `PauseUnit of a world unit`, and the four `xPF` bodies stop there *after*
+  their metamorphosis cast now succeeds - i.e. the pause is inside the very cast machines this
+  checkpoint opened. So the answer stays `Unsupported`, and the metamorphosis cast is complete
+  without it.
