@@ -3118,10 +3118,11 @@ fn spell_berserks(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::BerserkS
 /// The map builds its aura carriers out of `AOae` rows: a `h0F5` dummy at a point, an `AOae` row
 /// written onto it, then a `UnitApplyTimedLife` (`:23556-:23558` `A0SK`, `:25216-:25218` `A0CH`,
 /// `:20659-:20661` `A0IA`, `:35187-:35189` `A14Z`, `:12759-:12762` `A0GF`, `:55213-:55215` `A0BN`,
-/// `:7766-:7768` `A06N`, `:60945-:60947` `A0GL`, `:64069-:64072` too). What such a row is, is `AOae`
-/// (Endurance Aura): `Oae1` movement speed, `Oae2` attack speed (the wurstlang object-editing ref
-/// this repository already cites for the pair) and `aare` its area. The map's carriers are all
-/// `Oae1`-negative rows targeting enemies (`atar` `air,enemies,ground`), i.e. an area movement slow.
+/// `:7766-:7768` `A06N`, `:64055-:64058` and `:64069-:64072` `A0GL`, `:23485-:23487` `A141`). What
+/// such a row is, is `AOae` (Endurance Aura): `Oae1` movement speed, `Oae2` attack speed (the
+/// wurstlang object-editing ref this repository already cites for the pair) and `aare` its area.
+/// The map's carriers are all `Oae1`-negative rows targeting enemies (`atar` `air,enemies,ground`),
+/// i.e. an area movement slow.
 ///
 /// Admission is therefore narrow, and what it refuses stays refused rather than approximated:
 ///
