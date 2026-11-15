@@ -1732,14 +1732,18 @@ impl Exec<'_> {
             "SquareRoot" => Value::Real(if r(0) <= 0.0 { 0.0 } else { r(0).sqrt() }),
             "Pow" => Value::Real(r(0).powf(r(1))),
 
-            // common.j `MathRound` (patch 1.32): no registered source states the tie rule, so an
-            // exact half is unmodelled; every other value rounds to the nearest integer.
-            "MathRound" => {
-                if r(0).fract().abs() == 0.5 {
-                    return Err(VmError::Unsupported("MathRound of an exact half".into()));
-                }
-                Value::Int(r(0).round() as i32)
-            }
+            // common.j `MathRound` (patch 1.32): the nearest integer, and an exact half rounds
+            // **away from zero** - `R2I(r + 0.5)` for r > 0 and `R2I(r - 0.5)` for r < 0, the
+            // rounding idiom the script itself and the community's `Round` libraries use (Hive
+            // "Small Code Snippets" thread 40758 p.17; wc3sear.ch "Round": `Round(1.5) == 2`).
+            // The engine's own tie is still not directly evidenced; checkpoint 18 left the native
+            // refusing a tie for that reason. Checkpoint 28 answers it because of where this map's
+            // values can go: all six `MathRound` call sites (`:16100`, `:16137`, `:32443`,
+            // `:35799`, `:53855`, `:74159`) compute `K*255*0.01`, clamp it to 0..255 and pass it as
+            // the **alpha** of `SetUnitVertexColor`, a presentation write nothing reads back - so
+            // neither reading of a tie can move a simulated number
+            // (`tests::the_math_round_sites_feed_only_the_vertex_colour` pins all six).
+            "MathRound" => Value::Int(r(0).round() as i32),
             "Deg2Rad" => Value::Real(r(0).to_radians()),
             "Rad2Deg" => Value::Real(r(0).to_degrees()),
             c if c.starts_with("Convert") => Value::Enum(n(0)),

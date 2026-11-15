@@ -2342,6 +2342,33 @@ impl MapData {
         crate::unit::BASE_WEAPON_ROWS.iter().find(|(base, _)| *base == parent).and_then(|(_, weapon)| weapon.acquire).map(|value| value as f32)
     }
 
+    /// FOUNDATION checkpoint 28: the unit's propulsion window in **radians**, the unit of
+    /// `GetUnitPropWindow` (common.j :17077: "Returns a unit's propulsion window angle in radians"),
+    /// from the type's own `war3map.w3u` `uprw` ("Movement - Prop Window", degrees) or, when the row
+    /// leaves it alone, the base `propWin` of its `w3u` parent ([`crate::unit::BASE_PROP_WINDOW_ROWS`],
+    /// public mirror `theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/UnitData.slk`).
+    ///
+    /// Both sources are degrees, which is the unit `Blizzard.j` `SetUnitPropWindowBJ` (:8380-:8390)
+    /// converts from and `GetUnitDefaultPropWindow` (:17098-:17105) is documented in; the native pair
+    /// itself speaks radians. The map's own `uprw` overrides are 65° (89 types), 180° (3) and 1° (1),
+    /// and every one of the 16 parents carries 60° except `ushd` at 61°.
+    ///
+    /// This corrects the premise of checkpoints 22 and 23, which read the field `ucpt` as the prop
+    /// window: `ucpt` is the unit's **cast point** (the values in this map - 0.0, 0.1, 0.125, 0.2,
+    /// 0.225 s - are animation timings, and `h013` carries `ucpt` 0.225 beside `ucbs` 0.2, the cast
+    /// backswing), while the prop window is `uprw`, which the object editor writes in degrees.
+    pub fn spell_prop_window(&self, raw: &str) -> Option<f32> {
+        let degrees = match self.field(raw, "uprw") {
+            Some(FieldValue::Int(value)) => *value as f32,
+            Some(FieldValue::Float(value)) => *value as f32,
+            _ => {
+                let parent = self.parent(raw)?;
+                crate::unit::base_prop_window(&parent)?
+            }
+        };
+        Some(degrees.to_radians())
+    }
+
     /// `episode.unit_abilities(raw)`.
     pub fn unit_abilities(&self, raw: &str) -> Vec<String> {
         self.text(raw, "uabi")
@@ -3843,6 +3870,12 @@ pub struct EpisodeState {
     /// answered by `GetUnitCurrentOrder`. A player order clears it ([`EpisodeState::issue_army_order`]).
     #[serde(skip, default)]
     pub spell_body_orders: BTreeMap<u64, i32>,
+    /// FOUNDATION checkpoint 28: each world body's `SetUnitPropWindow` value, in radians, by world
+    /// key. The map writes 64° through `SetUnitPropWindowBJ` while a scripted animation runs and
+    /// tests `GetUnitPropWindow*RADTODEG != 64.` before starting one, so the value has to survive
+    /// between attacks; a body the script never wrote keeps its type's own window.
+    #[serde(skip, default)]
+    pub spell_prop_windows: BTreeMap<u64, f32>,
     /// FOUNDATION checkpoint 27: the live `metamorphosis` form of each world body, by world key
     /// (`crate::spell::body_key`). A body whose form has expired is presented as its own type again
     /// (`MorphForm::active`), so nothing has to clear the entry.
@@ -4163,6 +4196,7 @@ impl EpisodeState {
             spell_life: BTreeMap::new(),
             spell_user_data: BTreeMap::new(),
             spell_body_orders: BTreeMap::new(),
+            spell_prop_windows: BTreeMap::new(),
             spell_morphs: BTreeMap::new(),
             spell_buffs: BTreeMap::new(),
             spell_stage_script: None,
@@ -4707,6 +4741,14 @@ impl EpisodeState {
     /// body has no type the episode knows (nothing to present).
     pub fn spell_morph_now(&self, key: u64, now: f64) -> Option<i32> {
         self.spell_morphs.get(&key).filter(|morph| morph.active(now)).map(|morph| morph.type_id)
+    }
+
+    /// FOUNDATION checkpoint 28: world body `key`'s propulsion window in radians - the value the
+    /// script last wrote with `SetUnitPropWindow`, else its type's own (`MapData::spell_prop_window`,
+    /// the `uprw` of `raw` or its parent's `propWin`). `raw` is the body's presented type, so a live
+    /// morph reads its form's window ([`Self::spell_morph_raw`]).
+    pub fn spell_prop_now(&self, map: &MapData, key: u64, raw: &str) -> Option<f32> {
+        self.spell_prop_windows.get(&key).copied().or_else(|| map.spell_prop_window(raw))
     }
 
     /// FOUNDATION checkpoint 27: the rawcode key `key` is presented as at `now` - the morph's form
@@ -5671,6 +5713,7 @@ impl RoundCombat {
                 },
                 move_speed: map.spell_move_speed(&raw),
                 acquire_range: map.spell_acquire_range(&raw),
+                prop_window: state.spell_prop_now(map, key, &raw),
             }
         };
         let mut units = Vec::new();
@@ -5733,6 +5776,7 @@ impl RoundCombat {
                 order: None,
                 move_speed: map.spell_move_speed(&raw),
                 acquire_range: map.spell_acquire_range(&raw),
+                prop_window: state.spell_prop_now(map, lane_key(index, row.sid), &raw),
             });
         }
         if stage_up {
@@ -5766,6 +5810,7 @@ impl RoundCombat {
                 order: Some(state.spell_body_orders.get(&crate::spell::stage_body_key(index)).copied().unwrap_or(0)),
                 move_speed: map.spell_move_speed(raw),
                 acquire_range: map.spell_acquire_range(raw),
+                prop_window: state.spell_prop_now(map, crate::spell::stage_body_key(index), raw),
             });
         }
         units
@@ -5833,6 +5878,12 @@ impl RoundCombat {
                 // per body so a later `GetUnitCurrentOrder` answers it (`spell_body_orders`).
                 Effect::Order { key, id, .. } => {
                     state.spell_body_orders.insert(key, id);
+                }
+                // FOUNDATION checkpoint 28: `SetUnitPropWindow(u, radians)` on a world body. The
+                // map's only write is 64° (`SetUnitPropWindowBJ(u,64.)`, `:7755` and 7 more) as its
+                // own busy flag; the episode keeps the value so the next attack's guard reads it.
+                Effect::PropWindow { key, value, .. } => {
+                    state.spell_prop_windows.insert(key, value);
                 }
                 // FOUNDATION checkpoint 27: a `metamorphosis` cast swapped the body's type. The
                 // episode keeps the form and presents it until it expires (or for good, when the
@@ -8278,11 +8329,13 @@ mod tests {
         // `umvs`) dispatches 19 more handlers and the ones that run a timer on this lane are
         // `h01Y`, `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04U`, `h077`, `h07I`, `h07R`,
         // `h08I`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`; checkpoint 23 (the trigger object, ownership) adds
-        // `H0BV`, `h09Q` and `h0CM`.
+        // `H0BV`, `h09Q` and `h0CM`. Checkpoint 28 adds the two handlers the `MathRound` tie
+        // finishes - `H05N` and `H0A5`, one `lWF` :58764 body - which dispatch on this lane and
+        // start their own timers.
         assert_eq!(
             with_timers,
             [
-                "H08W", "H0BV", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h033", "h03J", "h03S",
+                "H05N", "H08W", "H0A5", "H0BV", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h033", "h03J", "h03S",
                 "h043", "h04U", "h05S", "h05V", "h071", "h077", "h07I", "h07R", "h08I", "h09K", "h09L", "h09Q",
                 "h0BI", "h0BQ", "h0C8", "h0CF", "h0CM", "h0CP",
             ]
@@ -8297,10 +8350,14 @@ mod tests {
         // Checkpoint 25 adds `H0CL` (`wLo` :74791) and `h00U` (`vmo` :74266): both cast bloodlust by
         // id (`IssueTargetOrderById(dummy,OrderId("bloodlust"),target)`), which the order-id arms
         // only decode once the script's own literals are in the table. `H0CL`'s row carries
-        // `Blo1` 0 (a bloodlust whose only content is the buff) and `h00U`'s 3.6.
+        // `Blo1` 0 (a bloodlust whose only content is the buff) and `h00U`'s 3.6. Checkpoint 28 adds
+        // `H05N`/`H0A5` (`lWF` :58764), the two the `MathRound` tie finishes: they reach an `Awfb`
+        // row with no `abuf`, i.e. the unnamed stun the port already models.
         assert_eq!(
             with_buffs,
             [
+                ("H05N", stun.clone()),
+                ("H0A5", stun.clone()),
                 ("H0CL", "B09H:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
@@ -8334,6 +8391,32 @@ mod tests {
         assert_eq!(state.spell_morph_raw(key, "H091", 100.0), "H091");
         let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 100.0);
         assert_eq!(units[0].type_id, type_id("H091"));
+    }
+
+    /// FOUNDATION checkpoint 28: `SetUnitPropWindow` is a body's own state, so the write has to
+    /// outlive the dispatch that made it. The map's eight write sites are its busy flag
+    /// (`SetUnitPropWindowBJ(u,64.)` beside `GetUnitPropWindow(u)*bj_RADTODEG != 64.`), and the guard
+    /// that matters is the *next* attack's, i.e. a later dispatch over a freshly built world.
+    #[test]
+    fn a_prop_window_write_survives_into_the_next_attack() {
+        use crate::spell::{lane_key, Body, Effect};
+        let mut state = aura_state("h013");
+        lane_at(&mut state, 2176.0);
+        let combat = RoundCombat::new(&mut state);
+        let layer = state.map.spell_layer().expect("layer");
+        let key = lane_key(0, state.line[0].sid);
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+        let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+        assert_eq!(row.prop_window, Some(65.0f32.to_radians()), "a fresh row stands in its own `uprw`");
+        let mut lane = BTreeMap::new();
+        let busy = 64f32.to_radians();
+        combat.spell_apply(&mut state, vec![Effect::PropWindow { target: Body::Lane(0), key, value: busy }], &mut lane, 10.0, "test", None);
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 40.0);
+        let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+        assert_eq!(row.prop_window, Some(busy), "the next attack's guard reads the write");
+        let army = units.iter().find(|u| matches!(u.body, Body::Army(_))).expect("army body");
+        assert_eq!(army.prop_window, Some(60.0f32.to_radians()), "and no other body follows it");
+        assert_eq!(state.spell_prop_windows.len(), 1);
     }
 
     /// FOUNDATION checkpoint 17: a dummy `firebolt` stun on a lane row stops its walk until it

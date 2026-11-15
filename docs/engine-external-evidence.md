@@ -449,11 +449,10 @@ only under `spell::Caps::CP22`; the measured configuration (`Caps::PINNED`) answ
   the map's own data, and only where that data is complete (below).
 - `GetUnitCurrentOrder` :19184 - signature only. The port answers it only for a script dummy, whose
   order it issued itself.
-- `GetUnitPropWindow` :17079: "Returns a unit's propulsion window angle in radians." **Not modelled**:
-  the map's 8 reads are `GetUnitPropWindow(u)*bj_RADTODEG != 64.` freeze guards, and the value a fresh
-  unit reports would come from `ucpt`, which the .w3u carries as `0.225` (h001/h013/h02U) or `0`
-  (h0F5); common.j says radians, which 0.225 is only if the SLK row is not degrees. Unresolved, so
-  the native stays unmodelled.
+- `GetUnitPropWindow` :17079: "Returns a unit's propulsion window angle in radians." **Corrected at
+  checkpoint 28** (this bullet read the .w3u field `ucpt` as the window and held the native back
+  because `0.225` is not degrees): `ucpt` is a `UnitWeapons` timing, not the window. See the
+  checkpoint-28 block at the end of this file for the field ids, the base rows and the answer.
 
 ### Map half (NOT engine-external): `war3map.w3u` / `war3map.w3a`
 
@@ -791,3 +790,56 @@ refuses:
   their metamorphosis cast now succeeds - i.e. the pause is inside the very cast machines this
   checkpoint opened. So the answer stays `Unsupported`, and the metamorphosis cast is complete
   without it.
+
+## Foundation checkpoint 28 (2026-11-15): the prop window, and what a `MathRound` tie can reach
+
+### The prop window: which field carries it, in which unit
+
+- `common.j` (vendored, jassdoc commit 97aa8c57) :17073-:17079 `GetUnitPropWindow`: "Returns a unit's
+  propulsion window angle in radians." :17014-:17037 `SetUnitPropWindow(u, newPropWindowAngle)`:
+  "Sets a unit's propulsion window to the specified angle (in radians). The propulsion window
+  determines at which facing angle difference to the target command's location (move, attack,
+  patrol, smart) a unit will begin to move ... A propulsion window of 0 makes the unit unable to move
+  at all. A propulsion window of 180 will force it to start moving as soon as the command is given
+  ... In practice, this means that setting a unit's prop window to 0 will prevent it from attacking."
+- `common.j` :17098-:17108 `GetUnitDefaultPropWindow`: "Returns a unit's default propulsion window
+  angle **in degrees**", with jassdoc's own note: "This native is the odd case in the asymmetric prop
+  window API, since the other prop window natives use radians."
+- Blizzard.j :8380-:8390 `SetUnitPropWindowBJ(u, degrees)`: clamps to [1, 359] and calls
+  `SetUnitPropWindow(u, angle * bj_DEGTORAD)`; `GetUnitPropWindowBJ` :8396 multiplies back by
+  `bj_RADTODEG`. So the native pair is radians and the BJ pair degrees, on both sides.
+- URL: https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87/tools/widgetizer/Input/UnitMetaData.slk
+  (fetched 2026-11-15 KST, HTTP 200; the same mirror `unit.rs::BASE_WEAPON_ROWS` already
+  cross-checks `UnitWeapons.slk` against). The field ids, read from that table's `ID`/`slk`/`field`
+  columns: `uprw` -> `slk=UnitData`, `field=propWin` (the window); `ucpt` -> `slk=UnitWeapons`
+  (a cast/weapon timing, `WESTRING_UEVAL_UCPT`), `ucbs` -> `slk=UnitWeapons`, `uacq` ->
+  `slk=UnitWeapons`, `field=acquire`. This is what corrects checkpoints 22 and 23, which read
+  `ucpt` as the prop window.
+- URL: https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87/tools/widgetizer/Input/UnitData.slk
+  (fetched 2026-11-15 KST, HTTP 200): the `propWin` column, 836 rows - 60 for 731, 61 for 76 (the
+  `u`-prefixed undead units, `ushd` among them), 15 for 15, 30 for 13, 170 once. Values are degrees,
+  which is what the BJ wrapper converts from. `crate::unit::BASE_PROP_WINDOW_ROWS` records the 16
+  `w3u` parents this map uses: 60 for all but `ushd` 61.
+- Map half: `war3map.w3u` `uprw` overrides are degrees too - 65 for 89 of the map's types, 180 for 3,
+  1 for 1. A type without the field stands in its parent's `propWin`.
+- The map's own use is a busy flag, not movement: all 8 reads are
+  `GetUnitPropWindow(u)*bj_RADTODEG != 64.` (`:7749`, `:17235`, `:27600`, `:31079`, `:32920`,
+  `:74553`, `:77516`, `:77572`; three of them on `GetTriggerUnit()`), and all 8 writes are
+  `SetUnitPropWindowBJ(u,64.)` in the taken branch. A fresh body answers 60 (or 65, or 61), never
+  64, so the first branch is "not busy yet".
+
+### `MathRound`'s tie: what the port still cannot evidence, and why it answers anyway
+
+- `common.j` (vendored) :12025-:12030: `constant native MathRound takes real r returns integer`, with
+  only `@patch 1.32.0.14411` and `@pure` - no behaviour, no tie rule. jassdoc carries no note either.
+  The engine's handling of an exact `.5` is therefore still **not evidenced**, which is why
+  checkpoint 18 refused the tie.
+- What makes the answer safe is the payload, not the rule: the script's six `MathRound` sites
+  (`:16100`, `:16137`, `:32443`, `:35799`, `:53855`, `:74159`) each compute `K*255*.01`, clamp the
+  result to 0..255 and pass it as the **alpha** of `SetUnitVertexColor`
+  (`call SetUnitVertexColor(u,0,0,0,X)` / `,X)` with the row's other channels). Nothing in the script
+  reads a vertex colour back, and the port models `SetUnitVertexColor` as a presentation no-op
+  (checkpoint 18), so neither reading of a tie can move a simulated number. The port rounds a tie
+  away from zero (the `R2I(r + 0.5)` / `R2I(r - 0.5)` idiom), and
+  `spell::tests::the_math_round_sites_feed_only_the_vertex_colour` pins all six sites so a seventh,
+  or one whose value reaches a number, fails the test rather than silently widening the claim.
