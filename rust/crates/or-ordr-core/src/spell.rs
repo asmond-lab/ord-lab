@@ -6367,6 +6367,55 @@ mod tests {
         print!("{lines}");
     }
 
+    // TEMPORARY checkpoint 35 probe (removed before the pin): the census of the rollbacks that
+    // remain under LAYER_CAPS and the JASS line each remaining handler first stops at.
+    #[test]
+    fn spell_cp35_census() {
+        let layer = layer_for_tests();
+        let max_level = layer.body_ability_levels.clone();
+        let mut seed = 0x2545_f491u64;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut clean = 0usize;
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        for h in layer.handlers.values() {
+            let (n, rolled, errors) = sample_handler_with(layer, LAYER_CAPS, &h.unit, 25);
+            if n == 100 {
+                clean += 1;
+                continue;
+            }
+            for key in rolled.keys() {
+                *census.entry(key.clone()).or_insert(0) += 1;
+            }
+            // The line the first rollback happens at: one dispatch on the lane, no full mana.
+            let mut units = sample_world(layer, &h.unit, false);
+            let mut vm = (*layer.init).clone();
+            let mut oi = 1;
+            let d = layer.on_attack_with(LAYER_CAPS, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+            let (mut where_, mut why, mut line) = ("attack", d.unsupported.clone().unwrap_or_else(|| d.error.clone().unwrap_or_default()), vm.line);
+            if d.unsupported.is_none() && d.error.is_none() {
+                let mut tt = 0.0;
+                while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                    tt += 0.1;
+                    let td = layer.run_timers_with(LAYER_CAPS, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                    if let Some(u) = td.rolled_back.first() {
+                        where_ = "timer";
+                        why = u.clone();
+                        line = vm.line;
+                        break;
+                    }
+                }
+            }
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            println!("CP35\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, n, where_, line, why, errors.first(), rolled.join(";"));
+        }
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!("CP35ALL clean={clean} census={}", census.join(" | "));
+        panic!("cp35 census printed");
+    }
+
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
     /// configuration checkpoint 22 measured [`SAMPLED_CLEAN`] under, printed per handler next to the
     /// pinned measurement so a native's effect on the set is one run away.
