@@ -209,3 +209,13 @@ which the cited sources say it ignores; compat is left unchanged.
 - `ACnr`의 `atar@1`은 `air,nonancient,self,ground,vulnerable,friend`로 아군까지 포함하므로, 상위 난이도의 광폭화 폭발은 아군에게도 들어간다.
 - Tests: 757 passed / 0 failed / 68 ignored.
 - Next: 순서대로 TriggerRegisterUnitEvent dispatch(43), GetUnitCurrentOrder/OrderId(33), 더미 피해 base(AUin/AUcs/ACfl/ANfl/AOcl/nonzero Awfb), SetUnitUserData(10), 타이머 내 SetUnitX(8), GetUnitPropWindow(6), GetHeroStatBJ 보너스(~50), 정확한 .5 MathRound.
+
+## Checkpoint 20 (2026-11-15): TriggerRegisterUnitEvent 22 registrations audited
+- The map calls `TriggerRegisterUnitEvent` 22 times (the directive's "43 handlers" is the population these registrations open). By event: EVENT_UNIT_DAMAGED 17, EVENT_UNIT_HERO_LEVEL 1, EVENT_UNIT_DEATH 1, EVENT_UNIT_ISSUED_ORDER 1, EVENT_UNIT_ISSUED_POINT_ORDER 1, and one variable `OyF`.
+- Registration is doubly indirect: `set N1F=KCt` then `set KCt=function C1F` (:81124). Searching `function N1F` fails, so the real body only appears after the `TriggerAddCondition`/`TriggerAddAction` argument is resolved through its assignment chain. All 22 are resolved.
+- 13 of the 17 DAMAGED registrations are copies of one function (C1F/L2F/a1F/ooQ/n4F/w9Q/b7F/b8F/I7F/l4F/x9Q/RoQ/i5F/EtQ; only the locals differ). The body accumulates `GetEventDamage()` into `oM[]` (per player) and a `GetUnitUserData` slot, rescaling by `QM*(k1F/tM)` when max life moves: a damage meter. Its only consumers are :16575 (a percentage display) and :63929-:63937 (top-damage tracking); it writes no unit number, so modelling it cannot change a simulation result.
+- Only two registrations change numbers: (a) `ip` -> `Ept` -> `IDt` (:83974/:80798/:10080/:73617), the `GX[as]` state machine that reflects/protects damage on another player's creep and uses `SetUnitState(LIFE)`, `UnitAddAbility`, `UnitRemoveAbility`, `GetUnitCurrentOrder` and `BlzPauseUnitEx`; (b) `XC` -> `O7` -> `AIF` (:82012/:80080), HERO_LEVEL, already implemented.
+- `EVENT_UNIT_DEATH` `kj` -> `GV` -> `vao` (:77143/:79484) aborts the ponegryph ritual on death and is already modelled on the `berry::ponegryph` side.
+- `ht`'s ISSUED_ORDER/ISSUED_POINT_ORDER (:12327-:12328) belong to the same family as item 2 (`GetUnitCurrentOrder`/OrderId).
+- Conclusion: item 1's real remaining work is `IDt` (creep damage protection) plus the two issued-order registrations, not the 13 meter copies. The meter family is closed by the "writes no unit number" ground.
+- Tests: 757 passed / 0 failed / 68 ignored.
