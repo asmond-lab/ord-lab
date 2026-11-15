@@ -1,0 +1,19 @@
+[package]
+name = "or-ordr-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Command line entry points: audit, golden, diff, episode, train."
+
+[dependencies]
+clap.workspace = true
+serde_json.workspace = true
+or-ordr-core.workspace = true
+or-ordr-learn.workspace = true
+# `--threads`: the CLI owns the pool so the flag controls it, not rayon's global default.
+rayon = "1"
+# `play`: the manual GUI. eframe/egui is pure-Rust and needs no system SDK beyond what
+# winit already pulls, so a bare `cargo build` still works without it on other hosts.
+eframe = "0.29"

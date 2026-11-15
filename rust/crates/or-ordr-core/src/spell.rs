@@ -1,0 +1,1786 @@
+//! The map spell layer (`notes/SPELL_LAYER_20261115.md`, FOUNDATION checkpoint 15).
+//!
+//! The army's on-attack spell bodies are executed by [`crate::jass_vm`] exactly as the map wrote
+//! them. Dispatch is the map's own: `ILt` (`:85270-:85282`) registers `EVENT_PLAYER_UNIT_ATTACKED`
+//! for `Player(5)` (the story stage, `Z7F` `:34048`) and `Player(6)` (the lane) with the
+//! condition `tLt` (`:70779`), which evaluates `LoadTriggerHandle(b,0,GetUnitTypeId(GetAttacker()))`;
+//! `OcF` (`:4064-:4069`) stored one such trigger per army unit type during `main`. The layer runs
+//! `main` once under a permissive initialisation host, snapshots the interpreter state, and every
+//! episode clones that snapshot.
+//!
+//! A handler runs only when every world native it can reach is modelled by [`WorldHost`] and its
+//! literal arguments stay inside the modelled envelope ([`OnAttackHandler::missing`] lists why
+//! not). Unported handlers do nothing here; the audit counts them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
+
+use crate::jass_vm::{is_core_native, EventCtx, Exec, Expr, FnId, HandleObj, Host, Program, Stmt, Value, VmError, VmState, VmUnit};
+
+/// `common.j` and `Blizzard.j` from jassdoc commit 97aa8c57c2d519eeda6cb09e34a599f76d34bcdd
+/// (registered in `docs/engine-external-evidence.md`, FOUNDATION checkpoint 15).
+pub const COMMON_J: &str = include_str!("../vendor/common.j");
+pub const BLIZZARD_J: &str = include_str!("../vendor/Blizzard.j");
+
+/// World natives [`WorldHost`] models (batch 1). Everything else a handler can reach makes it
+/// unported.
+pub const WORLD_NATIVES: &[&str] = &[
+    "GetRandomInt",
+    "GetUnitLoc",
+    "GetUnitX",
+    "GetUnitY",
+    "GetUnitFacing",
+    "GetOwningPlayer",
+    "GetUnitTypeId",
+    "GetUnitAbilityLevel",
+    "SetUnitState",
+    "UnitAddAbility",
+    "SetUnitAbilityLevel",
+    "GetUnitState",
+    "GetWidgetLife",
+    "IsUnitType",
+    "UnitDamageTarget",
+    "UnitDamagePoint",
+    "CreateUnit",
+    "CreateUnitAtLoc",
+    "UnitApplyTimedLife",
+    "SetUnitUserData",
+    "GetUnitUserData",
+    // FOUNDATION checkpoint 16.
+    "GetRandomReal",
+    "GroupEnumUnitsInRange",
+    "GroupEnumUnitsInRangeOfLoc",
+    "GroupEnumUnitsInRect",
+    "GroupEnumUnitsOfPlayer",
+    // FOUNDATION checkpoint 17: dummy casts and the negative-buff strip.
+    "IssueTargetOrder",
+    "IssuePointOrder",
+    "IssuePointOrderLoc",
+    "IssueImmediateOrder",
+    "UnitRemoveBuffs",
+    // FOUNDATION checkpoint 18: start locations, sound presentation, hero attributes and level.
+    "GetPlayerStartLocation",
+    "GetStartLocationX",
+    "GetStartLocationY",
+    "GetStartLocationLoc",
+    "GetSoundFileDuration",
+    "StringHash",
+    "GetLocalPlayer",
+    "CreateSound",
+    "SetSoundDuration",
+    "SetSoundChannel",
+    "SetSoundVolume",
+    "SetSoundPitch",
+    "SetSoundDistances",
+    "SetSoundDistanceCutoff",
+    "SetSoundConeAngles",
+    "SetSoundConeOrientation",
+    "SetSoundPosition",
+    "AttachSoundToUnit",
+    "StartSound",
+    "StopSound",
+    "KillSoundWhenDone",
+    "GetHeroStr",
+    "GetHeroAgi",
+    "GetHeroInt",
+    "GetHeroLevel",
+    // Presentation only: no simulated state reads them back.
+    "SetUnitAnimation",
+    "SetUnitAnimationByIndex",
+    "SetUnitFlyHeight",
+    "SetUnitScale",
+    "SetUnitVertexColor",
+    "SetUnitTimeScale",
+    "AddSpecialEffectTarget",
+    "AddSpecialEffect",
+    "AddSpecialEffectLoc",
+    "DestroyEffect",
+];
+
+/// `A04M`, the armour-break stack `LEt` (`:5994-:5999`) writes: the only ability a handler may
+/// add to or level on a world unit in batch 1.
+pub const A04M: i32 = 0x4130_344d;
+
+/// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
+/// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastKind {
+    /// `Awfb` (CASC `AbilityData.slk` `code` `ANfb`, the Warsmash `CAbilityThunderBolt`):
+    /// `DataA` (`Htb1`) damage, then a stun of `Dur` (`HeroDur` on a hero).
+    Firebolt,
+    /// `AUfa`: `DataA` (`Ufa1`) seconds of `DataB` (`Ufa2`) armour (koKR
+    /// `UndeadAbilityStrings.txt` `[AUfa]` :586); `Dur` slows melee attackers of the target.
+    FrostArmor,
+    /// `Ablo`: `DataA` (`Blo1`) attack speed and `DataB` (`Blo2`) move speed for `Dur`
+    /// (`HeroDur` on a hero) (koKR `OrcAbilityStrings.txt` `[Ablo]` :274); `DataC` is the scale.
+    Bloodlust,
+    /// `Aslo`: `DataA` (`Slo1`) movement speed and `DataB` (`Slo2`) attack speed reduction for
+    /// `Dur` (`HeroDur` on a hero) (koKR `HumanAbilityStrings.txt` `[Aslo]` :276; Warsmash
+    /// `humanUnitActives.json` `Aslo`: `MVSPDPCT` -DataA, `ATKSPD` -DataB, non-stacking).
+    Slow,
+}
+
+impl CastKind {
+    pub fn from_base(base: &str) -> Option<Self> {
+        match base {
+            "Awfb" => Some(Self::Firebolt),
+            "AUfa" => Some(Self::FrostArmor),
+            "Ablo" => Some(Self::Bloodlust),
+            "Aslo" => Some(Self::Slow),
+            _ => None,
+        }
+    }
+
+    /// The base order string (the map's own `IssueTargetOrder` strings for these bases).
+    pub fn order(self) -> &'static str {
+        match self {
+            Self::Firebolt => "firebolt",
+            Self::FrostArmor => "frostarmor",
+            Self::Bloodlust => "bloodlust",
+            Self::Slow => "slow",
+        }
+    }
+}
+
+/// One level of a [`CastSpec`]: the `war3map.w3a` value, else the CASC base value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CastLevel {
+    pub data_a: f32,
+    pub data_b: f32,
+    pub dur: f32,
+    pub hero_dur: f32,
+    pub cost: f32,
+    pub range: f32,
+    /// `atar` words.
+    pub targets: Vec<String>,
+    /// `abuf` (0 when the ability names none).
+    pub buff: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CastSpec {
+    pub kind: CastKind,
+    pub order: String,
+    /// `amsp` when the map sets it (a missile ability's travel speed).
+    pub missile_speed: Option<f32>,
+    pub levels: Vec<CastLevel>,
+}
+
+/// A timed buff a dummy cast left on a world unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BuffKind {
+    Stun,
+    FrostArmor { armor: f32 },
+    Bloodlust { attack_speed: f32 },
+    /// Movement and attack speed reduction fractions.
+    Slow { move_speed: f32, attack_speed: f32 },
+}
+
+impl BuffKind {
+    /// Polarity for `UnitRemoveBuffs` (engine-approx: no engine-external table lists buff
+    /// polarity; a stun is the target's harm, the other two are cast on friends).
+    pub fn negative(self) -> bool {
+        matches!(self, Self::Stun | Self::Slow { .. })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Buff {
+    pub kind: BuffKind,
+    pub level: i32,
+    /// When it lands (a missile's arrival) and when it expires, on the game clock.
+    pub from: f64,
+    pub until: f64,
+}
+
+impl Buff {
+    pub fn active(&self, now: f64) -> bool {
+        self.from <= now && now < self.until
+    }
+}
+
+/// One army unit type's on-attack handler.
+#[derive(Debug, Clone)]
+pub struct OnAttackHandler {
+    pub unit: String,
+    pub func: FnId,
+    pub name: String,
+    /// `function` line in `war3map-recovered.j`.
+    pub line: usize,
+    /// Why the handler is not executed (empty = ported).
+    pub missing: Vec<String>,
+    /// World natives the handler can reach.
+    pub world: Vec<String>,
+}
+
+impl OnAttackHandler {
+    pub fn ported(&self) -> bool {
+        self.missing.is_empty()
+    }
+}
+
+/// The parsed program, the post-`main` snapshot and the on-attack handler table.
+#[derive(Debug)]
+pub struct SpellLayer {
+    pub prog: Program,
+    pub init: Arc<VmState>,
+    pub handlers: BTreeMap<String, OnAttackHandler>,
+    /// `EVENT_PLAYER_UNIT_ATTACKED` (common.j `ConvertPlayerUnitEvent(18)`).
+    pub attacked: i32,
+    /// Natives the permissive initialisation host answered, with call counts.
+    pub init_natives: BTreeMap<String, u32>,
+    /// `GetRectCenterX/Y(Oc)`: where `Z7F` (`:34048`) creates the stage body.
+    pub stage_xy: (f32, f32),
+    /// Triggers registered for `EVENT_PLAYER_UNIT_ATTACKED` on `Player(5)` and `Player(6)` after
+    /// `main` (`ILt` `:85273-:85278`), in registration order.
+    pub attack_triggers: [Vec<u32>; 2],
+    /// Every literal `CreateUnit*` type in the script that is inert (see `MapData::spell_inert`).
+    pub inert_types: BTreeSet<i32>,
+    /// FOUNDATION checkpoint 17: castable dummy abilities by id (`MapData::spell_casts`).
+    pub casts: BTreeMap<i32, CastSpec>,
+    /// Dummy types whose own `uabi` holds castable abilities and otherwise only what an inert
+    /// dummy may hold (`MapData::spell_dummy_kits`): type -> those abilities (level 1).
+    pub dummy_kits: BTreeMap<i32, Vec<i32>>,
+}
+
+pub fn rawcode(id: i32) -> String {
+    String::from_utf8_lossy(&id.to_be_bytes()).into_owned()
+}
+
+pub fn type_id(raw: &str) -> i32 {
+    raw.bytes().fold(0u32, |acc, b| (acc << 8) | u32::from(b)) as i32
+}
+
+/// The permissive host `main` runs under: world natives return their declared zero value,
+/// `CreateUnit*` records a VM unit, and every call is counted for the audit.
+struct InitHost {
+    natives: BTreeMap<String, u32>,
+    /// `SetPlayerController` writes from `config` (`:84125`-`:84134`), by player index.
+    controllers: BTreeMap<i32, i32>,
+}
+
+impl Host for InitHost {
+    fn native(&mut self, ex: &mut Exec, st: &mut VmState, name: &str, a: &[Value]) -> Result<Value, VmError> {
+        *self.natives.entry(name.to_owned()).or_default() += 1;
+        Ok(match name {
+            "CreateUnit" | "CreateUnitAtLoc" => {
+                let owner = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                st.new_unit(VmUnit { type_id: a.get(1).map(Value::int).unwrap_or(0), owner, ..Default::default() })
+            }
+            "CreateTimer" | "CreateRegion" | "CreateSound" | "AddSpecialEffect" | "CreateTextTag" | "CreateMultiboard" | "CreateLeaderboard"
+            | "CreateQuest" | "DialogCreate" | "CreateTimerDialog" | "CreateFogModifierRect" | "CreateItem" => {
+                Value::Handle(st.alloc(HandleObj::Opaque(name.to_owned())))
+            }
+            // `GetRandomInt(lo, hi)` during initialisation: the low bound. Nothing the on-attack
+            // layer reads is drawn in `main` (the shared `OI` is synchronised from the episode).
+            "GetRandomInt" | "GetRandomReal" => a.first().cloned().unwrap_or(Value::Int(0)),
+            "SetPlayerController" => {
+                if let Some(p) = a.first().and_then(|p| st.player_index(p)) {
+                    self.controllers.insert(p, a.get(1).map(Value::int).unwrap_or(0));
+                }
+                Value::Null
+            }
+            // FOUNDATION checkpoint 18: `config` defines the start locations (`:84095`-`:84103`) and
+            // assigns them (`:84104`-`:84152`); the world host answers `GetPlayerStartLocation` and
+            // `GetStartLocationX/Y/Loc` from these writes.
+            // FOUNDATION checkpoint 18: `StringHash` ([`crate::jass_vm::string_hash`]); a non-ASCII
+            // string keeps the permissive declared zero during initialisation (the 1.30+ multi-byte
+            // rule is not modelled; the world host refuses it).
+            "StringHash" => Value::Int(a.first().and_then(|s| crate::jass_vm::string_hash(&s.string())).unwrap_or(0)),
+            "DefineStartLocation" => {
+                st.start_locs.insert(a.first().map(Value::int).unwrap_or(-1), (a.get(1).map(Value::real).unwrap_or(0.0), a.get(2).map(Value::real).unwrap_or(0.0)));
+                Value::Null
+            }
+            "SetPlayerStartLocation" => {
+                if let Some(p) = a.first().and_then(|p| st.player_index(p)) {
+                    st.player_starts.insert(p, a.get(1).map(Value::int).unwrap_or(-1));
+                }
+                Value::Null
+            }
+            // common.j `MAP_CONTROL_USER` = 0, `MAP_CONTROL_COMPUTER` = 1.
+            "GetPlayerController" => {
+                let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                Value::Enum(self.controllers.get(&p).copied().unwrap_or(0))
+            }
+            // The simulator runs one user, `Player(0)`; computer slots are filled. common.j
+            // `PLAYER_SLOT_STATE_EMPTY` = 0, `PLAYER_SLOT_STATE_PLAYING` = 1.
+            "GetPlayerSlotState" => {
+                let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                Value::Enum(i32::from(p == 0 || self.controllers.get(&p) == Some(&1)))
+            }
+            _ => ex.prog.native_default(name),
+        })
+    }
+}
+
+static LAYER: OnceLock<Result<SpellLayer, String>> = OnceLock::new();
+
+/// The process-wide layer for `script` (the first caller's script wins; the simulator has one map).
+/// `inert(type)` says whether a dummy unit type carries no gameplay ability.
+#[allow(clippy::type_complexity)]
+pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, casts: &dyn Fn() -> (BTreeMap<i32, CastSpec>, BTreeMap<i32, Vec<i32>>)) -> Result<&'static SpellLayer, String> {
+    match LAYER.get_or_init(|| build(script, inert).map(|mut l| {
+        (l.casts, l.dummy_kits) = casts();
+        l
+    })) {
+        Ok(l) => Ok(l),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, String> {
+    let prog = Program::parse(&[("common.j", COMMON_J), ("Blizzard.j", BLIZZARD_J), ("war3map-recovered.j", script)]).map_err(|e| e.to_string())?;
+    let mut st = VmState::new(&prog);
+    let mut host = InitHost { natives: BTreeMap::new(), controllers: BTreeMap::new() };
+    prog.init_globals(&mut host, &mut st).map_err(|e| format!("globals: {e}"))?;
+    // The game runs the map script's `config` (players, teams and the force alliances,
+    // `:84090`-) when the map loads, before `main`; FOUNDATION checkpoint 17 runs it first so
+    // `SetPlayerTeam`/`SetPlayerAllianceStateAllyBJ` (team 0 = `Player(0..3)`, team 1 =
+    // `Player(4..8)`) reach the alliance table that `IsUnitEnemy` and targets-allowed read.
+    let config = prog.func("config").ok_or("no config")?;
+    Exec { prog: &prog }.call(&mut host, &mut st, config, Vec::new()).map_err(|e| format!("config: {e}"))?;
+    let main = prog.func("main").ok_or("no main")?;
+    Exec { prog: &prog }.call(&mut host, &mut st, main, Vec::new()).map_err(|e| format!("main: {e}"))?;
+    // `Noo` registers `koo` on a one-shot 0.02 s game timer (`:85366-:85368`); every episode
+    // starts after it, so its game-start setup runs here. Among other things it allies the dummy
+    // owner `go` = `Player(4)` (`:78810`) with each playing user (`:57210`-) and un-allies it from
+    // `Player(5)`/`Player(6)` in both directions, which decides what the dummy casters may target.
+    let koo = prog.func("koo").ok_or("no koo")?;
+    Exec { prog: &prog }.call(&mut host, &mut st, koo, Vec::new()).map_err(|e| format!("koo: {e}"))?;
+    st.ops = 0;
+    let attacked = st.global(&prog, "EVENT_PLAYER_UNIT_ATTACKED").map(|v| v.int()).ok_or("EVENT_PLAYER_UNIT_ATTACKED")?;
+    let oc = st.global(&prog, "Oc").ok_or("Oc")?;
+    let stage_xy = match oc.handle().and_then(|h| st.handles.get(h as usize)) {
+        Some(HandleObj::Rect(x0, y0, x1, y1)) => ((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+        _ => return Err("Oc is not a rect after main".into()),
+    };
+    let b = st.global(&prog, "b").and_then(|v| v.handle()).ok_or("hashtable b")?;
+    let mut handlers = BTreeMap::new();
+    let mut rows: Vec<(i32, u32)> = st.tables.iter().filter(|(k, _)| k.0 == b | crate::jass_vm::TABLE_STORE_HANDLE && k.1 == 0).filter_map(|(k, v)| v.handle().map(|h| (k.2, h))).collect();
+    rows.sort_unstable();
+    for (ty, trig) in rows {
+        let Some(HandleObj::Trigger(t)) = st.handles.get(trig as usize) else { continue };
+        let funcs: Vec<FnId> = t
+            .conditions
+            .iter()
+            .filter_map(|c| match c.handle().and_then(|h| st.handles.get(h as usize)) {
+                Some(HandleObj::BoolExpr(crate::jass_vm::BoolExpr::Func(f))) => Some(*f),
+                _ => None,
+            })
+            .collect();
+        let Some(&func) = funcs.first() else { continue };
+        let unit = rawcode(ty);
+        let (reach, natives) = prog.reachable(&st, func);
+        let world: Vec<String> = natives.iter().filter(|n| !is_core_native(n)).cloned().collect();
+        let mut missing: Vec<String> = world.iter().filter(|n| !WORLD_NATIVES.contains(&n.as_str())).cloned().collect();
+        missing.extend(literal_violations(&prog, &reach, inert));
+        if funcs.len() != 1 {
+            missing.push(format!("{} conditions", funcs.len()));
+        }
+        let f = &prog.funcs[func as usize];
+        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world });
+    }
+    let attack_triggers = [Exec::player_unit_triggers(&st, attacked, 5), Exec::player_unit_triggers(&st, attacked, 6)];
+    let mut inert_types = BTreeSet::new();
+    for func in &prog.funcs {
+        for s in &func.body {
+            walk_calls(&prog, s, &mut |name, args| {
+                if matches!(name, "CreateUnit" | "CreateUnitAtLoc") {
+                    if let Some(Expr::Lit(Value::Int(t))) = args.get(1) {
+                        if inert(&rawcode(*t)) {
+                            inert_types.insert(*t);
+                        }
+                    }
+                }
+            });
+        }
+    }
+    // Timers started from here on are the spell layer's own; the ones `main` started are not run.
+    st.timers_live = true;
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new() })
+}
+
+/// Literal checks the static native set cannot express: created dummy types must be inert,
+/// abilities written must be `A04M`, point damage must be undelayed.
+fn literal_violations(prog: &Program, reach: &BTreeSet<FnId>, inert: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for f in reach {
+        let func = &prog.funcs[*f as usize];
+        // The wrappers forward their parameters; their callers are checked instead.
+        let wrapper = matches!(func.name.as_str(), "IHo" | "UnitDamagePointLoc" | "LEt");
+        let mut visit = |name: &str, args: &[Expr]| {
+            let lit = |i: usize| match args.get(i) {
+                Some(Expr::Lit(v)) => Some(v.clone()),
+                _ => None,
+            };
+            match name {
+                "CreateUnit" | "CreateUnitAtLoc" => match lit(1) {
+                    Some(Value::Int(t)) if inert(&rawcode(t)) => {}
+                    Some(Value::Int(t)) => {
+                        out.insert(format!("dummy {} carries abilities", rawcode(t)));
+                    }
+                    _ => {
+                        out.insert("dummy type not literal".to_owned());
+                    }
+                },
+                "UnitAddAbility" | "SetUnitAbilityLevel" if !wrapper => match lit(1) {
+                    Some(Value::Int(a)) if a == A04M => {}
+                    Some(Value::Int(a)) => {
+                        out.insert(format!("{name} {}", rawcode(a)));
+                    }
+                    _ => {
+                        out.insert(format!("{name} non-literal"));
+                    }
+                },
+                "IHo" | "UnitDamagePointLoc" | "UnitDamagePoint" if !wrapper => match lit(1) {
+                    Some(v) if v.real() == 0.0 => {}
+                    _ => {
+                        out.insert("delayed point damage".to_owned());
+                    }
+                },
+                _ => {}
+            }
+        };
+        for s in &func.body {
+            walk_calls(prog, s, &mut visit);
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn walk_calls(prog: &Program, s: &Stmt, f: &mut dyn FnMut(&str, &[Expr])) {
+    fn expr(prog: &Program, e: &Expr, f: &mut dyn FnMut(&str, &[Expr])) {
+        match e {
+            Expr::Call(c, args) => {
+                f(&callee_name(prog, *c), args);
+                args.iter().for_each(|a| expr(prog, a, f));
+            }
+            Expr::Index(_, x) | Expr::Not(x) | Expr::Neg(x) => expr(prog, x, f),
+            Expr::Bin(_, a, b) => {
+                expr(prog, a, f);
+                expr(prog, b, f);
+            }
+            _ => {}
+        }
+    }
+    match s {
+        Stmt::Set(_, i, e, _, _) => {
+            if let Some(i) = i {
+                expr(prog, i, f);
+            }
+            expr(prog, e, f);
+        }
+        Stmt::Call(c, args, _) => {
+            f(&callee_name(prog, *c), args);
+            args.iter().for_each(|a| expr(prog, a, f));
+        }
+        Stmt::If(arms, els, _) => {
+            for (c, b) in arms {
+                expr(prog, c, f);
+                b.iter().for_each(|s| walk_calls(prog, s, f));
+            }
+            els.iter().for_each(|s| walk_calls(prog, s, f));
+        }
+        Stmt::Loop(b, _) => b.iter().for_each(|s| walk_calls(prog, s, f)),
+        Stmt::ExitWhen(e, _) => expr(prog, e, f),
+        Stmt::Return(e, _) => {
+            if let Some(e) = e {
+                expr(prog, e, f);
+            }
+        }
+    }
+}
+
+fn callee_name(prog: &Program, c: crate::jass_vm::Callee) -> String {
+    match c {
+        crate::jass_vm::Callee::Func(f) => prog.funcs[f as usize].name.clone(),
+        crate::jass_vm::Callee::Native(n) => prog.natives[n as usize].clone(),
+    }
+}
+
+/// Which simulated body a world unit is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Body {
+    Army(u32),
+    Lane(usize),
+    Stage,
+}
+
+/// One unit as the episode presents it to a handler.
+#[derive(Debug, Clone)]
+pub struct WorldUnit {
+    pub body: Body,
+    /// Stable VM identity (see [`body_key`]; lane rows key by their spawn id).
+    pub key: u64,
+    pub type_id: i32,
+    pub owner: i32,
+    pub x: f32,
+    pub y: f32,
+    pub facing: f32,
+    pub life: f32,
+    pub max_life: f32,
+    /// Whether `life`/`max_life` are modelled (lane rows, the stage, non-hero army units with a
+    /// known pool); a life read of any other unit is unmodelled.
+    pub life_known: bool,
+    pub abilities: BTreeMap<i32, i32>,
+    /// `utyp` classification words (`ancient`, `mechanical`, ...) plus `hero` for hero types.
+    pub classes: BTreeSet<String>,
+    /// Current and maximum mana when the episode models this body's pool (non-hero army units),
+    /// `None` otherwise (a read is then unmodelled).
+    pub mana: Option<(f32, f32)>,
+    /// Dummy-cast buffs active on this body, by buff id (0 = a stun with no `abuf`). Readable ids
+    /// are also in `abilities`.
+    pub buffs: BTreeMap<i32, Buff>,
+    /// FOUNDATION checkpoint 18: a hero body's level and current STR/AGI/INT (the level's natural
+    /// attribute plus permanent script changes, `hero::HeroStats::attribute`); `None` otherwise.
+    pub hero: Option<(i32, [i64; 3])>,
+}
+
+/// FOUNDATION checkpoint 16: handlers whose dispatch never reached an unmodelled native over the
+/// pinned sample (`tests::sampled_dispatch_is_clean_for_exactly_these_handlers`: 100 attacks on a
+/// lane row and 100 on the stage, each at initial and at full army mana, timers run 30 s after each). With the 28 statically complete
+/// handlers (all included here) these are the handlers the episode dispatches. A handler outside
+/// the set keeps its fixed `SKILL_ROWS` proc for every attack: falling back only on the attacks
+/// whose path rolled back would make the fallback conditional on the handler's own draws (a proc
+/// branch that rolls back re-rolls the fixed proc, squaring its chance).
+pub const SAMPLED_CLEAN: [&str; 54] = [
+    "H08W", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h025", "h026", "h028", "h02G", "h02H",
+    "h02I", "h02J", "h02K", "h02L", "h02O", "h02R", "h02S", "h033", "h034", "h03H", "h03I", "h03J",
+    "h03K", "h03U", "h044", "h045", "h04H", "h055", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W",
+    "h06N", "h071", "h072", "h073", "h07G", "h07N", "h085", "h086", "h08H", "h09K", "h09L", "h09Z",
+    "h0A7", "h0A9", "h0BA", "h0BJ", "h0CA", "h0CF",
+];
+
+/// What a handler did to the simulated world, in call order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Raw `UnitDamageTarget`/`UnitDamagePoint` amount with its JASS attack and damage types
+    /// (`ConvertAttackType(n)` / `ConvertDamageType(n)`).
+    Damage { target: Body, amount: f32, attack: i32, damage: i32 },
+    /// A world unit's ability level after an `UnitAddAbility`/`SetUnitAbilityLevel`.
+    Level { target: Body, ability: i32, level: i32 },
+    /// A world unit's mana after `SetUnitState(u, UNIT_STATE_MANA, v)` (clamped to [0, max]).
+    Mana { target: Body, value: f32 },
+    /// A lane body's life after `SetUnitState(u, UNIT_STATE_LIFE, v)` (not damage: no armour, no
+    /// damage-taken factor; clamped to [0, max life]).
+    Life { target: Body, value: f32 },
+    /// A dummy cast landed a buff (FOUNDATION checkpoint 17); `id` 0 is an unnamed stun.
+    Buff { target: Body, key: u64, id: i32, buff: Buff },
+    /// `UnitRemoveBuffs(u, positive, negative)`.
+    Unbuff { target: Body, key: u64, positive: bool, negative: bool },
+}
+
+/// The episode side of the bridge.
+pub struct WorldHost<'w> {
+    pub units: &'w [WorldUnit],
+    /// Max level per ability a handler may write (`alev`).
+    pub max_level: &'w BTreeMap<i32, i32>,
+    pub effects: Vec<Effect>,
+    /// Point-damage hits on army units: the port has no army hit points.
+    pub dropped_army_hits: u32,
+    /// `IsUnitType` enum values (`UNIT_TYPE_*` globals) to classification words.
+    pub unit_types: &'w BTreeMap<i32, &'static str>,
+    /// Dummy types a handler may create (inert: see `MapData::spell_inert`).
+    pub inert: &'w BTreeSet<i32>,
+    /// The engine's own random stream (`GetRandomReal`), a uniform draw in [0, 1).
+    pub rng: &'w mut dyn FnMut() -> f64,
+    /// Mana written during this dispatch, by unit key (later reads see it).
+    pub mana_set: BTreeMap<u64, f32>,
+    /// Lane life written during this dispatch, by unit key.
+    pub life_set: BTreeMap<u64, f32>,
+    /// Castable dummy abilities (`SpellLayer::casts`).
+    pub casts: &'w BTreeMap<i32, CastSpec>,
+    /// Dummy types that come with castable abilities (`SpellLayer::dummy_kits`).
+    pub kits: &'w BTreeMap<i32, Vec<i32>>,
+    /// Buffs landed (`Some`) or stripped (`None`) during this dispatch, by unit key and id.
+    pub buff_set: BTreeMap<u64, BTreeMap<i32, Option<Buff>>>,
+}
+
+/// Targets allowed (Hive "Targets Allowed - Categorized", thread 370653) of `flags` for `t`, cast
+/// by a unit of `caster_owner` (never `t` itself: a dummy is never a world unit). `ally` is the
+/// caster owner's alliance toward `t`'s owner. Err when a flag or a class of `t` is unknown.
+pub fn targets_allow(flags: &[String], caster_owner: i32, t: &WorldUnit, ally: bool, alive: bool) -> Result<bool, String> {
+    let mut set: BTreeSet<&str> = BTreeSet::new();
+    for f in flags {
+        let f = f.trim();
+        let canon = match f {
+            "" | "_" => continue,
+            "enemy" | "enemies" => "enemy",
+            "allies" | "allied" => "allied",
+            "friend" => {
+                set.insert("allied");
+                "player"
+            }
+            "notself" => {
+                set.extend(["enemy", "neutral", "allied"]);
+                "player"
+            }
+            "air" | "ground" | "structure" | "ward" | "item" | "tree" | "wall" | "debris" | "decoration" | "bridge" | "self" | "player" | "neutral"
+            | "vulnerable" | "invulnerable" | "hero" | "nonhero" | "alive" | "dead" | "organic" | "mechanical" | "sapper" | "nonsapper" | "ancient"
+            | "nonancient" => f,
+            other => return Err(format!("targets allowed word {other}")),
+        };
+        set.insert(canon);
+    }
+    let category = |words: &[&'static str], default: &[&'static str], have: &dyn Fn(&str) -> bool| {
+        let chosen: Vec<&str> = words.iter().copied().filter(|w| set.contains(w)).collect();
+        let chosen = if chosen.is_empty() { default.to_vec() } else { chosen };
+        chosen.into_iter().any(have)
+    };
+    let targ: BTreeSet<&str> = t.classes.iter().filter_map(|c| c.strip_prefix("targ:")).collect();
+    if targ.is_empty() {
+        return Err("target's targeted-as is unknown".into());
+    }
+    let relation = if t.owner == caster_owner {
+        "player"
+    } else if ally {
+        "allied"
+    } else if (12..=15).contains(&t.owner) {
+        "neutral"
+    } else {
+        "enemy"
+    };
+    let class = |c: &str| t.classes.contains(c);
+    Ok(category(&["air", "ground", "structure", "ward", "item", "tree", "wall", "debris", "decoration", "bridge"], &["ground", "air", "structure"], &|w| targ.contains(w))
+        && category(&["self", "player", "allied", "neutral", "enemy"], &["self", "player", "allied", "neutral", "enemy"], &|w| w == relation)
+        && category(&["vulnerable", "invulnerable"], &["vulnerable"], &|w| (w == "invulnerable") == class("invulnerable"))
+        && category(&["hero", "nonhero"], &["hero", "nonhero"], &|w| (w == "hero") == class("hero"))
+        && category(&["alive", "dead"], &["alive"], &|w| (w == "alive") == alive)
+        && category(&["organic", "mechanical"], &["organic", "mechanical"], &|w| (w == "mechanical") == class("mechanical"))
+        && category(&["sapper", "nonsapper"], &["sapper", "nonsapper"], &|w| (w == "sapper") == class("sapper"))
+        && category(&["ancient", "nonancient"], &["ancient", "nonancient"], &|w| (w == "ancient") == class("ancient")))
+}
+
+/// The handle every world unit gets in the VM, keyed by its body.
+pub fn body_key(body: Body) -> u64 {
+    match body {
+        Body::Army(uid) => (1 << 40) | u64::from(uid),
+        Body::Lane(i) => (2 << 40) | i as u64,
+        Body::Stage => 3 << 40,
+    }
+}
+
+/// A lane row's key: its spawn id when it has one (`LaneRow::sid`), else its index.
+pub fn lane_key(index: usize, sid: u64) -> u64 {
+    if sid > 0 {
+        (4 << 40) | sid
+    } else {
+        body_key(Body::Lane(index))
+    }
+}
+
+impl WorldHost<'_> {
+    fn world(&self, st: &VmState, v: &Value) -> Option<&WorldUnit> {
+        let key = st.unit(v)?.host_key?;
+        self.units.iter().find(|u| u.key == key)
+    }
+
+    fn xy(&self, st: &VmState, v: &Value) -> Result<(f32, f32, f32), VmError> {
+        match st.unit(v) {
+            Some(u) => Ok((u.x, u.y, u.facing)),
+            None => Err(st.rt("unit read of a non-unit")),
+        }
+    }
+
+    /// FOUNDATION checkpoint 17: an order to a dummy. The engine looks the order string up among
+    /// the unit's abilities; a unit-target cast is validated against the level's targets allowed
+    /// (Hive "Targets Allowed - Categorized", thread 370653: AND across categories, OR within one,
+    /// a category with no flag takes its default; the alliance read is the caster owner's view,
+    /// Warsmash `CUnit.canBeTargetedBy`) and the order returns false when it is rejected. A cast
+    /// that would need what the port does not model (mana, walking into range, missile travel,
+    /// damage, a buff on a body that cannot carry it) is unmodelled.
+    fn order(&mut self, st: &mut VmState, name: &str, a: &[Value]) -> Result<Value, VmError> {
+        let caster_v = a.first().cloned().unwrap_or(Value::Null);
+        let Some(caster) = st.unit(&caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let order = a.get(1).map(Value::string).unwrap_or_default();
+        if caster.host_key.is_some() {
+            return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
+        }
+        if caster.removed {
+            return Ok(Value::Bool(false));
+        }
+        let held = caster.abilities.iter().find_map(|(id, level)| self.casts.get(id).filter(|s| s.order == order).map(|s| (s.clone(), *level)));
+        let Some((spec, level)) = held else {
+            // The base orders every unit answers (`Amov`/`Aatk`/`Ahld`) would move the dummy.
+            if matches!(order.as_str(), "move" | "smart" | "attack" | "patrol" | "holdposition" | "stop" | "attackground") {
+                return Err(VmError::Unsupported(format!("{name} {order} to a dummy")));
+            }
+            return Ok(Value::Bool(false));
+        };
+        // The three bases are unit-target spells: any other order form is rejected.
+        if name != "IssueTargetOrder" {
+            return Ok(Value::Bool(false));
+        }
+        let target_v = a.get(2).cloned().unwrap_or(Value::Null);
+        let Some(target) = st.unit(&target_v).cloned() else { return Ok(Value::Bool(false)) };
+        let Some(w) = target.host_key.and_then(|k| self.units.iter().find(|u| u.key == k)).cloned() else {
+            // Every script dummy carries `Aloc` (Locust), which no order can target.
+            return Ok(Value::Bool(false));
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        let ally = st.is_ally(caster.owner, w.owner);
+        let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+        match targets_allow(&lv.targets, caster.owner, &w, ally, life > 0.405) {
+            Ok(true) => {}
+            Ok(false) => return Ok(Value::Bool(false)),
+            Err(e) => return Err(VmError::Unsupported(e)),
+        }
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        let dist = ((w.x - caster.x).powi(2) + (w.y - caster.y).powi(2)).sqrt();
+        if dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        let hero = w.classes.contains("hero");
+        let now = st.now;
+        let (id, kind, dur) = match spec.kind {
+            CastKind::Firebolt => {
+                if lv.data_a > 0.0 {
+                    return Err(VmError::Unsupported("firebolt damage".into()));
+                }
+                if matches!(w.body, Body::Army(_)) {
+                    return Err(VmError::Unsupported("stun on an army unit".into()));
+                }
+                (lv.buff, BuffKind::Stun, if hero { lv.hero_dur } else { lv.dur })
+            }
+            CastKind::FrostArmor => {
+                if !matches!(w.body, Body::Army(_)) || lv.buff == 0 {
+                    return Err(VmError::Unsupported("frost armor off the army".into()));
+                }
+                (lv.buff, BuffKind::FrostArmor { armor: lv.data_b }, lv.data_a)
+            }
+            CastKind::Bloodlust => {
+                if !matches!(w.body, Body::Army(_)) || lv.buff == 0 || lv.data_b != 0.0 {
+                    return Err(VmError::Unsupported("bloodlust off the army or with move speed".into()));
+                }
+                (lv.buff, BuffKind::Bloodlust { attack_speed: lv.data_a }, if hero { lv.hero_dur } else { lv.dur })
+            }
+            CastKind::Slow => {
+                // Lane rows walk (the move part applies); no lane or stage body attacks in the
+                // port, so the attack part has nothing to slow. An army target would need both.
+                if matches!(w.body, Body::Army(_)) || lv.buff == 0 {
+                    return Err(VmError::Unsupported("slow on the army".into()));
+                }
+                (lv.buff, BuffKind::Slow { move_speed: lv.data_a, attack_speed: lv.data_b }, if hero { lv.hero_dur } else { lv.dur })
+            }
+        };
+        if dur <= 0.0 {
+            return Err(VmError::Unsupported(format!("{order} with duration {dur}")));
+        }
+        // Warsmash `CAbilityThunderBolt`: the bolt is a homing missile at `amsp`; it lands after
+        // the travel time (the base `Awfb` missile speed is not in the extracted CASC tables, so
+        // a bolt that has to travel without an `amsp` is unmodelled). The other bases land at once.
+        let travel = match spec.kind {
+            CastKind::Firebolt if dist > 1.0 => match spec.missile_speed {
+                Some(s) if s > 0.0 => f64::from(dist / s),
+                _ => return Err(VmError::Unsupported("firebolt missile without amsp".into())),
+            },
+            _ => 0.0,
+        };
+        let buff = Buff { kind, level: level.max(1), from: now + travel, until: now + travel + f64::from(dur) };
+        self.buff_set.entry(w.key).or_default().insert(id, Some(buff));
+        if id != 0 && travel == 0.0 {
+            if let Some(u) = st.unit_mut(&target_v) {
+                u.abilities.insert(id, buff.level);
+            }
+        }
+        self.effects.push(Effect::Buff { target: w.body, key: w.key, id, buff });
+        Ok(Value::Bool(true))
+    }
+
+    fn damage(&mut self, target: Body, amount: f32, attack: i32, damage: i32) {
+        match target {
+            Body::Army(_) => self.dropped_army_hits += 1,
+            _ => self.effects.push(Effect::Damage { target, amount, attack, damage }),
+        }
+    }
+}
+
+impl Host for WorldHost<'_> {
+    fn native(&mut self, ex: &mut Exec, st: &mut VmState, name: &str, a: &[Value]) -> Result<Value, VmError> {
+        let n = |i: usize| a.get(i).map(Value::int).unwrap_or(0);
+        let r = |i: usize| a.get(i).map(Value::real).unwrap_or(0.0);
+        let arg = |i: usize| a.get(i).cloned().unwrap_or(Value::Null);
+        Ok(match name {
+            // Only reached when the shared `OI` is 0 (`Mto`/`yto` `:4114`); the bridge never
+            // dispatches with OI == 0, so reaching it is a modelling error.
+            "GetRandomInt" => return Err(VmError::Unsupported("GetRandomInt with OI==0".into())),
+            // common.j `GetRandomReal`: the engine's random generator, not the map's `OI` stream
+            // (`Mto`/`yto` only call `GetRandomInt` to seed `OI` when it is 0, :4114/:4473).
+            "GetRandomReal" => {
+                let (lo, hi) = (r(0), r(1));
+                Value::Real(lo + (hi - lo) * (self.rng)() as f32)
+            }
+            "GroupEnumUnitsInRange" | "GroupEnumUnitsInRangeOfLoc" | "GroupEnumUnitsInRect" | "GroupEnumUnitsOfPlayer" => {
+                let (filter, pick): (Value, Box<dyn Fn(&WorldUnit) -> bool>) = match name {
+                    "GroupEnumUnitsInRange" => {
+                        let (x, y, rad) = (r(1), r(2), r(3));
+                        (arg(4), Box::new(move |u: &WorldUnit| ((u.x - x).powi(2) + (u.y - y).powi(2)).sqrt() <= rad))
+                    }
+                    "GroupEnumUnitsInRangeOfLoc" => {
+                        let (x, y) = st.location(&arg(1)).ok_or_else(|| st.rt("GroupEnumUnitsInRangeOfLoc without a location"))?;
+                        let rad = r(2);
+                        (arg(3), Box::new(move |u: &WorldUnit| ((u.x - x).powi(2) + (u.y - y).powi(2)).sqrt() <= rad))
+                    }
+                    "GroupEnumUnitsInRect" => {
+                        let Some(HandleObj::Rect(x0, y0, x1, y1)) = arg(1).handle().and_then(|h| st.handles.get(h as usize)).cloned() else {
+                            return Err(st.rt("GroupEnumUnitsInRect without a rect"));
+                        };
+                        (arg(2), Box::new(move |u: &WorldUnit| u.x >= x0 && u.x <= x1 && u.y >= y0 && u.y <= y1))
+                    }
+                    _ => {
+                        let p = st.player_index(&arg(1)).unwrap_or(-99);
+                        (arg(2), Box::new(move |u: &WorldUnit| u.owner == p))
+                    }
+                };
+                // Candidates are the simulated bodies (army, lane, stage) in world order; the
+                // script's dummies carry `Aloc`: "locust units ... cannot be spatially enumerated"
+                // (common.j :13170/:13241). The origin-in-circle test is the engine's ("The
+                // collision size of the unit does not matter"). Residuals: jassdoc documents a
+                // 256x256-sector filter order the port does not follow, and that corpses are
+                // included (the port removes dead bodies, so none is offered).
+                let keys: Vec<u64> = self.units.iter().filter(|u| pick(u)).map(|u| u.key).collect();
+                let cands: Vec<u32> = keys.iter().filter_map(|k| st.host_units.get(k).copied()).collect();
+                ex.group_enum(self, st, &arg(0), cands, &filter)?;
+                Value::Null
+            }
+            "GetUnitLoc" => {
+                let (x, y, _) = self.xy(st, &arg(0))?;
+                Value::Handle(st.alloc(HandleObj::Location(x, y)))
+            }
+            "GetUnitX" => Value::Real(self.xy(st, &arg(0))?.0),
+            "GetUnitY" => Value::Real(self.xy(st, &arg(0))?.1),
+            "GetUnitFacing" => Value::Real(self.xy(st, &arg(0))?.2),
+            "GetOwningPlayer" => match st.unit(&arg(0)) {
+                Some(u) => st.player(u.owner),
+                None => Value::Null,
+            },
+            "GetUnitTypeId" => Value::Int(st.unit(&arg(0)).map(|u| u.type_id).unwrap_or(0)),
+            "GetUnitAbilityLevel" => Value::Int(st.unit(&arg(0)).and_then(|u| u.abilities.get(&n(1)).copied()).unwrap_or(0)),
+            "UnitAddAbility" | "SetUnitAbilityLevel" => {
+                let (ability, unit) = (n(1), arg(0));
+                let Some(u) = st.unit(&unit) else { return Ok(Value::Bool(false)) };
+                let have = u.abilities.get(&ability).copied().unwrap_or(0);
+                let host = u.host_key.is_some();
+                // FOUNDATION checkpoint 17: a dummy may hold the castable bases (`CastKind`); any
+                // other ability on a dummy, and any non-`A04M` ability on a world unit, is not
+                // modelled.
+                let castable = !host && self.casts.contains_key(&ability);
+                if ability != A04M && !castable {
+                    let on = if host { "a world unit" } else { "a dummy" };
+                    return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
+                }
+                let max = match self.casts.get(&ability) {
+                    Some(spec) if castable => spec.levels.len().max(1) as i32,
+                    _ => self.max_level.get(&ability).copied().unwrap_or(1).max(1),
+                };
+                let (level, ret) = if name == "UnitAddAbility" {
+                    if have > 0 {
+                        (have, Value::Bool(false))
+                    } else {
+                        (1, Value::Bool(true))
+                    }
+                } else if have > 0 {
+                    // The engine clamps a level write to the ability's `alev`.
+                    let l = n(2).clamp(1, max);
+                    (l, Value::Int(l))
+                } else {
+                    (0, Value::Int(0))
+                };
+                if level > 0 && level != have {
+                    if let Some(u) = st.unit_mut(&unit) {
+                        u.abilities.insert(ability, level);
+                    }
+                    if host {
+                        if let Some(w) = self.world(st, &unit) {
+                            let target = w.body;
+                            self.effects.push(Effect::Level { target, ability, level });
+                        }
+                    }
+                }
+                ret
+            }
+            // FOUNDATION checkpoint 18: common.j `GetPlayerStartLocation`: "If the player has a start
+            // location on the map ... it will return the player's ID ... If the player does not have
+            // a start location on the map, it will return -1"; the map's `config` assigns them.
+            "GetPlayerStartLocation" => Value::Int(arg(0).handle().and_then(|_| st.player_index(&arg(0))).and_then(|p| st.player_starts.get(&p).copied()).unwrap_or(-1)),
+            "GetStartLocationX" | "GetStartLocationY" | "GetStartLocationLoc" => {
+                let Some(&(x, y)) = st.start_locs.get(&n(0)) else {
+                    return Err(VmError::Unsupported(format!("{name} of an undefined start location")));
+                };
+                match name {
+                    "GetStartLocationX" => Value::Real(x),
+                    "GetStartLocationY" => Value::Real(y),
+                    _ => Value::Handle(st.alloc(HandleObj::Location(x, y))),
+                }
+            }
+            // FOUNDATION checkpoint 18: sounds are presentation. The script's one
+            // `GetSoundFileDuration` (`DGo` :4183) feeds only `SetSoundDuration` (:4188/:4198) and no
+            // site reads a duration back (no `GetSoundDuration`), so its value cannot reach the
+            // simulation; jassdoc marks it `@async` (it "might return different values for different
+            // players"). Pinned by `tests::the_sound_duration_feeds_only_the_sound`.
+            "GetSoundFileDuration" => Value::Int(0),
+            // FOUNDATION checkpoint 18: common.j `GetLocalPlayer` (`@async`) is the client's own
+            // player. The simulator is a solo game of `Player(0)` (the only user slot,
+            // `GetPlayerSlotState` above), so its client is `Player(0)`; a local-only block runs as
+            // that one client would run it.
+            "GetLocalPlayer" => st.player(0),
+            // common.j `StringHash` = `SStrHash2` ([`crate::jass_vm::string_hash`]).
+            "StringHash" => match crate::jass_vm::string_hash(&arg(0).string()) {
+                Some(v) => Value::Int(v),
+                None => return Err(VmError::Unsupported("StringHash of a non-ASCII string".into())),
+            },
+            "CreateSound" => Value::Handle(st.alloc(HandleObj::Opaque(name.to_owned()))),
+            "SetSoundDuration" | "SetSoundChannel" | "SetSoundVolume" | "SetSoundPitch" | "SetSoundDistances" | "SetSoundDistanceCutoff"
+            | "SetSoundConeAngles" | "SetSoundConeOrientation" | "SetSoundPosition" | "AttachSoundToUnit" | "StartSound" | "StopSound"
+            | "KillSoundWhenDone" => Value::Null,
+            // FOUNDATION checkpoint 18: common.j `GetHeroStr/Agi/Int(whichHero, includeBonuses)` and
+            // `GetHeroLevel`. The base value is the level's natural attribute plus permanent script
+            // changes (`hero.rs`). Bonus sources (attribute items such as the map's `AIsx` rows,
+            // auras) are not modelled, so `includeBonuses=true` is unmodelled, as is any read of a
+            // body without hero state.
+            "GetHeroStr" | "GetHeroAgi" | "GetHeroInt" | "GetHeroLevel" => {
+                let Some((level, attrs)) = self.world(st, &arg(0)).and_then(|w| w.hero) else {
+                    return Err(VmError::Unsupported(format!("{name} of a body without hero state")));
+                };
+                match name {
+                    "GetHeroLevel" => Value::Int(level),
+                    _ if arg(1).truthy() => return Err(VmError::Unsupported(format!("{name} with bonuses"))),
+                    "GetHeroStr" => Value::Int(attrs[0] as i32),
+                    "GetHeroAgi" => Value::Int(attrs[1] as i32),
+                    _ => Value::Int(attrs[2] as i32),
+                }
+            }
+            "GetUnitState" | "GetWidgetLife" => {
+                let state = if name == "GetWidgetLife" { 0 } else { n(1) };
+                match self.world(st, &arg(0)) {
+                    // common.j: `UNIT_STATE_LIFE` = ConvertUnitState(0), `MAX_LIFE` 1, `MANA` 2,
+                    // `MAX_MANA` 3.
+                    Some(w) if state <= 1 && !w.life_known => {
+                        return Err(VmError::Unsupported(format!("GetUnitState {state} of an unmodelled unit")))
+                    }
+                    Some(w) if state == 0 => Value::Real(self.life_set.get(&w.key).copied().unwrap_or(w.life)),
+                    Some(w) if state == 1 => Value::Real(w.max_life),
+                    Some(w) if (state == 2 || state == 3) && w.mana.is_some() => {
+                        let (mana, max) = w.mana.unwrap_or_default();
+                        Value::Real(if state == 3 { max } else { self.mana_set.get(&w.key).copied().unwrap_or(mana) })
+                    }
+                    Some(_) => return Err(VmError::Unsupported(format!("GetUnitState {state}"))),
+                    None => Value::Real(0.0),
+                }
+            }
+            "SetUnitState" => {
+                let state = n(1);
+                match self.world(st, &arg(0)) {
+                    Some(w) if state == 2 && w.mana.is_some() => {
+                        let max = w.mana.unwrap_or_default().1;
+                        let value = r(2).clamp(0.0, max.max(0.0));
+                        let (key, target) = (w.key, w.body);
+                        self.mana_set.insert(key, value);
+                        self.effects.push(Effect::Mana { target, value });
+                    }
+                    // Army units only as a counter that stays alive (a kill is not modelled).
+                    Some(w) if state == 0
+                        && w.life_known
+                        && (matches!(w.body, Body::Lane(_)) || (matches!(w.body, Body::Army(_)) && r(2) > 0.405)) =>
+                    {
+                        let value = r(2).clamp(0.0, w.max_life);
+                        let (key, target) = (w.key, w.body);
+                        self.life_set.insert(key, value);
+                        self.effects.push(Effect::Life { target, value });
+                    }
+                    Some(_) => return Err(VmError::Unsupported(format!("SetUnitState {state}"))),
+                    None => {}
+                }
+                Value::Null
+            }
+            "IsUnitType" => {
+                let class = self.unit_types.get(&n(1)).copied();
+                match (self.world(st, &arg(0)), class) {
+                    (Some(w), Some("dead")) => Value::Bool(w.life <= 0.405),
+                    (Some(w), Some(c)) => Value::Bool(w.classes.contains(c)),
+                    (None, Some(_)) => Value::Bool(false),
+                    (_, None) => return Err(VmError::Unsupported(format!("IsUnitType {}", n(1)))),
+                }
+            }
+            "UnitDamageTarget" => {
+                if let Some(w) = self.world(st, &arg(1)) {
+                    let (body, life) = (w.body, self.life_set.get(&w.key).copied().unwrap_or(w.life));
+                    if life > 0.405 {
+                        self.damage(body, r(2), n(5), n(6));
+                    }
+                }
+                Value::Bool(true)
+            }
+            "UnitDamagePoint" => {
+                // common.j `UnitDamagePoint(source, delay, radius, x, y, amount, ...)`: the area hit
+                // lands `delay` seconds later at the point; the timer queue runs it then.
+                if r(1) > 0.0 {
+                    st.timer_seq += 1;
+                    let seq = st.timer_seq;
+                    let mut args = a.to_vec();
+                    args[1] = Value::Real(0.0);
+                    st.delayed.push((st.now + f64::from(r(1)), seq, args));
+                    return Ok(Value::Bool(true));
+                }
+                let (radius, x, y, amount) = (r(2), r(3), r(4), r(5));
+                let hit: Vec<Body> = self
+                    .units
+                    .iter()
+                    .filter(|u| u.life > 0.405 && ((u.x - x).powi(2) + (u.y - y).powi(2)).sqrt() <= radius)
+                    .map(|u| u.body)
+                    .collect();
+                for body in hit {
+                    self.damage(body, amount, n(8), n(9));
+                }
+                Value::Bool(true)
+            }
+            "CreateUnit" | "CreateUnitAtLoc" => {
+                let kit = self.kits.get(&n(1));
+                if !self.inert.contains(&n(1)) && kit.is_none() {
+                    return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(n(1)))));
+                }
+                let abilities: BTreeMap<i32, i32> = kit.into_iter().flatten().map(|a| (*a, 1)).collect();
+                let owner = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                let (x, y, facing) = if name == "CreateUnit" {
+                    (r(2), r(3), r(4))
+                } else {
+                    // A null location (a global the unmodelled init never set, e.g. `mEF`'s
+                    // `LoadLocationHandle(ZR,..)` `:60497`) has no engine-external semantics here.
+                    let (x, y) = st.location(&arg(2)).ok_or_else(|| VmError::Unsupported("CreateUnitAtLoc of a null location".into()))?;
+                    (x, y, r(3))
+                };
+                st.new_unit(VmUnit { type_id: n(1), owner, x, y, facing, abilities, ..Default::default() })
+            }
+            "UnitApplyTimedLife" => {
+                if let Some(u) = st.unit_mut(&arg(0)) {
+                    if u.host_key.is_some() {
+                        return Err(VmError::Unsupported("timed life on a world unit".into()));
+                    }
+                    u.timed_life = Some(r(2));
+                }
+                Value::Null
+            }
+            "SetUnitUserData" => {
+                if let Some(u) = st.unit_mut(&arg(0)) {
+                    if u.host_key.is_some() {
+                        return Err(VmError::Unsupported("SetUnitUserData on a world unit".into()));
+                    }
+                    u.user_data = n(1);
+                }
+                Value::Null
+            }
+            "GetUnitUserData" => Value::Int(st.unit(&arg(0)).map(|u| u.user_data).unwrap_or(0)),
+            "IssueTargetOrder" | "IssuePointOrder" | "IssuePointOrderLoc" | "IssueImmediateOrder" => self.order(st, name, a)?,
+            "UnitRemoveBuffs" => {
+                let (positive, negative) = (a.get(1).is_some_and(|v| matches!(v, Value::Bool(true))), a.get(2).is_some_and(|v| matches!(v, Value::Bool(true))));
+                if let Some(w) = self.world(st, &arg(0)) {
+                    // Positive buffs the port does not hold as `Buff`s (berserk, auras, item
+                    // buffs) would be stripped too; only a negative strip is modelled.
+                    if positive {
+                        return Err(VmError::Unsupported("UnitRemoveBuffs of positive buffs".into()));
+                    }
+                    let (key, target) = (w.key, w.body);
+                    let mut held: BTreeMap<i32, Buff> = w.buffs.clone();
+                    for (id, b) in self.buff_set.get(&key).into_iter().flatten() {
+                        match b {
+                            Some(b) => held.insert(*id, *b),
+                            None => held.remove(id),
+                        };
+                    }
+                    let now = st.now;
+                    let gone: Vec<i32> = held.iter().filter(|(_, b)| b.active(now) && b.kind.negative() && negative).map(|(id, _)| *id).collect();
+                    for id in gone {
+                        self.buff_set.entry(key).or_default().insert(id, None);
+                        if id != 0 {
+                            if let Some(u) = st.unit_mut(&arg(0)) {
+                                u.abilities.remove(&id);
+                            }
+                        }
+                    }
+                    if negative {
+                        self.effects.push(Effect::Unbuff { target, key, positive, negative });
+                    }
+                }
+                Value::Null
+            }
+            "AddSpecialEffectTarget" | "AddSpecialEffect" | "AddSpecialEffectLoc" => Value::Handle(st.alloc(HandleObj::Opaque(name.to_owned()))),
+            "SetUnitAnimation" | "SetUnitAnimationByIndex" | "SetUnitFlyHeight" | "SetUnitScale" | "SetUnitVertexColor" | "SetUnitTimeScale" | "DestroyEffect" => {
+                Value::Null
+            }
+            _ => return Err(VmError::Unsupported(name.to_owned())),
+        })
+    }
+}
+
+/// Result of one dispatch (an attack event, or the timers due in one combat tick).
+#[derive(Debug, Default)]
+pub struct Dispatch {
+    pub effects: Vec<Effect>,
+    pub dropped_army_hits: u32,
+    /// A runtime fault (not an unmodelled native): the dispatch was rolled back.
+    pub error: Option<String>,
+    /// The unmodelled native the executed path reached; the dispatch was rolled back and left no
+    /// trace in the VM (FOUNDATION checkpoint 16).
+    pub unsupported: Option<String>,
+    /// Timer and delayed-damage callbacks that ran and were kept.
+    pub fired: u32,
+    /// Callbacks rolled back, by native.
+    pub rolled_back: Vec<String>,
+}
+
+impl SpellLayer {
+    /// `UNIT_TYPE_*` enum values the bridge answers, read from common.j's globals.
+    pub fn unit_types(&self) -> BTreeMap<i32, &'static str> {
+        let mut out = BTreeMap::new();
+        for (name, class) in [
+            ("UNIT_TYPE_DEAD", "dead"),
+            ("UNIT_TYPE_HERO", "hero"),
+            ("UNIT_TYPE_ANCIENT", "ancient"),
+            ("UNIT_TYPE_MECHANICAL", "mechanical"),
+            ("UNIT_TYPE_STRUCTURE", "structure"),
+            ("UNIT_TYPE_UNDEAD", "undead"),
+            ("UNIT_TYPE_SUMMONED", "summoned"),
+            ("UNIT_TYPE_GIANT", "giant"),
+            ("UNIT_TYPE_TAUREN", "tauren"),
+        ] {
+            if let Some(v) = self.init.global(&self.prog, name) {
+                out.insert(v.int(), class);
+            }
+        }
+        out
+    }
+
+    /// Present the world units to the VM (interned by key, refreshed each call).
+    fn present(vm: &mut VmState, units: &[WorldUnit]) -> BTreeMap<u64, Value> {
+        let mut handles = BTreeMap::new();
+        for u in units {
+            let view = VmUnit {
+                host_key: None,
+                type_id: u.type_id,
+                owner: u.owner,
+                x: u.x,
+                y: u.y,
+                facing: u.facing,
+                abilities: u.abilities.clone(),
+                user_data: 0,
+                removed: false,
+                timed_life: None,
+            };
+            let h = vm.host_unit(u.key, view);
+            handles.insert(u.key, h);
+        }
+        handles
+    }
+
+    /// Fire `EVENT_PLAYER_UNIT_ATTACKED` for `attacker` hitting `target` (a lane row or the
+    /// stage), with `units[0]` the attacker. `oi` is the shared `OI` before and after. The whole
+    /// dispatch is journaled: a path that reaches an unmodelled native is rolled back.
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_attack(
+        &self,
+        vm: &mut VmState,
+        units: &[WorldUnit],
+        target: Body,
+        max_level: &BTreeMap<i32, i32>,
+        oi: &mut i32,
+        now: f64,
+        rng: &mut dyn FnMut() -> f64,
+    ) -> Dispatch {
+        let unit_types = self.unit_types();
+        vm.now = vm.now.max(now);
+        vm.begin();
+        let handles = Self::present(vm, units);
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new() };
+        let attacker = units.first().map(|u| handles[&u.key].clone());
+        let target_unit = units.iter().find(|u| u.body == target);
+        let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
+        let owner = target_unit.map(|u| u.owner).unwrap_or(-1);
+        vm.set_global(&self.prog, "OI", Value::Int(*oi));
+        let ctx = EventCtx {
+            attacker: attacker.and_then(|v| v.handle()),
+            trigger_unit: target_handle.and_then(|v| v.handle()),
+            ..Default::default()
+        };
+        vm.ops = 0;
+        let triggers: &[u32] = match owner {
+            5 => &self.attack_triggers[0],
+            6 => &self.attack_triggers[1],
+            _ => &[],
+        };
+        let r = Exec { prog: &self.prog }.fire_triggers(&mut host, vm, triggers, self.attacked, owner, ctx);
+        let mut out = Dispatch::default();
+        match r {
+            Ok(_) => {
+                *oi = vm.global(&self.prog, "OI").map(|v| v.int()).unwrap_or(*oi);
+                vm.commit();
+                out.effects = host.effects;
+                out.dropped_army_hits = host.dropped_army_hits;
+            }
+            Err(VmError::Unsupported(n)) => {
+                vm.rollback();
+                out.unsupported = Some(n);
+            }
+            Err(e) => {
+                vm.rollback();
+                out.error = Some(e.to_string());
+            }
+        }
+        out
+    }
+
+    /// Whether the episode dispatches `unit`'s handler (statically complete or in
+    /// [`SAMPLED_CLEAN`]).
+    pub fn enabled(&self, unit: &str) -> bool {
+        self.handlers.get(unit).is_some_and(|h| h.ported()) || SAMPLED_CLEAN.contains(&unit)
+    }
+
+    /// Whether any timer or delayed damage is pending in `vm`.
+    pub fn pending(vm: &VmState) -> bool {
+        !vm.armed.is_empty() || !vm.delayed.is_empty()
+    }
+
+    /// Run every timer callback and delayed `UnitDamagePoint` due at or before `until`, in expiry
+    /// order (ties in start order), each journaled on its own. A callback that reaches an
+    /// unmodelled native is rolled back and its timer stopped (recorded, never silent).
+    pub fn run_timers(&self, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
+        let unit_types = self.unit_types();
+        let mut out = Dispatch::default();
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new() };
+        let mut presented = false;
+        for _ in 0..100_000 {
+            let timer = vm.next_due(until);
+            let delayed = vm
+                .delayed
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.0 <= until + 1e-9)
+                .min_by(|a, b| a.1 .0.total_cmp(&b.1 .0).then(a.1 .1.cmp(&b.1 .1)))
+                .map(|(i, d)| (i, d.0, d.1));
+            let use_delayed = match (timer, delayed) {
+                (None, None) => break,
+                (Some(_), None) => false,
+                (None, Some(_)) => true,
+                (Some((td, ts, _)), Some((_, dd, ds))) => (dd, ds) < (td, ts),
+            };
+            vm.begin();
+            if !presented {
+                Self::present(vm, units);
+                presented = true;
+            }
+            vm.set_global(&self.prog, "OI", Value::Int(*oi));
+            vm.ops = 0;
+            let mark = host.effects.len();
+            let mut ex = Exec { prog: &self.prog };
+            let (r, stop): (Result<(), VmError>, Option<u32>) = if use_delayed {
+                let (i, due, _) = delayed.expect("delayed");
+                let (_, _, args) = vm.delayed.remove(i);
+                vm.now = vm.now.max(due);
+                (host.native(&mut ex, vm, "UnitDamagePoint", &args).map(|_| ()), None)
+            } else {
+                let t = timer.map(|x| x.2);
+                (ex.fire_next_timer(&mut host, vm, until).map(|_| ()), t)
+            };
+            match r {
+                Ok(()) => {
+                    *oi = vm.global(&self.prog, "OI").map(|v| v.int()).unwrap_or(*oi);
+                    vm.commit();
+                    out.fired += 1;
+                }
+                Err(e) => {
+                    vm.rollback();
+                    presented = false;
+                    host.effects.truncate(mark);
+                    match e {
+                        VmError::Unsupported(n) => out.rolled_back.push(n),
+                        e => out.error = Some(e.to_string()),
+                    }
+                    // Stop what failed so it does not fire again every tick.
+                    if let Some(t) = stop {
+                        vm.armed.remove(&t);
+                        if let Some(HandleObj::Timer(tm)) = vm.handles.get_mut(t as usize) {
+                            tm.due = None;
+                        }
+                    } else if let Some((i, _, _)) = delayed {
+                        if i < vm.delayed.len() {
+                            vm.delayed.remove(i);
+                        }
+                    }
+                }
+            }
+        }
+        vm.now = vm.now.max(until);
+        out.effects = host.effects;
+        out.dropped_army_hits = host.dropped_army_hits;
+        out
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::episode::MapData;
+    use crate::rng::SharedOi;
+
+    fn layer_for_tests() -> &'static SpellLayer {
+        MapData::global().expect("map").spell_layer().expect("spell layer")
+    }
+
+    /// FOUNDATION checkpoint 18: `GetSoundFileDuration` is answered with 0 because its value
+    /// cannot reach the simulation: the script calls it once (`DGo` :4183), its local feeds only
+    /// `SetSoundDuration`, and no site reads a sound duration back.
+    #[test]
+    fn the_sound_duration_feeds_only_the_sound() {
+        let script = &MapData::global().expect("map").script;
+        assert_eq!(script.matches("GetSoundFileDuration(").count(), 1);
+        assert_eq!(script.matches("GetSoundDuration(").count(), 0);
+        let call = script.find("local integer wGo=GetSoundFileDuration(YGo)").expect("DGo");
+        let body = &script[call..call + script[call..].find("endfunction").expect("end")];
+        let uses: Vec<&str> = body.lines().skip(1).filter(|l| l.contains("wGo")).map(str::trim).collect();
+        assert_eq!(uses, ["call SetSoundDuration(fC,wGo)", "call SetSoundDuration(fC,wGo)"]);
+    }
+
+    /// FOUNDATION checkpoint 18: `StringHash` matches the engine values measured in Hive thread
+    /// 331097 ("StringHash ASM dump"): case- and slash-insensitive, 0 for the empty string.
+    #[test]
+    fn string_hash_matches_the_measured_engine_values() {
+        use crate::jass_vm::string_hash;
+        assert_eq!(string_hash("case"), Some(1_865_766_789));
+        assert_eq!(string_hash("CASE"), Some(1_865_766_789));
+        assert_eq!(string_hash("path/to"), Some(-1_197_512_958));
+        assert_eq!(string_hash("path\\to"), Some(-1_197_512_958));
+        assert_eq!(string_hash("\""), Some(633_424_007));
+        assert_eq!(string_hash(""), Some(0));
+        assert_eq!(string_hash("\u{44f}"), None, "multi-byte hashing changed in 1.30/1.31");
+    }
+
+    /// FOUNDATION checkpoint 18: `config`'s start locations reach the world host: `Player(0)` is
+    /// assigned location 0 at (-3776, 4480) (`:84095`, `:84104`).
+    #[test]
+    fn config_start_locations_are_recorded() {
+        let layer = layer_for_tests();
+        assert_eq!(layer.init.player_starts.get(&0), Some(&0));
+        assert_eq!(layer.init.player_starts.get(&5), Some(&5));
+        assert_eq!(layer.init.start_locs.get(&0), Some(&(-3776.0, 4480.0)));
+        assert_eq!(layer.init.start_locs.get(&8), Some(&(-3456.0, -9728.0)));
+    }
+
+    /// `main` runs to completion and leaves the map's dispatch exactly as the script builds it:
+    /// one `OcF` trigger per army unit type in hashtable `b`, and `ILt`'s single
+    /// `EVENT_PLAYER_UNIT_ATTACKED` trigger on `Player(5)` and `Player(6)` whose condition is `tLt`.
+    #[test]
+    fn main_builds_the_maps_on_attack_dispatch() {
+        let layer = layer_for_tests();
+        assert_eq!(layer.handlers.len(), 272);
+        assert_eq!(layer.attack_triggers[0], layer.attack_triggers[1]);
+        assert_eq!(layer.attack_triggers[0].len(), 1);
+        let trig = layer.attack_triggers[0][0];
+        let Some(HandleObj::Trigger(t)) = layer.init.handles.get(trig as usize) else { panic!("trigger") };
+        let Some(HandleObj::BoolExpr(crate::jass_vm::BoolExpr::Func(f))) = t.conditions.first().and_then(|c| c.handle()).and_then(|h| layer.init.handles.get(h as usize)) else {
+            panic!("condition")
+        };
+        let cond = &layer.prog.funcs[*f as usize];
+        assert_eq!((cond.name.as_str(), cond.line), ("tLt", 70779));
+        // `Z7F` :34048 creates the stage at `GetRectCenterX/Y(Oc)`.
+        assert_eq!(layer.stage_xy, (-6768.0, -5072.0));
+        let h013 = &layer.handlers["h013"];
+        assert_eq!((h013.name.as_str(), h013.line), ("S2o", 27158));
+    }
+
+    /// The map's `Mto` (`:4111-:4119`), interpreted with single-precision reals, draws the same
+    /// values as the port's `SharedOi::mto` on the `Mto(1,100)` band the handlers use.
+    #[test]
+    fn the_interpreted_mto_matches_the_shared_oi_stream() {
+        struct NoWorld;
+        impl Host for NoWorld {
+            fn native(&mut self, _: &mut Exec, _: &mut VmState, name: &str, _: &[Value]) -> Result<Value, VmError> {
+                Err(VmError::Unsupported(name.to_owned()))
+            }
+        }
+        let layer = layer_for_tests();
+        let mut vm = (*layer.init).clone();
+        let mto = layer.prog.func("Mto").expect("Mto");
+        let mut oi = SharedOi::new(4242);
+        vm.set_global(&layer.prog, "OI", Value::Int(oi.state()));
+        for _ in 0..10_000 {
+            let got = Exec { prog: &layer.prog }.call(&mut NoWorld, &mut vm, mto, vec![Value::Int(1), Value::Int(100)]).expect("Mto");
+            assert_eq!(got, Value::Int(oi.mto(1, 100)));
+        }
+        assert_eq!(vm.global(&layer.prog, "OI"), Some(Value::Int(oi.state())));
+    }
+
+    /// Inventory dump for notes/SPELL_LAYER_20261115.md: one line per handler with the reasons
+    /// it is not yet ported. `cargo test -p or-ordr-core --lib spell_inventory -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn spell_inventory_report() {
+        let layer = layer_for_tests();
+        for h in layer.handlers.values() {
+            println!("SPELLINV\t{}\t{}\t{}\t{}\t{}", h.unit, h.name, h.line, h.ported(), h.missing.join(";"));
+        }
+        // Dummy abilities and their w3a bases (diagnostic; absolute unpack path is this machine's).
+        let dir = std::env::var("ORDLAB_UNPACK").unwrap_or_else(|_| r"C:\Users\123\OmO Projects\ord-lab\scratch\ab_frozen\waves\ordr-2331-rules\unpack".to_owned());
+        if let Ok(bytes) = std::fs::read(std::path::Path::new(&dir).join("war3map.w3a")) {
+            if let Ok(table) = crate::objects::parse_w3a(&bytes) {
+                let map = MapData::global().expect("map");
+                // Abilities handlers add (UnitAddAbility literals) with their w3a base, and the
+                // order strings they issue, counted per handler closure.
+                let mut adds: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+                let mut orders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+                for h in layer.handlers.values() {
+                    let (reach, _) = layer.prog.reachable(&layer.init, h.func);
+                    for f in reach {
+                        for s in &layer.prog.funcs[f as usize].body {
+                            walk_calls(&layer.prog, s, &mut |name, args| {
+                                if name == "UnitAddAbility" {
+                                    if let Some(Expr::Lit(Value::Int(a))) = args.get(1) {
+                                        let raw = rawcode(*a);
+                                        let base = table.get(&raw).map(|e| e.original.clone()).unwrap_or_else(|| "?".into());
+                                        adds.entry(format!("{raw}<{base}>")).or_default().insert(h.unit.clone());
+                                    }
+                                }
+                                if name.starts_with("Issue") {
+                                    if let Some(Expr::Lit(Value::Str(o))) = args.get(1) {
+                                        orders.entry(o.to_string()).or_default().insert(h.unit.clone());
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+                for (k, v) in &adds {
+                    println!("SPELLADD\t{k}\t{}", v.len());
+                }
+                for (k, v) in &orders {
+                    println!("SPELLORDER\t{k}\t{}", v.len());
+                }
+                for u in std::env::var("ORDLAB_LIFEROWS").unwrap_or_default().split(',').filter(|u| !u.is_empty()) {
+                    let t = |f: &str| map.text(u, f);
+                    println!("LIFEROW\t{u}\t{:?}\tuhpm={}\tuhpr={}\tuhrt={}\tustr={}\tustp={}", map.parent(u), t("uhpm"), t("uhpr"), t("uhrt"), t("ustr"), t("ustp"));
+                }
+                for d in ["h0F5", "h0C5"] {
+                    let t = |f: &str| map.text(d, f);
+                    println!("SPELLCASTER\t{d}\tuaen={}\tua1b={}\tumvs={}\tucpt={}\tumvr={}\tutar={}\tuabi={}\tumpm={}\tumpi={}", t("uaen"), t("ua1b"), t("umvs"), t("ucpt"), t("umvr"), t("utar"), t("uabi"), t("umpm"), t("umpi"));
+                }
+                for (p, q) in [(4, 0), (0, 4), (4, 6), (4, 5), (0, 6), (5, 6)] {
+                    println!("SPELLALLY\t{p}\t{q}\t{}", layer.init.is_ally(p, q));
+                }
+                let mut seen = BTreeSet::new();
+                for func in &layer.prog.funcs {
+                    for s in &func.body {
+                        walk_calls(&layer.prog, s, &mut |name, args| {
+                            if matches!(name, "CreateUnit" | "CreateUnitAtLoc") {
+                                if let Some(Expr::Lit(Value::Int(t))) = args.get(1) {
+                                    if !layer.inert_types.contains(t) && seen.insert(*t) {
+                                        let raw = rawcode(*t);
+                                        let abil: Vec<String> = map
+                                            .text(&raw, "uabi")
+                                            .split(',')
+                                            .map(str::trim)
+                                            .filter(|a| !a.is_empty() && *a != "Aloc" && *a != "Avul")
+                                            .map(|a| format!("{a}<{}>", table.get(a).map(|e| e.original.as_str()).unwrap_or("?")))
+                                            .collect();
+                                        println!("SPELLDUMMY\t{raw}\t{:?}\t{}", map.parent(&raw), abil.join(","));
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        for (n, c) in &layer.init_natives {
+            if n.contains("Alliance") || n.contains("Force") || n.contains("Ally") || n.contains("Team") {
+                println!("SPELLINIT\t{n}\t{c}");
+            }
+        }
+        for (unit, native) in [("h071", "GetClickedButton"), ("h071", "CreateTimer"), ("h09K", "GetClickedButton"), ("h0BC", "GetClickedButton")] {
+            let h = &layer.handlers[unit];
+            println!("SPELLPATH\t{unit}\t{native}\t{:?}", layer.prog.reach_path(&layer.init, h.func, native));
+        }
+    }
+
+    /// A small fixed world for sampling a handler: the attacker beside two lane bodies, the
+    /// stage at `Oc`. Positions are lane-scale (the lane path is far from `Oc`).
+    pub(super) fn sample_world(layer: &SpellLayer, attacker: &str, on_stage: bool) -> Vec<WorldUnit> {
+        let map = MapData::global().expect("map");
+        let lane_raw = map.round_unit(1).unwrap_or_default();
+        let (sx, sy) = layer.stage_xy;
+        let (ax, ay) = if on_stage { (sx - 100.0, sy) } else { (2000.0, 0.0) };
+        let mut att_abil = BTreeMap::new();
+        for a in map.text(attacker, "uabi").split(',').map(str::trim).filter(|a| !a.is_empty()) {
+            att_abil.insert(type_id(a), 1);
+        }
+        let unit = |body: Body, key: u64, raw: &str, owner: i32, x: f32, y: f32, abilities: BTreeMap<i32, i32>| WorldUnit {
+            body,
+            key,
+            type_id: type_id(raw),
+            owner,
+            x,
+            y,
+            facing: 0.0,
+            life: 5.0e6,
+            max_life: 5.0e6,
+            life_known: true,
+            abilities,
+            classes: map.spell_classes(raw),
+            mana: Some((10.0, 200.0)),
+            buffs: BTreeMap::new(),
+            hero: None,
+        };
+        let lane_abil = BTreeMap::from([(type_id("A901"), 1), (type_id("A11S"), 21)]);
+        let stage_abil = BTreeMap::from([(type_id("A904"), 1), (type_id("A04Q"), 21)]);
+        let mut att = unit(Body::Army(1), body_key(Body::Army(1)), attacker, 0, ax, ay, att_abil);
+        att.mana = map.spell_mana(attacker).map(|(i, m, _)| (i as f32, m as f32));
+        att.hero = map.hero_stats(attacker).map(|h| (h.level as i32, [h.attribute(0), h.attribute(1), h.attribute(2)]));
+        match map.spell_life(attacker) {
+            Some((max, _)) => (att.life, att.max_life) = (max as f32, max as f32),
+            None => att.life_known = false,
+        }
+        let no_mana = |mut u: WorldUnit| {
+            u.mana = None;
+            u
+        };
+        vec![
+            att,
+            no_mana(unit(Body::Lane(0), lane_key(0, 1), &lane_raw, 6, 2100.0, 0.0, lane_abil.clone())),
+            no_mana(unit(Body::Lane(1), lane_key(1, 2), &lane_raw, 6, 2150.0, 50.0, lane_abil)),
+            no_mana(unit(Body::Stage, body_key(Body::Stage), crate::story::STAGES[0].unit, 5, sx, sy, stage_abil)),
+        ]
+    }
+
+    /// Sample one handler `n` times per target (lane, stage) with fresh `OI` seeds, running the
+    /// timers it starts for 30 s of game time after each attack. Returns (clean attacks, rolled
+    /// back natives with counts, runtime errors).
+    pub(super) fn sample_handler(layer: &SpellLayer, unit: &str, n: u32) -> (u32, BTreeMap<String, u32>, Vec<String>) {
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut clean = 0;
+        let mut rolled = BTreeMap::new();
+        let mut errors = Vec::new();
+        let mut seed = 0x2545_f491u64;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        // Both targets, each with the army's mana at its initial value and at its maximum (the
+        // episode regenerates mana between attacks, so a handler's full-mana branch must be seen).
+        for (on_stage, full) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut units = sample_world(layer, unit, on_stage);
+            if full {
+                for u in units.iter_mut().filter(|u| matches!(u.body, Body::Army(_))) {
+                    if let Some((_, max)) = u.mana {
+                        u.mana = Some((max, max));
+                    }
+                }
+            }
+            let target = if on_stage { Body::Stage } else { Body::Lane(0) };
+            let mut vm = (*layer.init).clone();
+            for i in 0..n {
+                let mut oi = 1 + (i as i32).wrapping_mul(7_919_123).rem_euclid(2_000_000_000);
+                let now = f64::from(i) * 40.0;
+                let d = layer.on_attack(&mut vm, &units, target, &max_level, &mut oi, now, &mut rng);
+                let mut ok = d.unsupported.is_none() && d.error.is_none();
+                if let Some(u) = d.unsupported {
+                    *rolled.entry(u).or_insert(0) += 1;
+                }
+                if let Some(e) = d.error {
+                    errors.push(e);
+                }
+                let mut tt = now;
+                while tt < now + 30.0 && SpellLayer::pending(&vm) {
+                    tt += 0.1;
+                    let td = layer.run_timers(&mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                    for u in td.rolled_back {
+                        ok = false;
+                        *rolled.entry(format!("timer:{u}")).or_insert(0) += 1;
+                    }
+                    if let Some(e) = td.error {
+                        ok = false;
+                        errors.push(format!("timer: {e}"));
+                    }
+                }
+                if ok {
+                    clean += 1;
+                }
+            }
+        }
+        (clean, rolled, errors)
+    }
+
+    /// Coverage report: `cargo test -p or-ordr-core --lib spell_coverage -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn spell_coverage_report() {
+        let layer = layer_for_tests();
+        for h in layer.handlers.values() {
+            let (clean, rolled, errors) = sample_handler(layer, &h.unit, 100);
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            println!("SPELLCOV\t{}\t{}\t{}\t{}\t{}\t{}", h.unit, h.name, clean, rolled.join(";"), errors.len(), errors.first().cloned().unwrap_or_default());
+        }
+    }
+
+    /// Batch 1 is the set of handlers whose every reachable world native is modelled.
+    #[test]
+    fn batch_one_ports_exactly_the_fully_modelled_handlers() {
+        let layer = layer_for_tests();
+        let ported: Vec<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
+        for h in layer.handlers.values().filter(|h| h.ported()) {
+            assert!(h.world.iter().all(|n| WORLD_NATIVES.contains(&n.as_str())), "{} {:?}", h.unit, h.world);
+        }
+        let why: Vec<(&str, &Vec<String>)> = layer.handlers.values().filter(|h| !h.ported()).map(|h| (h.unit.as_str(), &h.missing)).collect();
+        let _ = why;
+        // Checkpoint 16 (timers, alliances, GetRandomReal, group enumeration, unit state) widens
+        // the static set from 20 to 28; checkpoint 17 (dummy orders, `h0F5`/`h0C5` inert) to 32.
+        assert_eq!(
+            ported,
+            [
+                "H09C", "h00W", "h013", "h01L", "h01S", "h01W", "h025", "h026", "h028", "h02H",
+                "h02I", "h02K", "h02L", "h02R", "h034", "h03H", "h03I", "h03K", "h03U", "h045",
+                "h04H", "h055", "h05H", "h05J", "h06N", "h073", "h07G", "h07N", "h086", "h08H", "h0A7",
+                "h0BJ", "h0CA"
+            ]
+        );
+        // `OYo` creates `e00K`, whose own `uabi` adds `A089`: an unmodelled dummy ability.
+        assert!(!layer.handlers["h00P"].ported());
+        assert!(!layer.handlers["h014"].ported(), "XMt adds A08O to an h0F5 dummy");
+        assert!(layer.handlers["h02K"].ported(), "ybt's GetRandomReal is modelled");
+    }
+
+    /// FOUNDATION checkpoint 17: targets allowed per Hive thread 370653 (AND across categories,
+    /// OR within one, defaults when a category is empty), read from the caster owner's side.
+    #[test]
+    fn targets_allowed_follow_the_categorised_flags() {
+        let unit = |owner: i32, classes: &[&str]| WorldUnit {
+            body: Body::Army(1),
+            key: 1,
+            type_id: 0,
+            owner,
+            x: 0.0,
+            y: 0.0,
+            facing: 0.0,
+            life: 1.0,
+            max_life: 1.0,
+            life_known: true,
+            abilities: BTreeMap::new(),
+            classes: classes.iter().map(|c| (*c).to_owned()).collect(),
+            mana: None,
+            buffs: BTreeMap::new(),
+            hero: None,
+        };
+        let words = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
+        let a096 = words("air,invulnerable,organic,self,neutral,ground,friend,player");
+        // An allied, invulnerable, organic ground unit passes; a vulnerable one does not
+        // (`invulnerable` alone replaces the `vulnerable` default).
+        assert_eq!(targets_allow(&a096, 4, &unit(0, &["targ:ground", "invulnerable"]), true, true), Ok(true));
+        assert_eq!(targets_allow(&a096, 4, &unit(0, &["targ:ground"]), true, true), Ok(false));
+        // An enemy fails the alliance category; a mechanical body fails `organic`.
+        assert_eq!(targets_allow(&a096, 4, &unit(6, &["targ:ground", "invulnerable"]), false, true), Ok(false));
+        assert_eq!(targets_allow(&a096, 4, &unit(0, &["targ:ground", "invulnerable", "mechanical"]), true, true), Ok(false));
+        // Base `Awfb`: an enemy organic ground unit, alive; not a structure, not a dead one.
+        let awfb = words("air,ground,organic,enemy,neutral");
+        assert_eq!(targets_allow(&awfb, 4, &unit(6, &["targ:ground"]), false, true), Ok(true));
+        assert_eq!(targets_allow(&awfb, 4, &unit(6, &["targ:structure"]), false, true), Ok(false));
+        assert_eq!(targets_allow(&awfb, 4, &unit(6, &["targ:ground"]), false, false), Ok(false));
+        // No targeted-as class, or an unknown word, is unmodelled.
+        assert!(targets_allow(&awfb, 4, &unit(6, &[]), false, true).is_err());
+        assert!(targets_allow(&words("ground,frobnicate"), 4, &unit(6, &["targ:ground"]), false, true).is_err());
+    }
+
+    /// FOUNDATION checkpoint 17: the castable dummy abilities read from `war3map.w3a`, with the
+    /// CASC base filling what the map leaves alone (`A04K` keeps the base `Dur` 2).
+    #[test]
+    fn dummy_cast_specs_come_from_the_map_data() {
+        let layer = layer_for_tests();
+        let a0f1 = &layer.casts[&type_id("A0F1")];
+        assert_eq!((a0f1.kind, a0f1.order.as_str()), (CastKind::Bloodlust, "bloodlust"));
+        let l = &a0f1.levels[0];
+        assert_eq!((l.data_a, l.data_b, l.dur, l.cost, l.range, l.buff), (4.0, 0.0, 3.0, 0.0, 9999.0, type_id("B02H")));
+        let a04k = &layer.casts[&type_id("A04K")];
+        assert_eq!((a04k.kind, a04k.missile_speed), (CastKind::Firebolt, Some(99999.0)));
+        assert_eq!((a04k.levels[0].data_a, a04k.levels[0].dur, a04k.levels[0].hero_dur), (0.0, 2.0, 1.0));
+        assert_eq!(a04k.levels[0].targets, ["air", "ground", "organic", "enemy", "neutral"]);
+        let a148 = &layer.casts[&type_id("A148")];
+        assert_eq!((a148.kind, a148.levels.len(), a148.levels[0].data_a, a148.levels[0].data_b), (CastKind::FrostArmor, 1, 3.5, 0.0));
+        // `A069` is `ANst` and `A0GF` `AOae`: not castable bases.
+        assert!(!layer.casts.contains_key(&type_id("A069")) && !layer.casts.contains_key(&type_id("A0GF")));
+    }
+
+    /// The undo journal restores every write of a rolled-back dispatch: handles, hashtable
+    /// entries and the free list.
+    #[test]
+    fn a_rolled_back_journal_leaves_the_interpreter_untouched() {
+        let layer = layer_for_tests();
+        let mut vm = (*layer.init).clone();
+        let (handles, tables, free) = (vm.handles.len(), vm.tables.len(), vm.free.clone());
+        let key = (1u32 | crate::jass_vm::TABLE_STORE_HANDLE, 7, 9);
+        vm.begin();
+        let h = vm.alloc(HandleObj::Location(1.0, 2.0));
+        vm.table_insert(key, Value::Handle(h));
+        vm.release(h);
+        vm.rollback();
+        assert_eq!((vm.handles.len(), vm.tables.len(), vm.free.clone()), (handles, tables, free));
+        assert!(!vm.tables.contains_key(&key));
+    }
+
+    /// A hashtable keeps integer, real, boolean, string and handle values apart; every handle
+    /// type shares one store.
+    #[test]
+    fn hashtable_stores_are_separate_per_value_kind() {
+        use crate::jass_vm::table_store;
+        let stores: Vec<u32> = ["SaveInteger", "LoadReal", "HaveSavedBoolean", "SaveStr", "HaveSavedString", "LoadUnitHandle", "SaveBooleanExprHandle", "RemoveSavedHandle"]
+            .iter()
+            .map(|n| table_store(n) >> 28)
+            .collect();
+        assert_eq!(stores, [0, 1, 2, 3, 3, 4, 4, 4]);
+    }
+
+    /// `main`'s `SetPlayerAlliance` calls leave the army (`Player(0)`) an enemy of the lane
+    /// (`Player(6)`) and the stage (`Player(5)`), which `IsUnitEnemy` filters read.
+    #[test]
+    fn main_leaves_the_army_an_enemy_of_the_lane_and_the_stage() {
+        let layer = layer_for_tests();
+        assert!(layer.init.is_ally(0, 0));
+        assert!(!layer.init.is_ally(0, 5) && !layer.init.is_ally(0, 6));
+        // `config` teams (`:84135`-) then `koo` at 0.02 s: the dummy owner `Player(4)` treats the
+        // user as an ally and the lane/stage owners as enemies; 5 and 6 stay allied.
+        assert!(layer.init.is_ally(4, 0));
+        assert!(!layer.init.is_ally(4, 5) && !layer.init.is_ally(4, 6) && !layer.init.is_ally(6, 4));
+        assert!(layer.init.is_ally(5, 6) && layer.init.is_ally(6, 5));
+    }
+
+    /// Army life and mana pools: non-hero types only (an upper-case rawcode is a hero to the
+    /// engine); `h02U` counts attacks in its life (40 max, 0.5/s `always` regeneration).
+    #[test]
+    fn army_life_and_mana_pools_follow_the_unit_data() {
+        let map = MapData::global().expect("map");
+        assert_eq!(map.spell_life("h02U"), Some((40.0, 0.5)));
+        // FOUNDATION checkpoint 18: heroes too (this map's StrHitPointBonus/StrRegenBonus/IntManaBonus are 0):
+        // H08E own uhpm 40 / uhpr 0.5 (uhrt from parent hrif: always); H09B own umpm 140, umpi/umpr from hrif (0).
+        assert_eq!(map.spell_life("H08E"), Some((40.0, 0.5)));
+        assert_eq!(map.spell_mana("H09B"), Some((0.0, 140.0, 0.0)));
+        assert_eq!(map.spell_mana("H05N"), Some((0.0, 135.0, 0.0)), "Hvwd parent, own umpi/umpm/umpr");
+        assert_eq!(map.spell_life("H05N"), Some((100.0, 0.25)), "Hvwd base life");
+    }
+
+    /// Checkpoint 16 dynamic gating: every handler dispatches, and a path that reaches an
+    /// unmodelled native is rolled back. Sampled over 100 attacks on a lane row and 100 on the
+    /// stage, each with the army's mana at its initial value and at its maximum (timers run 30 s\r
+    /// after each), exactly these handlers never roll back, and no handler
+    /// raises a runtime fault.
+    #[test]
+    fn sampled_dispatch_is_clean_for_exactly_these_handlers() {
+        let layer = layer_for_tests();
+        let mut clean = Vec::new();
+        for h in layer.handlers.values() {
+            let (ok, _, errors) = sample_handler(layer, &h.unit, 100);
+            assert!(errors.is_empty(), "{} {:?}", h.unit, errors.first());
+            if ok == 400 {
+                clean.push(h.unit.as_str());
+            }
+        }
+        assert_eq!(clean, SAMPLED_CLEAN);
+        for h in layer.handlers.values().filter(|h| h.ported()) {
+            assert!(layer.enabled(&h.unit), "{}", h.unit);
+        }
+    }
+}

@@ -1,0 +1,281 @@
+{
+  "data": {
+    "war3map.w3a": {
+      "path": "waves/ordr-2331-rules/unpack/war3map.w3a",
+      "sha256": "cf5733831e5da03cd24d3fdd26b5fdd9e5c71c2ab5d0e5937ae803c4f2226a3c",
+      "size": 660257
+    },
+    "war3map.w3b": {
+      "path": "waves/ordr-2331-rules/unpack/war3map.w3b",
+      "sha256": "097cb54cfe87e7ca95f2e560bfb2e4f58847825d689ce9297f0d4a2f4a1a1c4c",
+      "size": 2611
+    },
+    "war3map.w3d": {
+      "path": "waves/ordr-2331-rules/unpack/war3map.w3d",
+      "sha256": "fd6564c031546bea274ea810ec61f535154a1502746cb278951f2f72c2929023",
+      "size": 10015
+    },
+    "war3map.w3q": {
+      "path": "waves/ordr-2331-rules/unpack/war3map.w3q",
+      "sha256": "d146eeb452266d567f77b6295f39a8a196d2d458524a4cd559224e7d019882eb",
+      "size": 62680
+    },
+    "war3map.w3t": {
+      "path": "waves/ordr-2331-rules/unpack/war3map.w3t",
+      "sha256": "f483566071b240a928d970d7caa9edb9d06c221a5764aab7abeed1e35eb37c6d",
+      "size": 3948
+    },
+    "war3map.w3u": {
+      "path": "waves/ordr-2331-rules/unpack/war3map.w3u",
+      "sha256": "d70db5f364589966b966edd2cf80f3b4768a78dd381ce5acaa3c23c7e38021cb",
+      "size": 831562
+    },
+    "war3map.wts": {
+      "path": "waves/ordr-2331-rules/unpack/war3map.wts",
+      "sha256": "f3a2ec1f8f30e6c500540f4264aa6f49aa6d4c6e7ed966a8bddc34f448822a76",
+      "size": 1830662
+    }
+  },
+  "files": [
+    {
+      "exists": true,
+      "loc": 178,
+      "path": "ordr/objects.py",
+      "sha256": "24088036448fe3ce1addc8820e760e58ce6176d10af7bacdb00764c7adc53d25"
+    },
+    {
+      "exists": true,
+      "loc": 382,
+      "path": "ordr/action_inventory.py",
+      "sha256": "207ae864a9ff48de97cb090e43db35013f228e7a59dd69ea7b287e5b7db9ffa8"
+    },
+    {
+      "exists": true,
+      "loc": 155,
+      "path": "ordr/fusion.py",
+      "sha256": "42c0214576a62c93bed7d6b6aa12b73fb06edca9056feddc7c9d109c0a1f8ee9"
+    },
+    {
+      "exists": true,
+      "loc": 100,
+      "path": "ordr/fusion_counters.py",
+      "sha256": "5d1b505e1bf5a62d8271943973d604b905a78c361b67a8e05f20efffda9be420"
+    },
+    {
+      "exists": true,
+      "loc": 145,
+      "path": "ordr/fusion_quest.py",
+      "sha256": "a60b1645705523203abbb77a10d7cac8754f6d363297f66506f00739a7161f43"
+    },
+    {
+      "exists": true,
+      "loc": 106,
+      "path": "ordr/upgrades.py",
+      "sha256": "68f5e169d14bab2032d5fd508e1ac8f47a896f70733594c348c7b9a580db7a3a"
+    },
+    {
+      "exists": true,
+      "loc": 156,
+      "path": "ordr/traits.py",
+      "sha256": "58bd4bfa24236bb514afd94fca0ac49593a51df4b0ac1ddbcc1efe7a6a476724"
+    },
+    {
+      "exists": true,
+      "loc": 131,
+      "path": "ordr/trait_use.py",
+      "sha256": "e5aecb8003cba97cce427df1ebcfe9d5b5f1a92c8f9fd22dd8cca04d7cfd5131"
+    },
+    {
+      "exists": true,
+      "loc": 458,
+      "path": "ordr/trait_skills.py",
+      "sha256": "72b558f1aedada5d8ed5fa4cce50828407f07c039a9191d4741bd399112c155f"
+    },
+    {
+      "exists": true,
+      "loc": 182,
+      "path": "ordr/navigation.py",
+      "sha256": "06a688bfd87c5a7b8a10a8a8ca81cd9b4abf9a4e474cc30aa0ffa430b06cbec5"
+    },
+    {
+      "exists": true,
+      "loc": 221,
+      "path": "ordr/portals.py",
+      "sha256": "c5656872ffd600ed539b73b6a437e8ffcdd8b2ed9bf28560ab3f5a4e43478bee"
+    },
+    {
+      "exists": true,
+      "loc": 109,
+      "path": "ordr/story_rewards.py",
+      "sha256": "158d15fe9e699f69925f5bb9d63a386ef113804ece9e17cf72ad63ae9aebb78b"
+    },
+    {
+      "exists": true,
+      "loc": 186,
+      "path": "ordr/quest_source.py",
+      "sha256": "10e0aee3fe4d9ac6005d22990aee79ec8e3e4e14e750a6293d327b5c51c7eed6"
+    },
+    {
+      "exists": true,
+      "loc": 367,
+      "path": "ordr/world.py",
+      "sha256": "f18524fd8009e726f63be6139e297d7534f78c0d9ec6c8e2ffc63c26a720aa64"
+    },
+    {
+      "exists": true,
+      "loc": 60,
+      "path": "ordr/lane.py",
+      "sha256": "127d17d195432c9dc31334a7816d87c6a62ea0607201548c85f9794b3f21c08a"
+    },
+    {
+      "exists": true,
+      "loc": 141,
+      "path": "ordr/combat.py",
+      "sha256": "a76b922f6f934e48a337c9f2da12c77350b133d8dc76cc48b2cbbace829dd04c"
+    },
+    {
+      "exists": true,
+      "loc": 2482,
+      "path": "ordr/episode.py",
+      "sha256": "4ca36d454029cad4b9d6323e67802ef5e847bee8639865da62f2f8104162f0bc"
+    },
+    {
+      "exists": true,
+      "loc": 2548,
+      "path": "ordr/env.py",
+      "sha256": "f82c62cea85d94ee27470944869b575db833704db36be30ad50d13263ac24537"
+    },
+    {
+      "exists": true,
+      "loc": 808,
+      "path": "ordr/linear_policy.py",
+      "sha256": "851f1bc97ee10e24cc0b358095dcbbb32067a10da11c8fd37c907d647f0e66da"
+    },
+    {
+      "exists": true,
+      "loc": 250,
+      "path": "ordr/curriculum.py",
+      "sha256": "a1aca60926a2ce1d8427d125c8c9e12d0e46afc32bb0ed636ab30ea188123e8a"
+    },
+    {
+      "exists": true,
+      "loc": 173,
+      "path": "ordr/game_clock.py",
+      "sha256": "44d87c0db2416d366a2bfb106faebfa380d3d07c0a7aa21bf4325ce02e153827"
+    },
+    {
+      "exists": true,
+      "loc": 75,
+      "path": "ordr/evolution.py",
+      "sha256": "3657cf8c9ee62d2341dbc98d2bd99a4e9c334a6c33f5c46693795c38f6917a13"
+    },
+    {
+      "exists": true,
+      "loc": 27,
+      "path": "ordr/wildcard_board.py",
+      "sha256": "600bd4a3306df7e9dde66551f6dc8b5586fce9649474aa5cc07df9886c21a9d6"
+    },
+    {
+      "exists": true,
+      "loc": 109,
+      "path": "ordr/data_skills.py",
+      "sha256": "1bcc486edbefdbbb1726415331e431fc2488be9b04163e0b37fb8b438317af72"
+    },
+    {
+      "exists": true,
+      "loc": 139,
+      "path": "ordr/skills.py",
+      "sha256": "035209c7b79fc78e0e30a2ef2d96e89b3a3d4e777426e5cc53535f4d637bae87"
+    },
+    {
+      "exists": true,
+      "loc": 172,
+      "path": "ordr/skill_decode.py",
+      "sha256": "99b2fbcae02f3d0243a83f1d74f2ce72199b5e347a3829df2e254ca5117aa957"
+    },
+    {
+      "exists": true,
+      "loc": 190,
+      "path": "ordr/unit_state.py",
+      "sha256": "83ee5ec68f19b77af2b700f89fe747e699e7adfcc5fa68416a6557bb2dcdb7ae"
+    },
+    {
+      "exists": false,
+      "loc": 0,
+      "path": "ordr/rule_check.py",
+      "sha256": null
+    },
+    {
+      "exists": true,
+      "loc": 761,
+      "path": "ordr/action_audit.py",
+      "sha256": "bdfb4d78c63d52cb88789140632c74b693149e478c463164531fd334345d695a"
+    },
+    {
+      "exists": true,
+      "loc": 22,
+      "path": "ordr/action_interface.py",
+      "sha256": "65e877d2d2c1e1305f5e1262c1bdd771b6d6b24aad44cdea00a1005f9cb191b9"
+    },
+    {
+      "exists": true,
+      "loc": 151,
+      "path": "ordr/berry.py",
+      "sha256": "1247df8b2ee451d56c214066169a27bd9c70cd990b7b44814ca46239061d707d"
+    },
+    {
+      "exists": true,
+      "loc": 90,
+      "path": "ordr/fidelity.py",
+      "sha256": "6cd2104c8734cd2b667fe80aaf78c4a08de3e965c4bdcdbc1d20f4e95323db85"
+    },
+    {
+      "exists": true,
+      "loc": 90,
+      "path": "ordr/helper_kc.py",
+      "sha256": "bef4e60379adaf50afb65689af6f1417605968b97a4183d9439fe25e68c6d690"
+    },
+    {
+      "exists": true,
+      "loc": 154,
+      "path": "ordr/hidden.py",
+      "sha256": "b98485e3496083f317ea01e57d5a644f24b872237010286f226715edf53a0eba"
+    },
+    {
+      "exists": true,
+      "loc": 473,
+      "path": "ordr/rules.py",
+      "sha256": "6d7c63b47a206f92c899dbb73baeb3fd42e62b83ca6df92c43551bb70f88eda1"
+    },
+    {
+      "exists": true,
+      "loc": 104,
+      "path": "ordr/shop_h062.py",
+      "sha256": "c1149772abe7309e00aead32d7f6f9760bdaa76c7b23686464d6e3ae4b5e6d3a"
+    },
+    {
+      "exists": true,
+      "loc": 517,
+      "path": "ordr/skills_extract.py",
+      "sha256": "69ec2330280ee1404dafdea4624a66ca41ecaf269e153420b8f314969c47cebe"
+    }
+  ],
+  "generated_by": "rust/oracle/golden.py --freeze",
+  "map": {
+    "path": "waves/ordr-2331-rules/map.w3x",
+    "sha256": "d79290d342f941b486052762f32180fdca17c9e38562e51767859f0301581976",
+    "size": 114758913
+  },
+  "note": "Python is the frozen oracle. Any drift here invalidates golden.json; regenerate only with an owner decision.",
+  "schema": "ordr-oracle-freeze/1",
+  "script": {
+    "path": "waves/ordr-2331-rules/unpack/war3map-recovered.j",
+    "sha256": "e0f193b1924d0f53e33bb4d2c1f64e76d1bb47fe23cd723d0eea7bb44a0cbbcb",
+    "size": 3127135
+  },
+  "totals": {
+    "files": 36,
+    "loc": 12412,
+    "missing": 1
+  }
+}

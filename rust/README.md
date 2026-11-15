@@ -1,0 +1,69 @@
+# ord-lab Rust rewrite
+
+Synchronous simulator and learner for the ord-lab map. The Python tree at the repository root is
+the frozen oracle; this workspace is the rewrite target and is verified against it.
+
+## Build and check
+
+Run from `rust/`:
+
+```sh
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace -- -D warnings
+cargo fmt --all -- --check
+```
+
+The toolchain is pinned by `rust-toolchain.toml` (1.93.1, MSVC target). `Cargo.lock` is committed;
+every dependency is pinned with an exact `=` version in the workspace manifest.
+
+## Audit
+
+Every rule the port encodes carries a citation into the recovered map script:
+
+```sh
+cargo run -p or-ordr-cli -- audit
+cargo run -p or-ordr-cli -- audit --script ../waves/ordr-2331-rules/unpack/war3map-recovered.j
+cargo run -p or-ordr-cli -- audit --rules my-rules.json
+```
+
+The default script path is relative to `rust/`. `--rules` takes a JSON array of
+`{"text": "...", "cites": [{"source": "...", "line": 4117, "snippet": "..."}]}`. The command
+exits non-zero if any cited line no longer contains its snippet.
+
+## Diff harness
+
+The golden workflow is scaffolded, not ported:
+
+```sh
+cargo run -p or-ordr-cli -- golden --seed 1 --out golden-1.json   # todo!()
+cargo run -p or-ordr-cli -- diff --expected a.json --actual b.json
+```
+
+`diff` parses both files as JSON and reports only whether they match; the field-level divergence
+report lands with the simulator port.
+
+## Layout
+
+```
+crates/or-ordr-core/   simulator: JASS semantics, shared-OI stream, citations, map rules, env
+crates/or-ordr-learn/  linear softmax policy, REINFORCE, six-stage curriculum
+crates/or-ordr-cli/    audit, golden, diff, episode, train
+```
+
+`oracle/` and the Python tree are owned elsewhere; nothing outside `rust/` is written by this
+workspace.
+
+## Dependency policy
+
+No async runtime, no `rand`, no `ndarray`. The RNG is the map's own LCG, hand-written, because a
+differently-seeded stream anywhere breaks parity with the oracle. Allowed crates are `serde` +
+`serde_json`, `clap`, and `thiserror`, pinned exactly.
+
+## Fidelity notes
+
+- `jass.rs` reproduces Blizzard.j's `ModuloInteger`, including the negative-remainder guard.
+- `rng.rs` reproduces `Mto(lo,hi)` and notes the map's short orbit (62,856 states from seed 1:
+  25,134-step tail, 37,722-state cycle).
+- `rng::mto_from_oi` evaluates the quotient in `f64` to match the Python oracle. The engine itself
+  uses single-precision reals; the width question is a tracked fidelity item, not settled here.

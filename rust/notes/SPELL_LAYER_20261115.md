@@ -1,0 +1,211 @@
+# Spell layer (FOUNDATION checkpoint 15, 2026-11-15)
+
+Truth source: `ORDR_S2_2.331[R].w3x` -> `war3map-recovered.j` (line cites `:N`), plus engine-external
+evidence in `../docs/engine-external-evidence.md` (block "Foundation checkpoint 15").
+
+## 1. Decision: interpret the map's JASS, do not hand-port handlers
+
+Options weighed:
+
+| option | fidelity | tractability |
+|---|---|---|
+| per-handler Rust ports with `:LINE` cites | only as good as each port; 272 on-attack bodies plus their closures (2,074 damage sites, 897 `Mto` draws, 1,871 timer sites) means thousands of hand transcriptions, each a drift risk | linear in handler count, never finishes |
+| **JASS-subset interpreter running the map's own code** | the map's arithmetic, control flow, `OI` draws, hashtable dispatch and wrappers (`aVo`, `IHo`, `LEt`, `yto`, `Mto`) run as written; only engine natives are modelled | one VM plus a growing native set; each native unlocks many handlers at once |
+
+**Chosen: the interpreter** (`crates/or-ordr-core/src/jass_vm.rs`) plus a world bridge
+(`crates/or-ordr-core/src/spell.rs`). No handler logic is written in Rust.
+
+* Parses `common.j` + `Blizzard.j` (jassdoc commit `97aa8c57c2d519eeda6cb09e34a599f76d34bcdd`, vendored
+  under `crates/or-ordr-core/vendor/`) and the map script: 3,751 functions, 6,425 globals.
+* Expression precedence is Warsmash `Jass.g4`; integers are i32 wrapping, reals f32 (the engine's
+  width). `$hex`, `0x`, octal and `'rawcode'` literals.
+* Initialisation runs the map's own `main` under a permissive init host (unknown natives return their
+  declared zero value), then snapshots the VM (`Arc<VmState>`); each episode clones it on first use.
+* Dispatch is the map's own: `ILt` (:85270-:85282) registers `EVENT_PLAYER_UNIT_ATTACKED` for
+  `Player(5)` and `Player(6)` with condition `tLt` (:70779), which looks up the attacker type's trigger
+  in hashtable `b` (`LoadTriggerHandle(b,0,typeid)`); `OcF` (:4064) stored 272 per-type triggers during
+  `main`. The VM fires that event; it never picks a handler itself.
+* `Mto`/`yto` (:4111/:4470) run in the VM against the episode's shared `OI`
+  (`SharedOi`); 0 disagreements against the f64 port over 200k draws, and the test
+  `the_interpreted_mto_matches_the_shared_oi_stream` pins it.
+
+### Porting gate (what "ported" means)
+
+A handler runs only if a static closure over everything reachable from it (calls, `function X`
+references, code/trigger/boolexpr values held in globals after `main`; an over-approximation)
+uses no native outside the core VM set or `WORLD_NATIVES`, and its literals pass:
+
+* every created dummy is inert: a `w3u` child of `ewsp` (base `weapsOn` 0, CASC `UnitWeapons.slk`),
+  no own `uaen` override, own `uabi` only `Aloc`/`Avul`;
+* `UnitAddAbility`/`SetUnitAbilityLevel` literals are `A04M` only;
+* `IHo`/`UnitDamagePointLoc`/`UnitDamagePoint` delay is literal 0.
+
+Anything else stays unported and the fixed `SKILL_ROWS` proc keeps running for it. Runtime faults
+(an `Unsupported` native on an unexpected path) are recorded in `EpisodeState::spell_errors`, never
+silently dropped. The layer runs only in the `autonomous` profile; compat goldens are unchanged.
+
+## 2. Why the stage is an enemy target (Player(5))
+
+`Z7F` (:34047-:34062) creates each stage body with `CreateUnit(Player(5), ...)` at the `Oc` centre
+(:34048; VM-resolved `(-6768, -5072)`), adds `A904` and sets `A04Q` to `Rv` (:34050-:34051). `ILt`
+registers the attacked event for `Player(5)` as well as the lane owner `Player(6)`, so every army
+attack on the stage fires the same `tLt` lookup and the attacker type's handler, exactly as on the
+lane. The bridge places the attacker at the stage and facing it on the story path; damage to the
+stage body goes to `EpisodeState::damage_story_at`, where spells/magic attack types take `A04Q`
+`Def5`, pierce takes `Def1`.
+
+## 3. World bridge
+
+* Bodies: the attacker (`Army`), every lane row (`Player(6)`, `A901`, `A11S`, `A902` on bosses, `A04M`)
+  and the live stage (`Player(5)`, `A904`, `A04Q`).
+* Damage model (triggered damage): amount x `DamageBonus[attack][defence]` from `war3mapMisc`, then
+  armour only for `DAMAGE_TYPE_NORMAL` (Hive "WC3's Damage System"; Liquipedia "Damage
+  Calculation"). `ATTACK_TYPE_NORMAL` is the spell type (`ConvertAttackType(0)`). Lane hits join the
+  tick's `hits`, which the existing loop multiplies by the row's `A11Y` damage-taken.
+* `UnitDamagePoint` hits every unit in radius including allies (Hive threads 206958, 33908, 25534,
+  123000); hits on army units are dropped and counted because the port has no army HP.
+* `A04M` level writes land on the lane row (`LaneRow::a04m`).
+## 4. Inventory (on-attack handlers)
+
+Source: VM layer (`spell_inventory_report`, dump `scratch/spell_inventory_cp15.tsv`) plus the box
+closure counts (`dmg` = damage call sites, `LEt` = `A04M` stack writers, `herostat` =
+`GetHeroStatBJ`/`GetHeroStr/Agi/Int` terms). Reachability = recipe depth from the Easy starting
+units `h001`-`h009` over unit requirements (1 + max over inputs); `none` = no recipe path found
+(may be script-created). Recipe availability is not difficulty-gated as far as the script shows
+(difficulty changes lane spawns); this is an assumption to re-check.
+
+| depth | handlers | ported | dmg | LEt | herostat | Mto | timer | enum |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 18 | 3 | 29 | 3 | 0 | 25 | 18 | 8 |
+| 2 | 6 | 0 | 2 | 0 | 0 | 6 | 3 | 1 |
+| 3 | 35 | 6 | 42 | 1 | 0 | 38 | 27 | 8 |
+| 4 | 53 | 5 | 239 | 10 | 2 | 94 | 113 | 57 |
+| 5 | 31 | 1 | 325 | 18 | 2 | 119 | 320 | 122 |
+| 6 | 2 | 0 | 42 | 0 | 1 | 18 | 44 | 9 |
+| none | 127 | 5 | 1395 | 33 | 70 | 597 | 1346 | 472 |
+| **total** | **272** | **20** | **2074** | **65** | **75** | **897** | **1871** | **677** |
+
+Batch 1 (20 handlers, all damage-only, 50 damage sites, 0 `LEt`, 0 hero-stat terms):
+`h013 S2o`, `h05H VZo`, `h073 rho` (depth 1); `h01S emt`, `h01W BLt`, `h028 l9F`, `h02H RDt`,
+`h02I Q7o`, `h04H xgo` (3); `h02R PLo`, `h034 j2o`, `h03H wwt`, `h045 JCo`, `h055 TNF` (4);
+`h03U mdo` (5); `h06N fNF`, `h086 OsF`, `h0A7 TNF`, `h0BJ WFF`, `h0CA yTo` (none).
+
+### Remaining blockers (252 handlers; a handler can have several)
+
+| blocker | handlers | next step |
+|---|---|---|
+| dummy with own abilities (mostly the `h0F5` caster) | 633 dummy mentions | model the dummy-cast pattern: `UnitAddAbility` + `Issue*Order` on an `h0F5` dummy means "cast engine ability X"; needs per-ability engine effect data |
+| `UnitAddAbility` other than `A04M` | 355 mentions | same as above, plus buff abilities (`A04R`, `A11S`) on lane rows |
+| timers (`CreateTimer`/`TimerStart`/`GetExpiredTimer`) | 172 | add a timer queue on the combat clock; the over-approximate closure then also pulls 171 event-response natives through global trigger arrays, which must be narrowed to the actual callbacks |
+| `GroupEnumUnitsInRangeOfLoc` + `IsUnitEnemy` | many depth-1/2 handlers (`h00W`, `h06T`, `h072`, `h08G`) | add group enumeration over the world bodies with player alliance (`Player(0)` vs 5/6) |
+| `IssueOrder`/`OrderId` | depth-1 `h00A`, `h00M`, `h00Q`, `h00R`, `h00T`, `h00U` | tied to the dummy-cast model |
+| `GetRandomReal` | `h06U`, `h08G`, `h09L`, `h0BC` | engine RNG stream, not `OI`; needs a decision |
+| delayed point damage | `h01T`, `h06V` | needs the timer queue |
+
+Depth 1-2 handlers are the next priority: of the 24, three are ported; the other 21 need the
+`h0F5` dummy-cast model (8: `h00A`, `h00M`, `h00Q`, `h00R`, `h00T`, `h00U`, `h014`, `h01J`), group
+enumeration (5: `h00W`, `h06T`, `h072`, `h08G`, `h06U`), timers (6: `h012`, `h06V`, `h071`, `h09K`,
+`h09L`, `h0BC`), or another dummy ability (2: `h00P` `e00K`+`A089`, `h06X` `e0LE`+`A10I`).
+
+## 5. Tests (real episode path, autonomous)
+
+* `spell::tests::main_builds_the_maps_on_attack_dispatch`: 272 handlers, one `ILt` trigger on
+  `Player(5)` and `Player(6)` with condition `tLt` :70779, stage at `Oc`, `h013` -> `S2o` :27158.
+* `spell::tests::the_interpreted_mto_matches_the_shared_oi_stream`: 10,000 draws.
+* `spell::tests::batch_one_ports_exactly_the_fully_modelled_handlers`: pins the 20.
+* `episode::tests::a_ported_map_handler_damages_the_lane_through_the_interpreted_script`: `S2o`
+  draws `Mto(1,100)<=20` and then `yto` inside `aVo` (:4479, :4470) on the shared `OI`; 500 x the
+  spells bonus against the lane defence, armour ignored (universal), `procs` counted.
+* `episode::tests::the_lane_tick_dispatches_the_handler_only_in_the_autonomous_profile`.
+* `episode::tests::a_ported_map_handler_hits_the_player_five_stage_through_def5`: the same handler
+  hits the `Player(5)` stage through `damage_story_at` with `Def5`.
+
+## 6. Residuals recorded in the audit
+
+`story_portal` and `trait` stay `Partial`; the gate stays `["advance","story_portal","trait"]`.
+`story_portal` now has a real `Def5` source (20 handlers) but 252 on-attack handlers plus all
+cast/periodic spells remain. `trait`'s ~60 other `LEt` writers are unchanged (none of batch 1 is an
+`LEt` writer). Known conflict: the compat `proc_amount` reduces `DAMAGE_TYPE_ENHANCED` by armour,
+which the cited sources say it ignores; compat is left unchanged.
+## Checkpoint 16 (2026-11-15, KST)
+
+### Shared machinery landed
+- **Dynamic gating with an undo journal** (`jass_vm::VmState::{begin,commit,rollback}`). Every global, array element, handle, hashtable entry and host-unit write is journaled. A dispatch or timer callback that reaches an unmodelled native (`VmError::Unsupported`) is rolled back completely, with the OI draws included. The static `missing` list is kept for reporting only, because the thread framework (`kHF` :4079 / `lBF` :4493 `TriggerEvaluate(Zg[GetHandleId(ER[DBF])])`) statically drags in about 171 event-response natives.
+- **Episode gating** (`SpellLayer::enabled`): a handler dispatches only if it is statically complete (28) or in `spell::SAMPLED_CLEAN` (36; pinned by `sampled_dispatch_is_clean_for_exactly_these_handlers`). The sample is 100 lane + 100 stage attacks, each at initial and at full army mana, with timers run for 30 s.
+  - Per-attack fallback was rejected. Falling back to the fixed `SKILL_ROWS` proc only when the handler's own proc branch rolled back would square the proc chance. The `a0ii` A0IW scenario test caught this.
+- **Timers** (CreateTimer/TimerStart/Pause/Resume/Destroy/GetExpiredTimer/TimerGet*) run on the game clock. Firing order is earliest due, then start order. They are not live during `main` (map-wide init timers are unmodelled). They fire from `RoundCombat::tick` (`spell_timers`) before the lane attacks.
+- **Alliances** are recorded from `main`'s `SetPlayerAlliance` calls. `IsPlayerAlly/Enemy` and `IsUnitAlly/Enemy` use ALLIANCE_PASSIVE. Player(0) is an enemy of Player(5) and Player(6) (test).
+- **Group enumeration** (`GroupEnumUnitsInRange[OfLoc]`, `InRect`, `OfPlayer`) runs over army + lane + stage in world order, with filters through the VM.
+  - Residuals: collision radius is not added, enumeration order is undocumented, and Locust (`Aloc`) dummies are excluded (engine-external cite still owed).
+  - *Corrected at checkpoint 17:* jassdoc documents the enumeration order (sectors), so the residual is "documented, not modelled". Not adding the collision radius is the engine rule (:13241). The Locust exclusion is cited (:13170/:13241). Dead units are included by the engine but not by the port. See `docs/engine-external-evidence.md`.
+- **`GetRandomReal`** draws from the episode engine RNG (`state.rng`), not OI. This is engine-approx: the stream identity is not verified.
+- **Delayed `UnitDamagePoint`** is queued and fired by the timer pass.
+- **Army mana and life pools** come from own `umpi/umpm/umpr` and `uhpm/uhpr/uhrt`, else the CASC 3.0.1.24371 UnitBalance parent row. Regeneration runs only for `always`; `none` gives 0.
+  - Upper-case rawcodes (engine heroes, pools from attributes) and `night`/`blight` regen types are unmodelled, so a read rolls back.
+  - Life is used by the map as an attack counter (e.g. `Bqo` :7304, `oGt`).
+- **`SetUnitState` LIFE** is modelled on lane rows (set, not damage; deaths go through the normal path) and on army counters (kept alive). On the stage it is unmodelled.
+- **Hashtables** now keep separate integer/real/boolean/string/handle stores per key (common.j API; all handle types share one store).
+  - A destroyed handle that is still referenced from a hashtable keeps its id (engine handle-reference semantics), so stale `Load*Handle` reads no longer alias new objects.
+- **Null location/rect reads** (globals filled by unmodelled init paths, e.g. `PW[p]` at :70143) are treated as unmodelled (rollback), not faults.
+
+### Counts
+- Handlers dispatched: 36/272.
+  - Statically complete: 28 (was 20).
+  - Sampled clean: 36; superset of the static 28.
+- Easy-reachable: 29/145 dispatched. By depth: 1:6, 3:12, 4:10, 5:1. No depth-2 handler is clean yet.
+- Handlers that fire timers or delayed damage through `tick`: h01T, h033, h071, h09K, h09L (test `dispatched_handlers_run_their_timers_through_the_lane_tick`).
+
+### Not done (largest remaining blockers, sampled)
+- (a) **h0F5/h0C5 dummy-caster model.** UnitAddAbility of non-A04M abilities, plus IssueOrder, needs per-base engine semantics: Awfb firebolt 41 handlers, AUfa frostarmor 35, Aslo 16, Ablo 14, AUcs carrionswarm, ANfl forkedlightning, ... `dummy ... carries abilities` remains the dominant blocker. IssueOrder is only meaningful together with it.
+- `TriggerRegisterUnitEvent`: 34 handlers (dynamic damage/unit events).
+- `GetUnitCurrentOrder`: 17.
+- `SetUnitUserData` on world units: 6.
+- `GetPlayerStartLocation`, `GetSoundFileDuration`, `MathRound`, hero pools (`GetHeroStr/Agi/Int`, hero mana/life).
+- **Residuals unchanged.** No newly dispatched handler writes `LEt`/A04M beyond batch 1, reads `GetHeroStatBJ`, or adds a Def5 source. The advance/trait/story_portal residual texts and the gate stay as at checkpoint 15.
+## Checkpoint 17 (2026-11-15, KST): dummy casts and buffs
+
+- **Script start order**: `config` (:84090-), then `main`, then `koo` (`Noo` one-shot 0.02 s timer, :85366-:85368). This gives the map's final alliances: `go` = Player(4) is allied with the user, and Player(4) is not allied with Player(5)/(6). `GetPlayerSlotState`/`GetPlayerController` answer from `config`'s `SetPlayerController`.
+- **Dummy-caster model**: `CreateUnit*` admits inert types and kit dummies (`ewsp`/`uaen` 0 types whose `uabi` is castables plus `Aloc`/`Avul`/`Amrf`; their abilities start at level 1). `UnitAddAbility`/`SetUnitAbilityLevel` admit castable bases on a dummy. A null location in `CreateUnitAtLoc` is now unmodelled (rollback), not a fault; `H09C` always rolls back for this reason.
+- **`IssueTargetOrder`** (`IssuePointOrder[Loc]`/`IssueImmediateOrder` return false when they have no modelled base) casts the dummy's ability for the order string. The cast passes only after the categorised targets-allowed check (Hive 370653), range (`aran`), zero cost and a positive duration; otherwise it is unmodelled.
+- **Bases implemented** (w3a level data, CASC fallbacks; see the evidence doc):
+
+  | Base | Target | Effect | Notes |
+  |---|---|---|---|
+  | `Awfb` | enemy lane unit or stage | 0-damage stun buff for Dur/HeroDur | The buff lands after a missile travel of dist/`amsp`. Nonzero damage or the army as target is unmodelled. |
+  | `AUfa` | army | armour buff | Read as an ability-level buff id. |
+  | `Ablo` | army | attack-speed buff | Clamp [-0.9, 4] (Warsmash CUnitAttack:186) while active. A nonzero move-speed term is unmodelled. |
+  | `Aslo` | lane | move-speed and attack-speed slow | Reached only via kit dummy `e0L2` (A0HA); no `h0F5` site. |
+
+- **Buffs** live in `EpisodeState::spell_buffs` per world key. They are active in [from, until). A same id replaces the previous one. Stunned lane rows do not walk, and slow scales lane movement. Landed buff ids are readable via `GetUnitAbilityLevel`.
+- **A11Y negative-buff strip** (`UnitRemoveBuffs(u,false,true)`, N3o phase 1 :21005) now removes landed negative buffs and lifts stuns. A positive strip is unmodelled.
+- **Counts**:
+  - Dispatched: 48/272. Statically complete: 32 (was 28). Sampled clean: 47 (was 36).
+  - Easy-reachable: 35/145. By depth: 1:7, 3:14, 4:13, 5:1.
+  - Tests: 748 passed, 0 failed, 68 ignored.
+  - Census (65: 35/10/18/2) and gate `["advance","story_portal","trait"]` unchanged. The story_portal residual text is updated (Def5 sources now run in 48 handlers).
+- **Not done**:
+  - `AUcs`/`ANfl`/`AOcl`/`AUin` need damage, area and travel semantics.
+  - `TriggerRegisterUnitEvent` (36 handlers): the HbF/JHF instance machinery registers DAMAGED/ISSUED_ORDER events. Without real event dispatch this cannot be honest: damage events fire on every lane hit.
+  - `GetUnitCurrentOrder` (29): the army's current order (auto-acquire attack) has no engine-external source.
+- **Residuals**:
+  - No cast turn time.
+  - The attack-speed clamp is not applied to non-spell terms (A0VI +5).
+  - Stun buffs with no `abuf` are unreadable by id.
+  - Expired buffs of dead lane keys are kept.
+  - Buff polarity is engine-approx.
+  - Enumeration order is documented but not modelled.
+
+## Checkpoint 18 (2026-11-15, batch A-C)
+
+- Ranking: 194 of the 225 not-clean handlers carry LEt, GetHeroStatBJ or ATTACK_TYPE_NORMAL terms, so nearly all are Def5-relevant. The top scores are h09N, H0B4, h059, H05N/H0A5, H095, H08U/H0C1, h0CJ, H0BY and H090.
+- Ported: hero life/mana pools (Warsmash + map Misc), GetHero* natives, StringHash (SStrHash2), start locations, sound no-ops, GetSoundFileDuration=0, GetLocalPlayer=Player(0), MathRound (tie unsupported), and UNARMED_PARENTS for dummies.
+- Coverage: 54/272 sample-clean (was 47); static 33 (+h05J); 55 dispatch, 217 remain. Newly clean: H08W, h03J, h05G, h05J, h05S, h05V, h072.
+- Lane-tick pins: timers now also run for H08W, h03J, h05S and h05V; buffs now include h05G (Awfb stun) and h072 (Aslo slow).
+- Tests: 751 passed / 0 failed / 68 ignored.
+- Next: TriggerRegisterUnitEvent dispatch (43 handlers blocked; DAMAGED with GetEventDamage/Source, ISSUED_ORDER), GetUnitCurrentOrder (33), SetUnitUserData on world units (10), timer SetUnitX (8), OrderId (7), GetUnitPropWindow (6; all 8 writes are inside handlers), and the AUin/AUcs/ACfl/AOcl/ANfl/nonzero-Awfb dummy bases.
+
+## Checkpoint 19 (2026-11-15)
+- 광폭화 ability 행을 w3a에서 실측해 고정했다: `A08R`=Absk(bsk1@1=0, bsk2@1=0, adur@1=300), `A901`/`A902`/`A903`/`A11S`=AId1(Idef@1=0), `A08S`/`A12E`/`A128`=ACnr(Oar1@1=1000000/500000/1200000, aare@1=900), `A08T`/`A0RT`/`A0RR`=ACav, `A08Q`=ACrk(areq=R01R).
+- `ACnr`의 `atar@1`은 `air,nonancient,self,ground,vulnerable,friend`로 아군까지 포함하므로, 상위 난이도의 광폭화 폭발은 아군에게도 들어간다.
+- Tests: 757 passed / 0 failed / 68 ignored.
+- Next: 순서대로 TriggerRegisterUnitEvent dispatch(43), GetUnitCurrentOrder/OrderId(33), 더미 피해 base(AUin/AUcs/ACfl/ANfl/AOcl/nonzero Awfb), SetUnitUserData(10), 타이머 내 SetUnitX(8), GetUnitPropWindow(6), GetHeroStatBJ 보너스(~50), 정확한 .5 MathRound.

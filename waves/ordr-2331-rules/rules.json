@@ -1,0 +1,591 @@
+{
+ "map": {
+  "sha256": "d79290d342f941b486052762f32180fdca17c9e38562e51767859f0301581976",
+  "size": 114758913,
+  "title": "|cff00bfff원피스랜덤디펜스R 2.331[R]",
+  "source": "identity.md",
+  "title_cite": "identity.md TITLE line (no CITE token present; title string copied verbatim from identity.md)",
+  "jass_status": "JASS_FAIL - war3map.j opens as 88 bytes, SFileReadFile returns Windows error 1392; extracted war3map.j size=0",
+  "extracted_sizes_verbatim": [
+   "war3map.wts EXTRACTED size=1830662",
+   "war3map.w3i EXTRACTED size=649",
+   "war3map.w3u EXTRACTED size=831562",
+   "war3map.w3a EXTRACTED size=660257",
+   "war3map.w3e EXTRACTED size=260856",
+   "war3map.w3t EXTRACTED size=3948",
+   "war3map.w3b EXTRACTED size=2611",
+   "war3map.w3d EXTRACTED size=10015",
+   "war3map.w3h EXTRACTED size=53308",
+   "war3map.w3q EXTRACTED size=62680",
+   "war3map.doo EXTRACTED size=76274",
+   "war3map.wpm EXTRACTED size=589840",
+   "war3map.mmp EXTRACTED size=152",
+   "war3map.shd EXTRACTED size=589824",
+   "war3mapMap.blp EXTRACTED size=15406",
+   "war3map.j EXTRACTED size=0"
+  ],
+  "cites": [
+   "CITE: war3map.wts@3632 난이도 - 쉬움",
+   "CITE: war3map.wts@3414 난이도 - 보통",
+   "CITE: war3map.wts@3184 난이도 - 어려움",
+   "CITE: war3map.wts@2966 난이도 - 지옥",
+   "CITE: war3map.wts@2760 난이도 - 신",
+   "CITE: war3map.wts@2542 난이도 - 악몽",
+   "CITE: war3map.wts@1058 이세계 유닛 활성화",
+   "CITE: war3map.wts@1142 (이세계모드)",
+   "CITE: war3map.wts@1840 단축된 라운드속도"
+  ]
+ },
+ "unit_count_0": {
+  "definition": "MAP: at ending uBt, an active user p 'achieves 유닛 카운트 0' iff qp[p]==0; qp[p] is assigned only in o0o when Dk==65 as qp[p]=iv[p] (iv = line unit count). Nightmare (Lp==6) save k9o also grants +1 berry when qp==0. Easy ends at Dk==40 via FQ->uBt before any qp assignment, so on easy the map's check is qp default 0 (always true for clearing users).",
+  "cites": [
+   "CITE: war3map-recovered.j@2230603 set qp[t0o]=iv[t0o] (inside 'if ffo==65 then', ffo=Dk)",
+   "CITE: war3map-recovered.j@2610510 if CO[ZBt] and qp[ZBt]==0 and GetPlayerSlotState(...) -> '|cffff0000유닛 카운트 0|r |cff04ffc4을 달성하셨습니다!|r'",
+   "CITE: war3map-recovered.j@1982604 if Lp==6 and qp[O9o]==0 then ... '최종 유닛 카운트 0을 달성하여 1 베리 추가 획득!'",
+   "CITE: war3map-recovered.j FQ conditions Jpt=function uBt, Zpt=function k9o; o0o 'elseif ffo==40 then if Lp==1 then ... call TriggerEvaluate(FQ)'"
+  ],
+  "strict_metric": "also reported: line count iv==0 at the clear moment (goal-default), since map-literal is trivially true on easy"
+ },
+ "difficulties": {
+  "names": [
+   {
+    "name": "쉬움",
+    "cite": "CITE: war3map.wts@3632 난이도 - 쉬움"
+   },
+   {
+    "name": "보통",
+    "cite": "CITE: war3map.wts@3414 난이도 - 보통"
+   },
+   {
+    "name": "어려움",
+    "cite": "CITE: war3map.wts@3184 난이도 - 어려움"
+   },
+   {
+    "name": "지옥",
+    "cite": "CITE: war3map.wts@2966 난이도 - 지옥"
+   },
+   {
+    "name": "신",
+    "cite": "CITE: war3map.wts@2760 난이도 - 신"
+   },
+   {
+    "name": "악몽",
+    "cite": "CITE: war3map.wts@2542 난이도 - 악몽"
+   }
+  ],
+  "modes": [
+   {
+    "name": "이세계 모드",
+    "cite": "CITE: war3map.wts@1142 (이세계모드)"
+   },
+   {
+    "name": "연구소 모드",
+    "cite": "CITE: war3map.wts@885 (연구소모드)"
+   },
+   {
+    "name": "초고속 모드",
+    "cite": "CITE: war3map.wts@1923 (초고속모드)"
+   },
+   {
+    "name": "난이도 선택",
+    "cite": "CITE: war3map.wts@1721 (난이도선택)"
+   },
+   {
+    "name": "단축된 라운드속도",
+    "cite": "CITE: war3map.wts@1840 단축된 라운드속도"
+   }
+  ],
+  "death_count": "UNKNOWN",
+  "final_round": "UNKNOWN",
+  "cites": [
+   "CITE: war3map.wts@3632 난이도 - 쉬움",
+   "CITE: war3map.wts@3414 난이도 - 보통",
+   "CITE: war3map.wts@3184 난이도 - 어려움",
+   "CITE: war3map.wts@2966 난이도 - 지옥",
+   "CITE: war3map.wts@2760 난이도 - 신",
+   "CITE: war3map.wts@2542 난이도 - 악몽",
+   "CITE: war3map.wts@1058 이세계 유닛 활성화",
+   "CITE: war3map.wts@1142 (이세계모드)",
+   "CITE: war3map.wts@1840 단축된 라운드속도",
+   "CITE: war3map.wts@885 (연구소모드)",
+   "CITE: war3map.wts@1923 (초고속모드)",
+   "CITE: war3map.wts@1721 (난이도선택)"
+  ]
+ },
+ "isekai": {
+  "present": true,
+  "evidence": [
+   "CITE: war3map.wts@1058 이세계 유닛 활성화",
+   "CITE: war3map.wts@1142 (이세계모드)",
+   "CITE: war3map.wts@1058 이세계 유닛 활성화",
+   "CITE: war3map.wts@1142 (이세계모드)"
+  ],
+  "cites": [
+   "CITE: war3map.wts@1058 이세계 유닛 활성화",
+   "CITE: war3map.wts@1142 (이세계모드)"
+  ]
+ },
+ "loss": {
+  "line_loss_predicate": "UNKNOWN",
+  "story_loss_predicate": "UNKNOWN",
+  "boss_loss_predicate": "UNKNOWN",
+  "note": "loss.md states the cited string is present and is not a line-loss rule.",
+  "cites": [
+   "CITE: war3map.wts@491339 싸움에서 패배하면 동료를 잃습니다."
+  ]
+ },
+ "waves": {
+  "spawn_count_per_round": "UNKNOWN",
+  "spawn_timing": "UNKNOWN",
+  "note": "JASS_FAIL, so the cited strings are labels, not spawn rules.",
+  "boss_labels": [
+   {
+    "level": 60,
+    "label": "[보스]빅 맘",
+    "cite": "CITE: war3map.wts@7256 |cffff0000레벨 60|r [보스]빅 맘"
+   },
+   {
+    "level": 65,
+    "label": "[보스]카이도",
+    "cite": "CITE: war3map.wts@7393 |cffff0000레벨 65|r [보스]카이도"
+   },
+   {
+    "level": 50,
+    "label": "[보스]센고쿠",
+    "cite": "CITE: war3map.wts@8665 |cffff0000레벨 50|r [보스]센고쿠"
+   },
+   {
+    "level": 40,
+    "label": "[보스]루치",
+    "cite": "CITE: war3map.wts@8806 |cffff0000레벨 40|r [보스]루치"
+   },
+   {
+    "level": 30,
+    "label": "[보스]에넬",
+    "cite": "CITE: war3map.wts@8941 |cffff0000레벨 30|r [보스]에넬"
+   }
+  ],
+  "cites": [
+   "CITE: war3map.wts@7256 |cffff0000레벨 60|r [보스]빅 맘",
+   "CITE: war3map.wts@7393 |cffff0000레벨 65|r [보스]카이도",
+   "CITE: war3map.wts@8665 |cffff0000레벨 50|r [보스]센고쿠",
+   "CITE: war3map.wts@8806 |cffff0000레벨 40|r [보스]루치",
+   "CITE: war3map.wts@8941 |cffff0000레벨 30|r [보스]에넬",
+   "CITE: war3map.wts@5463 60초 안에 스모커를 제압하십시오.",
+   "CITE: war3map.wts@6411 21~30라운드까지만 가능합니다."
+  ]
+ },
+ "economy": {
+  "starting_gold": "UNKNOWN",
+  "combine_chat_commands": "UNKNOWN",
+  "rewards": [
+   {
+    "text": "보상-5000골드 + 목재 2",
+    "cite": "CITE: war3map.wts@5523 보상-5000골드 + 목재 2"
+   },
+   {
+    "text": "보상-안흔함 위습 1기+목재 1",
+    "cite": "CITE: war3map.wts@6188 보상-안흔함 위습 1기+목재 1"
+   }
+  ],
+  "cites": [
+   "CITE: war3map.wts@5523 보상-5000골드 + 목재 2",
+   "CITE: war3map.wts@6188 보상-안흔함 위습 1기+목재 1"
+  ]
+ },
+ "objects": {
+  "counts": "UNKNOWN",
+  "note": "objects.md: object counts UNKNOWN; header integers are not text citations.",
+  "header_integers_verbatim": [
+   "war3map.w3u size=831562 uint32@0=2 uint32@4=1",
+   "war3map.w3a size=660257 uint32@0=2 uint32@4=7"
+  ],
+  "cites": []
+ },
+ "unknowns": [
+  "difficulties.death_count",
+  "difficulties.final_round",
+  "loss.line_loss_predicate",
+  "loss.story_loss_predicate",
+  "loss.boss_loss_predicate",
+  "waves.spawn_count_per_round",
+  "waves.spawn_timing",
+  "economy.starting_gold",
+  "economy.combine_chat_commands",
+  "objects.counts"
+ ],
+ "episode_v2": {
+  "overflow_check": "CITE l0o: 'if Tk==0 then call PauseTimer(Kk) ... call TriggerEvaluate(nQ)'; 'TriggerAddCondition(nQ,Condition(Ivt))'; 'set Ivt=function s0o'; s0o=EnableTrigger(Rk); Rk timer .5 periodic, U0o runs n0o then DisableTrigger(Rk) => one check 0.5s after last spawn tick",
+  "lane_loop_p0": "CITE enter-region chain @~2968325: Dc->LGt->lc, lc->RGt->ac, ac->uGt->Vc, Vc->TGt->Dc; set cJ[0]=Dc",
+  "starting_H0C4_H05M": "'기록지침' units created at GetRectMin(OS[p]), set OS[0]=ic; umvs 0; not lane combat",
+  "easy_hp_cut": "Text says round units -15%, but implementation: Lp==1 researches R00B(rhpo gba1 -0.15) and R00O lvl3 (rarm) on Player(6); only boss units o001,o01V..o02C list R00B/R00O in upgr; round units do not. Simulator follows implementation.",
+  "start_units": "5x e0IX wisps (DUt ... $65304958,5); wisp Zyt -> po[0..8] common (24/10000 ship h060)",
+  "supply": "h0AX ugol 100 usma 2 usrg 3600; OCF +30 gold, 10/1000 ship, 50% uv[1..9], else tO[0..12]",
+  "gamble_h06B": "ugol 200 ulum 1"
+ },
+ "episode_v3": {
+  "eval": "logs/eval_easy_20261106_013919.jsonl",
+  "clear": 0.02,
+  "ucz_map": 0.02,
+  "ucz_strict": 0.0,
+  "best_round": 41,
+  "cites": {
+   "ROUND_WISPS": "if Dk>1 then\nset e0o=0\nloop\nexitwhen e0o>=4\ncall yEt(Player(e0o),2)",
+   "ROUND_TIMER": "set Tk=35\ncall TimerStart(Kk,.5,true,SH)",
+   "LCF_LUMBER": "if Mto(1,$64)>33 then\nset wcF=Player(bcF)\ncall SetPlayerState(wcF,PLAYER_STATE_RESOURCE_LUMBER,GetPlayerState(wcF,PLAYER_STATE_RESOURCE_LUMBER)+1)",
+   "LCF_GOLD": "set DcF=75*Dk",
+   "SHOP_START": "set Vs[r9o]=CreateUnit(Player(r9o),$68303632",
+   "GAMBLE_FAIL": "set PE[DnF]=PE[DnF]+1\nif Mto(1,$64)<=15 then",
+   "GAMBLE_UU": "set bj_lastCreatedUnit=PlaceRandomUnit(UU,Player(DnF)",
+   "CHEAP_WIN": "if Mto(1,$64)>25 then\nset Coo=Mto(10,50)",
+   "CHEAP_FAIL": "set Coo=Mto(3,5)",
+   "HIGH_WIN": "if Mto(1,$64)>30 then\nset Joo=Mto($1f4,$1194)",
+   "HIGH_FAIL": "set Joo=Mto($12c,$190)",
+   "HIGH_CAP": "if Vp[Uoo]>=$88b8 then",
+   "HIGH_GRAD": "set Vs[Uoo]=CreateUnit(Player(Uoo),$68303843,ioo,coo,bj_UNIT_FACING)",
+   "WOOD_SHOP": "set w[Uoo]=w[Uoo]+5\ncall AddUnitToStock(Vs[Uoo],$6830414b,w[Uoo],7)",
+   "RARE_PICK": "if Mto(1,$64)<=99 then\nset bj_lastCreatedUnit=PlaceRandomUnit(nU,Player(nnF),CnF,SnF,bj_UNIT_FACING)",
+   "MID_SHIP": "if Mto(1,$3e8)<=45 then",
+   "MID_JU": "set bj_lastCreatedUnit=PlaceRandomUnit(JU,Player(qnF),fnF,tCF,bj_UNIT_FACING)",
+   "FUSION_FLOW": "if not OBo(pI,D0t) then\nreturn false\nendif\ncall SBo(pI,D0t)\ncall iBo(pI,D0t)",
+   "FUSION_UNIT_CHECK": "set lxo=lxo-ayt(iP[GetPlayerId(wxo)],Dxo,Rw)",
+   "FUSION_UPUN": "elseif pwt==$5550554e then",
+   "FUSION_GOLD": "set Exo=Exo-GetPlayerState(Sxo,PLAYER_STATE_RESOURCE_GOLD)",
+   "FUSION_WOOD": "set Bxo=Bxo-GetPlayerState(Hxo,PLAYER_STATE_RESOURCE_LUMBER)"
+  },
+  "shop_fields": "w3u: h06F ugol10 usrg11 (no usma); H0AZ ugol500 usma7 usrg9; h06B ugol200 ulum1; h06C ugol1000 ulum2; H0B0 ugol5000 usma1; h0AK ugol10000 usma7",
+  "assumptions": [
+   "A1' POLICY: all player units are moved to rect lc center (corner of the cited loop) and hold there",
+   "A3' target = nearest line unit in range (WC3 acquisition, not map); hits are instant (missile travel ignored)",
+   "A7 per-round Player(6) upgrades beyond the easy branch (R024/R00J/R00S/R00A...) not applied on easy (only set in other Lp branches / events)",
+   "A8 unit skills/abilities (uabi procs) and 항법 (Av) effects are NOT modeled -> damage is a lower bound; 조합 is modeled only for recipes whose requirements are UNIT/GOLD/WOOD (153/267)",
+   "A9 missing ua1d/ua1s in w3u use WC3 base defaults 1/1 (base-unit SLK not in unpack)",
+   "A10 (resolved) spawn timer Kk is started by T0o at round start (ROUND_TIMER cite)",
+   "A11 h06F has no usma in w3u (engine default); modeled as 1 in stock, +1 every usrg=11s",
+   "A15 w[p] (h0AK stock) assumed 0 before graduation, so 5 after (Loo adds 5)",
+   "A14 shop stock start: H0AZ/h06F/H0B0 begin at full stock (usma; h06F 1) and refill 1 per usrg (engine stock rules, usst not set)",
+   "A13 kill-gold and wisp/fusion bookkeeping applied between ticks without build/cast time"
+  ],
+  "policy": "wisps->units except 1 per round to lcF (lumber 67% / 75*Dk gold) when r>=3; buy supply h0AX while stock; h06B when gold>=200 & lumber>=1; h06F whenever stocked & gold>=10; greedy 조합: apply any usable recipe whose result DPS exceeds the consumed ingredients' DPS, repeat until none",
+  "fusion_missing": "114/267 recipes need KING/UBAN/PICK/SKPT/ITEM/CHCT/IFCT/RMAX/RDUN/SPEC/GREN reqs (not modeled); greedy one-step fusion only; 항법 (Av/pv choices, PPo/TPo/Pco) not modeled; unit skills (uabi procs e.g. A0t 200000/600000 AoE) not modeled"
+ },
+ "episode_v4": {
+  "eval": "logs/eval_easy_20261106_014748.jsonl",
+  "clear": 0.28,
+  "ucz_map": 0.28,
+  "ucz_strict": 0.0,
+  "skills": "ordr/skills.py (193 proc units from tLt/OcF handlers)",
+  "pass_checks": [
+   "KING",
+   "UBAN"
+  ],
+  "hangbeop": "not modeled; only gates KING (vv) and other options",
+  "next_blocker": "w3q upgrades (110 entries, Rugf 21-level) unmodeled; 30-56k gold unspent"
+ },
+ "episode_v5": {
+  "eval": "logs/eval_easy_20261106_015315.jsonl",
+  "clear": 0.75,
+  "ucz_map": 0.75,
+  "ucz_strict": 0.0,
+  "upgrades": "ordr/upgrades.py: 40 ratx upgrades from w3q; h06Q researches R00F,R008,R002,R00E,R003,R004,R000,R019; h06R eternal ones; MSF cascades; 28 start levels",
+  "boss_rewards": "o01V 600g/2w, o01W 1500g/2w+R00H, o01X 2500/3, o01Y 4000/4, o01Z 4500/4",
+  "assumptions_new": [
+   "A18",
+   "A19",
+   "E5"
+  ],
+  "next_blocker": "only R00E/R00F/R008 ever pay off (no legend+ units fielded); ~35k gold still idle; deaths r37-38; strict 0 because wins end with ~200-400 units on line"
+ },
+ "episode_v6": {
+  "evals": {
+   "logs/eval_easy_20261106_015953.jsonl": {
+    "n": 100,
+    "clear": 0.94,
+    "ucz_map": 0.94,
+    "ucz_strict": 0.0
+   },
+   "logs/eval_easy_20261106_020247.jsonl": {
+    "n": 300,
+    "clear": 0.8967,
+    "ucz_map": 0.8967,
+    "ucz_strict": 0.0
+   }
+  },
+  "gate_90": "not robustly met (100-ep 94%, 300-ep 89.7%)",
+  "policy_change": "all wisps->units (WISPS_TO_LUMBER=0); planner toward 전설+ recipes (never completes: 0 legends in 100 eps)",
+  "high_tier_units": 0,
+  "r000plus_gold": 0,
+  "note": "strict is not the easy gate; map-uc0 equals clear on easy"
+ },
+ "episode_v7": {
+  "eval": "logs/eval_easy_20261106_020852.jsonl",
+  "n": 300,
+  "clear": 0.9567,
+  "ucz_map": 0.9567,
+  "ucz_strict": 0.0,
+  "ci95": [
+   0.934,
+   0.98
+  ],
+  "easy_gate_90": "MET (sim, with assumptions below)",
+  "data_skills": "ordr/data_skills.py: 87 units with AHbh/AOcr hits, 74 with enemy AHad armor auras",
+  "assumptions": [
+   "A1' POLICY: all player units are moved to rect lc center (corner of the cited loop) and hold there",
+   "A3' target = nearest line unit in range (WC3 acquisition, not map); hits are instant (missile travel ignored)",
+   "A7 per-round Player(6) upgrades beyond the easy branch (R024/R00J/R00S/R00A...) not applied on easy (only set in other Lp branches / events)",
+   "A8 unit skills/abilities (uabi procs) and 항법 (Av) effects are NOT modeled -> damage is a lower bound; 조합 is modeled only for recipes whose requirements are UNIT/GOLD/WOOD (153/267)",
+   "A9 missing ua1d/ua1s in w3u use WC3 base defaults 1/1 (base-unit SLK not in unpack)",
+   "A10 (resolved) spawn timer Kk is started by T0o at round start (ROUND_TIMER cite)",
+   "A11 h06F has no usma in w3u (engine default); modeled as 1 in stock, +1 every usrg=11s",
+   "A18 upgrades: ratx (attack damage) only; bonus at level L = gba + gmo*(L-1) (WC3 upgrade semantics); other effect slots (e.g. Rugf default gef1 not overridden in map) not modeled; research is instant (gtib 0) and bought at round start",
+   "A19 boss kill rewards (600/1500/2500/4000/4500 gold, 2/2/3/4/4 lumber, R00H at r20) credited when the boss dies on our line; A901 owner check assumed satisfied",
+   "A20 w3a-native Bash (AHbh Hbh1 chance%, Hbh2 multiplier, Hbh3 flat) / Crit (AOcr) per attack, enemy armor auras (AHad Had1<0, atar enemies, aare radius) centred on our corner; distinct aura ids stack, same id once; abilities whose fields are base defaults (absent from map) skipped",
+   "A16 triggered attack skills (OcF handlers, 193 unit types): 1 proc roll per attack at the handler's first Mto chance; damage = max literal reached in its call graph (aVo mean yto); radius = max literal radius else single target; secondary effects (stun, pull, amp, buffs) ignored; 80 handlers without literal damage and w3a-native skills (crit/bash/splash, dummy-cast spells) not modeled",
+   "A17 KING/UBAN recipe checks pass (no 항법 vv[p], no ban entries in tables a/l on easy without 변질 mode)",
+   "A15 w[p] (h0AK stock) assumed 0 before graduation, so 5 after (Loo adds 5)",
+   "A14 shop stock start: H0AZ/h06F/H0B0 begin at full stock (usma; h06F 1) and refill 1 per usrg (engine stock rules, usst not set)",
+   "A13 kill-gold and wisp/fusion bookkeeping applied between ticks without build/cast time"
+  ],
+  "engine_defaults": [
+   "E1 armor reduction 0.06*def/(1+0.06*def) (game constant; no war3mapMisc located in unpack)",
+   "E2 attack type vs defense type 'normal' multiplier 1.0 (game constant)",
+   "E5 research cost for next level = gglb + gglm*current_level (WC3 per-level increment); lumber glmb",
+   "E6 Bash/Crit damage multiplier applies to the whole attack (dmg*mult + bonus) before armor; multiplier 0 means none",
+   "E4 trigger skill damage (ATTACK_TYPE_NORMAL/DAMAGE_TYPE_UNIVERSAL) reduced by armor like attacks (conservative)",
+   "E3 R00O rarm level 3 -> +0.1 armor (gba1 0.1, no gmo1)"
+  ]
+ },
+ "episode_v8": {
+  "normal_eval": "logs/eval_normal_20261106_021612.jsonl",
+  "normal": {
+   "n": 100,
+   "clear": 0.0,
+   "ucz_map": 0.0,
+   "ucz_strict": 0.0
+  },
+  "easy_reeval": "logs/eval_easy_20261106_021639.jsonl",
+  "easy": {
+   "n": 300,
+   "clear": 0.0
+  },
+  "finding": "Vfo boss-timeout defeat (yk, no Lp guard) was missing in v1-v7; with it every episode dies at a boss round (mostly r20 o01W 72250hp/29.1arm easy, 85000 normal). v7 easy gate 0.957 is INVALID under cited rules.",
+  "normal_rules": {
+   "clear": "ffo==50 & not gp (FQ) => enter r51; Sengoku o01Z 20.8M hp, 350.1 arm, 60s",
+   "line_hp": "R00A lvl1 +10%",
+   "boss_hp": "R00N +0%",
+   "limit": 100
+  },
+  "next_blocker": "boss DPS: army ~2.5k raw dps at r20 vs needed ~3.3k+ effective after armor 0.364; stuns/slows and unit acquisition/choice unmodeled"
+ },
+ "episode_v11": {
+  "sim": "episode v11",
+  "eval": "logs/eval_easy_20261106_024328.jsonl",
+  "clear_rate": 0.0,
+  "deaths": {
+   "30": 251,
+   "40": 49
+  },
+  "all_boss_timeouts": true,
+  "v10_eval": "logs/eval_easy_20261106_023535.jsonl (0/300; r30:298 r40:2)",
+  "engine": [
+   "E7 chase attack same tick",
+   "E8 restock clocks game-time",
+   "E9 spell/chaos + non-physical damagetype procs ignore armor value"
+  ],
+  "added": [
+   "h069/h06D gambles (RUN11)",
+   "h0AL trait + out(A114)->Fut copy of any legend (RUN12), fires only if h08S owned (0 in eval)"
+  ],
+  "cited_not_modeled": [
+   "s9F 안흔함 sale 20% lumber",
+   "w5o ship sale select wisp+lumber",
+   "Fbo 오타마 +16 lumber",
+   "creep n00E 1000g+1 lumber / n00F 7 lumber"
+  ],
+  "policy": {
+   "GAMBLE_ORDER": [
+    "h06C",
+    "h06D"
+   ],
+   "WISPS_TO_LUMBER": 0,
+   "TARGET_WOOD_RESERVE": false
+  },
+  "blocker": "r30 o01X 637500 HP; seeds0-7 HP left 0-401k (3/8 killed); high_made=0 in 300 eps: nearest 전설 recipe (e.g. A01S->h03A) stays 2 leaves + 5 lumber short through r30; r40 boss 2,465,000 HP"
+ },
+ "episode_v12": {
+  "sim": "episode v12",
+  "eval": "logs/eval_easy_20261106_024740.jsonl",
+  "clear_rate": 0.0,
+  "deaths": {
+   "30": 251,
+   "40": 49
+  },
+  "all_boss_timeouts": true,
+  "high_made_total": 0,
+  "ships_sold": 77,
+  "otama_wood_total": 16,
+  "outs": 0,
+  "r30_boss_left": {
+   "killed": 49,
+   "median": 165166.5,
+   "max": 419861
+  },
+  "r40_boss_left": {
+   "killed": 0,
+   "median": 1666892,
+   "max": 2010425,
+   "hp": 2465000
+  },
+  "added": [
+   "RUN13 ship sale -> e018 select wisp + 1 lumber (choose_common picks uv that most reduces nearest 전설+ missing leaves)",
+   "오타마 A0LQ +16 lumber once",
+   "GREEDY_FUSE_UNTIL knob (default None)"
+  ],
+  "engine_defaults_not_map_cites": [
+   "E9 spell/chaos non-physical procs ignore armor (SPELL_IGNORES_ARMOR=True)"
+  ],
+  "blocker": "0 전설+ in 300: nearest recipes need ~3-25 more common/rare leaves (e.g. A01S->h03A needs h05X rare (h06D 2.8%) + commons + 5 lumber); select wisps ~0.26/episode"
+ },
+ "episode_v13": {
+  "sim": "episode v13",
+  "eval": "logs/eval_easy_20261106_025850.jsonl",
+  "clear_rate": 0.4867,
+  "ucz_map": 0.4867,
+  "ucz_strict": 0.4067,
+  "deaths_all_boss_timeouts": {
+   "30": 34,
+   "40": 120
+  },
+  "high_made_dist": {
+   "0": 29,
+   "1": 175,
+   "2": 96
+  },
+  "wins_with_legend": "146/271",
+  "wins_without_legend": 0,
+  "r30": {
+   "killed": 266,
+   "of": 300
+  },
+  "r40": {
+   "killed": 146,
+   "of": 266
+  },
+  "added": [
+   "RUN14 story chain 1-3 (n000/n002/n003, solo R02K/R02R/R021 HP x0.6): gold + 10 select wisps + MVP gold/random wisps",
+   "dwt trait->select wisp via h0AL (fired 0: gold never >=16000 when graduated)"
+  ],
+  "policy": {
+   "GREEDY_FUSE_UNTIL": 1,
+   "TARGET_WOOD_RESERVE": true,
+   "GAMBLE_ORDER": [
+    "h06C",
+    "h06D"
+   ],
+   "WISPS_TO_LUMBER": 0
+  },
+  "assumptions": [
+   "A24 story boss fought only while lane is empty; travel to Oc not modeled (rect coords need war3map.w3r, not unpacked)"
+  ],
+  "engine_defaults_not_map_cites": [
+   "E9 spell/chaos non-physical procs ignore armor (32-seed ablation: 16 wins on -> 7 off)"
+  ],
+  "attribution_32_seeds": {
+   "full": 16,
+   "no_story": 7,
+   "E9_off": 7
+  },
+  "not_modeled": [
+   "A0YE reroll: oO[0..41] excludes h05X (oO[42]); 2 uses",
+   "n00E creep: unknown rect location/travel; reward 1000g+1 lumber minor",
+   "story 3 mUt e017 x2; stories 4+ (n004 2.06M HP armor 60 -> 1.24M solo)"
+  ],
+  "blocker": "r40 boss o01Y 2,465,000 HP: 120/266 that reached r40 timed out; every win had >=1 legend; 29 eps made none"
+ },
+ "episode_v14": {
+  "sim": "episode v14",
+  "eval": "logs/eval_easy_20261106_031836.jsonl",
+  "clear_rate": 0.72,
+  "ucz_map": 0.72,
+  "ucz_strict": 0.6067,
+  "deaths_boss_timeout": {
+   "30": 15,
+   "40": 69
+  },
+  "high_made_dist": {
+   "0": 7,
+   "1": 100,
+   "2": 166,
+   "3": 27
+  },
+  "wins_with_legend": "216/293",
+  "r30_killed": 285,
+  "r40_killed": 216,
+  "stories_completed_dist": {
+   "1": 2,
+   "2": 9,
+   "3": 42,
+   "4": 45,
+   "5": 55,
+   "6": 147
+  },
+  "added": [
+   "stories 4-6 (n004/n005/n006) with e016(oS random special)+e017(KE=TO uncommon)",
+   "PLAN_DEPTH=4",
+   "SECOND_MIN_DPS=100000 after first high unit",
+   "GREEDY_FUSE_UNTIL=4"
+  ],
+  "hangbeop": {
+   "kept": "긴급소집",
+   "tried": {
+    "특성공학": "18/32 < 긴급소집 22/32",
+    "일석이조": "cited not selected"
+   }
+  },
+  "policy_32to96": {
+   "GREEDY=4 SECOND_MIN=100k": "~77-81% on 64-96 seeds"
+  },
+  "engine_defaults_not_map_cites": [
+   "E9 spell/chaos non-physical procs ignore armor"
+  ],
+  "assumptions": [
+   "A24 story fought only while lane empty; travel to Oc not modeled"
+  ],
+  "blocker": "clear 0.72 < 0.90; 69 r40 timeouts remain (often 1 weak legend). Next need is learned/search policy or 초월 recipes / more 항법 — remaining map cites (creeps, rarer wisps) are small vs planner quality."
+ },
+ "episode_v15": {
+  "sim": "episode v15",
+  "eval": "logs/eval_easy_20261106_033644.jsonl",
+  "clear_rate": 0.7167,
+  "ucz_map": 0.7167,
+  "ucz_strict": 0.5833,
+  "deaths_boss_timeout": {
+   "30": 15,
+   "40": 70
+  },
+  "high_made_dist": {
+   "0": 9,
+   "1": 100,
+   "2": 166,
+   "3": 25
+  },
+  "r30_killed": 285,
+  "r40_killed": 215,
+  "planner": {
+   "MEGA_DPS": 1000000,
+   "MEGA_MISS": 0,
+   "SECOND_MIN_DPS": 100000,
+   "PLAN_DEPTH": 4,
+   "GREEDY_FUSE_UNTIL": 4,
+   "note": "beam and MEGA_MISS>0 hurt on 64-seed grids; best grid ~0.81-0.83"
+  },
+  "hangbeop": "DW latch = one tree only; no second late 항법",
+  "engine_defaults_not_map_cites": [
+   "E9"
+  ],
+  "assumptions": [
+   "A24"
+  ],
+  "blocker": "clear 0.72 plateau vs v14. Recommend learned policy (RL/imitation) next — not more small cites."
+ }
+}

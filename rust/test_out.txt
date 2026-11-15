@@ -1,0 +1,53 @@
+warning: variable does not need to be mutable
+  --> crates\or-ordr-core\tests\diag_gold.rs:31:9
+   |
+31 |     let mut report = |label: &str, cost: f64, raws: &[String]| {
+   |         ----^^^^^^
+   |         |
+   |         help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `map`
+  --> crates\or-ordr-core\tests\diag_state50.rs:23:9
+   |
+23 |     let map = MapData::load(Path::new(&unpack)).expect("unpack");
+   |         ^^^ help: if this is intentional, prefix it with an underscore: `_map`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `map`
+  --> crates\or-ordr-core\tests\diag_uptime.rs:22:9
+   |
+22 |     let map = MapData::load(Path::new(&unpack)).expect("unpack");
+   |         ^^^ help: if this is intentional, prefix it with an underscore: `_map`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `or-ordr-core` (test "diag_gold") generated 1 warning (run `cargo fix --test "diag_gold" -p or-ordr-core` to apply 1 suggestion)
+warning: `or-ordr-core` (test "diag_state50") generated 1 warning (run `cargo fix --test "diag_state50" -p or-ordr-core` to apply 1 suggestion)
+warning: `or-ordr-core` (test "diag_uptime") generated 1 warning (run `cargo fix --test "diag_uptime" -p or-ordr-core` to apply 1 suggestion)
+warning: unused import: `std::cell::RefCell`
+  --> crates\or-ordr-learn\tests\diag_wisp_pending.rs:13:5
+   |
+13 | use std::cell::RefCell;
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `std::rc::Rc`
+  --> crates\or-ordr-learn\tests\diag_wisp_pending.rs:15:5
+   |
+15 | use std::rc::Rc;
+   |     ^^^^^^^^^^^
+
+warning: `or-ordr-learn` (test "diag_wisp_pending") generated 2 warnings (run `cargo fix --test "diag_wisp_pending" -p or-ordr-learn` to apply 2 suggestions)
+   Compiling or-ordr-learn v0.1.0 (C:\Users\123\OmO Projects\ord-lab\rust\crates\or-ordr-learn)
+error: linking with `link.exe` failed: exit code: 1104
+  |
+  = note: "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\MSVC\\14.50.35717\\bin\\HostX64\\x64\\link.exe" "/NOLOGO" "C:\\Users\\123\\AppData\\Local\\Temp\\rustc7Mkttg\\symbols.o" "<5 object files omitted>" "<sysroot>\\lib\\rustlib\\x86_64-pc-windows-msvc\\lib/{libtest-*,libgetopts-*,librustc_std_workspace_std-*}.rlib" "C:\\Users\\123\\OmO Projects\\ord-lab\\rust\\target\\release\\deps/{libor_ordr_learn-d961108ec3206927,libserde_json-52c5f6740567d4fd,libmemchr-f37ad5119c8993cb,libitoa-3ffd4e9cb9bf8e74,libzmij-1c96059b7084acc6,librayon-7febcbc1e97482de,librayon_core-44782b35b7df9840,libcrossbeam_deque-f571d01d4d98a568,libcrossbeam_epoch-9867f65f1bb91689,libcrossbeam_utils-2b99b5ff39ec06fc,libeither-e8f2a5bd955ca7c9,libor_ordr_core-19306cda1079b463,libthiserror-1170ae65d75c78a2,libserde-d53679dc47c93b74,libserde_core-84adea3eb1795077}.rlib" "<sysroot>\\lib\\rustlib\\x86_64-pc-windows-msvc\\lib/{libstd-*,libpanic_unwind-*,libcfg_if-*,libwindows_targets-*,librustc_demangle-*,libstd_detect-*,libhashbrown-*,librustc_std_workspace_alloc-*,libunwind-*,librustc_std_workspace_core-*,liballoc-*,libcore-*,libcompiler_builtins-*}.rlib" "kernel32.lib" "kernel32.lib" "kernel32.lib" "kernel32.lib" "ntdll.lib" "userenv.lib" "ws2_32.lib" "dbghelp.lib" "/defaultlib:msvcrt" "/NXCOMPAT" "/OUT:C:\\Users\\123\\OmO Projects\\ord-lab\\rust\\target\\release\\deps\\diag_shop_cadence-b5dc2478b273fc76.exe" "/OPT:REF,ICF" "/DEBUG" "/PDBALTPATH:%_PDB%" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\intrinsic.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\liballoc.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\libcore.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\libstd.natvis"
+  = note: some arguments are omitted. use `--verbose` to show all linker arguments
+  = note: LINK : fatal error LNK1104: cannot open file 'C:\Users\123\OmO Projects\ord-lab\rust\target\release\deps\diag_shop_cadence-b5dc2478b273fc76.exe'␍
+          
+
+error: could not compile `or-ordr-learn` (test "diag_shop_cadence") due to 1 previous error

@@ -1,0 +1,125 @@
+==============================================================================
+ord-lab foundation differential audit: Rust or-ordr-core vs Python oracle
+==============================================================================
+repo:       C:\Users\123\OmO Projects\ord-lab
+rust crate: C:\Users\123\OmO Projects\ord-lab\rust\crates\or-ordr-core
+python:     3.12.10
+
+------------------------------------------------------------------------------
+TASK 1  modulo_integer
+------------------------------------------------------------------------------
+Python oracle (ordr/combat.py):
+    q = -((-value) // modulus) if value < 0 else value // modulus  # trunc toward zero
+    remainder = value - q * modulus
+    if remainder < 0: remainder += modulus
+Rust (or-ordr-core/src/jass.rs):
+    let quotient = dividend.checked_div(divisor).unwrap_or(i32::MIN);
+    let mut modulus = dividend.wrapping_sub(mul(quotient, divisor));
+    if modulus < 0 { modulus = add(modulus, divisor); }
+
+main corpus (in-domain, positive divisors): 6062 cases, 0 mismatches
+negative-divisor sweep (out of map domain):   688 cases, 656 mismatches
+    MISMATCH dividend=-2147483647 divisor=-2 python=1 rust=-3
+    MISMATCH dividend=-1 divisor=-2 python=1 rust=-3
+    MISMATCH dividend=1 divisor=-2 python=-3 rust=1
+    MISMATCH dividend=2147483647 divisor=-2 python=-3 rust=1
+    MISMATCH dividend=12345 divisor=-2 python=-3 rust=1
+targeted edge pairs:                          7 cases, 0 mismatches
+divisor 0: python raises ZeroDivisionError=True; rust exit=101 (non-zero = panic)
+
+Negative-divisor mismatches are NOT a Rust defect. The Python truncation formula
+  q = -((-value) // modulus) assumes modulus > 0; with a negative modulus it yields
+  the ceiling, not the truncation, so Python returns a non-Blizzard.j remainder.
+  Example ModuloInteger(-1, -2): JASS/Rust = -3, Python = 1.
+  The map's 47 ModuloInteger call sites only use positive divisors (see TASK 4),
+  so this oracle bug is unreachable in the simulator's own domain.
+
+------------------------------------------------------------------------------
+TASK 2a  shared-OI stream, 10,000 steps from seed 1
+------------------------------------------------------------------------------
+values compared: 10000, mismatches: 0
+first six: python [69070, 475628535, 1129920459, 772930703, 1254719875, 544431335]
+           rust   [69070, 475628535, 1129920459, 772930703, 1254719875, 544431335]
+extra seeds {0,2,7,123456,i32::MAX,i32::MIN} x 2000: 0 mismatches
+
+------------------------------------------------------------------------------
+TASK 2b  Mto(lo,hi) per band, 10,000 draws each (seed 1)
+------------------------------------------------------------------------------
+        band | f64 mism | f32 emu sanity | f64!=f32 | py range
+    (1, 100) |        0 |              0 |        0 | [1, 100]
+   (1, 1000) |        0 |              0 |        1 | [1, 1000]
+  (1, 10000) |        0 |              0 |        2 | [1, 10000]
+      (0, 8) |        0 |              0 |        0 | [0, 8]
+     (0, 41) |        0 |              0 |        1 | [0, 41]
+      (1, 9) |        0 |              0 |        0 | [1, 9]
+     (0, 13) |        0 |              0 |        1 | [0, 13]
+    (10, 50) |        0 |              0 |        0 | [10, 50]
+      (3, 5) |        0 |              0 |        0 | [3, 5]
+ (500, 4500) |        0 |              0 |        0 | [500, 4500]
+  (300, 400) |        0 |              0 |        0 | [300, 400]
+      (1, 2) |        0 |              0 |        0 | [1, 2]
+     (0, 12) |        0 |              0 |        0 | [0, 12]
+      (1, 4) |        0 |              0 |        0 | [1, 4]
+     (0, 99) |        0 |              0 |        0 | [0, 99]
+total f64 mismatches across all bands: 0
+total f32-emulation sanity mismatches (python vs rust f32): 0
+
+------------------------------------------------------------------------------
+TASK 2c  orbit of the state map from seed 1
+------------------------------------------------------------------------------
+python Floyd: tail(mu)=25134 cycle(lambda)=37722 total=62856
+rust   Floyd: tail(mu)=25134 cycle(lambda)=37722 total=62856
+state at mu = 1785253840; state after mu+lambda = 1785253840 (equal=True)
+rust doc claim: 25,134 tail + 37,722 cycle = 62,856
+claim matches measured python: True
+
+------------------------------------------------------------------------------
+TASK 3  f64 vs f32 in mto_from_oi
+------------------------------------------------------------------------------
+Python: floats are IEEE-754 doubles (f64). ordr/episode.py:540:
+    v = int(oi / 0x7FFFFFFF * (abs(hi - lo) + 1)) + lo
+ordr/quest_source.py:106:
+    return int(oi / LCG_MOD * (abs(hi - lo) + 1)) + min(lo, hi)
+and ordr/quest_source.py docstring: 'Mto real arithmetic uses python double
+(JASS real precision not emulated - assumption, same as combat.rolled_factor).'
+
+f64 result != f32 result over 15 bands x 10,000 draws: 5 of 150000
+    band (1, 1000): 1 differing discrete results (0.01%)
+    band (1, 10000): 2 differing discrete results (0.02%)
+    band (0, 41): 1 differing discrete results (0.01%)
+    band (0, 13): 1 differing discrete results (0.01%)
+    band (1, 1000) draw 9268: oi=1163936124 f64=542 f32=543
+    band (1, 10000) draw 2756: oi=1609538921 f64=7495 f32=7496
+    band (1, 10000) draw 9268: oi=1163936124 f64=5420 f32=5421
+    band (0, 41) draw 5816: oi=1687308547 f64=32 f32=33
+    band (0, 13) draw 5816: oi=1687308547 f64=10 f32=11
+    gate sensitivity (1,100) <= 2 (gamble gate): 0 flips
+    gate sensitivity (1,100) <= 15 (gamble gate): 0 flips
+    gate sensitivity (1,100) <= 50 (gamble gate): 0 flips
+    gate sensitivity (1,10000) <= 24 (wisp ship gate): 0 flips
+
+------------------------------------------------------------------------------
+TASK 4  i32::MIN / -1
+------------------------------------------------------------------------------
+python  modulo_integer(i32::MIN, -1) = 0
+rust    modulo_integer(i32::MIN, -1) = 0
+i32::MIN / -1 overflow path: quotient substituted with i32::MIN ->
+    modulus = MIN - (MIN * -1) = MIN - MIN = 0; 0 >= 0, returned as 0
+JASS truth: dividend is an exact multiple of -1, so the remainder is 0
+(Blizzard.j line 1 yields 0 before the sign guard). Correct value = 0.
+
+map call sites in war3map-recovered.j: 47
+divisors used: {'$7fffffff': 2, '10': 9, '2': 12, '3': 9, '4': 3, '5': 7, '6': 5}
+negative divisors: none; divisor -1: none; divisor 0: none
+=> the i32::MIN / -1 edge is unreachable from the script.
+
+==============================================================================
+VERDICT: FOUNDATION IS BIT-IDENTICAL (in the map's domain)
+
+Out-of-domain caveat: negative-divisor ModuloInteger mismatches exist because the
+Python truncation formula is wrong for negative moduli; Rust matches Blizzard.j there
+and the map never passes a negative divisor.
+f64-vs-f32 caveat: the oracle is f64 by construction, so f64 is required for
+oracle-matching; WC3's real is f32, so f32 is the map-faithful choice. Both are
+supported by the counts above.
+==============================================================================

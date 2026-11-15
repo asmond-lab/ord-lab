@@ -1,0 +1,1958 @@
+{
+ "schema": "ordr-rust-citations/1",
+ "generated_by": "scratch/dump_citations.py (reads scripts.audit_rules.collect_citations)",
+ "note": "Frozen Python oracle citations. `line` is the 1-based line of the snippet's first occurrence.",
+ "script": {
+  "path": "waves/ordr-2331-rules/unpack/war3map-recovered.j",
+  "sha256": "e0f193b1924d0f53e33bb4d2c1f64e76d1bb47fe23cd723d0eea7bb44a0cbbcb",
+  "lines": 86736
+ },
+ "instances": 246,
+ "unique_snippets": 243,
+ "citations": [
+  {
+   "rule": "ordr.rules.EASY_CLEAR",
+   "source": "war3map-recovered.j",
+   "line": 5004,
+   "snippet": "41라운드|r 진입시 클리어합니다.",
+   "note": "Easy stated clear is entering round 41.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.NORMAL_CLEAR",
+   "source": "war3map-recovered.j",
+   "line": 5017,
+   "snippet": "50라운드|r 센고쿠 처치시 클리어합니다.",
+   "note": "Normal stated clear is killing Sengoku on round 50.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.HARD_COUNT",
+   "source": "war3map-recovered.j",
+   "line": 5031,
+   "snippet": "유닛 카운트가 80으로 줄어듭니다.",
+   "note": "Hard line-count limit is 80.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.HELL_COUNT",
+   "source": "war3map-recovered.j",
+   "line": 5057,
+   "snippet": "유닛 카운트가 70으로 줄어듭니다.",
+   "note": "Hell line-count limit is 70.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.GOD_LATE",
+   "source": "war3map-recovered.j",
+   "line": 66193,
+   "snippet": "41라운드가 되어 유닛 카운트가 |cffff00ff55|r",
+   "note": "God limit becomes 55 when the round becomes 41.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.NIGHTMARE_LATE",
+   "source": "war3map-recovered.j",
+   "line": 66196,
+   "snippet": "41라운드가 되어 유닛 카운트가 |cffff00ff50|r",
+   "note": "Nightmare limit becomes 50 when the round becomes 41.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.LOSS_MESSAGE",
+   "source": "war3map-recovered.j",
+   "line": 29321,
+   "snippet": "자신의 라인 유닛이 |cff00ced1",
+   "note": "Defeat text names the line-count limit Xp.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.DEATH_INIT",
+   "source": "war3map-recovered.j",
+   "line": 57267,
+   "snippet": "set wp[Aoo]=20",
+   "note": "Player setup sets the death counter to 20.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ROUND_TIMER",
+   "source": "war3map-recovered.j",
+   "line": 28078,
+   "snippet": "set Tk=35\ncall TimerStart(Kk,.5,true,SH)",
+   "note": "T0o starts spawn timer Kk with 35 spawns (resolves A10).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ROUND_START",
+   "source": "war3map-recovered.j",
+   "line": 15423,
+   "snippet": "call TimerStart(Mk,Gv,false,vH)",
+   "note": "Rounds 1-50 that are not boss rounds run the timer stored in Gv.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.LATE_ROUND_START",
+   "source": "war3map-recovered.j",
+   "line": 37506,
+   "snippet": "call TimerStart(Mk,Gv,false,kH)",
+   "note": "Rounds after 50 run the same Gv timer, including boss rounds.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS_TIMER",
+   "source": "war3map-recovered.j",
+   "line": 15418,
+   "snippet": "call TimerStart(Mk,60.,false,vH)",
+   "note": "Boss round timer is 60 seconds on the Dk<=50 path.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.WARNING_MARGIN",
+   "source": "war3map-recovered.j",
+   "line": 29295,
+   "snippet": "if Dk<=40 then\nset O0o=15\nelse\nset O0o=10",
+   "note": "Warning fires at limit minus 15 through round 40, else minus 10.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SPAWN_NORMAL",
+   "source": "war3map-recovered.j",
+   "line": 28078,
+   "snippet": "set Tk=35",
+   "note": "Rounds 1-50 that are not multiples of 10 spawn 35 line units.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SPAWN_LATE",
+   "source": "war3map-recovered.j",
+   "line": 18899,
+   "snippet": "set uk=35",
+   "note": "Rounds after 50 spawn 35 line units.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SPAWN_EARLY_BOSS",
+   "source": "war3map-recovered.j",
+   "line": 28070,
+   "snippet": "set Tk=1",
+   "note": "Rounds 1-50 that are multiples of 10 spawn one boss unit.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.LINE_DEATH",
+   "source": "war3map-recovered.j",
+   "line": 56067,
+   "snippet": "set iv[Olt]=iv[Olt]+-1",
+   "note": "A line unit dying subtracts one from that player's line count.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UCZ_SNAPSHOT",
+   "source": "war3map-recovered.j",
+   "line": 62332,
+   "snippet": "set qp[t0o]=iv[t0o]",
+   "note": "o0o: on Dk==65 each active player's qp is set to the line count iv.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UCZ_SNAPSHOT_ROUND",
+   "source": "war3map-recovered.j",
+   "line": 62327,
+   "snippet": "if ffo==65 then",
+   "note": "The qp snapshot only happens when round Dk is 65.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UCZ_ENDING",
+   "source": "war3map-recovered.j",
+   "line": 71648,
+   "snippet": "if CO[ZBt] and qp[ZBt]==0 and GetPlayerSlotState(Player(ZBt))==PLAYER_SLOT_STATE_PLAYING",
+   "note": "uBt (ending) announces 유닛 카운트 0 for each active user whose qp is 0.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UCZ_ENDING_TEXT",
+   "source": "war3map-recovered.j",
+   "line": 71649,
+   "snippet": "|cffff0000유닛 카운트 0|r |cff04ffc4을 달성하셨습니다!|r",
+   "note": "Ending text for unit count 0.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UCZ_NIGHTMARE_BONUS",
+   "source": "war3map-recovered.j",
+   "line": 56385,
+   "snippet": "if Lp==6 and qp[O9o]==0 then",
+   "note": "k9o (save): nightmare (Lp==6) with qp==0 grants +1 berry.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UCZ_BONUS_TEXT",
+   "source": "war3map-recovered.j",
+   "line": 56387,
+   "snippet": "최종 유닛 카운트 0을 달성하여",
+   "note": "Save bonus text: final unit count 0.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ENDING_HOOK",
+   "source": "war3map-recovered.j",
+   "line": 83976,
+   "snippet": "call TriggerAddCondition(FQ,Condition(Jpt))",
+   "note": "FQ runs Jpt, and Jpt is function uBt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ENDING_HOOK_FN",
+   "source": "war3map-recovered.j",
+   "line": 80800,
+   "snippet": "set Jpt=function uBt",
+   "note": "Jpt is uBt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.EASY_END",
+   "source": "war3map-recovered.j",
+   "line": 62303,
+   "snippet": "elseif ffo==40 then\nif Lp==1 then\nset lk=lk+1\nset Pp=true\ncall TriggerEvaluate(FQ)",
+   "note": "Easy ends (FQ -> uBt) in o0o when Dk==40 completes, i.e. entering 41.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OVERFLOW_CHECK",
+   "source": "war3map-recovered.j",
+   "line": 29300,
+   "snippet": "if iv[v0o]>=Xp then",
+   "note": "n0o: line count >= limit Xp costs one death (wp-1); wp<=0 loses.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OVERFLOW_DEATH",
+   "source": "war3map-recovered.j",
+   "line": 29318,
+   "snippet": "set wp[v0o]=wp[v0o]-1",
+   "note": "Each overflow check removes one death.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OVERFLOW_TIMER",
+   "source": "war3map-recovered.j",
+   "line": 16553,
+   "snippet": "call TriggerRegisterTimerEvent(Rk,.5,true)",
+   "note": "Overflow check trigger Rk fires every 0.5s once nQ -> s0o re-enables it; U0o disables it at round start.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OVERFLOW_WQ_CONDITION",
+   "source": "war3map-recovered.j",
+   "line": 84039,
+   "snippet": "call TriggerAddCondition(WQ,Condition(jH))",
+   "note": "WQ evaluates jH (n0o): the cap check is a trigger condition, not a one-shot action.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OVERFLOW_SPAWN_TICK",
+   "source": "war3map-recovered.j",
+   "line": 52306,
+   "snippet": "call TriggerEvaluate(WQ)",
+   "note": "Every l0o/g0o spawn tick ends with TriggerEvaluate(WQ) (:58329 pre-50, :52306 post-50), i.e. n0o every 0.5s.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.OVERFLOW_ROUND_START",
+   "source": "war3map-recovered.j",
+   "line": 14331,
+   "snippet": "call TriggerEvaluate(bk)",
+   "note": "H0o evaluates bk at round start (:14331); bk carries Condition(Fvt)=U0o, which calls n0o once.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.EASY_HP",
+   "source": "war3map-recovered.j",
+   "line": 5004,
+   "snippet": "모든 라운드 유닛들의 체력이 15% 감소합니다.",
+   "note": "Easy (Lp==1) round units have 15% less HP.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.EASY_STORY_HP",
+   "source": "war3map-recovered.j",
+   "line": 5004,
+   "snippet": "스토리의 체력이 20% 감소합니다",
+   "note": "Easy (Lp==1) story units also have 20% less HP.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.EASY_NO_BOSS_DEFEAT",
+   "source": "war3map-recovered.j",
+   "line": 5004,
+   "snippet": "보스를 죽이지 못해도 패배하지 않으며",
+   "note": "Easy (Lp==1) does not lose the run when a boss survives the round.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.SPAWN_TICK",
+   "source": "war3map-recovered.j",
+   "line": 28071,
+   "snippet": "call TimerStart(Kk,.5,true,SH)",
+   "note": "Line units spawn one per player every 0.5s (timer Kk).",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.SPAWN_DONE",
+   "source": "war3map-recovered.j",
+   "line": 58279,
+   "snippet": "if Tk==0 then\ncall PauseTimer(Kk)\nset lk=lk-1\ncall TriggerEvaluate(nQ)",
+   "note": "l0o: after the last spawn tick it evaluates nQ.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.NQ_HOOK",
+   "source": "war3map-recovered.j",
+   "line": 84038,
+   "snippet": "call TriggerAddCondition(nQ,Condition(Ivt))",
+   "note": "nQ runs Ivt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.NQ_FN",
+   "source": "war3map-recovered.j",
+   "line": 80835,
+   "snippet": "set Ivt=function s0o",
+   "note": "Ivt is s0o.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.S0O_BODY",
+   "source": "war3map-recovered.j",
+   "line": 69245,
+   "snippet": "function s0o takes nothing returns nothing\ncall EnableTrigger(Rk)",
+   "note": "s0o enables Rk.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.RK_ONCE",
+   "source": "war3map-recovered.j",
+   "line": 29347,
+   "snippet": "function U0o takes nothing returns nothing\ncall n0o()\ncall DisableTrigger(Rk)",
+   "note": "Rk action runs the overflow check n0o once then disables Rk.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SPAWN_COUNT_AT_CREATE",
+   "source": "war3map-recovered.j",
+   "line": 58316,
+   "snippet": "set w0o=CreateUnit(Player(6),mv[Dk],b0o,y0o,bj_UNIT_FACING)\ncall SetUnitPathing(w0o,false)\nset iv[K0o]=iv[K0o]+1",
+   "note": "Line count iv rises when the unit is created.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SPAWN_RECT_P0",
+   "source": "war3map-recovered.j",
+   "line": 58161,
+   "snippet": "set cJ[0]=Dc",
+   "note": "Player 0 line units spawn at rect Dc center.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.LOOP_DC_LC",
+   "source": "war3map-recovered.j",
+   "line": 81242,
+   "snippet": "set lc=Rect(-5024.,3424.,-4960.,3488.)",
+   "note": "rect lc",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.LOOP_AC",
+   "source": "war3map-recovered.j",
+   "line": 81243,
+   "snippet": "set ac=Rect(-2592.,3424.,-2528.,3488.)",
+   "note": "rect ac",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.LOOP_VC",
+   "source": "war3map-recovered.j",
+   "line": 81244,
+   "snippet": "set Vc=Rect(-2592.,5600.,-2528.,5664.)",
+   "note": "rect Vc",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.EASY_BOSS_HP_TECH",
+   "source": "war3map-recovered.j",
+   "line": 5014,
+   "snippet": "set W5t=Player(6)\ncall SetPlayerTechResearched(W5t,$52303042,1)",
+   "note": "Easy researches R00B (rhpo -0.15) for Player(6), the line-unit owner.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.EASY_BOSS_ARMOR_TECH",
+   "source": "war3map-recovered.j",
+   "line": 5012,
+   "snippet": "set W5t=Player(6)\ncall SetPlayerTechResearched(W5t,$5230304f,3)",
+   "note": "Easy researches R00O (rarm) level 3 for Player(6).",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.START_WISPS",
+   "source": "war3map-recovered.j",
+   "line": 36426,
+   "snippet": "call DUt(Player(r9o),$65304958,5,GetRectCenterX(Kc),GetRectCenterY(Kc),bj_UNIT_FACING)",
+   "note": "Each player starts with 5 e0IX random-unit wisps.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.WISP_SHIP",
+   "source": "war3map-recovered.j",
+   "line": 34977,
+   "snippet": "if Mto(1,$2710)<=24 then\nset gyt=$68303630",
+   "note": "Wisp: 24/10000 gives ship h060.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.WISP_BALANCE",
+   "source": "war3map-recovered.j",
+   "line": 34979,
+   "snippet": "elseif ModuloInteger(Oo[hyt]+1,2)==0 then",
+   "note": "Wisp: every other pick takes the less-picked of two po entries.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.WISP_HOLD",
+   "source": "war3map-recovered.j",
+   "line": 35011,
+   "snippet": "set Pyt=CreateUnit(Player(hyt),gyt,iyt,cyt,bj_UNIT_FACING)\ncall IssueImmediateOrder(Pyt,\"holdposition\")",
+   "note": "Wisp unit is created and ordered to hold position.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SUPPLY_UNIT",
+   "source": "war3map-recovered.j",
+   "line": 22446,
+   "snippet": "if Mto(1,$64)<=50 then\nset ACF=uv[Mto(1,9)]",
+   "note": "Supply: 50% common uv[1..9], else tO[0..12] (after 10/1000 ship).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SUPPLY_UNCOMMON",
+   "source": "war3map-recovered.j",
+   "line": 22459,
+   "snippet": "set ACF=tO[Mto(0,12)]",
+   "note": "Supply uncommon pick.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.KILL_GOLD_FORMULA",
+   "source": "war3map-recovered.j",
+   "line": 63868,
+   "snippet": "set W0o=R2I(1.+2.*(W0o/5.)+3.*(W0o/6.)-W0o/10.)",
+   "note": "Kill gold base by round.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SOLO_GOLD",
+   "source": "war3map-recovered.j",
+   "line": 36575,
+   "snippet": "추가로 |cffffd70010 골드|r를 획득합니다!",
+   "note": "Solo play (one player) grants +10 gold.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ROUND_START_FN",
+   "source": "war3map-recovered.j",
+   "line": 28052,
+   "snippet": "function T0o takes nothing returns nothing\nlocal integer e0o\nif Dk<=0 or Dk>50 then",
+   "note": "T0o: round start for Dk 1..50.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ROUND_WISPS",
+   "source": "war3map-recovered.j",
+   "line": 28058,
+   "snippet": "if Dk>1 then\nset e0o=0\nloop\nexitwhen e0o>=4\ncall yEt(Player(e0o),2)",
+   "note": "Every round Dk>1 (<=50) each player gets 2 e0IX wisps.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ROUND_WISPS_POST_50",
+   "source": "war3map-recovered.j",
+   "line": 18879,
+   "snippet": "function L0o takes nothing returns nothing\nlocal integer P0o\nif Dk<=50 then\nreturn\nendif\nset lk=lk+1\nif Dk>1 then\nset P0o=0\nloop\nexitwhen P0o>=4\ncall yEt(Player(P0o),2)",
+   "note": "L0o :18879-18901, grant at :18889: rounds Dk>50 also give each player 2 e0IX wisps. L0o is registered on the same round-start trigger bk as T0o (:84044 Avt=L0o, :84046 vvt=T0o) and returns for Dk<=50, so the two functions are disjoint and together cover every round 2..66.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.LCF_LUMBER",
+   "source": "war3map-recovered.j",
+   "line": 58917,
+   "snippet": "if Mto(1,$64)>33 then\nset wcF=Player(bcF)\ncall SetPlayerState(wcF,PLAYER_STATE_RESOURCE_LUMBER,GetPlayerState(wcF,PLAYER_STATE_RESOURCE_LUMBER)+1)",
+   "note": "lcF: wisp -> 1 lumber when Mto(1,100)>33.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.LCF_GOLD",
+   "source": "war3map-recovered.j",
+   "line": 58923,
+   "snippet": "set DcF=75*Dk",
+   "note": "lcF otherwise pays 75*Dk gold.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SHOP_START",
+   "source": "war3map-recovered.j",
+   "line": 36415,
+   "snippet": "set Vs[r9o]=CreateUnit(Player(r9o),$68303632",
+   "note": "Each player starts with shop h062 (w3u useu h06F,h0AX,H0AZ; utra h06D,h06B,h06C,h069).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.GAMBLE_FAIL",
+   "source": "war3map-recovered.j",
+   "line": 49516,
+   "snippet": "set PE[DnF]=PE[DnF]+1\nif Mto(1,$64)<=15 then",
+   "note": "dnF (h06B): 15% fail.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.GAMBLE_SHIP",
+   "source": "war3map-recovered.j",
+   "line": 49527,
+   "snippet": "if Mto(1,$64)<=2 then\nset GE[DnF]=GE[DnF]+1",
+   "note": "dnF: then 2% ship h060.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.GAMBLE_UU",
+   "source": "war3map-recovered.j",
+   "line": 49560,
+   "snippet": "set bj_lastCreatedUnit=PlaceRandomUnit(UU,Player(DnF)",
+   "note": "dnF uncommon branch draws pool UU.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.POOL_UU",
+   "source": "war3map-recovered.j",
+   "line": 83229,
+   "snippet": "call UnitPoolAddUnitType(UU,$6830304d,1.)",
+   "note": "Pool UU (13 uncommons, weight 1) = tO list.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.POOL_JU",
+   "source": "war3map-recovered.j",
+   "line": 83243,
+   "snippet": "call UnitPoolAddUnitType(JU,$6830314b,1.)",
+   "note": "Pool JU (32 특별 units, weight 1).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.POOL_NU",
+   "source": "war3map-recovered.j",
+   "line": 83087,
+   "snippet": "call UnitPoolAddUnitType(nU,$68303958,1.)",
+   "note": "Pool nU (43 희귀 units, weight 1).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.CHEAP_HOOK",
+   "source": "war3map-recovered.j",
+   "line": 83085,
+   "snippet": "call Kdt(13,$68303646,txt)",
+   "note": "h06F sale runs txt=Eoo.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.CHEAP_WIN",
+   "source": "war3map-recovered.j",
+   "line": 10753,
+   "snippet": "if Mto(1,$64)>25 then\nset Coo=Mto(10,50)",
+   "note": "Eoo: 75% pays 10..50 gold.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.CHEAP_FAIL",
+   "source": "war3map-recovered.j",
+   "line": 10758,
+   "snippet": "set Coo=Mto(3,5)",
+   "note": "Eoo: else 3..5 gold.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGH_HOOK",
+   "source": "war3map-recovered.j",
+   "line": 83086,
+   "snippet": "call Kdt(13,$4830415a,oxt)",
+   "note": "H0AZ sale runs oxt=Loo.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGH_WIN",
+   "source": "war3map-recovered.j",
+   "line": 19746,
+   "snippet": "if Mto(1,$64)>30 then\nset Joo=Mto($1f4,$1194)",
+   "note": "Loo: 70% pays 500..4500.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGH_FAIL",
+   "source": "war3map-recovered.j",
+   "line": 19753,
+   "snippet": "set Joo=Mto($12c,$190)",
+   "note": "Loo: else 300..400.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGH_CAP",
+   "source": "war3map-recovered.j",
+   "line": 19759,
+   "snippet": "if Vp[Uoo]>=$88b8 then",
+   "note": "Loo: after 35000 cumulative payout the shop graduates.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGH_GRAD",
+   "source": "war3map-recovered.j",
+   "line": 19763,
+   "snippet": "set Vs[Uoo]=CreateUnit(Player(Uoo),$68303843,ioo,coo,bj_UNIT_FACING)",
+   "note": "Graduation replaces the shop with h08C (useu h0AL,H0B0).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.WOOD_SHOP",
+   "source": "war3map-recovered.j",
+   "line": 19766,
+   "snippet": "set w[Uoo]=w[Uoo]+5\ncall AddUnitToStock(Vs[Uoo],$6830414b,w[Uoo],7)",
+   "note": "h0AK (10000 gold -> 1 lumber) stock w[p]+5 after graduation.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.RARE_HOOK",
+   "source": "war3map-recovered.j",
+   "line": 83137,
+   "snippet": "call Kdt(13,$48304230,Fxt)",
+   "note": "H0B0 sale runs Fxt=JnF.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.RARE_PICK",
+   "source": "war3map-recovered.j",
+   "line": 17597,
+   "snippet": "if Mto(1,$64)<=99 then\nset bj_lastCreatedUnit=PlaceRandomUnit(nU,Player(nnF),CnF,SnF,bj_UNIT_FACING)",
+   "note": "JnF: 99% pool nU else kU.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.MID_HOOK",
+   "source": "war3map-recovered.j",
+   "line": 83275,
+   "snippet": "call Kdt(14,$68303643,Nxt)",
+   "note": "h06C training runs Nxt=ICF.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.MID_FAIL",
+   "source": "war3map-recovered.j",
+   "line": 15612,
+   "snippet": "set rE[qnF]=rE[qnF]+1",
+   "note": "ICF counter, followed by Mto(1,100)<=30 fail.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.MID_SHIP",
+   "source": "war3map-recovered.j",
+   "line": 15628,
+   "snippet": "if Mto(1,$3e8)<=45 then",
+   "note": "ICF: 45/1000 ship.",
+   "occurrences": 6
+  },
+  {
+   "rule": "ordr.rules.MID_JU",
+   "source": "war3map-recovered.j",
+   "line": 15632,
+   "snippet": "set bj_lastCreatedUnit=PlaceRandomUnit(JU,Player(qnF),fnF,tCF,bj_UNIT_FACING)",
+   "note": "ICF: else pool JU.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.FUSION_CAST",
+   "source": "war3map-recovered.j",
+   "line": 4378,
+   "snippet": "set pI=GetSpellAbilityId()",
+   "note": "A1o: casting a recipe ability starts fusion l0t.",
+   "occurrences": 30
+  },
+  {
+   "rule": "ordr.rules.FUSION_FLOW",
+   "source": "war3map-recovered.j",
+   "line": 4346,
+   "snippet": "if not OBo(pI,D0t) then\nreturn false\nendif\ncall SBo(pI,D0t)\ncall iBo(pI,D0t)",
+   "note": "l0t: check all reqs (tk1), consume (tk2), create results (tk3).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.FUSION_UNIT_CHECK",
+   "source": "war3map-recovered.j",
+   "line": 36124,
+   "snippet": "set lxo=lxo-ayt(iP[GetPlayerId(wxo)],Dxo,Rw)",
+   "note": "UNIT req: owned count must cover fj.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.FUSION_UPUN",
+   "source": "war3map-recovered.j",
+   "line": 63516,
+   "snippet": "elseif pwt==$5550554e then",
+   "note": "UPUN appears only in display Ewt; no tk[1]/tk[2] handler is registered for it.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.FUSION_GOLD",
+   "source": "war3map-recovered.j",
+   "line": 30891,
+   "snippet": "set Exo=Exo-GetPlayerState(Sxo,PLAYER_STATE_RESOURCE_GOLD)",
+   "note": "GOLD req check.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.FUSION_WOOD",
+   "source": "war3map-recovered.j",
+   "line": 49793,
+   "snippet": "set Bxo=Bxo-GetPlayerState(Hxo,PLAYER_STATE_RESOURCE_LUMBER)",
+   "note": "WOOD req check.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.FUSION_RESULT",
+   "source": "war3map-recovered.j",
+   "line": 18313,
+   "snippet": "set eNo=CreateUnit(XNo,gNo,YNo,MNo,bj_UNIT_FACING)",
+   "note": "Result units created.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.FUSION_TABLE",
+   "source": "war3map-recovered.j",
+   "line": 39012,
+   "snippet": "call SaveInteger(Ik,Hj,Bj,$6830304b)",
+   "note": "Recipe table example: A00D -> h00K (h003+h009).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SKILL_DISPATCH",
+   "source": "war3map-recovered.j",
+   "line": 70780,
+   "snippet": "call TriggerEvaluate(LoadTriggerHandle(b,0,GetUnitTypeId(GetAttacker())))",
+   "note": "tLt: on every attack, run the handler registered for the attacker unit type.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SKILL_REG_H012",
+   "source": "war3map-recovered.j",
+   "line": 81427,
+   "snippet": "call OcF($68303132,Zf)",
+   "note": "OcF registers h012's attack handler Zf.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SKILL_FN_H012",
+   "source": "war3map-recovered.j",
+   "line": 79743,
+   "snippet": "set Zf=function fxF",
+   "note": "Zf = fxF.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SKILL_CHANCE_H012",
+   "source": "war3map-recovered.j",
+   "line": 52201,
+   "snippet": "if Mto(1,$64)<=16 then\ncall TriggerExecute(FS)",
+   "note": "h012: 16% proc.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SKILL_AOE_H012",
+   "source": "war3map-recovered.j",
+   "line": 62861,
+   "snippet": "call hft(tNF,450.,",
+   "note": "h012 proc radius 450.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SKILL_DMG_H012",
+   "source": "war3map-recovered.j",
+   "line": 25018,
+   "snippet": "call aVo(LoadUnitHandle(KR,0,as*$1f4),GetEnumUnit(),3000.,1.,1.,ATTACK_TYPE_NORMAL,DAMAGE_TYPE_UNIVERSAL)",
+   "note": "h012 proc deals 3000*yto(1,1) to each enum unit.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SKILL_STORY_GUARD",
+   "source": "war3map-recovered.j",
+   "line": 4609,
+   "snippet": "$41393034)>0 then",
+   "note": "A904 story guard; branches behind it are skipped by the extractor.",
+   "occurrences": 25
+  },
+  {
+   "rule": "ordr.rules.SKILL_DB",
+   "source": "war3map-recovered.j",
+   "line": 79601,
+   "snippet": "set DB=function QNF",
+   "note": "DB = QNF (damage callback).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.RECIPE_KING",
+   "source": "war3map-recovered.j",
+   "line": 74419,
+   "snippet": "if vv[pxo]>0 then",
+   "note": "KING check (vxo) only fails under 패왕의길 항법 (vv>0).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.RECIPE_UBAN",
+   "source": "war3map-recovered.j",
+   "line": 32688,
+   "snippet": "return (not RLt(drF,qrF))and mLt(drF,qrF)",
+   "note": "UBAN check (Wxo->frF) fails only for units in ban tables.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UPG_RESEARCH",
+   "source": "war3map-recovered.j",
+   "line": 20438,
+   "snippet": "call SetPlayerTechResearched(ZSF,YSF,GetPlayerTechCount(ZSF,uSF,true)+1)",
+   "note": "MSF: research finish sets level = count+1.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UPG_CASCADE_R004",
+   "source": "war3map-recovered.j",
+   "line": 20439,
+   "snippet": "if GetResearched()==$52303034 then\ncall SetPlayerTechResearched(ZSF,$52303232,GetPlayerTechCount(ZSF,$52303232,true)+1)",
+   "note": "R004 (제한) cascades +1 to R022,R006,R02Q,R01T,R01U.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UPG_CASCADE_R000",
+   "source": "war3map-recovered.j",
+   "line": 20450,
+   "snippet": "if GetResearched()==$52303030 then\ncall SetPlayerTechResearched(ZSF,$52303256",
+   "note": "R000 (전설) cascades to R02V,R01X,R01J,R01Z,R02B,R02S,R01Y,R001.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UPG_CASCADE_R002",
+   "source": "war3map-recovered.j",
+   "line": 20446,
+   "snippet": "if GetResearched()==$52303032 then\ncall SetPlayerTechResearched(ZSF,$52303233",
+   "note": "R002 (불멸) cascades to R023,R020.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UPG_CASCADE_R003",
+   "source": "war3map-recovered.j",
+   "line": 20460,
+   "snippet": "if GetResearched()==$52303033 then\ncall SetPlayerTechResearched(ZSF,$52303043",
+   "note": "R003 (초월) cascades to R00C,R005,R02W,R00D,R02J.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UPG_LAB",
+   "source": "war3map-recovered.j",
+   "line": 36421,
+   "snippet": "set TC[r9o]=CreateUnit(Player(r9o),$68303651",
+   "note": "Each player starts with researcher h06Q (and h06R next line).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.UPG_START_R000",
+   "source": "war3map-recovered.j",
+   "line": 36433,
+   "snippet": "call SetPlayerTechResearched(g9o,$52303030,1)",
+   "note": "Start: R000 (and 27 others) set to level 1.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS20_KILL",
+   "source": "war3map-recovered.j",
+   "line": 68655,
+   "snippet": "GetObjectName($6f303157)+\"|cffff8200 처치!|r\"",
+   "note": "r20 boss o01W kill handler.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS20_GOLD",
+   "source": "war3map-recovered.j",
+   "line": 68658,
+   "snippet": "call SetPlayerState(Ggt,PLAYER_STATE_RESOURCE_GOLD,GetPlayerState(Ggt,PLAYER_STATE_RESOURCE_GOLD)+$5dc)",
+   "note": "o01W reward 1500 gold.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS20_R00H",
+   "source": "war3map-recovered.j",
+   "line": 68661,
+   "snippet": "call SetPlayerTechResearched(Player(mgt),$52303048,1)",
+   "note": "o01W grants R00H (unlocks upgrade levels >=13 via greq lvl13).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.NORMAL_SETUP",
+   "source": "war3map-recovered.j",
+   "line": 5016,
+   "snippet": "elseif Lp==2 then\ncall DisplayTimedTextToForce(bj_FORCE_ALL_PLAYERS,10.,\"|cffffd70050라운드|r 센고쿠 처치시 클리어합니다.\")",
+   "note": "A5t Lp==2 (보통) setup.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.NORMAL_LINE_TECHS",
+   "source": "war3map-recovered.j",
+   "line": 5026,
+   "snippet": "set W5t=Player(6)\ncall SetPlayerTechResearched(W5t,$5230304e,1)\nset W5t=Player(6)\ncall SetPlayerTechResearched(W5t,$52303041,1)",
+   "note": "Normal: Player(6) gets R00N (boss rhpo 0.0) and R00A lvl1 (line rhpo +0.1); R00O lvl3 as easy.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.NORMAL_END",
+   "source": "war3map-recovered.j",
+   "line": 62319,
+   "snippet": "elseif ffo==50 then\nif not gp then\nset lk=lk+1\nset Pp=true\ncall TriggerEvaluate(FQ)",
+   "note": "o0o: when round 50 ends and gp is false (Lp 1/2), the game clears.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ROUND_END_YK",
+   "source": "war3map-recovered.j",
+   "line": 14333,
+   "snippet": "else\ncall TriggerEvaluate(yk)\nset ak=0",
+   "note": "H0o: alternate timer ticks evaluate yk (round end).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS_TIMEOUT_REG",
+   "source": "war3map-recovered.j",
+   "line": 84031,
+   "snippet": "call TriggerAddCondition(yk,Condition(dpt))",
+   "note": "Vfo (dpt) runs at every round end; no Lp guard.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS_TIMEOUT_FN",
+   "source": "war3map-recovered.j",
+   "line": 80828,
+   "snippet": "set dpt=function Vfo",
+   "note": "dpt = Vfo.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS_TIMEOUT",
+   "source": "war3map-recovered.j",
+   "line": 31509,
+   "snippet": "if Ct[afo]!=0 then\ncall DisplayTimedTextToPlayer(Player(afo),0.,0.,10.,\"|cffa29091[패배]|r 보스를 시간내에 잡지 못해 |cffff0000패배|r하셨습니다.\")\ncall Xlo(afo)",
+   "note": "Boss alive at end of a boss round -> player eliminated.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS_CT_INC",
+   "source": "war3map-recovered.j",
+   "line": 58292,
+   "snippet": "set Ct[K0o]=Ct[K0o]+1",
+   "note": "Boss spawn increments Ct (all difficulties).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.BOSS_CT_DEC",
+   "source": "war3map-recovered.j",
+   "line": 74252,
+   "snippet": "set Ct[plt]=Ct[plt]-1",
+   "note": "Boss death decrements Ct.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HANGBEOP_GATE",
+   "source": "war3map-recovered.j",
+   "line": 5883,
+   "snippet": "if Dk<20 then",
+   "note": "HPo/ALo: 항법 only from round 20.",
+   "occurrences": 5
+  },
+  {
+   "rule": "ordr.rules.HANGBEOP_CHOOSE",
+   "source": "war3map-recovered.j",
+   "line": 14556,
+   "snippet": "local integer aPo=S2I(BlzGetTriggerSyncData())",
+   "note": "HPo: chosen index from UI sync (NAVI_1IDX) -> UPo(aPo, player).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HANGBEOP_SYNC",
+   "source": "war3map-recovered.j",
+   "line": 83337,
+   "snippet": "call AcF(\"NAVI_1IDX\",Dxt)",
+   "note": "NAVI_1IDX sync -> Dxt = HPo.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.WILDCARD_GRANT",
+   "source": "war3map-recovered.j",
+   "line": 5707,
+   "snippet": "call mkF(wW[EPo],$41303943,true)\ncall SetUnitAbilityLevel(wW[EPo],$41303943,3)",
+   "note": "UPo SPo==2 (긴급소집): A09C wildcard with 3 charges.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.WILDCARD_SPECIAL",
+   "source": "war3map-recovered.j",
+   "line": 26741,
+   "snippet": "if GetUnitAbilityLevel(icF,$41304241)<=0 and GetUnitTypeId(icF)!=$68303143 and GetUnitTypeId(icF)!=$68303135 then",
+   "note": "RcF: target must be 특별 (A0BA, or h01C/h015).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.WILDCARD_CLONE",
+   "source": "war3map-recovered.j",
+   "line": 26749,
+   "snippet": "set bj_lastCreatedUnit=CreateUnit(Player(PcF),GetUnitTypeId(icF),LcF,mcF,bj_UNIT_FACING)",
+   "note": "RcF: creates a copy of the target unit type.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SELECT_WISP",
+   "source": "war3map-recovered.j",
+   "line": 8140,
+   "snippet": "if GetUnitTypeId(GetTriggerUnit())!=$65303138 then",
+   "note": "e018 흔함선택위습 handlers (CKt etc.) turn it into a chosen common (not used by policy yet).",
+   "occurrences": 9
+  },
+  {
+   "rule": "ordr.rules.TRAIT_BUY",
+   "source": "war3map-recovered.j",
+   "line": 31066,
+   "snippet": "\"|cffa548fc[아이템 구매]|r |cff1e90ff특성포인트 1|r 획득\"",
+   "note": "h0AL (15000g at h08C) gives 1 trait point (FOOD_USED); not used by policy yet.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ABSALOM_REG",
+   "source": "war3map-recovered.j",
+   "line": 83138,
+   "snippet": "call Kdt(14,$68303639,Qxt)",
+   "note": "h069 (500g+1 lumber, utra of h062/h08C) handled by Qxt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ABSALOM_FN",
+   "source": "war3map-recovered.j",
+   "line": 80579,
+   "snippet": "set Qxt=function mnF",
+   "note": "Qxt = mnF.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ABSALOM_ROLL",
+   "source": "war3map-recovered.j",
+   "line": 61121,
+   "snippet": "set CE[hnF]=CE[hnF]+1\nif Mto(1,$64)<=55 then",
+   "note": "mnF: 55% fail.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ABSALOM_FAIL",
+   "source": "war3map-recovered.j",
+   "line": 61124,
+   "snippet": "set bj_lastCreatedUnit=CreateUnit(Player(hnF),$68303048,inF,cnF,bj_UNIT_FACING)",
+   "note": "fail -> h00H 좀비 consolation.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.ABSALOM_WIN",
+   "source": "war3map-recovered.j",
+   "line": 61129,
+   "snippet": "set bj_lastCreatedUnit=CreateUnit(Player(hnF),$68303130,inF,cnF,bj_UNIT_FACING)",
+   "note": "success -> h010 압살롬.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGHU_REG",
+   "source": "war3map-recovered.j",
+   "line": 83227,
+   "snippet": "call Kdt(14,$68303644,Ixt)",
+   "note": "h06D (2000g+4 lumber) handled by Ixt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGHU_FN",
+   "source": "war3map-recovered.j",
+   "line": 80580,
+   "snippet": "set Ixt=function YnF",
+   "note": "Ixt = YnF.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGHU_FAILROLL",
+   "source": "war3map-recovered.j",
+   "line": 33798,
+   "snippet": "set EE[GnF]=EE[GnF]+1\nif Mto(1,$64)<=30 then",
+   "note": "YnF: 30% fail.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGHU_FAIL",
+   "source": "war3map-recovered.j",
+   "line": 33801,
+   "snippet": "set bj_lastCreatedUnit=CreateUnit(Player(GnF),$68303647,rnF,RnF,bj_UNIT_FACING)",
+   "note": "fail -> h06G 행운의 토큰 (no attack; modeled as nothing).",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.rules.HIGHU_RAYLEIGH",
+   "source": "war3map-recovered.j",
+   "line": 33817,
+   "snippet": "if pv[GnF]!=1 and Mto(1,$64)<=4 then",
+   "note": "4% h05X unless pv==1.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGHU_XN",
+   "source": "war3map-recovered.j",
+   "line": 33794,
+   "snippet": "set XnF=50",
+   "note": "EU vs CU split 50/50 (0 if pv==1).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGHU_EU",
+   "source": "war3map-recovered.j",
+   "line": 33834,
+   "snippet": "set bj_lastCreatedUnit=PlaceRandomUnit(EU,Player(GnF),rnF,RnF,bj_UNIT_FACING)",
+   "note": "-> EU (특별) pool.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGHU_CU",
+   "source": "war3map-recovered.j",
+   "line": 33839,
+   "snippet": "set bj_lastCreatedUnit=PlaceRandomUnit(CU,Player(GnF),rnF,RnF,bj_UNIT_FACING)",
+   "note": "-> CU (희귀) pool.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HIGHU_EXCHANGE_BAN",
+   "source": "war3map-recovered.j",
+   "line": 5619,
+   "snippet": "set pv[hPo]=3\ncall SetPlayerTechMaxAllowed(Player(hPo),$68303644,0)",
+   "note": "환전소 항법 disables h06D (policy does not pick it).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.TRAIT_REG",
+   "source": "war3map-recovered.j",
+   "line": 83084,
+   "snippet": "call Kdt(13,$6830414c,fst)",
+   "note": "h0AL sold -> fst.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.TRAIT_FN",
+   "source": "war3map-recovered.j",
+   "line": 80575,
+   "snippet": "set fst=function VMt",
+   "note": "fst = VMt (+1 FOOD_USED).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OUT_REG",
+   "source": "war3map-recovered.j",
+   "line": 81713,
+   "snippet": "call Kdt(12,$41313134,A8)",
+   "note": "A114 cast -> A8.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OUT_FN",
+   "source": "war3map-recovered.j",
+   "line": 79924,
+   "snippet": "set A8=function out",
+   "note": "A8 = out.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OUT_LEGEND",
+   "source": "war3map-recovered.j",
+   "line": 63462,
+   "snippet": "if GetUnitAbilityLevel(GetSpellTargetUnit(),$41393132)<=0 then",
+   "note": "out: target must be 전설 (A912); own or Player(7) unit.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OUT_SPEND",
+   "source": "war3map-recovered.j",
+   "line": 63471,
+   "snippet": "call SetPlayerState(GetTriggerPlayer(),PLAYER_STATE_RESOURCE_FOOD_USED,GetPlayerState(GetTriggerPlayer(),PLAYER_STATE_RESOURCE_FOOD_USED)-1)",
+   "note": "out spends 1 trait point then TriggerExecute(Zt) (W8 action not decoded -> not modeled).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OUT_ZT",
+   "source": "war3map-recovered.j",
+   "line": 81712,
+   "snippet": "call TriggerAddAction(Zt,W8)",
+   "note": "out -> TriggerExecute(Zt) -> W8.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OUT_W8",
+   "source": "war3map-recovered.j",
+   "line": 79923,
+   "snippet": "set W8=function Fut",
+   "note": "W8 = Fut (미러미러열매 복사).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OUT_COPY",
+   "source": "war3map-recovered.j",
+   "line": 12941,
+   "snippet": "call BBF(as,2,CreateUnitAtLoc(GetOwningPlayer(LoadUnitHandle(KR,0,as*$1f4)),GetUnitTypeId(LoadUnitHandle(KR,0,as*$1f4+1)),LoadLocationHandle(ZR,0,as*$1f4),bj_UNIT_FACING))",
+   "note": "Fut stage 2: caster owner gets a unit of the target's type.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OUT_REMOVE",
+   "source": "war3map-recovered.j",
+   "line": 12481,
+   "snippet": "call tso(LoadUnitHandle(KR,0,as*$1f4))",
+   "note": "caster (h08S) is removed (tso = hide+kill).",
+   "occurrences": 4
+  },
+  {
+   "rule": "ordr.rules.OUT_OWNER",
+   "source": "war3map-recovered.j",
+   "line": 63458,
+   "snippet": "if GetOwningPlayer(GetSpellTargetUnit())!=Player(7) and GetOwningPlayer(GetSpellTargetUnit())!=GetTriggerPlayer() then",
+   "note": "target: own or Player(7) recipe-board unit.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SELL_UNCOMMON",
+   "source": "war3map-recovered.j",
+   "line": 69322,
+   "snippet": "안흔함 유닛을 판매하여 |cff7ad823목재 1개|r 획득!",
+   "note": "s9F (A0B8 on 안흔함): Mto(1,$64)<=50 -> yEt 1 (:69315/:69317), then an independent Mto(1,$64)<=20 -> lumber (:69321) that runs on BOTH outcomes. Modelled as sell:uncommon:<uid>; the earlier NOT-modeled note is superseded - the grant is implemented. Whether to spend a copy on the sale is the player's decision, exposed as a policy action; no built-in policy decides it.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SELL_SHIP",
+   "source": "war3map-recovered.j",
+   "line": 74470,
+   "snippet": "해적선 유닛을 판매하여 |cffff8200선택위습 1개|r 및 |cff7ad823목재 1개|r 획득!",
+   "note": "w5o: ship sale -> 1 select wisp + 1 lumber; NOT modeled.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OTAMA_LUMBER",
+   "source": "war3map-recovered.j",
+   "line": 12352,
+   "snippet": "call SetPlayerState(Player(tbo),PLAYER_STATE_RESOURCE_LUMBER,GetPlayerState(Player(tbo),PLAYER_STATE_RESOURCE_LUMBER)+16)",
+   "note": "Fbo: h05P 오타마 A0LQ on own unit -> +16 lumber (once); NOT modeled.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.CREEP1",
+   "source": "war3map-recovered.j",
+   "line": 73603,
+   "snippet": "|cffff00001단계 크립|r을 사냥하여 모든 플레이어에게 |cffffd7001000 골드|r 와 |cff7ad8231 목재|r를 지급합니다.",
+   "note": "vDt: n00E (360000 HP, armor 27) -> 1000g+1 lumber, spawns n00F; NOT modeled (army leaves line).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.CREEP2",
+   "source": "war3map-recovered.j",
+   "line": 10070,
+   "snippet": "|cffff00002단계 크립|r을 사냥하여 |cff7ad8237 목재|r 획득!",
+   "note": "EDt: n00F (1,000,000 HP, armor 125) -> 7 lumber or ship+2; NOT modeled.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.DMG_AVO",
+   "source": "war3map-recovered.j",
+   "line": 4482,
+   "snippet": "call UnitDamageTarget(eVo,TVo,lVo,true,false,wVo,DVo,WEAPON_TYPE_WHOKNOWS)",
+   "note": "aVo passes the handler's attacktype/damagetype; E9 reads them per proc.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SHIP_SALE_REG",
+   "source": "war3map-recovered.j",
+   "line": 83548,
+   "snippet": "call Kdt(12,$41304242,rWt)",
+   "note": "A0BB (ship sell) -> rWt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SHIP_SALE_FN",
+   "source": "war3map-recovered.j",
+   "line": 80706,
+   "snippet": "set rWt=function w5o",
+   "note": "rWt = w5o.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SHIP_SALE_WISP",
+   "source": "war3map-recovered.j",
+   "line": 74471,
+   "snippet": "call XEt(Player(K5o),1)",
+   "note": "w5o: +1 select wisp (XEt creates e018).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SHIP_SALE_WOOD",
+   "source": "war3map-recovered.j",
+   "line": 74473,
+   "snippet": "call SetPlayerState(y5o,PLAYER_STATE_RESOURCE_LUMBER,GetPlayerState(y5o,PLAYER_STATE_RESOURCE_LUMBER)+1)",
+   "note": "w5o: +1 lumber.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.XET_E018",
+   "source": "war3map-recovered.j",
+   "line": 4748,
+   "snippet": "call DUt(mEt,$65303138,GEt,rEt,REt,bj_UNIT_FACING)",
+   "note": "XEt spawns GEt e018 select wisps.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.SELECT_UV1",
+   "source": "war3map-recovered.j",
+   "line": 8148,
+   "snippet": "call aPt(OKt,uv[1])",
+   "note": "CKt (region Ki): e018 -> uv[1]; sibling handlers cover uv[1..9] (all 9 commons choosable).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OTAMA_REG",
+   "source": "war3map-recovered.j",
+   "line": 82624,
+   "snippet": "call Kdt(12,$41304c51,NFt)",
+   "note": "A0LQ -> NFt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OTAMA_FN",
+   "source": "war3map-recovered.j",
+   "line": 80379,
+   "snippet": "set NFt=function Fbo",
+   "note": "NFt = Fbo.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.OTAMA_OWN",
+   "source": "war3map-recovered.j",
+   "line": 12351,
+   "snippet": "if GetOwningPlayer(GetSpellTargetUnit())==Player(tbo) then",
+   "note": "Fbo: target own unit -> +16 lumber, A0LQ removed (once).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY_START",
+   "source": "war3map-recovered.j",
+   "line": 68391,
+   "snippet": "call TriggerEvaluate(LoadTriggerHandle(RF,11,0))",
+   "note": "r7F (oQ, evaluated at A5t game setup) spawns story 1.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY_SOLO",
+   "source": "war3map-recovered.j",
+   "line": 68406,
+   "snippet": "elseif m7F==1 then\ncall SetPlayerTechResearched(Player(5),$5230324b,1)\ncall SetPlayerTechResearched(Player(5),$52303252,1)\ncall SetPlayerTechResearched(Player(5),$52303231,1)",
+   "note": "solo: R02K/R02R/R021 (rhpo -5/-10/-25%) on story units.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY1_SPAWN",
+   "source": "war3map-recovered.j",
+   "line": 34048,
+   "snippet": "local unit R7F=CreateUnit(Player(5),$6e303030,GetRectCenterX(Oc),GetRectCenterY(Oc),bj_UNIT_FACING)",
+   "note": "story 1 n000 로그타운 at Oc.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY1_REWARD",
+   "source": "war3map-recovered.j",
+   "line": 71402,
+   "snippet": "call SetPlayerState(P7F,PLAYER_STATE_RESOURCE_GOLD,GetPlayerState(P7F,PLAYER_STATE_RESOURCE_GOLD)+$b4)\ncall XEt(Player(U7F),3)",
+   "note": "180g + 3 select wisps.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY1_MVP",
+   "source": "war3map-recovered.j",
+   "line": 71408,
+   "snippet": "call CuF(Player(TY),$1f4)\ncall yEt(Player(TY),1)",
+   "note": "MVP: +500g, +1 random wisp.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY1_NEXT",
+   "source": "war3map-recovered.j",
+   "line": 71422,
+   "snippet": "set WS[0]=aY\ncall L7F()\ncall TriggerEvaluate(qF)\ncall TriggerEvaluate(LoadTriggerHandle(RF,11,1))",
+   "note": "completion -> next story.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY2_LINK",
+   "source": "war3map-recovered.j",
+   "line": 83506,
+   "snippet": "call IcF(1,HNt)",
+   "note": "index 1 -> HNt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY2_SPAWN",
+   "source": "war3map-recovered.j",
+   "line": 4167,
+   "snippet": "local unit x1F=CreateUnit(Player(5),$6e303032,GetRectCenterX(Oc),GetRectCenterY(Oc),bj_UNIT_FACING)",
+   "note": "story 2 n002 알라바스타.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY2_REWARD",
+   "source": "war3map-recovered.j",
+   "line": 63952,
+   "snippet": "call SetPlayerState(I1F,PLAYER_STATE_RESOURCE_GOLD,GetPlayerState(I1F,PLAYER_STATE_RESOURCE_GOLD)+$320)\ncall XEt(Player(f7F),3)",
+   "note": "800g + 3 select wisps.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY2_MVP",
+   "source": "war3map-recovered.j",
+   "line": 63958,
+   "snippet": "call CuF(Player(dY),$5dc)\ncall yEt(Player(dY),1)",
+   "note": "MVP +1500g +1 random wisp.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY3_SPAWN",
+   "source": "war3map-recovered.j",
+   "line": 28083,
+   "snippet": "local unit Y1F=CreateUnit(Player(5),$6e303033,GetRectCenterX(Oc),GetRectCenterY(Oc),bj_UNIT_FACING)",
+   "note": "story 3 n003 하늘섬.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY3_REWARD",
+   "source": "war3map-recovered.j",
+   "line": 17794,
+   "snippet": "call SetPlayerState(Z1F,PLAYER_STATE_RESOURCE_GOLD,GetPlayerState(Z1F,PLAYER_STATE_RESOURCE_GOLD)+$3e8)\ncall XEt(Player(G1F),4)",
+   "note": "1000g + 4 select wisps (+2 e017 via mUt, not modeled).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY3_MVP",
+   "source": "war3map-recovered.j",
+   "line": 17801,
+   "snippet": "call CuF(Player(WM),$9c4)\ncall yEt(Player(WM),1)",
+   "note": "MVP +2500g +1 random wisp.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.DWT_REG",
+   "source": "war3map-recovered.j",
+   "line": 83280,
+   "snippet": "call Kdt(12,$41303832,Oxt)",
+   "note": "A082 (on 도움소 h08A) -> Oxt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.DWT_FN",
+   "source": "war3map-recovered.j",
+   "line": 80588,
+   "snippet": "set Oxt=function dwt",
+   "note": "Oxt = dwt.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.DWT_XET",
+   "source": "war3map-recovered.j",
+   "line": 49764,
+   "snippet": "call XEt(Player(Bwt),1)",
+   "note": "dwt: 1 trait point -> 1 select wisp.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.REROLL_COUNT",
+   "source": "war3map-recovered.j",
+   "line": 57272,
+   "snippet": "set Cv[Aoo]=2",
+   "note": "A0YE reroll: 2 uses per player.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.REROLL_RANGE",
+   "source": "war3map-recovered.j",
+   "line": 58547,
+   "snippet": "set wCF=Mto(0,41)",
+   "note": "reroll draws oO[0..41]; h05X is oO[42] -> reroll can never give h05X (not modeled).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY4_SPAWN",
+   "source": "war3map-recovered.j",
+   "line": 61311,
+   "snippet": "local unit O5F=CreateUnit(Player(5),$6e303034,GetRectCenterX(Oc),GetRectCenterY(Oc),bj_UNIT_FACING)",
+   "note": "story 4 n004 워터세븐.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY4_GOLD",
+   "source": "war3map-recovered.j",
+   "line": 7647,
+   "snippet": "call SetPlayerState(A5F,PLAYER_STATE_RESOURCE_GOLD,GetPlayerState(A5F,PLAYER_STATE_RESOURCE_GOLD)+$7d0)",
+   "note": "story4: 2000g.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY4_WOOD",
+   "source": "war3map-recovered.j",
+   "line": 7649,
+   "snippet": "call SetPlayerState(A5F,PLAYER_STATE_RESOURCE_LUMBER,GetPlayerState(A5F,PLAYER_STATE_RESOURCE_LUMBER)+1)",
+   "note": "story4: +1 lumber.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY4_UNITS",
+   "source": "war3map-recovered.j",
+   "line": 7650,
+   "snippet": "call mUt(Player(I5F),1)\nset A5F=Player(I5F)\nset Q5F=GetRectCenterX(Qc)\nset p5F=GetRectCenterY(Qc)\ncall DUt(A5F,$65303136,2,Q5F,p5F,bj_UNIT_FACING)",
+   "note": "story4: 1 e017 + 2 e016.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY4_MVP",
+   "source": "war3map-recovered.j",
+   "line": 7659,
+   "snippet": "call CuF(Player(hM),$bb8)\ncall yEt(Player(hM),1)",
+   "note": "story4 MVP: +3000g +1 random wisp.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY5_SPAWN",
+   "source": "war3map-recovered.j",
+   "line": 51201,
+   "snippet": "local unit B5F=CreateUnit(Player(5),$6e303035,GetRectCenterX(Oc),GetRectCenterY(Oc),bj_UNIT_FACING)",
+   "note": "story 5 n005 스릴러바크.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY5_GOLD",
+   "source": "war3map-recovered.j",
+   "line": 70457,
+   "snippet": "call SetPlayerState(Z5F,PLAYER_STATE_RESOURCE_GOLD,GetPlayerState(Z5F,PLAYER_STATE_RESOURCE_GOLD)+$bb8)",
+   "note": "story5: 3000g.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY5_UNITS",
+   "source": "war3map-recovered.j",
+   "line": 70460,
+   "snippet": "call mUt(Player(g5F),2)\nset Z5F=Player(g5F)\nset Y5F=GetRectCenterX(Qc)\nset M5F=GetRectCenterY(Qc)\ncall DUt(Z5F,$65303136,2,Y5F,M5F,bj_UNIT_FACING)",
+   "note": "story5: 2 e017 + 2 e016.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY5_MVP",
+   "source": "war3map-recovered.j",
+   "line": 70555,
+   "snippet": "call CuF(Player(YM),$1388)\ncall yEt(Player(YM),1)",
+   "note": "story5 MVP: +5000g +1 random wisp.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY6_SPAWN",
+   "source": "war3map-recovered.j",
+   "line": 33476,
+   "snippet": "local unit g9Q=CreateUnit(Player(5),$6e303036,GetRectCenterX(Oc),GetRectCenterY(Oc),bj_UNIT_FACING)",
+   "note": "story 6 n006 샤봉디제도.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY6_GOLD",
+   "source": "war3map-recovered.j",
+   "line": 19943,
+   "snippet": "call SetPlayerState(C9Q,PLAYER_STATE_RESOURCE_GOLD,GetPlayerState(C9Q,PLAYER_STATE_RESOURCE_GOLD)+$fa0)",
+   "note": "story6: 4000g.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY6_WOOD",
+   "source": "war3map-recovered.j",
+   "line": 19945,
+   "snippet": "call SetPlayerState(C9Q,PLAYER_STATE_RESOURCE_LUMBER,GetPlayerState(C9Q,PLAYER_STATE_RESOURCE_LUMBER)+3)",
+   "note": "story6: +3 lumber.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY6_UNITS",
+   "source": "war3map-recovered.j",
+   "line": 19946,
+   "snippet": "call mUt(Player(n9Q),2)\nset C9Q=Player(n9Q)\nset E9Q=GetRectCenterX(Qc)\nset U9Q=GetRectCenterY(Qc)\ncall DUt(C9Q,$65303136,3,E9Q,U9Q,bj_UNIT_FACING)",
+   "note": "story6: 2 e017 + 3 e016.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.STORY6_MVP",
+   "source": "war3map-recovered.j",
+   "line": 20040,
+   "snippet": "call XEt(Player(BM),1)",
+   "note": "story6 MVP: +1 select wisp (no CuF).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.E016_POOL",
+   "source": "war3map-recovered.j",
+   "line": 49784,
+   "snippet": "set bj_lastCreatedUnit=PlaceRandomUnit(oS,Player(lxF),axF,VxF,bj_UNIT_FACING)",
+   "note": "e016 특별위습 -> random from oS (not choosable).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.E017_POOL",
+   "source": "war3map-recovered.j",
+   "line": 7162,
+   "snippet": "set bj_lastCreatedUnit=PlaceRandomUnit(KE,Player(ljF),ajF,VjF,bj_UNIT_FACING)",
+   "note": "e017 안흔함위습 -> random from KE (=TO commons-tier 안흔함).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HANGBEOP_ILSEOK",
+   "source": "war3map-recovered.j",
+   "line": 5697,
+   "snippet": "set Fv[EPo]=\"일석이조\"",
+   "note": "UPo SPo==1: 일석이조 (retro yEt from counters); not selected by policy.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.HANGBEOP_TRAITENG",
+   "source": "war3map-recovered.j",
+   "line": 5730,
+   "snippet": "set Fv[EPo]=\"특성공학\"",
+   "note": "UPo SPo==3: +1 trait, disables A082; worse than 긴급소집 on 32-seed (18 vs 22).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.NAVI_TREES",
+   "source": "war3map-recovered.j",
+   "line": 83337,
+   "snippet": "call AcF(\"NAVI_1IDX\",Dxt)\ncall AcF(\"NAVI_2IDX\",lxt)\ncall AcF(\"NAVI_3IDX\",axt)\ncall AcF(\"NAVI_4IDX\",Vxt)\ncall AcF(\"NAVI_5IDX\",Hxt)",
+   "note": "five NAVI sync channels (연합/other trees).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.rules.NAVI_LATCH",
+   "source": "war3map-recovered.j",
+   "line": 14562,
+   "snippet": "if DW[VPo]then\nreturn\nendif\nset DW[VPo]=true\ncall UPo(aPo,VPo)",
+   "note": "HPo NAVI_1: DW latch => only one 항법; no second late pick.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['creep1']",
+   "source": "war3map-recovered.j",
+   "line": 19046,
+   "snippet": "set PDt=CreateUnit(Player(5),$6e303045,iDt,cDt,bj_UNIT_FACING)",
+   "note": "Hidden creep 1 unit n00E is spawned by the map.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['creep2']",
+   "source": "war3map-recovered.j",
+   "line": 73613,
+   "snippet": "set pDt=CreateUnit(Player(5),$6e303046,WDt,ADt,bj_UNIT_FACING)",
+   "note": "Hidden creep 2 unit n00F is spawned by the map.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['creep3']",
+   "source": "war3map-recovered.j",
+   "line": 10076,
+   "snippet": "set SDt=CreateUnit(Player(5),$6e303047,kDt,nDt,bj_UNIT_FACING)",
+   "note": "Hidden creep 3 unit n00G is spawned by the map.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['seaking']",
+   "source": "war3map-recovered.j",
+   "line": 36495,
+   "snippet": "set tC=CreateUnit(Player(5),$6f30324e,GetRectCenterX(tc),GetRectCenterY(tc),315.)",
+   "note": "Sea king unit o02N is spawned by the map.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['bell']",
+   "source": "war3map-recovered.j",
+   "line": 81354,
+   "snippet": "set rh=CreateDestructable($42303035,-9152.,-10432.,60.000,1.000,0)",
+   "note": "Golden bell destructable B005 is created by the map.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['door']",
+   "source": "war3map-recovered.j",
+   "line": 81353,
+   "snippet": "set Gh=CreateDestructable($42303034,9536.,-704.,180.000,1.300,0)",
+   "note": "Justice door destructable B004 is created by the map.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['ghosts']",
+   "source": "war3map-recovered.j",
+   "line": 81355,
+   "snippet": "set Rh=CreateDestructableZ($42303038,9280.,6528.,172.8,60.000,1.000,0)",
+   "note": "Ghost ship destructable B008 is created by the map.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['admiral']",
+   "source": "war3map-recovered.j",
+   "line": 6948,
+   "snippet": "call JcF($6f303251,tT)",
+   "note": "Admiral unit o02Q is created through the JcF reward path.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.episode.HIDDEN_UNITS['dressrosa']",
+   "source": "war3map-recovered.j",
+   "line": 31796,
+   "snippet": "local unit s4F=CreateUnit(Player(5),$6e303043,GetRectCenterX(Oc),GetRectCenterY(Oc),bj_UNIT_FACING)",
+   "note": "Dressrosa story target n00C is spawned at the Oc rect centre.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.STARTING_GOLD_GRANT",
+   "source": "war3map-recovered.j",
+   "line": 36405,
+   "snippet": "call SetPlayerState(g9o,Z9o,GetPlayerState(g9o,Z9o)+50)",
+   "note": "Confirming difficulty adds 50 gold after Z9o is set to gold.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.STARTING_TOWER",
+   "source": "war3map-recovered.j",
+   "line": 36411,
+   "snippet": "CreateUnit(Player(r9o),$48304334",
+   "note": "Confirming difficulty creates starting unit H0C4.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.STARTING_TOWER_B",
+   "source": "war3map-recovered.j",
+   "line": 36414,
+   "snippet": "CreateUnit(Player(r9o),$4830354d",
+   "note": "Confirming difficulty also creates starting unit H05M.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.CHEAP_GOLD_GAMBLE",
+   "source": "war3map-recovered.j",
+   "line": 83085,
+   "snippet": "Kdt(13,$68303646,txt)",
+   "note": "Selling h06F runs the cheap gold gamble.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.CHEAP_GOLD_WIN",
+   "source": "war3map-recovered.j",
+   "line": 10754,
+   "snippet": "set Coo=Mto(10,50)",
+   "note": "A roll above 25 pays 10 to 50 gold.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.SUPPLY_SELL",
+   "source": "war3map-recovered.j",
+   "line": 83276,
+   "snippet": "Kdt(13,$68304158,Wxt)",
+   "note": "Selling h0AX runs the supply reward.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.SUPPLY_GOLD",
+   "source": "war3map-recovered.j",
+   "line": 22435,
+   "snippet": "PLAYER_STATE_RESOURCE_GOLD)+30)",
+   "note": "The supply reward adds 30 gold.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.COMMON_GAMBLE",
+   "source": "war3map-recovered.j",
+   "line": 83242,
+   "snippet": "Kdt(14,$68303642,xxt)",
+   "note": "Training h06B is the common unit gamble.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.GAMBLE_FAIL",
+   "source": "war3map-recovered.j",
+   "line": 49518,
+   "snippet": "|cffFF0000실패!",
+   "note": "The common gamble fails on a roll of 15 or less out of 100.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.KILL_GOLD_PROC",
+   "source": "war3map-recovered.j",
+   "line": 63867,
+   "snippet": "if Mto(1,4)==3 then",
+   "note": "A line-unit death grants gold when the four-sided roll is 3.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.economy.KILL_GOLD_PAY",
+   "source": "war3map-recovered.j",
+   "line": 63870,
+   "snippet": "call CuF(Player(N0o),W0o)",
+   "note": "The proc pays the computed gold amount.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.combat.DAMAGE_SCALE",
+   "source": "war3map-recovered.j",
+   "line": 6871,
+   "snippet": ".79+.01*I2R(GetUnitAbilityLevel(",
+   "note": "Scripted hits multiply by 0.79 plus 0.01 times the line unit A11S level.",
+   "occurrences": 73
+  },
+  {
+   "rule": "ordr.combat.A11S_INIT",
+   "source": "war3map-recovered.j",
+   "line": 57269,
+   "snippet": "set lp[Aoo]=21",
+   "note": "Line-unit A11S level starts at 21, so the damage scale starts at 1.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.combat.DAMAGE_APPLY",
+   "source": "war3map-recovered.j",
+   "line": 4481,
+   "snippet": "set lVo=lVo*KVo",
+   "note": "aVo deals the rolled factor times the passed amount.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.combat.A11S_GROWTH_IM04",
+   "source": "war3map-recovered.j",
+   "line": 14691,
+   "snippet": "set lp[DVt]=lp[DVt]+20",
+   "note": "HVt :14691: the IM04 chat fusion ('dragon im', l0t() accepts the IM04 recipe) pays its owner +20.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.combat.A11S_GROWTH_TR05",
+   "source": "war3map-recovered.j",
+   "line": 22012,
+   "snippet": "set lp[Qmo]=lp[Qmo]+10",
+   "note": "Nmo :22012: the TR05 chat fusion ('lucci tr') pays its owner +10.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.combat.A11S_GROWTH_ITEM",
+   "source": "war3map-recovered.j",
+   "line": 15221,
+   "snippet": "set lp[mvo]=lp[mvo]+5",
+   "note": "Gvo :15221, the AI20 branch: every item grant path pays +5.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.combat.A11S_GROWTH_UNIT",
+   "source": "war3map-recovered.j",
+   "line": 51648,
+   "snippet": "set lp[aNo]=lp[aNo]+10",
+   "note": "fNo :51648/:51659: the world enter-region condition pays the owner +10 for a created h048 or h041.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.combat.A11S_SHRINK_TR29",
+   "source": "war3map-recovered.j",
+   "line": 27577,
+   "snippet": "set lp[jUo]=lp[jUo]-10",
+   "note": "SUo :27577: the TR29 chat fusion ('koby') pays its owner -10, the one reachable decrease.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.combat.ROLL_STEP",
+   "source": "war3map-recovered.j",
+   "line": 4117,
+   "snippet": "set OI=ModuloInteger($10dcd*OI+1,$7fffffff)",
+   "note": "Damage rolls step a linear congruential generator.",
+   "occurrences": 2
+  },
+  {
+   "rule": "ordr.lane.SPAWN_RECT",
+   "source": "war3map-recovered.j",
+   "line": 81241,
+   "snippet": "set Dc=Rect(-5024.,5600.,-4896.,5664.)",
+   "note": "Player 0 line units spawn in rect Dc.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.lane.NEXT_WAYPOINT",
+   "source": "war3map-recovered.j",
+   "line": 19086,
+   "snippet": "GetRectCenterX(lc)",
+   "note": "Entering Dc orders the unit to the center of rect lc.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.lane.COMBAT_RECT",
+   "source": "war3map-recovered.j",
+   "line": 81197,
+   "snippet": "set gh=Rect(-4832.,3168.,-4704.,3296.)",
+   "note": "Player 0 bought units are placed at the center of rect gh.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.lane.TOWER_RECT",
+   "source": "war3map-recovered.j",
+   "line": 81296,
+   "snippet": "set ic=Rect(-5888.,5664.,-5632.,5920.)",
+   "note": "Player 0 starting tower is created at the minimum corner of rect ic.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.lane.ORC_FILTER",
+   "source": "war3map-recovered.j",
+   "line": 7347,
+   "snippet": "return GetUnitRace(GetTriggerUnit())==RACE_ORC",
+   "note": "The spawn-rect enter trigger only orders orc units.",
+   "occurrences": 28
+  },
+  {
+   "rule": "ordr.lane.LEAVE_SPAWN",
+   "source": "war3map-recovered.j",
+   "line": 80739,
+   "snippet": "set pAt=function LGt",
+   "note": "The enter-Dc action is LGt, which orders a move to lc.",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.lane.MOVE_ORDER",
+   "source": "war3map-recovered.j",
+   "line": 19088,
+   "snippet": "call IssuePointOrder(GetTriggerUnit(),\"move\",cGt,PGt)",
+   "note": "Entering a loop rect orders the unit to the next rect centre (LGt :19085-:19089; 33 IssuePointOrder move sites map-wide).",
+   "occurrences": 1
+  },
+  {
+   "rule": "ordr.lane.PATHING_OFF",
+   "source": "war3map-recovered.j",
+   "line": 58317,
+   "snippet": "call SetUnitPathing(w0o,false)",
+   "note": "Early wave units (rounds 1-50) are spawned with pathing disabled (:58317), so wpm walkability does not apply to them; late waves g0o :52265 do not disable pathing.",
+   "occurrences": 1
+  }
+ ]
+}

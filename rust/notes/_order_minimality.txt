@@ -1,0 +1,26 @@
+order_minimality: how much of the family ordering actually matters?
+seeds 2004..2014, easy, argmax, MAX_STEPS 12000
+
+1100 vocabulary tokens, 1099 encodable, 1 without a carrier slot
+
+
+ARM SELF-CHECK  hand order of rank_of itself: must clear 10/10 or the harness is broken
+  hand order (rank_of)   clears 10/10  end rounds [41, 41, 41, 41, 41, 41, 41, 41, 41, 41]  stalled 0
+
+ARM 1  ADVANCE-FIRST: every family tied except advance on top
+  advance-first          clears  0/10  end rounds [5, 5, 4, 5, 5, 5, 5, 5, 5, 5]  stalled 0
+
+ARM 2  ADVANCE-NOT-LAST: every family tied except advance just above unranked
+  advance-not-last       clears 10/10  end rounds [41, 41, 41, 41, 41, 41, 41, 41, 41, 41]  stalled 0
+
+ARM 3  DENSITY BY ADVANCE POSITION: 200 random family orders
+
+  advance position -> orders that clear all seeds
+  position       orders   clearing
+  0 (first)           9          0
+  1-5                58          0
+  12-16              48         12
+  17 (last)          19          9
+  6-11               66          2
+
+  total: 23/200 random family orders clear all seeds (11.50%)

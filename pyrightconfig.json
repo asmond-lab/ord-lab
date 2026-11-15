@@ -1,0 +1,5 @@
+{
+  "extraPaths": ["."],
+  "include": ["ordr", "tests"],
+  "typeCheckingMode": "basic"
+}

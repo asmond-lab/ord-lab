@@ -1,0 +1,423 @@
+# Engine-external evidence (NOT from the map)
+
+The only rules source of this project is the `.w3x` map (SHA256 d79290d3...1976) and `war3map-recovered.j`
+(SHA256 e0f193b1...cbbcb). The items below come from OUTSIDE the map. They are allowed only because the user
+decided so (dates below) and each one is labelled `engine-external:` in code (`ordr/eval_preflight.py`
+`ENGINE_EXTERNAL_EVIDENCE`). Quotes are verbatim from the pages as fetched on 2026-11-10 (KST).
+
+## 1. PlaceRandomUnit sampling (user decision t30, 2026-11-10 04:00 KST)
+
+Map half (pinned by `tests/test_fidelity_blockers_are_evidenced.py`): 0 `SetRandomSeed`; 382
+`UnitPoolAddUnitType` adds, all weight `1.`; 14 pools, 13 drawn by the 13 `PlaceRandomUnit` call sites (SU never
+drawn); 368 members over the drawn pools; no rawcode added twice to a pool; every call site passes only
+player/x/y/`bj_UNIT_FACING`.
+
+### engine-external:jassdoc-random
+- URL: https://github.com/lep/jassdoc/blob/master/common.j (commit 509c14dd0f23e6847516b8a813478974268e9f44)
+- GetRandomInt: "@note **Desyncs!** The random number generator is a global, shared resource."
+- SetRandomSeed: "Sets the internal [PRNG's](https://en.wikipedia.org/wiki/Pseudorandom_number_generator) seed."
+- PlaceRandomUnit / UnitPoolAddUnitType: signature only ("native PlaceRandomUnit takes unitpool whichPool,
+  player forWhichPlayer, real x, real y, real facing returns unit"); jassdoc documents no sampling semantics.
+
+### engine-external:wc3c-unitpools
+- URL: https://wc3c.hiveworkshop.com/showthread.php?t=97706 (Pyrogasm, "Unitpools Tutorial", 11-06-2007)
+- "keep in mind that the bigger the number the more often the unit will be picked."
+- "As far as I know, weight should scale linearly. Thus, 15.00:100.00 is the same as 0.15:1.00."
+- Its example calls `UnitPoolRemoveUnitType(RandomPool, GetUnitTypeId(U))` after `PlaceRandomUnit` so the same hero
+  is not picked twice: a draw does not remove the entry (sampling with replacement).
+
+### engine-external:hive-random
+- URL: https://www.hiveworkshop.com/threads/random.286109/ (2016; linked from jassdoc GetRandomInt)
+- Hex-Rays decompile of GetRandomInt: "result = a1 + ((unsigned int)v3 * (unsigned __int64)(unsigned int)sub_6F011390(dword_6FAB73D8) >> 32);"
+- LeP: "Also notice that `SetRandomSeed` does stuff to init seed1 and seed2 which i have no idea about."
+
+### What this establishes, and what it does not
+- Established: per call, a weighted pick over the pool's entries, chance proportional to weight, entry not consumed;
+  one global engine PRNG that only `SetRandomSeed` seeds. With every weight `1.` that is a uniform draw.
+- Not established: the engine's state table / seeding, i.e. the exact sequence. No source documents
+  PlaceRandomUnit's internals directly; the weight semantics come from a community tutorial that hedges
+  ("As far as I know"). These are community sources, not Blizzard documentation.
+- Because the map never calls `SetRandomSeed`, no real game's draw sequence is reproducible either. The faithful
+  target is the distribution. The env draws `rng.choice(ep.pool(name))` over the full add-order pool list from its
+  seeded RNG on every call (independent, with replacement), which matches it.
+- Result: the `rng:` FIDELITY_BLOCKER moved to `RESOLVED_BLOCKERS` (text kept verbatim as `was`).
+
+## 2. ModuloInteger (user decision 2026-11-10 04:17 KST)
+
+### engine-external:blizzard-j-modulointeger
+- Source: Blizzard.j, the engine library shipped with Warcraft III (not part of the .w3x). `war3map-recovered.j`
+  calls ModuloInteger at 46 sites and never defines it.
+- Definition used: `local integer modulus = dividend - (dividend / divisor) * divisor`,
+  `if (modulus < 0) then set modulus = modulus + divisor endif`, `return modulus`
+  (ordr/combat.py `modulo_integer`). Accepted by the user; no behaviour change.
+
+## 3. Q005 / Player(7) board scope (user decision t30, 2026-11-10 04:00 KST)
+Map-only, listed here because it is a scope decision: the Player(7) board is filled by ISF :15993 only when dx is
+true (:5180), dx comes only from the 이세계 mode, and that mode needs difficulty HELL+ (:17827). Declared out of
+scope for EASY and NORMAL (`QUEST_OUT_OF_SCOPE`); HARD, HELL, GOD, NIGHTMARE and any `mode='isekai'` stay blocked.
+
+## Step36: the 'engine-approx' status (decision record)
+
+- 'engine-approx' is NOT 'full'. It is allowed only for a family whose map-data parts (w3u/w3a/w3t/war3map.j) are all modelled
+  and whose remaining residual is pure engine runtime behaviour (target acquisition, pathing, order semantics).
+- Each such family must list `engine_external` entries `{url, quote (verbatim), residual}`; the preflight family gate
+  (ordr/eval_preflight.py engine_approx_evidenced) treats the label as a gap otherwise (tests/test_step36_engine_approx.py).
+- Per user t32 (05:06 KST) the target engine is Warcraft III Reforged; each future entry must state the engine version
+  its source documents (e.g. "Reforged 1.3x" / "classic 1.26"), or "version not stated".
+- Step36 added no engine-external entries: no family's residual is engine-only yet (the open residuals are map data:
+  w3a casting time / cooldown, or env structure).
+
+## Step38: game clock for spell casts (decision record, 2026-11-10 KST)
+
+Verification note (2026-11-10, re-fetch from this host): both Hive URLs in this section
+(`casting-events-guide.228472`, `unit-immobilized-after-using-custom-ability.353857`) return **HTTP 403**, so their
+quotes cannot be re-verified now. They stay registered as the earlier fetch, but the Rust fidelity catalog does NOT
+carry them in `engine_external`: each clock family's `reason` marks those quotes **UNVERIFIED (403)** and the family
+rests on the `wc3-devkit` base-SLK mirror (re-fetched 2026-11-10, HTTP 200, 828,697 bytes) alone.
+
+Map half: every modelled cast handler is a Kdt(12, ability, ...) registration dispatched by gdt :53120-:53122 from a
+trigger on EVENT_PLAYER_UNIT_SPELL_EFFECT (:85466-:85467, Yb=gdt :79185), so the script body runs at SPELL_EFFECT.
+w3a gives acas (casting time) / acdn (cooldown) per ability; w3u gives the caster's ucpt (cast point) for 442 units.
+
+Engine half (quotes verbatim, fetched 2026-11-10; also in ordr/game_clock.ENGINE_EXTERNAL):
+- https://www.hiveworkshop.com/threads/casting-events-guide.228472/ (comment, Map Designer 2019) - version not stated:
+  "I learned from this tutorial that (Begins Channeling an ability) takes effect before cast time, while (begins casting
+  an ability) only takes effect after cast time has already finished." -> residual: acas precedes the effect.
+- same page: "2) Stop Order: This immediately stops/cancels the spell casting and can be issued at any time after "Begins
+  Channeling" and before "Finishes Casting"" -> residual: a stop/move order cancels a pending cast.
+- https://www.hiveworkshop.com/threads/unit-immobilized-after-using-custom-ability.353857/ (Uncle, 2024-05-15; Reforged
+  era, patch not stated): "Stage 1: A unit Begins casting an ability. ... The time spent doing this is tied directly to a
+  unit's Art - Animation - Cast Point field." and "Stage 2: A unit Starts the effect of an ability. The unit has finished
+  it's cast animation, the mana cost has been spent, the cooldown has started, and the effects of the ability SHOULD take
+  place." -> residuals: ucpt elapses before the effect; the cooldown starts at the effect.
+- https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/
+  AbilityData.slk (Cast1) and UnitWeapons.slk (castpt) - a game-data mirror, patch NOT labelled (not verified against
+  Reforged CASC): Cast1 AHpx 0, ANcl 0, AHta 0, Arsg 0, ANsg 0, AHtc 0; castpt Hvwd/hfoo/hpea/hrif/ogru 0.3, nfgo/ushd
+  0.5, others 0. Used only where the map has no override (A080 acas, ANcl/AHta acas, 966 units without ucpt).
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "base values for fields the map does not override"
+
+Decisions: effect time = order + acas + caster ucpt; cooldown per (caster, ability) from the effect; move/stop on the
+caster and a new order to the same caster cancel the pending cast; a casting unit does not attack until the effect;
+production (autonomous_rl.make_env) uses event step mode and a `wait` action that advances to the next landing or
+cooldown end on the 0.1 s tick grid; compat is unchanged. Mana is exact (amcs 0 or base Cost1 0). The Step38 clock
+evidence labelled recycle_uid, sell_rare/special/uncommon/loot, search and exchange:A0CI/A0DB/A0EZ/A0IY/A0JR
+engine-approx; the catalog as of 2026-11-10 (checked against the code) also carries advance, reroll, wildcard,
+exchange:A0BV and exchange:A0MA as engine-approx, on the Step43 A09C/order evidence. `trait` stays partial (unsupported
+traits); `wildcard` is no longer "kept partial" - that Step38 line is superseded by the promotion.
+
+
+## Step42: unit orders / movement (decision record, 2026-11-10 KST)
+User policy: labelled engine-external sources are allowed for advance/move_stop. Target: Warcraft III Reforged.
+
+### engine-external:jassdoc-order-ids
+- URL: https://github.com/lep/jassdoc/blob/master/common.j (fetched 2026-11-10 KST; engine version not stated on the order-id notes; file comments cite patches through 3.0.0.24268)
+- Verbatim (EVENT_UNIT_ISSUED_ORDER): `Hold aka "holdposition", 851993` / `Stop current action aka "stop", 851972`
+- Verbatim (EVENT_UNIT_ISSUED_POINT_ORDER): `Move somewhere on the map aka "move", 851986` / `Right click to move somewhre aka "smart", 851971` / `Patrol aka "patrol", 851990`
+- Verbatim (EVENT_UNIT_ISSUED_TARGET_ORDER): `Attack aka "attack", 851983` / also smart/patrol/move when the target is a widget
+- Also: `OrderId("humanbuild") == 851995` documents OrderId string→int; `OrderId2String` reverse.
+- Code table: `ordr/orders.py` ORDER_IDS / ORDER_EVIDENCE.
+
+### Map object data (NOT engine-external — war3map.w3u)
+- `umvs` movement speed, `umvt`/`umvr`/`ucol`: `ordr/world.motion_fields` (modified fields only; no base SLK inheritance).
+- `ua1r` attack 1 range: `ordr/episode` combat helpers from `_fields()`.
+- Env spatial move already advances along waypoints at `umvs * dt` (`env._speed` → `WORLD.advance_along`).
+
+### What this establishes, and what it does not
+- Established: numeric order IDs and which event class (ORDER / POINT / TARGET) each string belongs to; per-unit speeds/ranges from the map's w3u.
+- Not established / still missing for earned engine-approx:
+  1. **Engine pathfinding** (walkability mesh, collision, repath): no complete public Reforged algorithm cite matching runtime behaviour. move_stop still uses catalog waypoints, not IssuePointOrder pathing.
+  2. **attack / attack-move / patrol / smart as env actions**: IDs cited but not exposed; move_stop catalog is entry/exit/oc/start + stop only.
+  3. **advance native attack orders**: combat remains abstract lane DPS (`attack_in_range_lane` folded into advance), not IssueTargetOrder(attack)/acquisition. Replacing that is a combat-model change, not a citation gap alone.
+
+### Family status after Step42 evidence pack
+- `move_stop`: remains **partial**. Evidence recorded; residuals narrowed to `pathing (engine navmesh/collision uncited)`, `attack/patrol/smart orders (IDs cited, actions not modelled)`.
+- `advance`: remains **partial**. Order ID for attack cited; residual `native attack orders (abstract lane ≠ IssueTargetOrder acquisition)`.
+- Neither promoted to engine-approx: map halves are not complete for those residuals, and engine pathing/acquisition lack citable full semantics.
+
+## Step43 lane E: story ability base metadata (decision record, 2026-11-10 KST)
+
+Map half: `war3map.w3a` stores only modifications over a base ability. A904 has base `AId1` and `Idef` level 1 = 0;
+A04Q has base `Aegr`, 41 levels and `Def1/Def2/Def5/Def7/Def8` values (Def5 0.75 at level 1 .. 1.15 at level 41).
+
+Engine-external mirror (same file already cited in Step38; version/patch NOT labelled by the mirror):
+- URL: https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/AbilityData.slk
+- Verbatim rows: alias `AId1`, code `AIde`, comments `DefenseBonus (+1)`, `DataA1 = 1`; alias `Aegr`, code `AIdd`,
+  comments `Elune's Grace`, `DataA1 = 0.65`, `DataB1 = 1`, `DataE1 = 0.8`.
+- Field mapping URL (same commit): .../Input/AbilityMetaData.slk, rows `Idef` (`data = 1`, `useSpecific =
+  AIde,AId1,...`) and `Def1`/`Def2`/`Def5` (`data = 1/2/5`, `useSpecific = Adef,Amdf,AIdd`).
+
+What this establishes: A904's map value 0 is a DefenseBonus level of +0 (marker only). A04Q's Def* fields are the
+base ability's data slots 1/2/5/7/8; the mirror does not state their in-game meaning, so the story-unit ability is
+NOT modelled and stays a residual of `story_portal`. The family is not promoted to engine-approx.
+
+## Step43: order inventory, round clock, acquisition semantics (decision record, 2026-11-10 KST)
+
+### Map half (NOT engine-external)
+- Full `Issue*Order` inventory of `war3map-recovered.j`, parsed by `ordr/orders.py` (`inventory()` /
+  `summary()`; CSV at `scratch/step43/B/order_inventory.csv`): **571 call sites, 35 distinct order names**.
+  Native functions: IssueImmediateOrder 163, IssueTargetOrder 145, IssuePointOrderById 130, IssueTargetOrderById 55,
+  IssuePointOrder 29, IssueImmediateOrderById 16, IssueTargetOrderBJ 10, IssuePointOrderByIdLoc 9, IssuePointOrderLoc 9,
+  IssueImmediateOrderBJ 5. `IssuedOrderId` is a getter, not an issue call, and is excluded.
+- Player-command orders the map itself issues: `move` 33 (one `IssuePointOrder(GetTriggerUnit(),"move",...)` per
+  loop rect, e.g. LGt :19088), `stop` 105, `holdposition` 51, `attack` 21 + `attackonce` 1 (all inside ability
+  handlers / summoned units: fPt :5234, :11883-:11903, :22145, :25137, :32595, ...), `berserk` 4 (including the
+  enraged late-wave spawn :52287). The map issues **no** `patrol` and **no** `smart` (0 sites): those exist only
+  as player orders (or engine behaviour).
+- Round clock (`ordr/orders.py` `ROUND_CLOCK`; every cite is asserted by `tests/test_step43_advance_move_orders.py`):
+  rounds 1-50 use `set Tk=35` :28078 (boss rounds `set Tk=1` :28070), spent by `l0o` (`set Tk=Tk-1` :58286) on
+  `TimerStart(Kk,.5,true,SH)` :28079 with `SH=l0o` :79525; at `Tk==0` :58279 the timer pauses, `lk` drops and
+  `TriggerEvaluate(nQ)` :58282 runs; the tick ends with `TriggerEvaluate(WQ)` :58329 (WQ condition jH=n0o :84039).
+  Rounds 51-65 use the independent `uk`/`Yk` system: `set uk=35` :18899, `TimerStart(Yk,.5,true,nH)` :18900,
+  `nH=g0o` :79523, `set uk=uk-1` :52229, tick end :52306. The only round scheduler is `e9o` .5 s :36588 -> `H0o`
+  :14324, which starts a new round only while `lk==0`. Round-start bonus `n0o` :29287 runs from `Rk`'s action
+  :16551/:16553 (enabled by `s0o` :69246 via the nQ condition :80835) and from WQ :58329.
+- Wave unit data (war3map.w3u): all 60 `mv[]` wave units have `umvs` 300 and an `uacq` equal to the round number,
+  but **no `ua1r`/`ua1b`/`ua1c` override** - their attack fields inherit from a base SLK that is not in the .w3x.
+  Player line units h001-h009 carry `ua1r` 420 / `uacq` 420 / `umvs` 522.
+- Player-order reads: :6050/:6053 compare `GetIssuedOrderId()` with `OrderId("stop")`/`OrderId("smart")` and
+  `EVENT_UNIT_ISSUED_ORDER` listeners are registered per ability unit (e.g. :7869); no lane-combat handler
+  reacts to orders.
+- Pathing: `SetUnitPathing(w0o,false)` :58317 disables pathing for early wave units only; late waves g0o :52265 do
+  not disable it. 28 of the 33 move orders are rect-entry point orders on GetTriggerUnit (e.g. LGt :19088); the
+  other five are ability-handler moves on a loaded unit (CFF :7957-:7993).
+
+### engine-external:jassdoc-acquire-range
+- URL: https://github.com/lep/jassdoc/blob/master/common.j (fetched 2026-11-10 KST; native `SetUnitAcquireRange` @patch 1.00)
+- Verbatim: "Sets a unit's acquire range.  This is the value that a unit uses to choose targets to engage with.
+  Note that this is not the attack range.  When acquisition range is greater than attack range, the unit will
+  attempt to move towards acquired targets, and then attack."
+- Residual it documents: native target selection is an engine runtime using the unit's acquire range, distinct from
+  `ua1r`; no script order is involved.
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "acquisition is a separate uacq-driven engine step from attack range: the engine selects targets by uacq and walks the unit when uacq > ua1r; the env selects the nearest line unit within ua1r from the unit's station, with no uacq term and no chase"
+
+### engine-external:helper-uniteditor
+- URL: https://world-editor-tutorials.thehelper.net/uniteditor.php (fetched 2026-11-10 from this host, HTTP 200,
+  82,553 bytes; not part of the .w3x)
+- Verbatim (the `Combat - Acquisition Range (Real)` field entry): "Combat - Acquisition Range (Real) The range at
+  which a unit/building/hero will automatically look for targets, and move or attack the target as necessary. Note
+  that the attacking range of a unit/building/hero can never be greater than its acquisition range (see Unit Editor
+  field \"Combat - Attack x - Range\")."
+- Residual it documents: `ua1r` is a cap inside the acquisition radius rather than the engagement radius - the
+  page states the attack range can never exceed the acquisition range, which is the same relation the env omits when
+  it applies `ua1r` alone and never reads `uacq`.
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "ua1r is a cap inside the acquisition radius rather than the engagement radius: the env applies ua1r alone and never reads uacq (ordr.orders.MAP_ACQUIRE_RANGE_FIELD), so retarget cadence and the uacq > ua1r walk-to-target branch stay unmodelled"
+- Version risk: **version-silent**. The page documents the World Editor's field text, not a Warcraft III patch, and
+  states no engine version. It establishes the field's meaning, not Reforged runtime numbers; the tooltip is the
+  same text the Unit Editor ships, so the risk is that a later editor build rewords it, not that it names a patch.
+- Authority: `ordr/action_audit.py` labels `advance` `engine-approx`; the "advance stays partial" lines in the
+  Step42/Step43 sections below are superseded by that label, whose only residual is the acquisition entry above.
+
+### engine-external:jassdoc-prop-window
+- URL: https://github.com/lep/jassdoc/blob/master/common.j (fetched 2026-11-10 KST; native `SetUnitPropWindow` @patch 1.00)
+- Verbatim: "The propulsion window determines at which facing angle difference to the target command's location
+  (move, attack, patrol, smart) a unit will begin to move if movement is required to fulfil the command, or if it
+  will turn without movement."
+- Residual it documents: move/attack/patrol/smart share one engine movement gate (facing/prop window); the env's
+  abstraction has no facing or propulsion model.
+
+### What this establishes, and what it does not
+- Established: which orders the map issues and where; the map's two 0.5 s round-tick systems and their budgets;
+  per-unit speed/range from w3u; that acquisition and propulsion are engine-side (quoted above).
+- Not established: `SetUnitPathing` semantics (jassdoc gives only the signature) and any Reforged navmesh/collision
+  algorithm; wave-unit attack range (base SLK absent from the map); facing/prop-window and true target acquisition.
+- Family status: `advance` and `move_stop` stay **partial**. `advance` combat is the env's abstract lane model
+  (episode station distances + `ua1r`), not `IssueTargetOrder("attack")` acquisition, and wave attack data is absent
+  from the .w3x. `move_stop` exposes only catalog move/stop: the map's own moves are scripted point orders, and
+  player `attack`/`patrol`/`smart` are not env actions. No promotion is claimed and no preflight entry is added.
+
+## Step46: fuse_recipe engine-approx promotion (decision record, 2026-11-10 KST)
+
+Map half. `fuse_recipe` is complete on the map side: 267 recipes parse from the `SaveBoolean` heads, the UNIT/GOLD/WOOD/CHCT/IFCT/ITEM requirements and the gated/PICK paths are wired, and `MapData::recipe_cast_times` reads `acas@1` from `war3map.w3a` for all 267 recipe abilities (150 declare it: 146 at 0.06 s, 4 at 10.0 s; 117 declare none; `episode::tests::recipe_cast_times_match_the_measured_acas_distribution`). The only residual is the engine cast timeline: the cast is held open for the declared casting time, and the Rust env's `fuse:` action has no such clock.
+
+### engine-external:helper-ability-casting-time
+- URL: https://world-editor-tutorials.thehelper.net/cat_usersubmit.php?view=48088 (fetched 2026-11-10 from this host, HTTP 200; version not stated)
+- Verbatim (raw data `Cast1`): "Stats- Casting Time" time what is waited before ability is activated.
+- Residual it documents: a declared casting time is a wait the engine inserts before the ability activates; an instantaneous action does not charge it.
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "engine cast timeline: `MapData::recipe_cast_times` reads `acas@1` for all 267 recipe abilities (150 declare it - 146 at 0.06 s and 4 at 10.0 s - while 117 declare none), but the env's `fuse:` action has no clock to hold a cast open and applies the recipe instantaneously, so every declared casting time is uncharged."
+
+## Step46 review: move_stop and story_portal stay partial
+
+- `move_stop`: its first two residuals are engine-side (the wpm/w3e pathing grid and the engine's collision-driven crossing; the combat half is engine acquisition, and the map never issues `patrol` - 0 occurrences - while its five `GetIssuedOrderId` reads are cast/teleport helpers, test `clock::lane_combat_has_no_order_id_consumer_and_the_map_never_patrols`). It is NOT promoted because the third residual is an action-space gap: the port keeps one `army_xy` anchor and no per-unit traced position, so `move:<uid>`/`stop:<uid>` parse but are refused. That is a station-model limitation, not engine runtime evidenced outside the map, so the family stays partial.
+- `story_portal`: the pathing residual is engine-side (same wpm/w3e evidence), and every Easy-reachable payout is modelled. It is NOT promoted because the missing magic-damage source is map data: the story loop's stage hits come from `ua1t` as `IncomingAttack::Piercing`/`Other`, and the only `IncomingAttack::Magic` call is the `attacker_skill` trait-proc branch, not a map ability cast. Def5 is decoded in `story::apply_a04q` and covered by `story::tests`, but no map-sourced cast exercises it. The family stays partial.
+
+## Foundation 2026-11-15: out-of-episode re-audit (decision record, ORD LAB, 2026-11-15 KST)
+
+Engine-runtime residuals must not be tagged `out-of-episode` (that tag is only for map behaviour proven to have zero
+episode effect). `hidden` and `move_stop` were re-labelled `EngineApprox` on the entries below; `story_portal` and
+`trait` stay `Partial` and block (see rust/notes/FOUNDATION_20261115.md).
+
+### engine-external:jassdoc-enter-region
+- URL: https://github.com/lep/jassdoc/blob/master/common.j (commit 509c14dd0f23e6847516b8a813478974268e9f44, fetched 2026-11-15 KST; native `TriggerRegisterEnterRegion` @patch 1.00; engine version of the note not stated)
+- Verbatim (@note): "Units can enter a region by walking, being dispositioned by other game mechanisms, or programmatically (`SetUnitX`, `SetUnitY`, `SetUnitPosition`), or when they are created. Hidden, dead, and locust units can enter as well."
+- Verbatim (summary): "Registers when a unit enters a region."
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "region-entry dispatch is engine runtime: the engine fires the `ei` enter-region event once per entering unit and the handler reads that unit, while the port gates `env::parse_glyph` on the single army anchor inside `ei` and picks the decoder from the mask"
+- Family: `hidden`. Map half: `ScF` :4070-:4077 is `TriggerRegisterEnterRegion`; :83451 `call ScF(ei,gNt)`; `ei` :81332.
+
+### engine-external:w3x-format-wpm
+- URL: https://867380699.github.io/blog/2019/05/09/W3X_Files_Format (fetched 2026-11-15 KST from the ORD LAB box, HTTP 200; the page states "I did document here the current version used by Warcraft III Reforged"; last update 03/02/2020)
+- Verbatim: "Only one of these two file is used for pathing. Old War3 beta versions (<=1.21) use the "war3mapPath.tga". Since beta 1.30, Warcraft 3 uses a new file format instead: "war3map.wpm"."
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "engine pathfinding: the engine routes unit movement over the `war3map.wpm` walk grid with collision and repath, while the port walks a straight polyline between cited rect centres at the slowest `umvs`"
+- What it does NOT establish: the engine's pathfinding algorithm, collision or repath timing. It establishes that walkability is
+  engine input read from `war3map.wpm` (the port parses the same grid in `pathing::PathGrid`), so routing over it is engine
+  runtime. The straight-line travel is an approximation of that runtime, which is what `EngineApprox` means; it is NOT Full.
+- Family: `move_stop` (also the travel residual of `story_portal`, which stays Partial for a map-data reason).
+
+### engine-external:jassdoc-acquire-range / jassdoc-prop-window (re-used for move_stop)
+- Same URLs and verbatim quotes as the Step43 entries above.
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "engine order semantics: target acquisition by acquire range and the chase toward acquired targets, the patrol return leg and smart's contextual target are engine runtime for `attack`/`patrol`/`smart`, while the port moves only the army station and lane combat stays the `advance` model"
+
+## Foundation checkpoint 11: hero attributes, XP and the map's gameplay constants (ORD LAB, 2026-11-15 KST)
+
+Map-side source (not engine-external, recorded for provenance): `war3mapMisc.txt` was missing from the unpack. It was
+extracted read-only from the truth map (SHA256 D79290D342F941B486052762F32180FDCA17C9E38562E51767859F0301581976) with the
+existing `StormLib.dll` (scratch/mpq_probe/extract_misc.py); a `war3map.w3i` re-extract through the same path is
+byte-identical to the unpack's copy. Its `[Misc]` values replace the stock `MiscGame.txt` defaults wherever present
+(`misc::GameplayConstants`): StrAttackBonus=800, AgiAttackSpeedBonus=0.01, DefenseArmor=0.02, MaxHeroLevel=24,
+NeedHeroXP=33,75,116,152 with NeedHeroXPFormulaA=1.03/B=15, HeroExpRange=0 and the eight DamageBonus rows.
+
+### engine-external:hive-hero-rawcode-case
+- URL: https://www.hiveworkshop.com/threads/lua-script-keeps-making-unit-a-hero.246699/ (fetched 2026-11-15 KST)
+- Verbatim: "WC3 uses the First letter to determine hero or non hero."
+- Use: `hero::is_hero_id` (the 58 `H0xx` rows on the non-hero parent `hrif` are heroes).
+
+### engine-external:warsmash-hero-attributes
+- URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/abilities/hero/CAbilityHero.java (fetched 2026-11-15 KST, HTTP 200; an open-source reimplementation, not Blizzard code)
+- Verbatim: "this.currentBase = this.base + (int) ((level - 1) * this.perLevelFactor);"
+- Verbatim: "(int) (primaryAttributeBase * gameplayConstants.getStrAttackBonus()));"
+- Verbatim: "final float agiAttackSpeedBonus = gameplayConstants.getAgiAttackSpeedBonus() * currentAgility;"
+- Use: `hero::HeroStats::attribute` / `primary_damage` / `attack_speed_bonus`.
+- CONTRARY note recorded honestly: the same file scales every `addXp` by the player's XP handicap
+  ("this.xp += xp * simulation.getPlayer(unit.getPlayerIndex()).getHandicapXP();"). The port does NOT apply the map's
+  `SetPlayerHandicapXP(Player(Aoo),.0)` (:57216) to scripted `AddHeroXP`/`SetHeroXP`; see the next entry for why.
+
+### engine-external:handicap-xp-kills-only
+- URL: https://thegenmaps.forumotion.net/t18-gui-jass-glossary-of-functions-names-commands (GUI action text, fetched 2026-11-15 KST)
+- Verbatim: "Hero - Make Player X Heroes gain 100.00% experience from future kills"
+- URL: https://github.com/lep/jassdoc/blob/master/common.j (native `AddHeroXP`)
+- Verbatim: "Adds the input value of experience to the hero unit specified."
+- Map consistency (map-side): with the handicap at 0 and `HeroExpRange=0` there is no kill XP at all, yet `AIF`
+  (:5394-:5411) grants abilities at hero levels 16/20/24 and `MaxHeroLevel` is 24; those levels are reachable only if the
+  scripted `AddHeroXP` (15 sites) and `SetHeroXP` (9 sites) are not zeroed by the handicap.
+- Residual: if the engine did scale scripted XP by the handicap, every scripted XP source would be zero; the port takes
+  the kill-only reading above and records the Warsmash disagreement.
+
+### engine-external:liquipedia-hero-experience
+- URL: https://liquipedia.net/warcraft/Experience (read through api.php wikitext 2026-11-15 KST; WebFetch is blocked)
+- Verbatim: "The experience needed to achieve a level is (Previous level's xp needed) + (100*Level)"
+- Use: the stock defaults (A=1, B=100, C=0, table 200) reproduce it in `misc::tests`; the map's own table and A/B
+  replace them through `GameplayConstants::need_hero_xp` (cumulative thresholds).
+
+### engine-external:liquipedia-armor
+- URL: https://liquipedia.net/warcraft/Armor (api.php wikitext, 2026-11-15 KST)
+- Verbatim: "Reduction = armor * 0.06 / (1 + 0.06 * armor)"
+- Verbatim: "Amplification = 2 - 0.94^armor"
+- Use: `misc::armor_multiplier_with(armor, k)` with k = the map's `DefenseArmor` (0.02); the stock k = 0.06 reproduces the
+  legacy curve (`misc::tests::stock_constants_reproduce_the_legacy_armour_curve`).
+### Foundation checkpoint 14-C - hero XP engine semantics (Warsmash, commit f9e0aeed4be372d6016519d0e97b384aa873f374)
+
+- URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/f9e0aeed4be372d6016519d0e97b384aa873f374/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/abilities/hero/CAbilityHero.java
+- Verbatim (setXp): "// In the original engine setXp is only called if the passed xp value > the" / "// hero's current xp." /
+  "// setXp cannot be used to decrease the hero's xp or level." followed by `if (newXpVal > this.xp) {` `addXp(...)`.
+- Verbatim (levelUpHero): `while ((this.heroLevel < gameplayConstants.getMaxHeroLevel())` ... `this.heroLevel++;` ...
+  `simulation.unitGainLevelEvent(unit, showEffect);` (the level event fires once per level inside the loop).
+- Use: `hero::HeroStats::raise_xp` (SetHeroXP raise-only; CQF :8210-:8211 with `AA<0` is therefore a no-op) and
+  `EpisodeState::hero_add_xp_at` (AIF :5394-:5411 once per level crossed). Pin:
+  `env::handler_tests::a_multi_level_gain_matches_the_stepwise_aif_and_set_hero_xp_never_lowers`.
+- Caveat: Warsmash is a reimplementation; the setXp comment states the original engine's behaviour. jassdoc
+  (commit 509c14dd) documents no semantics for `SetHeroXP` beyond its signature.
+## Foundation checkpoint 15 (2026-11-15): spell layer
+
+* `common.j` and `Blizzard.j`: jassdoc (lep/jassdoc) commit `97aa8c57c2d519eeda6cb09e34a599f76d34bcdd`,
+  vendored at `rust/crates/or-ordr-core/vendor/common.j` (SHA256 `DDA830E2…5CA3`) and `Blizzard.j`
+  (SHA256 `EF6DBC58…3632`). Used for native signatures and return types, constants
+  (`ATTACK_TYPE_NORMAL = ConvertAttackType(0)`, jassdoc: "Spell-damage is `ATTACK_TYPE_NORMAL`";
+  `DAMAGE_TYPE_NORMAL = ConvertDamageType(4)`, `DAMAGE_TYPE_UNIVERSAL = ConvertDamageType(26)`;
+  `EVENT_PLAYER_UNIT_ATTACKED = ConvertPlayerUnitEvent(18)`) and the Blizzard.j bodies the map calls.
+* JASS grammar and operator precedence: Warsmash `Jass.g4` (or < and < ==,!= < relational < +,- <
+  *,/ < unary not/negation).
+* Triggered damage and armour: Hive "WC3's Damage System" (hiveworkshop threads/wc3s-damage-system.279673)
+  and Liquipedia "Damage Calculation": only `DAMAGE_TYPE_NORMAL` is reduced by armour; enhanced,
+  universal and magic types ignore it. Conflict noted: compat `proc_amount` reduces enhanced damage;
+  compat left unchanged.
+* `UnitDamagePoint` damages every unit in the radius, allies included: Hive threads 206958, 33908,
+  25534, 123000.
+* Classic player constants for the VM (`GetBJMaxPlayers` 12, victim 13, extra 14, slots 16, passive 15,
+  aggressive 12): the map's `war3map.w3i` is format 25 with editor version 0 (< 6060), i.e. a
+  pre-1.29 player layout.
+* Dummy inertness: `ewsp` base `weapsOn` 0 (CASC 3.0.1.24371 `Units/UnitWeapons.slk`, already
+  registered for `unit::BASE_ATTACK_TYPE_ROWS`); `Aloc` (Locust) and `Avul` (Invulnerable) are the only
+  own abilities accepted on a script-created dummy.
+
+## Foundation checkpoint 16 citations (paid at checkpoint 17, 2026-11-15)
+
+All line numbers are in the vendored jassdoc `common.j` (commit `97aa8c57…`).
+* Locust exclusion from spatial enumeration: `GroupEnumUnitsInRect`: "Does not consider locust units.
+  Locust units cannot be spatially enumerated." (:13170). `GroupEnumUnitsInRange` "Does not include:
+  Hidden units; locust units, they cannot be spatially enumerated." (:13241). (`GroupEnumUnitsOfType`
+  and `OfTypeCounted` do enumerate locust units, :13090/:13120; the map's handlers do not call them.)
+* The same `GroupEnumUnitsInRange` note says "The origin of the unit must be within the area of the circle
+  to be considered. The collision size of the unit does not matter", so the port's origin-distance test
+  is the engine rule and the "collision radius not added" residual is withdrawn. It also documents
+  the filter order (256x256 sectors, bottom-to-top, then left-to-right, reverse insertion order within a
+  sector) and that dead units (corpses) are included. The port still offers bodies in world order with
+  no corpses, so the order residual now reads "documented, not modelled".
+* `GetRandomReal` (:21236): "The random number generator is a global, shared resource". It is the same
+  generator as `GetRandomInt`. The port draws it from the episode RNG. The engine algorithm and seed are
+  not documented in any registered source, so stream identity stays engine-approx (unverifiable).
+* Timers: `TimerStart(whichTimer, timeout, periodic, handlerFunc)` (:12931) and the timer/trigger tick
+  table above it. The port fires due callbacks in expiry order on the game clock. The tie order (start
+  order) is not documented.
+* Alliances: `SetPlayerAlliance(sourcePlayer, otherPlayer, setting, value)` (:12747) is directional
+  (source's setting toward other). `IsUnitAlly`/`IsUnitEnemy` (:18560-:18566) carry no text beyond
+  their signatures; the port reads `ALLIANCE_PASSIVE`, the same flag `SetPlayerAllianceStateAllyBJ`
+  sets in Blizzard.j. Targets-allowed alliance is read from the caster owner's side (Warsmash
+  `CUnit.canBeTargetedBy`: `sourcePlayer.hasAlliance(this.playerIndex, CAllianceType.PASSIVE)`).
+* Hashtables: `InitHashtable`/`Save*`/`Load*` (:20657-) document no storage semantics beyond the
+  255-table cap. The per-kind stores (integer, real, boolean, string, handle) are inferred from the
+  API split (`HaveSavedInteger/Real/Boolean/String/Handle`, `RemoveSaved*` per kind; every handle type
+  shares `HaveSavedHandle`/`RemoveSavedHandle`). Handle-id retention while a table still references a
+  destroyed handle is engine-approx (no registered source).
+
+## Foundation checkpoint 17 (2026-11-15): dummy casts
+
+* Script start order: the map's `config` (players, teams and alliances, war3map-recovered.j
+  :84090-) runs before `main`. `Noo` registers `koo` on a one-shot 0.02 s timer (:85366-:85368), which
+  every episode starts after. `koo` allies `go` = `Player(4)` with each playing user and un-allies it
+  from `Player(5)`/`Player(6)` (:57204-). `GetPlayerSlotState`/`GetPlayerController` answer from
+  `config`'s `SetPlayerController` (:84125-) with the simulator's single user `Player(0)` (common.j
+  `MAP_CONTROL_USER` 0, `PLAYER_SLOT_STATE_PLAYING` 1).
+* Targets allowed: Hive "Targets Allowed - Categorized" (hiveworkshop threads 370653, fetched
+  2026-11-15). Categories are ANDed and the flags within a category are ORed; an empty category takes
+  its default (type ground|air|structure; alliance all; vulnerable; hero both; alive; organic and
+  mechanical; suicidal both; ancient both). Friend = Allied | Player Units; Not-self = Enemy | Neutral
+  | Allied | Player Units. Invulnerability comes from `Avul`. Warsmash treats `PLAYERUNITS` as
+  must-own; that contradicts the Hive table and is not used.
+* Ability fields: CASC 3.0.1.24371 `AbilityMetaData.slk` (`Htb1` = Awfb DataA, `Ufa1/2` = AUfa
+  DataA/B, `Slo1/2` = Aslo DataA/B, `Blo1/2` = Ablo DataA/B, `adur` Dur, `ahdu` HeroDur, `amcs` Cost,
+  `aran` Rng, `atar` targs, `abuf` BuffID, `alev` levels). Base values come from `AbilityData.slk`
+  (`base_abilities.json`: Awfb code ANfb, Cost 75, DataA 100, Dur/HeroDur 2, Rng 800; AUfa 3 levels,
+  DataA 45, DataB 3/5/7, Cost 40, Rng 800, buff BUfa; Ablo DataA .4, DataB .25, Dur/HeroDur 60, Cost
+  40, Rng 600, buff Bblo; Aslo DataA .6, DataB .25, Dur 60, HeroDur 10, Cost 50, Rng 700, buff Bslo).
+* Data meaning: koKR tooltips `OrcAbilityStrings.txt [Ablo]` :274 (DataA attack speed, DataB move
+  speed), `HumanAbilityStrings.txt [Aslo]` :276 (DataA move, DataB attack reduction),
+  `UndeadAbilityStrings.txt [AUfa]` :586 (DataA duration, DataB armour; Dur slows melee attackers),
+  `NeutralAbilityStrings.txt [Amrf]` :1472 (Crow Form). Warsmash commit `f9e0aeed`:
+  `CAbilityThunderBolt` (ANfb/Awfb: DataA damage, stun buff of Dur/HeroDur, missile at `amsp`) and
+  `humanUnitActives.json` Aslo (`MVSPDPCT` -DataA, `ATKSPD` -DataB).
+* Attack speed cap: Warsmash `CUnitAttack.java:186` clamps the summed bonus to [-0.9, 4]. The port
+  applies it only while a dummy `Ablo` buff is active (residual: `A0VI`'s +5 alone is uncapped).
+* Buff removal: common.j `UnitRemoveBuffs` (= `UnitRemoveBuffsEx(u, pos, neg, false, false, true, true,
+  false)`, mental-model SQL). Buff polarity (stun/slow negative; bloodlust/frost armour positive) is
+  engine-approx: no registered source tabulates it. A positive strip stays unmodelled.
+
+## Foundation checkpoint 18 (2026-11-15): hero pools, hero natives, StringHash, start locations, presentation natives
+
+- Hero life/mana: Warsmash `CAbilityHero.recalculateAllStats` (:385-:406) and `CUnit` (:1063, :1086) give max life += round(StrHitPointBonus x STR), max mana += IntManaBonus x INT, life regen += STR x StrRegenBonus, mana regen += INT x IntRegenBonus. The map's own `war3mapMisc.txt` (truth unpack) sets StrHitPointBonus=0, StrRegenBonus=0, IntManaBonus=0, IntRegenBonus=0.08 (AgiAttackSpeedBonus=0.01, StrAttackBonus=800, AgiDefenseBonus=0). `misc.rs` defaults (25, 0.05, 15, 0.05) are the engine's stock values, used only when the map does not override them. Engine-approx residual: an INT change is applied over the whole regen interval.
+- CASC 3.0.1.24371 `Hvwd` base row: uhpm 100, uhpr 0.25, uhrt always, umpi 200, umpm 0, umpr 0.01.
+- Unarmed parents (`UNARMED_PARENTS`): CASC UnitWeapons `uaen` is 0 for `hhou`, `hbla`, `hvlt`, `ewsp`, `ncp2` (1 for `hrif`), so a dummy on those parents without its own `uaen` cannot attack.
+- `GetHeroStr`/`GetHeroAgi`/`GetHeroInt`/`GetHeroLevel` (common.j): read from the hero model; `includeBonuses=true` stays unsupported (item/aura bonuses not modelled).
+- `StringHash`: SStrHash2 = upper-case a-z, '/' -> '\\', then Bob Jenkins lookup2 `hash(k,len,0)` (algorithm: Hive thread 213272); the empty string is 0. Vectors pinned from Hive thread 331097: "case" = 1865766789, "path/to" = -1197512958, "\"" = 633424007. Non-ASCII is unsupported (the multibyte rule changed in 1.30/1.31).
+- `GetPlayerStartLocation`/`GetStartLocationX/Y/Loc` (common.j/jassdoc): read from the map's own `config` `DefineStartLocation`/`SetPlayerStartLocation`; an undefined index is unsupported.
+- `GetSoundFileDuration` (jassdoc: @async): its only use (`DGo` :4183) feeds only `SetSoundDuration` (:4188/:4198), and the script has 0 `GetSoundDuration` calls, so the value cannot reach game state; it returns 0. The sound natives (`CreateSound`, `SetSound*`, `AttachSoundToUnit`, `StartSound`, `StopSound`, `KillSoundWhenDone`) are presentation no-ops.
+- `GetLocalPlayer` (jassdoc: @async): the sim is a solo game of `Player(0)`, so it is `Player(0)`.
+- `MathRound` (core): the engine's handling of an exact .5 is not evidenced, so an exact half is unsupported (rolled back), everything else rounds to nearest.

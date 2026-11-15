@@ -1,0 +1,42 @@
+{
+  "files": [
+    {
+      "copied_from": "ordr/env.py.pre_step43_I_P8",
+      "loc": 2548,
+      "path": "ordr/env.py",
+      "sha256": "f82c62cea85d94ee27470944869b575db833704db36be30ad50d13263ac24537"
+    },
+    {
+      "copied_from": "ordr/episode.py.pre_step43_advfix",
+      "loc": 2482,
+      "path": "ordr/episode.py",
+      "sha256": "4ca36d454029cad4b9d6323e67802ef5e847bee8639865da62f2f8104162f0bc"
+    },
+    {
+      "copied_from": "ordr/navigation.py.pre_step43_I_P8",
+      "loc": 182,
+      "path": "ordr/navigation.py",
+      "sha256": "06a688bfd87c5a7b8a10a8a8ca81cd9b4abf9a4e474cc30aa0ffa430b06cbec5"
+    },
+    {
+      "copied_from": "ordr/linear_policy.py.pre_step43_I_P8",
+      "loc": 808,
+      "path": "ordr/linear_policy.py",
+      "sha256": "851f1bc97ee10e24cc0b358095dcbbb32067a10da11c8fd37c907d647f0e66da"
+    },
+    {
+      "copied_from": "ordr/game_clock.py.pre_step43_I_P8",
+      "loc": 173,
+      "path": "ordr/game_clock.py",
+      "sha256": "44d87c0db2416d366a2bfb106faebfa380d3d07c0a7aa21bf4325ce02e153827"
+    },
+    {
+      "copied_from": "ordr/action_audit.py.pre_step43_advfix",
+      "loc": 761,
+      "path": "ordr/action_audit.py",
+      "sha256": "bdfb4d78c63d52cb88789140632c74b693149e478c463164531fd334345d695a"
+    }
+  ],
+  "note": "Byte-exact copies of the six modules that drifted after the golden was generated. sha256 equals rust/oracle/freeze.json, so these ARE the sources golden.json was produced from. Do not edit.",
+  "schema": "ordr-oracle-frozen-sources/1"
+}

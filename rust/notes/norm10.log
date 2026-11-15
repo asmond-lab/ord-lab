@@ -1,0 +1,37 @@
+memory: 24 episodes, chunk 4, projected peak <= 1920 MB of 2048 MB budget
+memory: 24 seeds exceed one chunk of 4 (a single batch would project to 11520 MB), so each pass applies 6 update(s) instead of 1 (chunked update cadence)
+init policy: continuing from notes/ck_norm6.json (1041 weights)
+threads: 6 of 32
+cem structural scope: 68 action:kind slot(s)
+cem search scope: 874 of 1041 feature slots are action-discriminative
+generation 0: best=346.9871 mean=177.1352 elite=244.8595 sigma=7.0000
+generation 1: best=183.1565 mean=164.8468 elite=179.6844 sigma=6.4684
+generation 2: best=343.2907 mean=157.3104 elite=211.1915 sigma=4.8966
+generation 3: best=340.0758 mean=176.3275 elite=210.7247 sigma=3.2225
+generation 4: best=344.4772 mean=180.0167 elite=212.9965 sigma=2.6367
+generation 5: best=2347.7944 mean=271.5881 elite=445.4854 sigma=1.4813
+generation 6: best=345.0283 mean=195.3782 elite=230.3564 sigma=1.1436
+generation 7: best=2340.7427 mean=274.1622 elite=461.6212 sigma=1.3431
+generation 8: best=509.0149 mean=189.2417 elite=262.3321 sigma=1.5288
+generation 9: best=348.0970 mean=218.7340 elite=294.6995 sigma=1.3115
+generation 10: best=2341.1029 mean=255.7206 elite=412.4792 sigma=1.2120
+generation 11: best=342.1770 mean=190.2137 elite=228.7388 sigma=1.2820
+generation 12: best=2343.7736 mean=271.7246 elite=445.8522 sigma=1.3576
+generation 13: best=347.4395 mean=229.6465 elite=327.2763 sigma=1.3467
+generation 14: best=347.9208 mean=201.2164 elite=262.2520 sigma=1.2286
+generation 15: best=348.9695 mean=191.4487 elite=229.8784 sigma=1.2904
+generation 16: best=2341.8656 mean=284.0785 elite=478.0602 sigma=1.2309
+generation 17: best=348.1865 mean=206.6835 elite=261.8523 sigma=1.1681
+generation 18: best=2508.5359 mean=312.9958 elite=560.4798 sigma=0.9825
+generation 19: best=508.5366 mean=230.1653 elite=327.2315 sigma=0.9064
+generation 20: best=351.4901 mean=218.2428 elite=295.3659 sigma=1.0081
+generation 21: best=2347.3755 mean=369.0241 elite=712.7977 sigma=0.8539
+generation 22: best=2341.5501 mean=283.4826 elite=476.9021 sigma=0.8230
+generation 23: best=353.0914 mean=212.4192 elite=278.4871 sigma=0.5774
+generation 24: best=513.4747 mean=260.4987 elite=410.2759 sigma=0.4213
+generation 25: best=2344.6521 mean=297.0330 elite=512.9217 sigma=0.2900
+generation 26: best=508.3363 mean=231.0928 elite=328.3542 sigma=0.2962
+generation 27: best=513.9339 mean=243.2613 elite=361.1671 sigma=0.3291
+generation 28: best=2508.4381 mean=332.5744 elite=609.6555 sigma=0.2580
+generation 29: best=674.2571 mean=291.3283 elite=428.5773 sigma=0.2123
+cem trained on Normal for 30 generations (best clear rate 2508.5359) -> notes/ck_norm10.json

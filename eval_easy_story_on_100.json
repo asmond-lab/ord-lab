@@ -1,0 +1,5730 @@
+{
+ "log_version": 3,
+ "generated_at": "2026-11-10T00:01:15",
+ "generator": "scratch/story_ab_100.py",
+ "map_sha256": "e0f193b1924d0f53e33bb4d2c1f64e76d1bb47fe23cd723d0eea7bb44a0cbbcb",
+ "difficulty": "easy",
+ "episodes": 100,
+ "seeds": [
+  1000,
+  1001,
+  1002,
+  1003,
+  1004,
+  1005,
+  1006,
+  1007,
+  1008,
+  1009,
+  1010,
+  1011,
+  1012,
+  1013,
+  1014,
+  1015,
+  1016,
+  1017,
+  1018,
+  1019,
+  1020,
+  1021,
+  1022,
+  1023,
+  1024,
+  1025,
+  1026,
+  1027,
+  1028,
+  1029,
+  1030,
+  1031,
+  1032,
+  1033,
+  1034,
+  1035,
+  1036,
+  1037,
+  1038,
+  1039,
+  1040,
+  1041,
+  1042,
+  1043,
+  1044,
+  1045,
+  1046,
+  1047,
+  1048,
+  1049,
+  1050,
+  1051,
+  1052,
+  1053,
+  1054,
+  1055,
+  1056,
+  1057,
+  1058,
+  1059,
+  1060,
+  1061,
+  1062,
+  1063,
+  1064,
+  1065,
+  1066,
+  1067,
+  1068,
+  1069,
+  1070,
+  1071,
+  1072,
+  1073,
+  1074,
+  1075,
+  1076,
+  1077,
+  1078,
+  1079,
+  1080,
+  1081,
+  1082,
+  1083,
+  1084,
+  1085,
+  1086,
+  1087,
+  1088,
+  1089,
+  1090,
+  1091,
+  1092,
+  1093,
+  1094,
+  1095,
+  1096,
+  1097,
+  1098,
+  1099
+ ],
+ "seed_range": [
+  1000,
+  1099
+ ],
+ "path": {
+  "profile": "autonomous",
+  "control_mode": "policy",
+  "wisp_track": "held",
+  "roll_source": "guarded-map-lcg",
+  "isekai_mode": "off",
+  "policy": "heuristic_teacher + open_wisp",
+  "step_guard": 12000,
+  "loop_protocol": "open_wisp while legal, then open_evolution while legal (only with --evolution), else heuristic_teacher.choose_teacher_action"
+ },
+ "config": {
+  "story_track": "cited-route",
+  "armor_track": "on",
+  "hidden_track": "off",
+  "trait_effect_track": "verified",
+  "wisp_track": "held",
+  "income_injected": false
+ },
+ "metrics": {
+  "clear_rate": 0.19,
+  "ucz_map_rate": 0.19,
+  "ucz_strict_rate": 0.17,
+  "unit_count_zero_rate": 0.17,
+  "mean_rounds": 30.74,
+  "median_rounds": 32.0
+ },
+ "summary": {
+  "label": "cited-route",
+  "episodes": 100,
+  "clear_rate": 0.19,
+  "ucz_map_rate": 0.19,
+  "ucz_strict_rate": 0.17,
+  "unit_count_zero_rate": 0.17,
+  "mean_rounds": 30.74,
+  "median_rounds": 32.0,
+  "win_seeds": [
+   1000,
+   1002,
+   1007,
+   1009,
+   1015,
+   1042,
+   1043,
+   1051,
+   1053,
+   1067,
+   1069,
+   1072,
+   1073,
+   1074,
+   1082,
+   1086,
+   1090,
+   1097,
+   1098
+  ],
+  "win_round_hist": {
+   "41": 19
+  },
+  "loss_round_hist": {
+   "15": 4,
+   "16": 6,
+   "17": 1,
+   "19": 1,
+   "24": 3,
+   "25": 3,
+   "27": 3,
+   "28": 14,
+   "29": 13,
+   "32": 8,
+   "33": 15,
+   "34": 5,
+   "35": 1,
+   "36": 2,
+   "39": 2
+  },
+  "final_count_wins_hist": {
+   "0": 17,
+   "1": 1,
+   "7": 1
+  },
+  "final_count_wins_mean": 0.42,
+  "final_count_all_min": 0,
+  "final_count_all_mean": 88.15,
+  "final_count_all_max": 118,
+  "step_guard_hits": 0,
+  "story_stages_completed": 393,
+  "story_gold_total": 1151600,
+  "story_gold_max_single_episode": 23480,
+  "story_stages_hist": {
+   "1": 3,
+   "2": 12,
+   "3": 34,
+   "4": 23,
+   "5": 7,
+   "6": 14,
+   "7": 6,
+   "11": 1
+  },
+  "story_select_wisps_total": 952,
+  "story_random_wisps_total": 361,
+  "income_injected_gold_total": 0
+ },
+ "unit_count_zero_definition": {
+  "vacuous_metric_on_easy": "ucz_map",
+  "non_vacuous_metric_on_easy": "ucz_strict",
+  "metric": "ucz_strict = win AND final line unit count == 0",
+  "map_quote": "if ffo==65 then / set qp[t0o]=iv[t0o] / if CO[ZBt] and qp[ZBt]==0",
+  "note": "qp is written ONLY at round 65 (:62332 `set qp[t0o]=iv[t0o]` inside `if ffo==65 then` :62327). EASY clears on entering round 41 (:5004 \"41라운드 진입시 클리어합니다.\"), so qp keeps its reset default 0 and ucz_map (qp==0 at the win) is TRUE for every winner by construction - it is vacuous here, not a measurement. ucz_strict (win AND final line count 0) is the only non-vacuous reading on easy. Neither flag decides the win: `win` is r >= end_round (:1790).",
+  "cap_rule": "n0o (:29287-:29346) evaluates on the 0.5s spawn grid for the whole round; every evaluation with len(line) >= unit_count_limit spends one death credit (:29318) and loses at zero (:29319-:29322). EASY limit is 100 (BASE_LIMIT), so a line held at or above 100 for ~10s ends the episode.",
+  "easy_line_limit": 100,
+  "starting_deaths": 20
+ },
+ "story_payout_audit": {
+  "what_cited_route_pays": "the legacy 6-stage `STORY` table at episode.py:527 — n000..n006 priced, and stages 6..13 are all-zero rows: 23,480 gold / 5 wood / 16 wisps / 14 units",
+  "what_the_map_pays": "ordr/story_rewards.py STAGES, all 14 completion handlers: 88,980 gold / 32 wood / 45 wisps / 18 units",
+  "gap": "65,500 gold / 27 wood / 29 wisps / 4 units that the map pays and cited-route does not",
+  "why": "STAGES is reached only through RoundCombat._source_story_reward (episode.py:2290), and that is called only when _sp_mode == 'exclusive' (episode.py:2245), i.e. only under spatial=GROUND_GRID_MODE. No eval entry point passes spatial=, so the non-spatial branch at episode.py:2248 pays the legacy STORY table instead.",
+  "map_evidence": "the 14 handlers (L7F :71349, s1F :63899, u1F :17741, v5F :7581, H5F :70446, X9Q :19932, NtQ :23745, wtQ :15268, EoQ :38262, r8F :71427, I4F :4760, Z4F :28249, W2F :29351, a2F :65124) each write gold via SetPlayerState and pay wisps via XEt/yEt/DUt, and none carries an Lp difficulty gate",
+  "consequence": "the story track is under-modelled even when enabled: cited-route is worth 26% of the map's story income, not 100%. Do not read the cited-route numbers as the story route's full value."
+ },
+ "rng_stream_caveat": "The 'off' and 'cited-route' arms are the same seeds under DIFFERENT RNG streams, not a controlled A/B of income alone: enabling the story route consumes draws from the shared python rng (story gate `rng.random() < STORY_DUTY` :1984, per-hit `rng.randint(1, a.sides)` :2132, per-skill `rng.random() < sk.chance` :2135/:2139, item rolls `rng.randint(1,100)` :1659/:1667/:1675/:1748, and `rng.choice(pool('oS'|'KE'))` for granted units :2149-2153), so every later wisp/compat draw in the episode is a different sequence. Only the 'income-only' arm isolates the payout from those draws, and even there the injected gold moves shop decisions and therefore later draws.",
+ "code_snapshot": "C:\\Users\\123\\OmO Projects\\ord-lab\\scratch\\story_ab_frozen",
+ "code_sha256": {
+  "ordr/env.py": "cd5c11298da1fc2c33b8a98a1edfa07e0769f80dd20a46c44a0f89b0de52b02a",
+  "ordr/episode.py": "732a2debd56a41a6ef135b1624d3bde49b4858658e749c8a08dd63cf0c06b278",
+  "ordr/rules.py": "15697bafcc321784d468223cb0cc2c62f652f7de2c7d13f78c58094f79263c24",
+  "ordr/fidelity.py": "78407af59769bd6f358d2b70b9a79636afec647dfbfdf00910a83aac2bedd9ae",
+  "ordr/story_rewards.py": "8c645332a0c9042f75fb3f2acaa54d836f8764c93be5d91a6a4c0097d4056d3b",
+  "ordr/heuristic_teacher.py": "7ae35ca6a5b49ebf614f14db56004c5156d57157ff5ea6245964fa0670cdc75a",
+  "ordr/combat.py": "a76b922f6f934e48a337c9f2da12c77350b133d8dc76cc48b2cbbace829dd04c",
+  "waves/ordr-2331-rules/unpack/war3map-recovered.j": "e0f193b1924d0f53e33bb4d2c1f64e76d1bb47fe23cd723d0eea7bb44a0cbbcb"
+ },
+ "live_tree_drift_at_generation": {
+  "ordr/env.py": "ac3f687d297cc0622afead06ee3c6fe8234e68393c0b27e6748eba2ff12302f7",
+  "ordr/episode.py": "b8c7914a9d9ac53d95835ded267dca9a82886e2c8e698bb165da7f1ecb252a18",
+  "ordr/heuristic_teacher.py": "b2a2c3253cc62c1397b5daa1bf1cce55a18238b2cb5dd6b70631a8d0a279031c"
+ },
+ "elapsed_seconds": 115.3,
+ "qp_values": [
+  0
+ ],
+ "deaths_left_values": [
+  0,
+  12,
+  20
+ ],
+ "rows": [
+  {
+   "seed": 1000,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 67,
+   "deaths_left": 20,
+   "fusions": 34,
+   "gold": 28490,
+   "army": 61,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     3,
+     15.1
+    ],
+    [
+     1,
+     10,
+     2.0
+    ],
+    [
+     2,
+     18,
+     25.9
+    ],
+    [
+     3,
+     26,
+     27.3
+    ],
+    [
+     4,
+     31,
+     29.2
+    ],
+    [
+     5,
+     39,
+     19.0
+    ]
+   ],
+   "story_damage": 9520342.5,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 229
+  },
+  {
+   "seed": 1001,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 113,
+   "qp": 0,
+   "max_count": 94,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 14148,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     24.7
+    ],
+    [
+     1,
+     10,
+     15.4
+    ],
+    [
+     2,
+     16,
+     27.0
+    ]
+   ],
+   "story_damage": 1354919.8,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 152
+  },
+  {
+   "seed": 1002,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 90,
+   "deaths_left": 20,
+   "fusions": 47,
+   "gold": 14782,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 12,
+   "story_k": 11,
+   "story_done": [
+    [
+     0,
+     3,
+     26.4
+    ],
+    [
+     1,
+     7,
+     6.4
+    ],
+    [
+     2,
+     14,
+     1.4
+    ],
+    [
+     3,
+     23,
+     0.7
+    ],
+    [
+     4,
+     30,
+     36.9
+    ],
+    [
+     5,
+     30,
+     50.3
+    ],
+    [
+     6,
+     30,
+     59.2
+    ],
+    [
+     7,
+     31,
+     28.8
+    ],
+    [
+     8,
+     33,
+     0.0
+    ],
+    [
+     9,
+     35,
+     4.5
+    ],
+    [
+     10,
+     40,
+     7.2
+    ]
+   ],
+   "story_damage": 262044780.5,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 262
+  },
+  {
+   "seed": 1003,
+   "win": false,
+   "rounds": 16,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 102,
+   "qp": 0,
+   "max_count": 104,
+   "deaths_left": 0,
+   "fusions": 4,
+   "gold": 4298,
+   "army": 37,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     4,
+     25.2
+    ],
+    [
+     1,
+     10,
+     56.7
+    ]
+   ],
+   "story_damage": 205338.8,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 79
+  },
+  {
+   "seed": 1004,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 116,
+   "qp": 0,
+   "max_count": 94,
+   "deaths_left": 0,
+   "fusions": 20,
+   "gold": 9790,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     5,
+     1.1
+    ],
+    [
+     1,
+     14,
+     0.0
+    ],
+    [
+     2,
+     20,
+     56.7
+    ]
+   ],
+   "story_damage": 914771.9,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 156
+  },
+  {
+   "seed": 1005,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 110,
+   "qp": 0,
+   "max_count": 96,
+   "deaths_left": 0,
+   "fusions": 21,
+   "gold": 9646,
+   "army": 42,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     5.6
+    ],
+    [
+     1,
+     10,
+     44.1
+    ],
+    [
+     2,
+     18,
+     3.6
+    ]
+   ],
+   "story_damage": 1037587.7,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 153
+  },
+  {
+   "seed": 1006,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 113,
+   "qp": 0,
+   "max_count": 99,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 9632,
+   "army": 46,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     2.1
+    ],
+    [
+     1,
+     10,
+     52.8
+    ],
+    [
+     2,
+     22,
+     1.0
+    ]
+   ],
+   "story_damage": 897760.3,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 154
+  },
+  {
+   "seed": 1007,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 80,
+   "deaths_left": 20,
+   "fusions": 52,
+   "gold": 27418,
+   "army": 33,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     3,
+     20.0
+    ],
+    [
+     1,
+     8,
+     30.6
+    ],
+    [
+     2,
+     11,
+     25.2
+    ],
+    [
+     3,
+     20,
+     18.2
+    ],
+    [
+     4,
+     30,
+     50.0
+    ],
+    [
+     5,
+     39,
+     7.2
+    ]
+   ],
+   "story_damage": 11936935.6,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 246
+  },
+  {
+   "seed": 1008,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 111,
+   "qp": 0,
+   "max_count": 97,
+   "deaths_left": 0,
+   "fusions": 20,
+   "gold": 9372,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     31.2
+    ],
+    [
+     1,
+     13,
+     3.6
+    ],
+    [
+     2,
+     19,
+     26.1
+    ]
+   ],
+   "story_damage": 1247731.8,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 155
+  },
+  {
+   "seed": 1009,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": false,
+   "final_count": 1,
+   "qp": 0,
+   "max_count": 52,
+   "deaths_left": 20,
+   "fusions": 37,
+   "gold": 27828,
+   "army": 57,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     4,
+     31.2
+    ],
+    [
+     1,
+     11,
+     28.7
+    ],
+    [
+     2,
+     17,
+     29.4
+    ],
+    [
+     3,
+     25,
+     3.3
+    ],
+    [
+     4,
+     29,
+     4.0
+    ],
+    [
+     5,
+     37,
+     1.0
+    ]
+   ],
+   "story_damage": 10235088.9,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 232
+  },
+  {
+   "seed": 1010,
+   "win": false,
+   "rounds": 36,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 104,
+   "qp": 0,
+   "max_count": 106,
+   "deaths_left": 0,
+   "fusions": 50,
+   "gold": 20046,
+   "army": 29,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     5,
+     2.1
+    ],
+    [
+     1,
+     13,
+     0.0
+    ],
+    [
+     2,
+     14,
+     14.7
+    ],
+    [
+     3,
+     17,
+     6.0
+    ],
+    [
+     4,
+     21,
+     0.0
+    ],
+    [
+     5,
+     32,
+     4.4
+    ]
+   ],
+   "story_damage": 11624883.5,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 234
+  },
+  {
+   "seed": 1011,
+   "win": false,
+   "rounds": 27,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 112,
+   "qp": 0,
+   "max_count": 94,
+   "deaths_left": 0,
+   "fusions": 18,
+   "gold": 10157,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     5,
+     5.5
+    ],
+    [
+     1,
+     14,
+     27.9
+    ],
+    [
+     2,
+     22,
+     6.0
+    ]
+   ],
+   "story_damage": 709424.3,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 134
+  },
+  {
+   "seed": 1012,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 100,
+   "qp": 0,
+   "max_count": 101,
+   "deaths_left": 0,
+   "fusions": 31,
+   "gold": 15552,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 5,
+   "story_done": [
+    [
+     0,
+     4,
+     26.4
+    ],
+    [
+     1,
+     14,
+     29.7
+    ],
+    [
+     2,
+     21,
+     10.8
+    ],
+    [
+     3,
+     27,
+     29.7
+    ],
+    [
+     4,
+     31,
+     29.7
+    ]
+   ],
+   "story_damage": 4254029.2,
+   "story_rewards": {
+    "gold": 19480,
+    "wood": 2,
+    "select_wisps": 10,
+    "random_wisps": 5,
+    "specials": 4,
+    "uncommons": 5
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 202
+  },
+  {
+   "seed": 1013,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 113,
+   "qp": 0,
+   "max_count": 98,
+   "deaths_left": 0,
+   "fusions": 28,
+   "gold": 16284,
+   "army": 47,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     30.6
+    ],
+    [
+     1,
+     12,
+     25.9
+    ],
+    [
+     2,
+     17,
+     16.8
+    ],
+    [
+     3,
+     24,
+     6.0
+    ]
+   ],
+   "story_damage": 2130431.7,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 178
+  },
+  {
+   "seed": 1014,
+   "win": false,
+   "rounds": 32,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 118,
+   "qp": 0,
+   "max_count": 94,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 15600,
+   "army": 57,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     28.8
+    ],
+    [
+     1,
+     11,
+     3.0
+    ],
+    [
+     2,
+     20,
+     32.2
+    ],
+    [
+     3,
+     31,
+     3.3
+    ]
+   ],
+   "story_damage": 1522563.1,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 166
+  },
+  {
+   "seed": 1015,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 91,
+   "deaths_left": 20,
+   "fusions": 47,
+   "gold": 28632,
+   "army": 41,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 7,
+   "story_done": [
+    [
+     0,
+     3,
+     4.5
+    ],
+    [
+     1,
+     7,
+     3.6
+    ],
+    [
+     2,
+     18,
+     30.4
+    ],
+    [
+     3,
+     25,
+     27.0
+    ],
+    [
+     4,
+     27,
+     27.0
+    ],
+    [
+     5,
+     30,
+     25.2
+    ],
+    [
+     6,
+     35,
+     30.0
+    ]
+   ],
+   "story_damage": 31045309.9,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 243
+  },
+  {
+   "seed": 1016,
+   "win": false,
+   "rounds": 16,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 106,
+   "qp": 0,
+   "max_count": 100,
+   "deaths_left": 0,
+   "fusions": 4,
+   "gold": 4034,
+   "army": 37,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     3,
+     29.7
+    ],
+    [
+     1,
+     11,
+     3.0
+    ]
+   ],
+   "story_damage": 194965.6,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 80
+  },
+  {
+   "seed": 1017,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 112,
+   "qp": 0,
+   "max_count": 112,
+   "deaths_left": 0,
+   "fusions": 30,
+   "gold": 16532,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     3,
+     31.2
+    ],
+    [
+     1,
+     8,
+     13.2
+    ],
+    [
+     2,
+     16,
+     29.0
+    ],
+    [
+     3,
+     29,
+     27.2
+    ]
+   ],
+   "story_damage": 1690696.0,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 180
+  },
+  {
+   "seed": 1018,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 110,
+   "qp": 0,
+   "max_count": 96,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 8856,
+   "army": 46,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     13.8
+    ],
+    [
+     1,
+     10,
+     25.6
+    ],
+    [
+     2,
+     16,
+     26.1
+    ]
+   ],
+   "story_damage": 1425480.8,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 156
+  },
+  {
+   "seed": 1019,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 107,
+   "qp": 0,
+   "max_count": 101,
+   "deaths_left": 0,
+   "fusions": 20,
+   "gold": 9408,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     3,
+     13.6
+    ],
+    [
+     1,
+     8,
+     12.8
+    ],
+    [
+     2,
+     16,
+     4.4
+    ]
+   ],
+   "story_damage": 1097018.3,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 152
+  },
+  {
+   "seed": 1020,
+   "win": false,
+   "rounds": 24,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 102,
+   "qp": 0,
+   "max_count": 106,
+   "deaths_left": 0,
+   "fusions": 11,
+   "gold": 5603,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     5,
+     11.0
+    ],
+    [
+     1,
+     14,
+     28.5
+    ]
+   ],
+   "story_damage": 457302.8,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 115
+  },
+  {
+   "seed": 1021,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 117,
+   "qp": 0,
+   "max_count": 95,
+   "deaths_left": 0,
+   "fusions": 10,
+   "gold": 9352,
+   "army": 57,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     1.1
+    ],
+    [
+     1,
+     10,
+     59.0
+    ],
+    [
+     2,
+     16,
+     30.6
+    ]
+   ],
+   "story_damage": 1016922.0,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 144
+  },
+  {
+   "seed": 1022,
+   "win": false,
+   "rounds": 17,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 105,
+   "qp": 0,
+   "max_count": 100,
+   "deaths_left": 0,
+   "fusions": 11,
+   "gold": 1924,
+   "army": 28,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     3,
+     31.5
+    ],
+    [
+     1,
+     10,
+     39.2
+    ]
+   ],
+   "story_damage": 248319.8,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 104
+  },
+  {
+   "seed": 1023,
+   "win": false,
+   "rounds": 34,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 114,
+   "qp": 0,
+   "max_count": 97,
+   "deaths_left": 0,
+   "fusions": 25,
+   "gold": 16370,
+   "army": 52,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     5,
+     3.2
+    ],
+    [
+     1,
+     10,
+     2.1
+    ],
+    [
+     2,
+     14,
+     2.1
+    ],
+    [
+     3,
+     22,
+     28.6
+    ]
+   ],
+   "story_damage": 2496986.2,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 179
+  },
+  {
+   "seed": 1024,
+   "win": false,
+   "rounds": 16,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 104,
+   "qp": 0,
+   "max_count": 106,
+   "deaths_left": 0,
+   "fusions": 4,
+   "gold": 4206,
+   "army": 37,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     4,
+     27.9
+    ],
+    [
+     1,
+     11,
+     26.4
+    ]
+   ],
+   "story_damage": 191540.4,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 79
+  },
+  {
+   "seed": 1025,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 113,
+   "qp": 0,
+   "max_count": 94,
+   "deaths_left": 0,
+   "fusions": 18,
+   "gold": 10301,
+   "army": 48,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     29.0
+    ],
+    [
+     1,
+     10,
+     14.4
+    ],
+    [
+     2,
+     15,
+     25.2
+    ]
+   ],
+   "story_damage": 1383890.2,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 139
+  },
+  {
+   "seed": 1026,
+   "win": false,
+   "rounds": 39,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 100,
+   "qp": 0,
+   "max_count": 94,
+   "deaths_left": 0,
+   "fusions": 35,
+   "gold": 21728,
+   "army": 56,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     4,
+     31.2
+    ],
+    [
+     1,
+     10,
+     11.9
+    ],
+    [
+     2,
+     14,
+     12.6
+    ],
+    [
+     3,
+     20,
+     56.0
+    ],
+    [
+     4,
+     33,
+     3.0
+    ],
+    [
+     5,
+     37,
+     1.8
+    ]
+   ],
+   "story_damage": 10112661.7,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 227
+  },
+  {
+   "seed": 1027,
+   "win": false,
+   "rounds": 35,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 116,
+   "qp": 0,
+   "max_count": 99,
+   "deaths_left": 0,
+   "fusions": 33,
+   "gold": 16766,
+   "army": 48,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 5,
+   "story_done": [
+    [
+     0,
+     4,
+     28.6
+    ],
+    [
+     1,
+     11,
+     20.7
+    ],
+    [
+     2,
+     18,
+     31.5
+    ],
+    [
+     3,
+     26,
+     0.0
+    ],
+    [
+     4,
+     29,
+     30.8
+    ]
+   ],
+   "story_damage": 6587205.9,
+   "story_rewards": {
+    "gold": 19480,
+    "wood": 2,
+    "select_wisps": 10,
+    "random_wisps": 5,
+    "specials": 4,
+    "uncommons": 5
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 212
+  },
+  {
+   "seed": 1028,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 105,
+   "qp": 0,
+   "max_count": 101,
+   "deaths_left": 0,
+   "fusions": 20,
+   "gold": 10100,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     0.0
+    ],
+    [
+     1,
+     10,
+     28.2
+    ],
+    [
+     2,
+     15,
+     8.1
+    ]
+   ],
+   "story_damage": 1291422.4,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 156
+  },
+  {
+   "seed": 1029,
+   "win": false,
+   "rounds": 36,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 116,
+   "qp": 0,
+   "max_count": 94,
+   "deaths_left": 0,
+   "fusions": 39,
+   "gold": 14184,
+   "army": 42,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 5,
+   "story_done": [
+    [
+     0,
+     4,
+     28.2
+    ],
+    [
+     1,
+     12,
+     28.2
+    ],
+    [
+     2,
+     18,
+     0.9
+    ],
+    [
+     3,
+     23,
+     10.0
+    ],
+    [
+     4,
+     36,
+     2.8
+    ]
+   ],
+   "story_damage": 3487136.3,
+   "story_rewards": {
+    "gold": 19480,
+    "wood": 2,
+    "select_wisps": 10,
+    "random_wisps": 5,
+    "specials": 4,
+    "uncommons": 5
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 223
+  },
+  {
+   "seed": 1030,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 106,
+   "qp": 0,
+   "max_count": 103,
+   "deaths_left": 0,
+   "fusions": 18,
+   "gold": 10481,
+   "army": 46,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     31.5
+    ],
+    [
+     1,
+     13,
+     0.9
+    ],
+    [
+     2,
+     20,
+     24.3
+    ]
+   ],
+   "story_damage": 836298.2,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 137
+  },
+  {
+   "seed": 1031,
+   "win": false,
+   "rounds": 24,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 118,
+   "qp": 0,
+   "max_count": 97,
+   "deaths_left": 0,
+   "fusions": 13,
+   "gold": 5094,
+   "army": 42,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     5,
+     2.1
+    ],
+    [
+     1,
+     14,
+     2.8
+    ]
+   ],
+   "story_damage": 437142.0,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 132
+  },
+  {
+   "seed": 1032,
+   "win": false,
+   "rounds": 15,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 110,
+   "qp": 0,
+   "max_count": 111,
+   "deaths_left": 0,
+   "fusions": 3,
+   "gold": 2181,
+   "army": 36,
+   "held_wisps": 0,
+   "select_wisps": 3,
+   "story_k": 1,
+   "story_done": [
+    [
+     0,
+     4,
+     26.4
+    ]
+   ],
+   "story_damage": 136500.6,
+   "story_rewards": {
+    "gold": 680,
+    "wood": 0,
+    "select_wisps": 3,
+    "random_wisps": 1,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 62
+  },
+  {
+   "seed": 1033,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 107,
+   "qp": 0,
+   "max_count": 102,
+   "deaths_left": 0,
+   "fusions": 25,
+   "gold": 15762,
+   "army": 50,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     29.2
+    ],
+    [
+     1,
+     12,
+     28.0
+    ],
+    [
+     2,
+     18,
+     2.7
+    ],
+    [
+     3,
+     25,
+     31.5
+    ]
+   ],
+   "story_damage": 1938653.3,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 177
+  },
+  {
+   "seed": 1034,
+   "win": false,
+   "rounds": 32,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 101,
+   "qp": 0,
+   "max_count": 105,
+   "deaths_left": 0,
+   "fusions": 26,
+   "gold": 16430,
+   "army": 47,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     5,
+     1.8
+    ],
+    [
+     1,
+     13,
+     27.3
+    ],
+    [
+     2,
+     19,
+     12.6
+    ],
+    [
+     3,
+     26,
+     2.8
+    ]
+   ],
+   "story_damage": 1841716.0,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 172
+  },
+  {
+   "seed": 1035,
+   "win": false,
+   "rounds": 32,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 102,
+   "qp": 0,
+   "max_count": 102,
+   "deaths_left": 0,
+   "fusions": 28,
+   "gold": 16160,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     5,
+     1.1
+    ],
+    [
+     1,
+     14,
+     3.5
+    ],
+    [
+     2,
+     19,
+     28.6
+    ],
+    [
+     3,
+     27,
+     26.6
+    ]
+   ],
+   "story_damage": 1753165.8,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 174
+  },
+  {
+   "seed": 1036,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 114,
+   "qp": 0,
+   "max_count": 96,
+   "deaths_left": 0,
+   "fusions": 21,
+   "gold": 9424,
+   "army": 42,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     3,
+     30.8
+    ],
+    [
+     1,
+     8,
+     31.9
+    ],
+    [
+     2,
+     14,
+     30.6
+    ]
+   ],
+   "story_damage": 1197062.0,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 153
+  },
+  {
+   "seed": 1037,
+   "win": false,
+   "rounds": 19,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 102,
+   "qp": 0,
+   "max_count": 104,
+   "deaths_left": 0,
+   "fusions": 17,
+   "gold": 1519,
+   "army": 24,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     4,
+     26.0
+    ],
+    [
+     1,
+     14,
+     3.6
+    ]
+   ],
+   "story_damage": 444409.6,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 101
+  },
+  {
+   "seed": 1038,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 110,
+   "qp": 0,
+   "max_count": 100,
+   "deaths_left": 0,
+   "fusions": 18,
+   "gold": 14600,
+   "army": 51,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     3,
+     19.2
+    ],
+    [
+     1,
+     8,
+     11.2
+    ],
+    [
+     2,
+     12,
+     25.2
+    ],
+    [
+     3,
+     26,
+     2.5
+    ]
+   ],
+   "story_damage": 1602943.2,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 153
+  },
+  {
+   "seed": 1039,
+   "win": false,
+   "rounds": 24,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 113,
+   "qp": 0,
+   "max_count": 113,
+   "deaths_left": 0,
+   "fusions": 13,
+   "gold": 8531,
+   "army": 43,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     5,
+     7.2
+    ],
+    [
+     1,
+     13,
+     28.5
+    ]
+   ],
+   "story_damage": 505528.9,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 117
+  },
+  {
+   "seed": 1040,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 115,
+   "qp": 0,
+   "max_count": 99,
+   "deaths_left": 0,
+   "fusions": 31,
+   "gold": 5558,
+   "army": 27,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     11.0
+    ],
+    [
+     1,
+     11,
+     0.8
+    ],
+    [
+     2,
+     20,
+     1.8
+    ],
+    [
+     3,
+     28,
+     1.8
+    ]
+   ],
+   "story_damage": 1596538.6,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 179
+  },
+  {
+   "seed": 1041,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 112,
+   "qp": 0,
+   "max_count": 95,
+   "deaths_left": 0,
+   "fusions": 42,
+   "gold": 4582,
+   "army": 24,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     3,
+     25.2
+    ],
+    [
+     1,
+     10,
+     27.0
+    ],
+    [
+     2,
+     20,
+     0.0
+    ],
+    [
+     3,
+     32,
+     0.9
+    ]
+   ],
+   "story_damage": 1910932.2,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 212
+  },
+  {
+   "seed": 1042,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 70,
+   "deaths_left": 20,
+   "fusions": 38,
+   "gold": 26984,
+   "army": 58,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     4,
+     28.8
+    ],
+    [
+     1,
+     10,
+     54.6
+    ],
+    [
+     2,
+     16,
+     31.5
+    ],
+    [
+     3,
+     21,
+     5.6
+    ],
+    [
+     4,
+     32,
+     4.0
+    ],
+    [
+     5,
+     40,
+     0.0
+    ]
+   ],
+   "story_damage": 9012490.8,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 236
+  },
+  {
+   "seed": 1043,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 59,
+   "deaths_left": 20,
+   "fusions": 46,
+   "gold": 26780,
+   "army": 40,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     3,
+     25.2
+    ],
+    [
+     1,
+     10,
+     18.0
+    ],
+    [
+     2,
+     16,
+     31.5
+    ],
+    [
+     3,
+     22,
+     30.6
+    ],
+    [
+     4,
+     30,
+     22.0
+    ],
+    [
+     5,
+     38,
+     1.8
+    ]
+   ],
+   "story_damage": 16440125.0,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 244
+  },
+  {
+   "seed": 1044,
+   "win": false,
+   "rounds": 34,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 105,
+   "qp": 0,
+   "max_count": 107,
+   "deaths_left": 0,
+   "fusions": 41,
+   "gold": 15804,
+   "army": 34,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 5,
+   "story_done": [
+    [
+     0,
+     5,
+     1.0
+    ],
+    [
+     1,
+     13,
+     24.0
+    ],
+    [
+     2,
+     20,
+     1.0
+    ],
+    [
+     3,
+     24,
+     25.2
+    ],
+    [
+     4,
+     28,
+     3.6
+    ]
+   ],
+   "story_damage": 6641508.2,
+   "story_rewards": {
+    "gold": 19480,
+    "wood": 2,
+    "select_wisps": 10,
+    "random_wisps": 5,
+    "specials": 4,
+    "uncommons": 5
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 215
+  },
+  {
+   "seed": 1045,
+   "win": false,
+   "rounds": 16,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 108,
+   "qp": 0,
+   "max_count": 108,
+   "deaths_left": 0,
+   "fusions": 4,
+   "gold": 4274,
+   "army": 37,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     4,
+     28.2
+    ],
+    [
+     1,
+     12,
+     27.5
+    ]
+   ],
+   "story_damage": 177975.1,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 80
+  },
+  {
+   "seed": 1046,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 112,
+   "qp": 0,
+   "max_count": 96,
+   "deaths_left": 0,
+   "fusions": 16,
+   "gold": 10198,
+   "army": 49,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     2.4
+    ],
+    [
+     1,
+     11,
+     31.5
+    ],
+    [
+     2,
+     20,
+     37.8
+    ]
+   ],
+   "story_damage": 1038514.3,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 150
+  },
+  {
+   "seed": 1047,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 117,
+   "qp": 0,
+   "max_count": 94,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 9664,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     28.8
+    ],
+    [
+     1,
+     12,
+     6.6
+    ],
+    [
+     2,
+     20,
+     29.7
+    ]
+   ],
+   "story_damage": 904625.3,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 153
+  },
+  {
+   "seed": 1048,
+   "win": false,
+   "rounds": 25,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 111,
+   "qp": 0,
+   "max_count": 112,
+   "deaths_left": 0,
+   "fusions": 13,
+   "gold": 8588,
+   "army": 47,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     31.5
+    ],
+    [
+     1,
+     12,
+     2.0
+    ],
+    [
+     2,
+     20,
+     29.5
+    ]
+   ],
+   "story_damage": 697202.2,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 136
+  },
+  {
+   "seed": 1049,
+   "win": false,
+   "rounds": 25,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 109,
+   "qp": 0,
+   "max_count": 111,
+   "deaths_left": 0,
+   "fusions": 13,
+   "gold": 8620,
+   "army": 47,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     3,
+     28.8
+    ],
+    [
+     1,
+     9,
+     29.4
+    ],
+    [
+     2,
+     18,
+     27.5
+    ]
+   ],
+   "story_damage": 811508.3,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 137
+  },
+  {
+   "seed": 1050,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 109,
+   "qp": 0,
+   "max_count": 100,
+   "deaths_left": 0,
+   "fusions": 12,
+   "gold": 10301,
+   "army": 56,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     5,
+     3.3
+    ],
+    [
+     1,
+     15,
+     0.0
+    ],
+    [
+     2,
+     23,
+     27.0
+    ]
+   ],
+   "story_damage": 659460.4,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 130
+  },
+  {
+   "seed": 1051,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 65,
+   "deaths_left": 20,
+   "fusions": 39,
+   "gold": 27830,
+   "army": 57,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 7,
+   "story_done": [
+    [
+     0,
+     5,
+     0.0
+    ],
+    [
+     1,
+     13,
+     0.9
+    ],
+    [
+     2,
+     20,
+     25.2
+    ],
+    [
+     3,
+     25,
+     1.8
+    ],
+    [
+     4,
+     26,
+     5.4
+    ],
+    [
+     5,
+     29,
+     5.4
+    ],
+    [
+     6,
+     35,
+     4.8
+    ]
+   ],
+   "story_damage": 23933935.0,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 240
+  },
+  {
+   "seed": 1052,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 115,
+   "qp": 0,
+   "max_count": 89,
+   "deaths_left": 0,
+   "fusions": 28,
+   "gold": 16102,
+   "army": 46,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     3,
+     27.2
+    ],
+    [
+     1,
+     8,
+     25.2
+    ],
+    [
+     2,
+     18,
+     1.4
+    ],
+    [
+     3,
+     25,
+     2.8
+    ]
+   ],
+   "story_damage": 2047584.8,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 176
+  },
+  {
+   "seed": 1053,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 56,
+   "deaths_left": 20,
+   "fusions": 44,
+   "gold": 26446,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     3,
+     0.0
+    ],
+    [
+     1,
+     8,
+     11.0
+    ],
+    [
+     2,
+     16,
+     4.4
+    ],
+    [
+     3,
+     24,
+     30.8
+    ],
+    [
+     4,
+     33,
+     1.1
+    ],
+    [
+     5,
+     40,
+     56.0
+    ]
+   ],
+   "story_damage": 8738735.0,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 238
+  },
+  {
+   "seed": 1054,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 101,
+   "qp": 0,
+   "max_count": 102,
+   "deaths_left": 0,
+   "fusions": 34,
+   "gold": 7344,
+   "army": 37,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     5,
+     0.0
+    ],
+    [
+     1,
+     11,
+     24.3
+    ],
+    [
+     2,
+     17,
+     26.1
+    ],
+    [
+     3,
+     26,
+     28.8
+    ]
+   ],
+   "story_damage": 3418564.7,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 204
+  },
+  {
+   "seed": 1055,
+   "win": false,
+   "rounds": 16,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 100,
+   "qp": 0,
+   "max_count": 102,
+   "deaths_left": 0,
+   "fusions": 14,
+   "gold": 2040,
+   "army": 23,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     5,
+     29.9
+    ],
+    [
+     1,
+     15,
+     4.0
+    ]
+   ],
+   "story_damage": 164095.7,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 105
+  },
+  {
+   "seed": 1056,
+   "win": false,
+   "rounds": 16,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 105,
+   "qp": 0,
+   "max_count": 106,
+   "deaths_left": 0,
+   "fusions": 4,
+   "gold": 4242,
+   "army": 37,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     4,
+     5.4
+    ],
+    [
+     1,
+     10,
+     50.4
+    ]
+   ],
+   "story_damage": 211333.8,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 80
+  },
+  {
+   "seed": 1057,
+   "win": false,
+   "rounds": 27,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 113,
+   "qp": 0,
+   "max_count": 93,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 9840,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     5,
+     4.8
+    ],
+    [
+     1,
+     12,
+     31.5
+    ],
+    [
+     2,
+     20,
+     39.6
+    ]
+   ],
+   "story_damage": 768611.0,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 150
+  },
+  {
+   "seed": 1058,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 111,
+   "qp": 0,
+   "max_count": 111,
+   "deaths_left": 0,
+   "fusions": 17,
+   "gold": 15594,
+   "army": 61,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     25.2
+    ],
+    [
+     1,
+     10,
+     47.7
+    ],
+    [
+     2,
+     18,
+     0.9
+    ],
+    [
+     3,
+     26,
+     1.8
+    ]
+   ],
+   "story_damage": 1929980.7,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 166
+  },
+  {
+   "seed": 1059,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 110,
+   "qp": 0,
+   "max_count": 110,
+   "deaths_left": 0,
+   "fusions": 17,
+   "gold": 10013,
+   "army": 47,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     24.8
+    ],
+    [
+     1,
+     6,
+     27.0
+    ],
+    [
+     2,
+     11,
+     28.8
+    ]
+   ],
+   "story_damage": 1323693.3,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 141
+  },
+  {
+   "seed": 1060,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 105,
+   "qp": 0,
+   "max_count": 103,
+   "deaths_left": 0,
+   "fusions": 24,
+   "gold": 16398,
+   "army": 51,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     5,
+     0.0
+    ],
+    [
+     1,
+     12,
+     30.8
+    ],
+    [
+     2,
+     18,
+     30.8
+    ],
+    [
+     3,
+     27,
+     28.8
+    ]
+   ],
+   "story_damage": 1761578.2,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 174
+  },
+  {
+   "seed": 1061,
+   "win": false,
+   "rounds": 27,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 104,
+   "qp": 0,
+   "max_count": 105,
+   "deaths_left": 0,
+   "fusions": 12,
+   "gold": 9468,
+   "army": 53,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     24.0
+    ],
+    [
+     1,
+     12,
+     1.6
+    ],
+    [
+     2,
+     20,
+     18.7
+    ]
+   ],
+   "story_damage": 792723.8,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 142
+  },
+  {
+   "seed": 1062,
+   "win": false,
+   "rounds": 25,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 101,
+   "qp": 0,
+   "max_count": 104,
+   "deaths_left": 0,
+   "fusions": 11,
+   "gold": 8540,
+   "army": 49,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     3,
+     29.7
+    ],
+    [
+     1,
+     10,
+     22.0
+    ],
+    [
+     2,
+     17,
+     6.3
+    ]
+   ],
+   "story_damage": 844625.8,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 133
+  },
+  {
+   "seed": 1063,
+   "win": false,
+   "rounds": 32,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 102,
+   "qp": 0,
+   "max_count": 105,
+   "deaths_left": 0,
+   "fusions": 17,
+   "gold": 11567,
+   "army": 56,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     28.8
+    ],
+    [
+     1,
+     13,
+     26.6
+    ],
+    [
+     2,
+     20,
+     15.4
+    ]
+   ],
+   "story_damage": 1433624.4,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 148
+  },
+  {
+   "seed": 1064,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 102,
+   "qp": 0,
+   "max_count": 103,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 9498,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     19.0
+    ],
+    [
+     1,
+     11,
+     28.8
+    ],
+    [
+     2,
+     20,
+     34.2
+    ]
+   ],
+   "story_damage": 937141.7,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 152
+  },
+  {
+   "seed": 1065,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 114,
+   "qp": 0,
+   "max_count": 97,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 10302,
+   "army": 46,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     3,
+     26.1
+    ],
+    [
+     1,
+     7,
+     26.1
+    ],
+    [
+     2,
+     12,
+     14.4
+    ]
+   ],
+   "story_damage": 1449953.0,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 155
+  },
+  {
+   "seed": 1066,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 116,
+   "qp": 0,
+   "max_count": 98,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 10114,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     5,
+     0.0
+    ],
+    [
+     1,
+     12,
+     4.2
+    ],
+    [
+     2,
+     18,
+     4.2
+    ]
+   ],
+   "story_damage": 1450030.3,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 153
+  },
+  {
+   "seed": 1067,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 73,
+   "deaths_left": 20,
+   "fusions": 44,
+   "gold": 27978,
+   "army": 46,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     4,
+     31.0
+    ],
+    [
+     1,
+     11,
+     28.7
+    ],
+    [
+     2,
+     19,
+     2.0
+    ],
+    [
+     3,
+     29,
+     1.0
+    ],
+    [
+     4,
+     30,
+     53.0
+    ],
+    [
+     5,
+     39,
+     3.3
+    ]
+   ],
+   "story_damage": 9687994.5,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 238
+  },
+  {
+   "seed": 1068,
+   "win": false,
+   "rounds": 34,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 117,
+   "qp": 0,
+   "max_count": 95,
+   "deaths_left": 0,
+   "fusions": 32,
+   "gold": 4442,
+   "army": 41,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     5,
+     1.3
+    ],
+    [
+     1,
+     12,
+     2.7
+    ],
+    [
+     2,
+     18,
+     1.8
+    ],
+    [
+     3,
+     27,
+     1.2
+    ]
+   ],
+   "story_damage": 2199084.1,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 205
+  },
+  {
+   "seed": 1069,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 65,
+   "deaths_left": 20,
+   "fusions": 39,
+   "gold": 26904,
+   "army": 54,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     4,
+     5.0
+    ],
+    [
+     1,
+     11,
+     3.0
+    ],
+    [
+     2,
+     17,
+     18.2
+    ],
+    [
+     3,
+     25,
+     2.1
+    ],
+    [
+     4,
+     28,
+     31.5
+    ],
+    [
+     5,
+     36,
+     1.0
+    ]
+   ],
+   "story_damage": 10745057.5,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 235
+  },
+  {
+   "seed": 1070,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 117,
+   "qp": 0,
+   "max_count": 98,
+   "deaths_left": 0,
+   "fusions": 22,
+   "gold": 21428,
+   "army": 56,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     3,
+     27.9
+    ],
+    [
+     1,
+     10,
+     27.9
+    ],
+    [
+     2,
+     18,
+     2.2
+    ],
+    [
+     3,
+     29,
+     30.8
+    ]
+   ],
+   "story_damage": 1604327.9,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 173
+  },
+  {
+   "seed": 1071,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 103,
+   "qp": 0,
+   "max_count": 103,
+   "deaths_left": 0,
+   "fusions": 16,
+   "gold": 15528,
+   "army": 53,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     4.2
+    ],
+    [
+     1,
+     10,
+     10.5
+    ],
+    [
+     2,
+     13,
+     4.2
+    ],
+    [
+     3,
+     27,
+     28.7
+    ]
+   ],
+   "story_damage": 1536472.3,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 152
+  },
+  {
+   "seed": 1072,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 99,
+   "deaths_left": 20,
+   "fusions": 59,
+   "gold": 26358,
+   "army": 23,
+   "held_wisps": 0,
+   "select_wisps": 12,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     5,
+     3.9
+    ],
+    [
+     1,
+     13,
+     28.0
+    ],
+    [
+     2,
+     19,
+     27.3
+    ],
+    [
+     3,
+     29,
+     30.8
+    ],
+    [
+     4,
+     32,
+     5.0
+    ],
+    [
+     5,
+     37,
+     2.0
+    ]
+   ],
+   "story_damage": 13910254.9,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 254
+  },
+  {
+   "seed": 1073,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": false,
+   "final_count": 7,
+   "qp": 0,
+   "max_count": 53,
+   "deaths_left": 20,
+   "fusions": 29,
+   "gold": 26542,
+   "army": 68,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     3,
+     11.7
+    ],
+    [
+     1,
+     6,
+     10.0
+    ],
+    [
+     2,
+     12,
+     25.2
+    ],
+    [
+     3,
+     20,
+     53.9
+    ],
+    [
+     4,
+     27,
+     27.0
+    ],
+    [
+     5,
+     34,
+     5.0
+    ]
+   ],
+   "story_damage": 11882468.7,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 225
+  },
+  {
+   "seed": 1074,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 93,
+   "deaths_left": 12,
+   "fusions": 51,
+   "gold": 26902,
+   "army": 35,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 7,
+   "story_done": [
+    [
+     0,
+     3,
+     24.8
+    ],
+    [
+     1,
+     9,
+     1.0
+    ],
+    [
+     2,
+     14,
+     2.2
+    ],
+    [
+     3,
+     23,
+     0.5
+    ],
+    [
+     4,
+     32,
+     6.0
+    ],
+    [
+     5,
+     35,
+     26.4
+    ],
+    [
+     6,
+     39,
+     11.9
+    ]
+   ],
+   "story_damage": 30301529.8,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 247
+  },
+  {
+   "seed": 1075,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 112,
+   "qp": 0,
+   "max_count": 97,
+   "deaths_left": 0,
+   "fusions": 25,
+   "gold": 16190,
+   "army": 49,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     3,
+     4.4
+    ],
+    [
+     1,
+     8,
+     28.0
+    ],
+    [
+     2,
+     15,
+     24.2
+    ],
+    [
+     3,
+     23,
+     28.8
+    ]
+   ],
+   "story_damage": 2112833.0,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 175
+  },
+  {
+   "seed": 1076,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 114,
+   "qp": 0,
+   "max_count": 97,
+   "deaths_left": 0,
+   "fusions": 16,
+   "gold": 9296,
+   "army": 50,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     30.6
+    ],
+    [
+     1,
+     10,
+     31.5
+    ],
+    [
+     2,
+     16,
+     25.2
+    ]
+   ],
+   "story_damage": 1456035.6,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 151
+  },
+  {
+   "seed": 1077,
+   "win": false,
+   "rounds": 15,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 101,
+   "qp": 0,
+   "max_count": 105,
+   "deaths_left": 0,
+   "fusions": 4,
+   "gold": 2501,
+   "army": 35,
+   "held_wisps": 0,
+   "select_wisps": 3,
+   "story_k": 1,
+   "story_done": [
+    [
+     0,
+     4,
+     19.0
+    ]
+   ],
+   "story_damage": 143769.9,
+   "story_rewards": {
+    "gold": 680,
+    "wood": 0,
+    "select_wisps": 3,
+    "random_wisps": 1,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 62
+  },
+  {
+   "seed": 1078,
+   "win": false,
+   "rounds": 15,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 112,
+   "qp": 0,
+   "max_count": 113,
+   "deaths_left": 0,
+   "fusions": 4,
+   "gold": 4519,
+   "army": 35,
+   "held_wisps": 0,
+   "select_wisps": 6,
+   "story_k": 2,
+   "story_done": [
+    [
+     0,
+     4,
+     10.2
+    ],
+    [
+     1,
+     15,
+     0.9
+    ]
+   ],
+   "story_damage": 146433.0,
+   "story_rewards": {
+    "gold": 2980,
+    "wood": 0,
+    "select_wisps": 6,
+    "random_wisps": 2,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 63
+  },
+  {
+   "seed": 1079,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 105,
+   "qp": 0,
+   "max_count": 106,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 9886,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     3,
+     11.0
+    ],
+    [
+     1,
+     9,
+     25.6
+    ],
+    [
+     2,
+     15,
+     4.5
+    ]
+   ],
+   "story_damage": 1179729.1,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 152
+  },
+  {
+   "seed": 1080,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 116,
+   "qp": 0,
+   "max_count": 96,
+   "deaths_left": 0,
+   "fusions": 18,
+   "gold": 10587,
+   "army": 48,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     5,
+     0.8
+    ],
+    [
+     1,
+     13,
+     31.9
+    ],
+    [
+     2,
+     20,
+     54.9
+    ]
+   ],
+   "story_damage": 982083.1,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 140
+  },
+  {
+   "seed": 1081,
+   "win": false,
+   "rounds": 34,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 101,
+   "qp": 0,
+   "max_count": 102,
+   "deaths_left": 0,
+   "fusions": 43,
+   "gold": 15856,
+   "army": 32,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 5,
+   "story_done": [
+    [
+     0,
+     2,
+     24.4
+    ],
+    [
+     1,
+     5,
+     27.0
+    ],
+    [
+     2,
+     14,
+     4.4
+    ],
+    [
+     3,
+     25,
+     3.0
+    ],
+    [
+     4,
+     32,
+     29.7
+    ]
+   ],
+   "story_damage": 4366476.3,
+   "story_rewards": {
+    "gold": 19480,
+    "wood": 2,
+    "select_wisps": 10,
+    "random_wisps": 5,
+    "specials": 4,
+    "uncommons": 5
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 218
+  },
+  {
+   "seed": 1082,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 72,
+   "deaths_left": 20,
+   "fusions": 47,
+   "gold": 27106,
+   "army": 43,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 7,
+   "story_done": [
+    [
+     0,
+     5,
+     28.8
+    ],
+    [
+     1,
+     10,
+     30.6
+    ],
+    [
+     2,
+     16,
+     26.1
+    ],
+    [
+     3,
+     25,
+     26.4
+    ],
+    [
+     4,
+     32,
+     0.0
+    ],
+    [
+     5,
+     34,
+     27.3
+    ],
+    [
+     6,
+     40,
+     25.9
+    ]
+   ],
+   "story_damage": 21061252.0,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 244
+  },
+  {
+   "seed": 1083,
+   "win": false,
+   "rounds": 32,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 101,
+   "qp": 0,
+   "max_count": 101,
+   "deaths_left": 0,
+   "fusions": 20,
+   "gold": 11921,
+   "army": 53,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     22.2
+    ],
+    [
+     1,
+     12,
+     29.7
+    ],
+    [
+     2,
+     20,
+     29.7
+    ]
+   ],
+   "story_damage": 1208670.9,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 151
+  },
+  {
+   "seed": 1084,
+   "win": false,
+   "rounds": 15,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 112,
+   "qp": 0,
+   "max_count": 112,
+   "deaths_left": 0,
+   "fusions": 4,
+   "gold": 2167,
+   "army": 35,
+   "held_wisps": 0,
+   "select_wisps": 3,
+   "story_k": 1,
+   "story_done": [
+    [
+     0,
+     4,
+     31.9
+    ]
+   ],
+   "story_damage": 130098.9,
+   "story_rewards": {
+    "gold": 680,
+    "wood": 0,
+    "select_wisps": 3,
+    "random_wisps": 1,
+    "specials": 0,
+    "uncommons": 0
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 62
+  },
+  {
+   "seed": 1085,
+   "win": false,
+   "rounds": 29,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 110,
+   "qp": 0,
+   "max_count": 98,
+   "deaths_left": 0,
+   "fusions": 21,
+   "gold": 9984,
+   "army": 43,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     3,
+     28.8
+    ],
+    [
+     1,
+     8,
+     1.8
+    ],
+    [
+     2,
+     19,
+     0.9
+    ]
+   ],
+   "story_damage": 1035648.9,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 156
+  },
+  {
+   "seed": 1086,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 44,
+   "deaths_left": 20,
+   "fusions": 49,
+   "gold": 26902,
+   "army": 37,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 7,
+   "story_done": [
+    [
+     0,
+     4,
+     0.8
+    ],
+    [
+     1,
+     10,
+     57.6
+    ],
+    [
+     2,
+     17,
+     0.7
+    ],
+    [
+     3,
+     24,
+     5.4
+    ],
+    [
+     4,
+     27,
+     24.0
+    ],
+    [
+     5,
+     33,
+     25.0
+    ],
+    [
+     6,
+     40,
+     46.2
+    ]
+   ],
+   "story_damage": 19323672.6,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 245
+  },
+  {
+   "seed": 1087,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 101,
+   "qp": 0,
+   "max_count": 104,
+   "deaths_left": 0,
+   "fusions": 26,
+   "gold": 16100,
+   "army": 51,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     3,
+     7.2
+    ],
+    [
+     1,
+     7,
+     29.2
+    ],
+    [
+     2,
+     16,
+     27.2
+    ],
+    [
+     3,
+     23,
+     28.0
+    ]
+   ],
+   "story_damage": 2245039.1,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 180
+  },
+  {
+   "seed": 1088,
+   "win": false,
+   "rounds": 32,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 103,
+   "qp": 0,
+   "max_count": 107,
+   "deaths_left": 0,
+   "fusions": 18,
+   "gold": 11260,
+   "army": 54,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     5,
+     0.0
+    ],
+    [
+     1,
+     14,
+     1.4
+    ],
+    [
+     2,
+     20,
+     48.3
+    ]
+   ],
+   "story_damage": 1290322.1,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 165
+  },
+  {
+   "seed": 1089,
+   "win": false,
+   "rounds": 28,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 108,
+   "qp": 0,
+   "max_count": 108,
+   "deaths_left": 0,
+   "fusions": 19,
+   "gold": 10957,
+   "army": 45,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     4,
+     31.0
+    ],
+    [
+     1,
+     15,
+     2.8
+    ],
+    [
+     2,
+     20,
+     47.6
+    ]
+   ],
+   "story_damage": 1040418.1,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 138
+  },
+  {
+   "seed": 1090,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 52,
+   "deaths_left": 20,
+   "fusions": 40,
+   "gold": 27472,
+   "army": 53,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 7,
+   "story_done": [
+    [
+     0,
+     4,
+     29.0
+    ],
+    [
+     1,
+     13,
+     0.9
+    ],
+    [
+     2,
+     20,
+     24.3
+    ],
+    [
+     3,
+     24,
+     13.3
+    ],
+    [
+     4,
+     25,
+     23.8
+    ],
+    [
+     5,
+     28,
+     27.3
+    ],
+    [
+     6,
+     33,
+     4.9
+    ]
+   ],
+   "story_damage": 32466360.4,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 233
+  },
+  {
+   "seed": 1091,
+   "win": false,
+   "rounds": 32,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 112,
+   "qp": 0,
+   "max_count": 95,
+   "deaths_left": 0,
+   "fusions": 20,
+   "gold": 11005,
+   "army": 53,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 3,
+   "story_done": [
+    [
+     0,
+     5,
+     0.0
+    ],
+    [
+     1,
+     12,
+     2.2
+    ],
+    [
+     2,
+     19,
+     2.2
+    ]
+   ],
+   "story_damage": 1468048.8,
+   "story_rewards": {
+    "gold": 6480,
+    "wood": 0,
+    "select_wisps": 10,
+    "random_wisps": 3,
+    "specials": 0,
+    "uncommons": 2
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 151
+  },
+  {
+   "seed": 1092,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 106,
+   "qp": 0,
+   "max_count": 112,
+   "deaths_left": 0,
+   "fusions": 25,
+   "gold": 16600,
+   "army": 51,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     3,
+     0.8
+    ],
+    [
+     1,
+     8,
+     13.2
+    ],
+    [
+     2,
+     11,
+     30.8
+    ],
+    [
+     3,
+     26,
+     29.7
+    ]
+   ],
+   "story_damage": 1857132.9,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 175
+  },
+  {
+   "seed": 1093,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 100,
+   "qp": 0,
+   "max_count": 103,
+   "deaths_left": 0,
+   "fusions": 41,
+   "gold": 14168,
+   "army": 31,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 5,
+   "story_done": [
+    [
+     0,
+     4,
+     3.6
+    ],
+    [
+     1,
+     11,
+     5.4
+    ],
+    [
+     2,
+     19,
+     27.9
+    ],
+    [
+     3,
+     28,
+     0.0
+    ],
+    [
+     4,
+     33,
+     0.0
+    ]
+   ],
+   "story_damage": 3578218.7,
+   "story_rewards": {
+    "gold": 19480,
+    "wood": 2,
+    "select_wisps": 10,
+    "random_wisps": 5,
+    "specials": 4,
+    "uncommons": 5
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 210
+  },
+  {
+   "seed": 1094,
+   "win": false,
+   "rounds": 32,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 100,
+   "qp": 0,
+   "max_count": 102,
+   "deaths_left": 0,
+   "fusions": 26,
+   "gold": 16220,
+   "army": 46,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     7.0
+    ],
+    [
+     1,
+     10,
+     36.0
+    ],
+    [
+     2,
+     15,
+     28.7
+    ],
+    [
+     3,
+     23,
+     0.0
+    ]
+   ],
+   "story_damage": 2164850.7,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 175
+  },
+  {
+   "seed": 1095,
+   "win": false,
+   "rounds": 34,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 111,
+   "qp": 0,
+   "max_count": 93,
+   "deaths_left": 0,
+   "fusions": 26,
+   "gold": 16706,
+   "army": 50,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     2.1
+    ],
+    [
+     1,
+     9,
+     26.2
+    ],
+    [
+     2,
+     16,
+     30.8
+    ],
+    [
+     3,
+     24,
+     3.5
+    ]
+   ],
+   "story_damage": 2162520.4,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 180
+  },
+  {
+   "seed": 1096,
+   "win": false,
+   "rounds": 39,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 111,
+   "qp": 0,
+   "max_count": 103,
+   "deaths_left": 0,
+   "fusions": 37,
+   "gold": 18286,
+   "army": 50,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 5,
+   "story_done": [
+    [
+     0,
+     5,
+     4.5
+    ],
+    [
+     1,
+     12,
+     29.4
+    ],
+    [
+     2,
+     18,
+     2.8
+    ],
+    [
+     3,
+     26,
+     0.0
+    ],
+    [
+     4,
+     34,
+     4.2
+    ]
+   ],
+   "story_damage": 5726144.3,
+   "story_rewards": {
+    "gold": 19480,
+    "wood": 2,
+    "select_wisps": 10,
+    "random_wisps": 5,
+    "specials": 4,
+    "uncommons": 5
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 231
+  },
+  {
+   "seed": 1097,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 68,
+   "deaths_left": 20,
+   "fusions": 45,
+   "gold": 15500,
+   "army": 44,
+   "held_wisps": 0,
+   "select_wisps": 11,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     3,
+     0.0
+    ],
+    [
+     1,
+     8,
+     27.5
+    ],
+    [
+     2,
+     20,
+     47.0
+    ],
+    [
+     3,
+     26,
+     30.1
+    ],
+    [
+     4,
+     29,
+     29.4
+    ],
+    [
+     5,
+     35,
+     4.2
+    ]
+   ],
+   "story_damage": 15958906.2,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 262
+  },
+  {
+   "seed": 1098,
+   "win": true,
+   "rounds": 41,
+   "ucz_map": true,
+   "ucz_strict": true,
+   "final_count": 0,
+   "qp": 0,
+   "max_count": 93,
+   "deaths_left": 20,
+   "fusions": 39,
+   "gold": 28604,
+   "army": 54,
+   "held_wisps": 0,
+   "select_wisps": 12,
+   "story_k": 6,
+   "story_done": [
+    [
+     0,
+     5,
+     3.2
+    ],
+    [
+     1,
+     12,
+     29.4
+    ],
+    [
+     2,
+     19,
+     30.1
+    ],
+    [
+     3,
+     32,
+     0.0
+    ],
+    [
+     4,
+     33,
+     9.1
+    ],
+    [
+     5,
+     35,
+     25.9
+    ]
+   ],
+   "story_damage": 16994186.9,
+   "story_rewards": {
+    "gold": 23480,
+    "wood": 5,
+    "select_wisps": 11,
+    "random_wisps": 5,
+    "specials": 7,
+    "uncommons": 7
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 233
+  },
+  {
+   "seed": 1099,
+   "win": false,
+   "rounds": 33,
+   "ucz_map": false,
+   "ucz_strict": false,
+   "final_count": 115,
+   "qp": 0,
+   "max_count": 93,
+   "deaths_left": 0,
+   "fusions": 28,
+   "gold": 16002,
+   "army": 46,
+   "held_wisps": 0,
+   "select_wisps": 10,
+   "story_k": 4,
+   "story_done": [
+    [
+     0,
+     4,
+     30.4
+    ],
+    [
+     1,
+     12,
+     27.2
+    ],
+    [
+     2,
+     20,
+     24.6
+    ],
+    [
+     3,
+     31,
+     0.6
+    ]
+   ],
+   "story_damage": 1597664.8,
+   "story_rewards": {
+    "gold": 11480,
+    "wood": 1,
+    "select_wisps": 10,
+    "random_wisps": 4,
+    "specials": 2,
+    "uncommons": 3
+   },
+   "story_income_injected": {
+    "gold": 0,
+    "wood": 0,
+    "select_wisps": 0,
+    "random_wisps": 0
+   },
+   "steps": 178
+  }
+ ],
+ "arm": "cited-route",
+ "imported_from": "snapshot"
+}

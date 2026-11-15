@@ -1,0 +1,92 @@
+seed=2000 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=32 gold=8085 story_stage=6 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2000 last_round=40 last_round_line=0 max_line=15 max_at_round=1 max_count=21 first_empty_run=20 last_nonzero_round=19 nonzero_rounds=4 rounds_played=40 steps=351 stalled=false
+  line_tail seed=2000 [r35:line=0,army=31,gold=461,r36:line=0,army=33,gold=505,r37:line=0,army=31,gold=529,r38:line=0,army=30,gold=694,r39:line=0,army=31,gold=879,r40:line=0,army=32,gold=8085]
+  line_nonzero seed=2000 [r1:line=15,army=6,gold=6,r2:line=3,army=6,gold=63,r18:line=1,army=17,gold=248,r19:line=3,army=16,gold=404]
+  capacity seed=2000 [r1:line=15,spawns=35,spawn_hp=4725,round_dmg=9892,ratio=0.48,r2:line=3,spawns=35,spawn_hp=5950,round_dmg=18036,ratio=0.33,r18:line=1,spawns=35,spawn_hp=173950,round_dmg=217037,ratio=0.80,r19:line=3,spawns=35,spawn_hp=196000,round_dmg=222076,ratio=0.88]
+  army seed=2000 [h00Ex4,h00Jx4,h01Hx4,h00Xx2,h00Zx2,h01Gx2,h008x1,h00Bx1,h00Kx1,h00Ox1,h00Rx1,h00Tx1,h00Ux1,h00Vx1,h019x1,h01Jx1,h01Wx1,h01Xx1,h02Lx1,h0C8x1]
+  royal_timeline seed=2000 [r1:navi=none,a0iw=0,a0vq=0,army=6,r2:navi=none,a0iw=0,a0vq=0,army=6,r10:navi=none,a0iw=0,a0vq=0,army=15,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=18,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=30,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=32]
+  final_spawns seed=2000 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=21
+seed=2001 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=34 gold=4023 story_stage=5 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2001 last_round=40 last_round_line=0 max_line=5 max_at_round=1 max_count=16 first_empty_run=19 last_nonzero_round=18 nonzero_rounds=2 rounds_played=40 steps=341 stalled=false
+  line_tail seed=2001 [r35:line=0,army=33,gold=542,r36:line=0,army=34,gold=524,r37:line=0,army=33,gold=638,r38:line=0,army=34,gold=829,r39:line=0,army=33,gold=470,r40:line=0,army=34,gold=4023]
+  line_nonzero seed=2001 [r1:line=5,army=5,gold=10,r18:line=3,army=18,gold=172]
+  capacity seed=2001 [r1:line=5,spawns=35,spawn_hp=4725,round_dmg=12378,ratio=0.38,r18:line=3,spawns=35,spawn_hp=173950,round_dmg=278569,ratio=0.62]
+  army seed=2001 [h00Ex4,h017x4,h00Xx3,h00Ux2,h00Yx2,h019x2,h01Bx2,h007x1,h00Ax1,h00Bx1,h00Dx1,h00Fx1,h00Jx1,h00Kx1,h00Lx1,h00Sx1,h011x1,h015x1,h01Jx1,h01Xx1,h02Bx1,h0C8x1]
+  royal_timeline seed=2001 [r1:navi=none,a0iw=0,a0vq=0,army=5,r2:navi=none,a0iw=0,a0vq=0,army=6,r10:navi=none,a0iw=0,a0vq=0,army=15,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=19,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=29,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=34]
+  final_spawns seed=2001 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=16
+seed=2002 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=37 gold=4073 story_stage=6 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2002 last_round=40 last_round_line=0 max_line=29 max_at_round=19 max_count=35 first_empty_run=20 last_nonzero_round=19 nonzero_rounds=4 rounds_played=40 steps=360 stalled=false
+  line_tail seed=2002 [r35:line=0,army=29,gold=528,r36:line=0,army=30,gold=298,r37:line=0,army=31,gold=683,r38:line=0,army=31,gold=460,r39:line=0,army=33,gold=4748,r40:line=0,army=37,gold=4073]
+  line_nonzero seed=2002 [r16:line=16,army=15,gold=3687,r17:line=15,army=17,gold=170,r18:line=20,army=15,gold=302,r19:line=29,army=17,gold=66]
+  capacity seed=2002 [r16:line=16,spawns=35,spawn_hp=128100,round_dmg=111134,ratio=1.15,r17:line=15,spawns=35,spawn_hp=155750,round_dmg=139644,ratio=1.12,r18:line=20,spawns=35,spawn_hp=173950,round_dmg=150207,ratio=1.16,r19:line=29,spawns=35,spawn_hp=196000,round_dmg=146927,ratio=1.33]
+  army seed=2002 [h00Ex3,h00Ux3,h014x3,h003x2,h00Kx2,h00Tx2,h00Yx2,h01Ax2,h00Dx1,h00Fx1,h00Gx1,h00Mx1,h00Ox1,h00Rx1,h00Vx1,h00Xx1,h00Zx1,h01Bx1,h01Dx1,h01Fx1,h01Hx1,h02Hx1,h04Hx1,h060x1,h07Nx1,h0C8x1]
+  royal_timeline seed=2002 [r1:navi=none,a0iw=0,a0vq=0,army=5,r2:navi=none,a0iw=0,a0vq=0,army=5,r10:navi=none,a0iw=0,a0vq=0,army=13,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=20,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=24,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=37]
+  final_spawns seed=2002 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=35
+seed=2003 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=35 gold=8070 story_stage=6 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2003 last_round=40 last_round_line=0 max_line=12 max_at_round=19 max_count=21 first_empty_run=20 last_nonzero_round=19 nonzero_rounds=5 rounds_played=40 steps=337 stalled=false
+  line_tail seed=2003 [r35:line=0,army=35,gold=324,r36:line=0,army=32,gold=781,r37:line=0,army=32,gold=523,r38:line=0,army=32,gold=810,r39:line=0,army=32,gold=640,r40:line=0,army=35,gold=8070]
+  line_nonzero seed=2003 [r15:line=2,army=16,gold=3817,r16:line=6,army=19,gold=291,r17:line=7,army=19,gold=290,r18:line=6,army=20,gold=390,r19:line=12,army=19,gold=253]
+  capacity seed=2003 [r15:line=2,spawns=35,spawn_hp=93450,round_dmg=282883,ratio=0.33,r16:line=6,spawns=35,spawn_hp=128100,round_dmg=284353,ratio=0.45,r17:line=7,spawns=35,spawn_hp=155750,round_dmg=274765,ratio=0.57,r18:line=6,spawns=35,spawn_hp=173950,round_dmg=269613,ratio=0.65,r19:line=12,spawns=35,spawn_hp=196000,round_dmg=272699,ratio=0.72]
+  army seed=2003 [h004x2,h00Cx2,h00Lx2,h00Rx2,h00Ux2,h00Vx2,h00Xx2,h00Yx2,h017x2,h018x2,h007x1,h00Ex1,h00Fx1,h00Gx1,h00Zx1,h010x1,h012x1,h013x1,h014x1,h019x1,h01Ex1,h01Hx1,h01Nx1,h01Vx1,h0C8x1]
+  royal_timeline seed=2003 [r1:navi=none,a0iw=0,a0vq=0,army=4,r2:navi=none,a0iw=0,a0vq=0,army=6,r10:navi=none,a0iw=0,a0vq=0,army=15,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=20,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=30,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=35]
+  final_spawns seed=2003 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=21
+seed=2004 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=28 gold=4094 story_stage=6 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2004 last_round=40 last_round_line=0 max_line=17 max_at_round=19 max_count=23 first_empty_run=20 last_nonzero_round=19 nonzero_rounds=2 rounds_played=40 steps=360 stalled=false
+  line_tail seed=2004 [r35:line=0,army=27,gold=589,r36:line=0,army=26,gold=4957,r37:line=0,army=32,gold=571,r38:line=0,army=30,gold=488,r39:line=0,army=28,gold=840,r40:line=0,army=28,gold=4094]
+  line_nonzero seed=2004 [r18:line=6,army=19,gold=219,r19:line=17,army=20,gold=256]
+  capacity seed=2004 [r18:line=6,spawns=35,spawn_hp=173950,round_dmg=117430,ratio=1.48,r19:line=17,spawns=35,spawn_hp=196000,round_dmg=114937,ratio=1.71]
+  army seed=2004 [h00Sx3,h00Xx3,h00Ux2,h00Wx2,h00Yx2,h004x1,h00Fx1,h00Lx1,h00Qx1,h016x1,h017x1,h01Cx1,h01Hx1,h01Jx1,h01Kx1,h023x1,h02Ix1,h02Jx1,h02Lx1,h07Nx1,h0C8x1]
+  royal_timeline seed=2004 [r1:navi=none,a0iw=0,a0vq=0,army=5,r2:navi=none,a0iw=0,a0vq=0,army=4,r10:navi=none,a0iw=0,a0vq=0,army=11,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=22,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=22,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=28]
+  final_spawns seed=2004 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=23
+seed=2005 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=35 gold=4158 story_stage=5 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2005 last_round=40 last_round_line=0 max_line=9 max_at_round=19 max_count=17 first_empty_run=20 last_nonzero_round=19 nonzero_rounds=2 rounds_played=40 steps=349 stalled=false
+  line_tail seed=2005 [r35:line=0,army=35,gold=424,r36:line=0,army=36,gold=320,r37:line=0,army=35,gold=667,r38:line=0,army=36,gold=427,r39:line=0,army=36,gold=445,r40:line=0,army=35,gold=4158]
+  line_nonzero seed=2005 [r17:line=4,army=20,gold=366,r19:line=9,army=22,gold=106]
+  capacity seed=2005 [r17:line=4,spawns=35,spawn_hp=155750,round_dmg=133456,ratio=1.17,r19:line=9,spawns=35,spawn_hp=196000,round_dmg=130653,ratio=1.50]
+  army seed=2005 [h00Xx4,h01Hx4,h00Jx3,h00Rx3,h00Ox2,h00Ux2,h015x2,h017x2,h01Ix2,h007x1,h00Fx1,h00Lx1,h00Nx1,h00Qx1,h012x1,h016x1,h01Ex1,h01Kx1,h02Jx1,h0C8x1]
+  royal_timeline seed=2005 [r1:navi=none,a0iw=0,a0vq=0,army=4,r2:navi=none,a0iw=0,a0vq=0,army=6,r10:navi=none,a0iw=0,a0vq=0,army=13,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=24,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=31,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=35]
+  final_spawns seed=2005 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=17
+seed=2006 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=30 gold=4084 story_stage=5 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2006 last_round=40 last_round_line=0 max_line=46 max_at_round=19 max_count=50 first_empty_run=20 last_nonzero_round=19 nonzero_rounds=5 rounds_played=40 steps=348 stalled=false
+  line_tail seed=2006 [r35:line=0,army=29,gold=676,r36:line=0,army=29,gold=318,r37:line=0,army=30,gold=480,r38:line=0,army=31,gold=434,r39:line=0,army=29,gold=324,r40:line=0,army=30,gold=4084]
+  line_nonzero seed=2006 [r1:line=8,army=6,gold=12,r16:line=13,army=20,gold=113,r17:line=27,army=21,gold=105,r18:line=39,army=22,gold=234,r19:line=46,army=23,gold=197]
+  capacity seed=2006 [r1:line=8,spawns=35,spawn_hp=4725,round_dmg=10470,ratio=0.45,r16:line=13,spawns=35,spawn_hp=128100,round_dmg=120670,ratio=1.06,r17:line=27,spawns=35,spawn_hp=155750,round_dmg=115367,ratio=1.35,r18:line=39,spawns=35,spawn_hp=173950,round_dmg=112860,ratio=1.54,r19:line=46,spawns=35,spawn_hp=196000,round_dmg=110473,ratio=1.77]
+  army seed=2006 [h00Ex4,h01Bx4,h01Gx2,h00Fx1,h00Ix1,h00Jx1,h00Kx1,h00Lx1,h00Ox1,h00Qx1,h00Rx1,h00Ux1,h00Xx1,h00Yx1,h010x1,h011x1,h01Ex1,h01Kx1,h01Nx1,h01Xx1,h01Zx1,h02Ix1,h0C8x1]
+  royal_timeline seed=2006 [r1:navi=none,a0iw=0,a0vq=0,army=6,r2:navi=none,a0iw=0,a0vq=0,army=5,r10:navi=none,a0iw=0,a0vq=0,army=13,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=26,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=27,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=30]
+  final_spawns seed=2006 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=50
+seed=2007 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=24 gold=4019 story_stage=6 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2007 last_round=40 last_round_line=0 max_line=0 max_at_round=40 max_count=12 first_empty_run=1 last_nonzero_round=none nonzero_rounds=0 rounds_played=40 steps=382 stalled=false
+  line_tail seed=2007 [r35:line=0,army=25,gold=1280,r36:line=0,army=27,gold=1196,r37:line=0,army=25,gold=5119,r38:line=0,army=25,gold=1273,r39:line=0,army=25,gold=1066,r40:line=0,army=24,gold=4019]
+  line_nonzero seed=2007 [none]
+  capacity seed=2007 [none]
+  army seed=2007 [h00Ux2,h011x2,h018x2,h002x1,h00Fx1,h00Jx1,h00Mx1,h00Ox1,h016x1,h017x1,h01Cx1,h01Hx1,h01Nx1,h01Ux1,h01Xx1,h02Hx1,h02Ix1,h02Lx1,h04Hx1,h05Wx1,h0C8x1]
+  royal_timeline seed=2007 [r1:navi=none,a0iw=0,a0vq=0,army=4,r2:navi=none,a0iw=0,a0vq=0,army=5,r10:navi=none,a0iw=0,a0vq=0,army=9,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=18,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=20,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=24]
+  final_spawns seed=2007 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=12
+seed=2008 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=31 gold=8056 story_stage=6 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2008 last_round=40 last_round_line=0 max_line=17 max_at_round=19 max_count=25 first_empty_run=20 last_nonzero_round=19 nonzero_rounds=3 rounds_played=40 steps=342 stalled=false
+  line_tail seed=2008 [r35:line=0,army=26,gold=587,r36:line=0,army=26,gold=657,r37:line=0,army=27,gold=541,r38:line=0,army=27,gold=559,r39:line=0,army=29,gold=682,r40:line=0,army=31,gold=8056]
+  line_nonzero seed=2008 [r17:line=7,army=20,gold=145,r18:line=12,army=19,gold=272,r19:line=17,army=17,gold=275]
+  capacity seed=2008 [r17:line=7,spawns=35,spawn_hp=155750,round_dmg=117644,ratio=1.32,r18:line=12,spawns=35,spawn_hp=173950,round_dmg=118688,ratio=1.47,r19:line=17,spawns=35,spawn_hp=196000,round_dmg=182726,ratio=1.07]
+  army seed=2008 [h00Jx4,h018x4,h004x2,h00Ex2,h00Ux2,h017x2,h01Px2,h006x1,h007x1,h008x1,h00Fx1,h00Vx1,h00Yx1,h016x1,h01Bx1,h01Dx1,h01Fx1,h020x1,h021x1,h0C8x1]
+  royal_timeline seed=2008 [r1:navi=none,a0iw=0,a0vq=0,army=2,r2:navi=none,a0iw=0,a0vq=0,army=3,r10:navi=none,a0iw=0,a0vq=0,army=16,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=18,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=26,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=31]
+  final_spawns seed=2008 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=25
+seed=2009 rounds=41 won=true lost=false line_count_at_win=0 ucz_strict=true army=34 gold=4063 story_stage=5 held_wisps=0 top_tier=0 deaths=20
+  line_history seed=2009 last_round=40 last_round_line=0 max_line=54 max_at_round=19 max_count=57 first_empty_run=20 last_nonzero_round=19 nonzero_rounds=5 rounds_played=40 steps=345 stalled=false
+  line_tail seed=2009 [r35:line=0,army=30,gold=248,r36:line=0,army=30,gold=413,r37:line=0,army=31,gold=491,r38:line=0,army=33,gold=693,r39:line=0,army=33,gold=957,r40:line=0,army=34,gold=4063]
+  line_nonzero seed=2009 [r2:line=3,army=4,gold=40,r16:line=9,army=21,gold=133,r17:line=30,army=22,gold=186,r18:line=42,army=22,gold=246,r19:line=54,army=23,gold=273]
+  capacity seed=2009 [r2:line=3,spawns=35,spawn_hp=5950,round_dmg=25150,ratio=0.24,r16:line=9,spawns=35,spawn_hp=128100,round_dmg=122454,ratio=1.05,r17:line=30,spawns=35,spawn_hp=155750,round_dmg=115905,ratio=1.34,r18:line=42,spawns=35,spawn_hp=173950,round_dmg=114197,ratio=1.52,r19:line=54,spawns=35,spawn_hp=196000,round_dmg=113183,ratio=1.73]
+  army seed=2009 [h018x4,h00Jx3,h00Ux3,h01Gx3,h00Kx2,h01Dx2,h002x1,h005x1,h00Dx1,h00Nx1,h00Ox1,h00Sx1,h00Xx1,h00Yx1,h00Zx1,h012x1,h01Bx1,h01Cx1,h01Ix1,h01Kx1,h02Ax1,h02Jx1,h0C8x1]
+  royal_timeline seed=2009 [r1:navi=none,a0iw=0,a0vq=0,army=4,r2:navi=none,a0iw=0,a0vq=0,army=4,r10:navi=none,a0iw=0,a0vq=0,army=14,r20:navi=navi:gPo:3,a0iw=0,a0vq=0,army=25,r30:navi=navi:gPo:3,a0iw=0,a0vq=0,army=24,r40:navi=navi:gPo:3,a0iw=0,a0vq=0,army=34]
+  final_spawns seed=2009 played_round=40 clock=60s count=1 hp_total=2465000 raws=[o01Yx1] max_count_sample=57
+  seed=2000 uc=true line=0 army=32 gold=8085 story=6
+  seed=2001 uc=true line=0 army=34 gold=4023 story=5
+  seed=2002 uc=true line=0 army=37 gold=4073 story=6
+  seed=2003 uc=true line=0 army=35 gold=8070 story=6
+  seed=2004 uc=true line=0 army=28 gold=4094 story=6
+  seed=2005 uc=true line=0 army=35 gold=4158 story=5
+  seed=2006 uc=true line=0 army=30 gold=4084 story=5
+  seed=2007 uc=true line=0 army=24 gold=4019 story=6
+  seed=2008 uc=true line=0 army=31 gold=8056 story=6
+  seed=2009 uc=true line=0 army=34 gold=4063 story=5
+royal-first clears=10/10
+unit_count_zero=10/10

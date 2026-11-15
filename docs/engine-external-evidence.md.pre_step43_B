@@ -1,0 +1,142 @@
+﻿# Engine-external evidence (NOT from the map)
+
+The only rules source of this project is the `.w3x` map (SHA256 d79290d3...1976) and `war3map-recovered.j`
+(SHA256 e0f193b1...cbbcb). The items below come from OUTSIDE the map. They are allowed only because the user
+decided so (dates below) and each one is labelled `engine-external:` in code (`ordr/eval_preflight.py`
+`ENGINE_EXTERNAL_EVIDENCE`). Quotes are verbatim from the pages as fetched on 2026-11-10 (KST).
+
+## 1. PlaceRandomUnit sampling (user decision t30, 2026-11-10 04:00 KST)
+
+Map half (pinned by `tests/test_fidelity_blockers_are_evidenced.py`): 0 `SetRandomSeed`; 382
+`UnitPoolAddUnitType` adds, all weight `1.`; 14 pools, 13 drawn by the 13 `PlaceRandomUnit` call sites (SU never
+drawn); 368 members over the drawn pools; no rawcode added twice to a pool; every call site passes only
+player/x/y/`bj_UNIT_FACING`.
+
+### engine-external:jassdoc-random
+- URL: https://github.com/lep/jassdoc/blob/master/common.j (commit 509c14dd0f23e6847516b8a813478974268e9f44)
+- GetRandomInt: "@note **Desyncs!** The random number generator is a global, shared resource."
+- SetRandomSeed: "Sets the internal [PRNG's](https://en.wikipedia.org/wiki/Pseudorandom_number_generator) seed."
+- PlaceRandomUnit / UnitPoolAddUnitType: signature only ("native PlaceRandomUnit takes unitpool whichPool,
+  player forWhichPlayer, real x, real y, real facing returns unit"); jassdoc documents no sampling semantics.
+
+### engine-external:wc3c-unitpools
+- URL: https://wc3c.hiveworkshop.com/showthread.php?t=97706 (Pyrogasm, "Unitpools Tutorial", 11-06-2007)
+- "keep in mind that the bigger the number the more often the unit will be picked."
+- "As far as I know, weight should scale linearly. Thus, 15.00:100.00 is the same as 0.15:1.00."
+- Its example calls `UnitPoolRemoveUnitType(RandomPool, GetUnitTypeId(U))` after `PlaceRandomUnit` so the same hero
+  is not picked twice: a draw does not remove the entry (sampling with replacement).
+
+### engine-external:hive-random
+- URL: https://www.hiveworkshop.com/threads/random.286109/ (2016; linked from jassdoc GetRandomInt)
+- Hex-Rays decompile of GetRandomInt: "result = a1 + ((unsigned int)v3 * (unsigned __int64)(unsigned int)sub_6F011390(dword_6FAB73D8) >> 32);"
+- LeP: "Also notice that `SetRandomSeed` does stuff to init seed1 and seed2 which i have no idea about."
+
+### What this establishes, and what it does not
+- Established: per call, a weighted pick over the pool's entries, chance proportional to weight, entry not consumed;
+  one global engine PRNG that only `SetRandomSeed` seeds. With every weight `1.` that is a uniform draw.
+- Not established: the engine's state table / seeding, i.e. the exact sequence. No source documents
+  PlaceRandomUnit's internals directly; the weight semantics come from a community tutorial that hedges
+  ("As far as I know"). These are community sources, not Blizzard documentation.
+- Because the map never calls `SetRandomSeed`, no real game's draw sequence is reproducible either. The faithful
+  target is the distribution. The env draws `rng.choice(ep.pool(name))` over the full add-order pool list from its
+  seeded RNG on every call (independent, with replacement), which matches it.
+- Result: the `rng:` FIDELITY_BLOCKER moved to `RESOLVED_BLOCKERS` (text kept verbatim as `was`).
+
+## 2. ModuloInteger (user decision 2026-11-10 04:17 KST)
+
+### engine-external:blizzard-j-modulointeger
+- Source: Blizzard.j, the engine library shipped with Warcraft III (not part of the .w3x). `war3map-recovered.j`
+  calls ModuloInteger at 46 sites and never defines it.
+- Definition used: `local integer modulus = dividend - (dividend / divisor) * divisor`,
+  `if (modulus < 0) then set modulus = modulus + divisor endif`, `return modulus`
+  (ordr/combat.py `modulo_integer`). Accepted by the user; no behaviour change.
+
+## 3. Q005 / Player(7) board scope (user decision t30, 2026-11-10 04:00 KST)
+Map-only, listed here because it is a scope decision: the Player(7) board is filled by ISF :15993 only when dx is
+true (:5180), dx comes only from the 이세계 mode, and that mode needs difficulty HELL+ (:17827). Declared out of
+scope for EASY and NORMAL (`QUEST_OUT_OF_SCOPE`); HARD, HELL, GOD, NIGHTMARE and any `mode='isekai'` stay blocked.
+
+## Step36: the 'engine-approx' status (decision record)
+
+- 'engine-approx' is NOT 'full'. It is allowed only for a family whose map-data parts (w3u/w3a/w3t/war3map.j) are all modelled
+  and whose remaining residual is pure engine runtime behaviour (target acquisition, pathing, order semantics).
+- Each such family must list `engine_external` entries `{url, quote (verbatim), residual}`; the preflight family gate
+  (ordr/eval_preflight.py engine_approx_evidenced) treats the label as a gap otherwise (tests/test_step36_engine_approx.py).
+- Per user t32 (05:06 KST) the target engine is Warcraft III Reforged; each future entry must state the engine version
+  its source documents (e.g. "Reforged 1.3x" / "classic 1.26"), or "version not stated".
+- Step36 added no engine-external entries: no family's residual is engine-only yet (the open residuals are map data:
+  w3a casting time / cooldown, or env structure).
+
+## Step38: game clock for spell casts (decision record, 2026-11-10 KST)
+
+Map half: every modelled cast handler is a Kdt(12, ability, ...) registration dispatched by gdt :53120-:53122 from a
+trigger on EVENT_PLAYER_UNIT_SPELL_EFFECT (:85466-:85467, Yb=gdt :79185), so the script body runs at SPELL_EFFECT.
+w3a gives acas (casting time) / acdn (cooldown) per ability; w3u gives the caster's ucpt (cast point) for 442 units.
+
+Engine half (quotes verbatim, fetched 2026-11-10; also in ordr/game_clock.ENGINE_EXTERNAL):
+- https://www.hiveworkshop.com/threads/casting-events-guide.228472/ (comment, Map Designer 2019) - version not stated:
+  "I learned from this tutorial that (Begins Channeling an ability) takes effect before cast time, while (begins casting
+  an ability) only takes effect after cast time has already finished." -> residual: acas precedes the effect.
+- same page: "2) Stop Order: This immediately stops/cancels the spell casting and can be issued at any time after "Begins
+  Channeling" and before "Finishes Casting"" -> residual: a stop/move order cancels a pending cast.
+- https://www.hiveworkshop.com/threads/unit-immobilized-after-using-custom-ability.353857/ (Uncle, 2024-05-15; Reforged
+  era, patch not stated): "Stage 1: A unit Begins casting an ability. ... The time spent doing this is tied directly to a
+  unit's Art - Animation - Cast Point field." and "Stage 2: A unit Starts the effect of an ability. The unit has finished
+  it's cast animation, the mana cost has been spent, the cooldown has started, and the effects of the ability SHOULD take
+  place." -> residuals: ucpt elapses before the effect; the cooldown starts at the effect.
+- https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/
+  AbilityData.slk (Cast1) and UnitWeapons.slk (castpt) - a game-data mirror, patch NOT labelled (not verified against
+  Reforged CASC): Cast1 AHpx 0, ANcl 0, AHta 0, Arsg 0, ANsg 0, AHtc 0; castpt Hvwd/hfoo/hpea/hrif/ogru 0.3, nfgo/ushd
+  0.5, others 0. Used only where the map has no override (A080 acas, ANcl/AHta acas, 966 units without ucpt).
+
+Decisions: effect time = order + acas + caster ucpt; cooldown per (caster, ability) from the effect; move/stop on the
+caster and a new order to the same caster cancel the pending cast; a casting unit does not attack until the effect;
+production (autonomous_rl.make_env) uses event step mode and a `wait` action that advances to the next landing or
+cooldown end on the 0.1 s tick grid; compat is unchanged. Families labelled engine-approx with this evidence:
+recycle_uid, sell_rare/special/uncommon/loot, search, exchange:A0CI/A0DB/A0EZ/A0IY/A0JR. Mana is exact (amcs 0 or base
+Cost1 0). Kept partial: trait (unsupported traits), wildcard (Player(7) board; A09C unit-target cast range base 500).
+
+
+## Step42: unit orders / movement (decision record, 2026-11-10 KST)
+User policy: labelled engine-external sources are allowed for advance/move_stop. Target: Warcraft III Reforged.
+
+### engine-external:jassdoc-order-ids
+- URL: https://github.com/lep/jassdoc/blob/master/common.j (fetched 2026-11-10 KST; engine version not stated on the order-id notes; file comments cite patches through 3.0.0.24268)
+- Verbatim (EVENT_UNIT_ISSUED_ORDER): `Hold aka "holdposition", 851993` / `Stop current action aka "stop", 851972`
+- Verbatim (EVENT_UNIT_ISSUED_POINT_ORDER): `Move somewhere on the map aka "move", 851986` / `Right click to move somewhre aka "smart", 851971` / `Patrol aka "patrol", 851990`
+- Verbatim (EVENT_UNIT_ISSUED_TARGET_ORDER): `Attack aka "attack", 851983` / also smart/patrol/move when the target is a widget
+- Also: `OrderId("humanbuild") == 851995` documents OrderId string→int; `OrderId2String` reverse.
+- Code table: `ordr/orders.py` ORDER_IDS / ORDER_EVIDENCE.
+
+### Map object data (NOT engine-external — war3map.w3u)
+- `umvs` movement speed, `umvt`/`umvr`/`ucol`: `ordr/world.motion_fields` (modified fields only; no base SLK inheritance).
+- `ua1r` attack 1 range: `ordr/episode` combat helpers from `_fields()`.
+- Env spatial move already advances along waypoints at `umvs * dt` (`env._speed` → `WORLD.advance_along`).
+
+### What this establishes, and what it does not
+- Established: numeric order IDs and which event class (ORDER / POINT / TARGET) each string belongs to; per-unit speeds/ranges from the map's w3u.
+- Not established / still missing for earned engine-approx:
+  1. **Engine pathfinding** (walkability mesh, collision, repath): no complete public Reforged algorithm cite matching runtime behaviour. move_stop still uses catalog waypoints, not IssuePointOrder pathing.
+  2. **attack / attack-move / patrol / smart as env actions**: IDs cited but not exposed; move_stop catalog is entry/exit/oc/start + stop only.
+  3. **advance native attack orders**: combat remains abstract lane DPS (`attack_in_range_lane` folded into advance), not IssueTargetOrder(attack)/acquisition. Replacing that is a combat-model change, not a citation gap alone.
+
+### Family status after Step42 evidence pack
+- `move_stop`: remains **partial**. Evidence recorded; residuals narrowed to `pathing (engine navmesh/collision uncited)`, `attack/patrol/smart orders (IDs cited, actions not modelled)`.
+- `advance`: remains **partial**. Order ID for attack cited; residual `native attack orders (abstract lane ≠ IssueTargetOrder acquisition)`.
+- Neither promoted to engine-approx: map halves are not complete for those residuals, and engine pathing/acquisition lack citable full semantics.
+
+## Step43 lane E: story ability base metadata (decision record, 2026-11-10 KST)
+
+Map half: `war3map.w3a` stores only modifications over a base ability. A904 has base `AId1` and `Idef` level 1 = 0;
+A04Q has base `Aegr`, 41 levels and `Def1/Def2/Def5/Def7/Def8` values (Def5 0.75 at level 1 .. 1.15 at level 41).
+
+Engine-external mirror (same file already cited in Step38; version/patch NOT labelled by the mirror):
+- URL: https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/AbilityData.slk
+- Verbatim rows: alias `AId1`, code `AIde`, comments `DefenseBonus (+1)`, `DataA1 = 1`; alias `Aegr`, code `AIdd`,
+  comments `Elune's Grace`, `DataA1 = 0.65`, `DataB1 = 1`, `DataE1 = 0.8`.
+- Field mapping URL (same commit): .../Input/AbilityMetaData.slk, rows `Idef` (`data = 1`, `useSpecific =
+  AIde,AId1,...`) and `Def1`/`Def2`/`Def5` (`data = 1/2/5`, `useSpecific = Adef,Amdf,AIdd`).
+
+What this establishes: A904's map value 0 is a DefenseBonus level of +0 (marker only). A04Q's Def* fields are the
+base ability's data slots 1/2/5/7/8; the mirror does not state their in-game meaning, so the story-unit ability is
+NOT modelled and stays a residual of `story_portal`. The family is not promoted to engine-approx.

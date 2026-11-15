@@ -1,0 +1,3648 @@
+{
+"source_episode_sha256": "060136de417c8488be0ef0690481e5563393300d6dd671de25532b5cba818d31",
+"source_env_sha256": "19d8e4fbe342c7f2a30c049d3c5cb494c67156d3795280108e453ea742ff4ea2",
+"cases": {
+"legacy_easy_1000": [
+{
+"r": 2,
+"gold": 74,
+"wood": 0,
+"army": "e4412620cc58db11",
+"n_army": 7,
+"line": "363ad79739e1f32b",
+"n_line": 13,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "1f76924e1749075c",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 6,
+"max_count": 19,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+14,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 3,
+"gold": 168,
+"wood": 0,
+"army": "ab97739c2649d8ad",
+"n_army": 9,
+"line": "9852a99469617f37",
+"n_line": 4,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "0271cd55be54e093",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 19,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+40,
+0
+],
+"auto": [
+54,
+0
+]
+},
+{
+"r": 4,
+"gold": 276,
+"wood": 0,
+"army": "f522802c49b2e615",
+"n_army": 11,
+"line": "4f53cda18c2baa0c",
+"n_line": 0,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "fea40f452b78ec23",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 19,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+66,
+0
+],
+"auto": [
+42,
+0
+]
+},
+{
+"r": 5,
+"gold": 338,
+"wood": 0,
+"army": "ecb1430a52272222",
+"n_army": 13,
+"line": "87189975c7379b2d",
+"n_line": 13,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "1eac69ee65fd5312",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 19,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+32,
+0
+],
+"auto": [
+30,
+0
+]
+},
+{
+"r": 6,
+"gold": 443,
+"wood": 0,
+"army": "b13058a631e86357",
+"n_army": 15,
+"line": "b63770a5a62ad860",
+"n_line": 27,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "8860d9e32ef3168f",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 34,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+80,
+0
+],
+"auto": [
+25,
+0
+]
+},
+{
+"r": 7,
+"gold": 366,
+"wood": 0,
+"army": "4352095340d4cbfd",
+"n_army": 17,
+"line": "00f514f0981b0807",
+"n_line": 44,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "6d8e068821abb658",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 360,
+"cheap": 0,
+"researched": 7,
+"max_count": 50,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+40,
+0
+],
+"auto": [
+-117,
+0
+]
+},
+{
+"r": 8,
+"gold": 397,
+"wood": 0,
+"army": "bbd2805350396421",
+"n_army": 19,
+"line": "94bc2e1975f8ae0c",
+"n_line": 62,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "ba6ea565bdc5d67c",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 360,
+"cheap": 0,
+"researched": 7,
+"max_count": 65,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+24,
+0
+],
+"auto": [
+7,
+0
+]
+},
+{
+"r": 9,
+"gold": 310,
+"wood": 0,
+"army": "d1f833092bd5c521",
+"n_army": 21,
+"line": "4491956d03c34f96",
+"n_line": 83,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "32c7551a32225f5f",
+"procs": [
+0
+],
+"graduated": false,
+"high": 6,
+"high_won": 670,
+"cheap": 0,
+"researched": 7,
+"max_count": 86,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+56,
+0
+],
+"auto": [
+-143,
+0
+]
+},
+{
+"r": 10,
+"gold": 435,
+"wood": 0,
+"army": "0998bc102a28c9c8",
+"n_army": 23,
+"line": "480fee0be933ac1c",
+"n_line": 87,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "8af7ac41c521ece5",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 670,
+"cheap": 0,
+"researched": 7,
+"max_count": 90,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+96,
+0
+],
+"auto": [
+29,
+0
+]
+},
+{
+"r": 11,
+"gold": 26072,
+"wood": 2,
+"army": "1bbfad9fbdd48742",
+"n_army": 25,
+"line": "fbad79f607674843",
+"n_line": 27,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "9a4a0af7ec30ffd4",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 30892,
+"cheap": 0,
+"researched": 7,
+"max_count": 90,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+888,
+2
+],
+"auto": [
+24749,
+0
+]
+},
+{
+"r": 12,
+"gold": 30381,
+"wood": 2,
+"army": "9adeead8cc2880a0",
+"n_army": 27,
+"line": "a2944172b242fbce",
+"n_line": 56,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "55b0418154c2f69f",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 36631,
+"cheap": 0,
+"researched": 7,
+"max_count": 90,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+54,
+0
+],
+"auto": [
+4255,
+0
+]
+},
+{
+"r": 13,
+"gold": 30481,
+"wood": 2,
+"army": "7c12a80e71aef522",
+"n_army": 29,
+"line": "6af49420cb7673bf",
+"n_line": 79,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "57a78c456d1e113f",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 36631,
+"cheap": 0,
+"researched": 7,
+"max_count": 90,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+100,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"policy_easy_1000": [
+{
+"r": 2,
+"gold": 64,
+"wood": 0,
+"army": "b012a9d5209b36aa",
+"n_army": 7,
+"line": "09d244fc3ec6e51d",
+"n_line": 29,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "16b57b59fa643f79",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 30,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+4,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 3,
+"gold": 76,
+"wood": 0,
+"army": "5447c4cdcf8e13a4",
+"n_army": 9,
+"line": "c845774839eb93a8",
+"n_line": 45,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "db2fdbccec7b1683",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 49,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+12,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 4,
+"gold": 118,
+"wood": 0,
+"army": "e69eb3c8ee028536",
+"n_army": 11,
+"line": "0a925b89749192bd",
+"n_line": 63,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "fc91f16045045a80",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 70,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+42,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 5,
+"gold": 182,
+"wood": 0,
+"army": "26838545b322dd5d",
+"n_army": 13,
+"line": "c131eb5e48652d2a",
+"n_line": 73,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "ad7452c5c212fcad",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 79,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+64,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 6,
+"gold": 272,
+"wood": 0,
+"army": "19ee6902125000a2",
+"n_army": 15,
+"line": "5abffdce409af977",
+"n_line": 80,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "97ab1f7f2b57be5b",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 86,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+90,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 6,
+"gold": 302,
+"wood": 0,
+"army": "19ee6902125000a2",
+"n_army": 15,
+"line": "eff2491734d7811e",
+"n_line": 103,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 0,
+"lost": true,
+"rng": "2c93c5ebf3b02b95",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 105,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+30,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"legacy_easy_1001": [
+{
+"r": 2,
+"gold": 44,
+"wood": 0,
+"army": "b3289ae6accb53d8",
+"n_army": 7,
+"line": "716a6e4c60c80080",
+"n_line": 9,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "3449a9f698632a33",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 6,
+"max_count": 16,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+12,
+0
+],
+"auto": [
+-28,
+0
+]
+},
+{
+"r": 3,
+"gold": 89,
+"wood": 0,
+"army": "e2119d1963928d87",
+"n_army": 9,
+"line": "df7312db09800214",
+"n_line": 10,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "34ef6bd45f217583",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 22,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+20,
+0
+],
+"auto": [
+25,
+0
+]
+},
+{
+"r": 4,
+"gold": 157,
+"wood": 0,
+"army": "71d93760f78a286d",
+"n_army": 11,
+"line": "843e29c20ae02ac6",
+"n_line": 12,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "38d8e1b1ab19ea70",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 22,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+30,
+0
+],
+"auto": [
+38,
+0
+]
+},
+{
+"r": 5,
+"gold": 262,
+"wood": 0,
+"army": "61fd1382087e7575",
+"n_army": 13,
+"line": "57fe427dd8942886",
+"n_line": 22,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "a021a4c6a300144d",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 29,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+64,
+0
+],
+"auto": [
+41,
+0
+]
+},
+{
+"r": 6,
+"gold": 416,
+"wood": 0,
+"army": "028bf11f50df4214",
+"n_army": 15,
+"line": "da1154b3f9d3214d",
+"n_line": 32,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "a24ba38e66b2fac2",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 41,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+90,
+0
+],
+"auto": [
+64,
+0
+]
+},
+{
+"r": 7,
+"gold": 447,
+"wood": 0,
+"army": "ba0e0b1e2990902e",
+"n_army": 17,
+"line": "cc5d0918af958f49",
+"n_line": 52,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "3f227d7909fcb548",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 56,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+30,
+0
+],
+"auto": [
+1,
+0
+]
+},
+{
+"r": 8,
+"gold": 20059,
+"wood": 0,
+"army": "b18c4d234eb06ed7",
+"n_army": 19,
+"line": "7e503aff9221feea",
+"n_line": 75,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "e9ffe24d9b63fc3f",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 24000,
+"cheap": 0,
+"researched": 7,
+"max_count": 79,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+36,
+0
+],
+"auto": [
+19576,
+0
+]
+},
+{
+"r": 9,
+"gold": 27380,
+"wood": 0,
+"army": "b9cae0d9b5dab661",
+"n_army": 21,
+"line": "a3e338d840578e9a",
+"n_line": 83,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "53e59ad1ec32a54e",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 32701,
+"cheap": 0,
+"researched": 7,
+"max_count": 88,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+112,
+0
+],
+"auto": [
+7209,
+0
+]
+},
+{
+"r": 10,
+"gold": 27861,
+"wood": 0,
+"army": "012b3fa49aae20d0",
+"n_army": 23,
+"line": "3b411d2ff06b27b3",
+"n_line": 94,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "2efbd81fa2e18b45",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35052,
+"cheap": 0,
+"researched": 7,
+"max_count": 96,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+80,
+0
+],
+"auto": [
+401,
+0
+]
+},
+{
+"r": 11,
+"gold": 28695,
+"wood": 2,
+"army": "c9178a97fb2c5dfc",
+"n_army": 25,
+"line": "c5c2e5ac3bdf25d4",
+"n_line": 39,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "77788324b7e340ab",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35052,
+"cheap": 0,
+"researched": 7,
+"max_count": 96,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+834,
+2
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 12,
+"gold": 28749,
+"wood": 2,
+"army": "6cd51b59e456bc08",
+"n_army": 27,
+"line": "39721af7a6366caa",
+"n_line": 63,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "00660bf1342f0e7d",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35052,
+"cheap": 0,
+"researched": 7,
+"max_count": 96,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+54,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 13,
+"gold": 28789,
+"wood": 2,
+"army": "97b579bf73a573e2",
+"n_army": 29,
+"line": "714944502f92bb02",
+"n_line": 92,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "5935f671473fe399",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35052,
+"cheap": 0,
+"researched": 7,
+"max_count": 96,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+40,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"policy_easy_1001": [
+{
+"r": 2,
+"gold": 64,
+"wood": 0,
+"army": "79f2c3cc30d91068",
+"n_army": 7,
+"line": "c801bf41c5191f62",
+"n_line": 28,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "8b50ce5fa05eff38",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 29,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+4,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 3,
+"gold": 84,
+"wood": 0,
+"army": "6d5c0f7fca0f4dc2",
+"n_army": 9,
+"line": "ef6a4dc33c213c33",
+"n_line": 50,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "e4bd0e732d6b4545",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 52,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+20,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 4,
+"gold": 126,
+"wood": 0,
+"army": "953d972b13a9ef70",
+"n_army": 11,
+"line": "a7469ff35793021f",
+"n_line": 59,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "88d69e55fdf0649e",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 67,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+42,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 5,
+"gold": 158,
+"wood": 0,
+"army": "7ea2911991db4a49",
+"n_army": 13,
+"line": "a4454e16237f06ad",
+"n_line": 75,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "ee09721762f59bb5",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 80,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+32,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 6,
+"gold": 278,
+"wood": 0,
+"army": "a66a231201e01838",
+"n_army": 15,
+"line": "662ec6a9a91e14e2",
+"n_line": 80,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "c78bf622b6b7c536",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 86,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+120,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 6,
+"gold": 318,
+"wood": 0,
+"army": "a66a231201e01838",
+"n_army": 15,
+"line": "a190078683609d42",
+"n_line": 106,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 0,
+"lost": true,
+"rng": "06408a7261a04187",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 106,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+40,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"legacy_easy_1002": [
+{
+"r": 2,
+"gold": 59,
+"wood": 0,
+"army": "83e03add79ae6ee3",
+"n_army": 7,
+"line": "800c192582e053a4",
+"n_line": 11,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "66bf58ea32fcc3c1",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 6,
+"max_count": 18,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+12,
+0
+],
+"auto": [
+-13,
+0
+]
+},
+{
+"r": 3,
+"gold": 117,
+"wood": 0,
+"army": "25b4551a38966cd6",
+"n_army": 9,
+"line": "81c11e35ce747b55",
+"n_line": 15,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "1d3618ded6fec35b",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 25,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+32,
+0
+],
+"auto": [
+26,
+0
+]
+},
+{
+"r": 4,
+"gold": 249,
+"wood": 0,
+"army": "f031a24b76c6dd5d",
+"n_army": 11,
+"line": "75735796ce4dfcfa",
+"n_line": 9,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "3165840922fb3f8f",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 25,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+102,
+0
+],
+"auto": [
+30,
+0
+]
+},
+{
+"r": 5,
+"gold": 354,
+"wood": 0,
+"army": "09fa5d72c098ec3d",
+"n_army": 13,
+"line": "0d84e97e87b21f66",
+"n_line": 15,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "070563a8304b5aca",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 25,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+88,
+0
+],
+"auto": [
+17,
+0
+]
+},
+{
+"r": 6,
+"gold": 474,
+"wood": 0,
+"army": "e203e86a9e1c5ecc",
+"n_army": 15,
+"line": "7a690be742cf97c9",
+"n_line": 28,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "3dff06965fb68fd7",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 37,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+80,
+0
+],
+"auto": [
+40,
+0
+]
+},
+{
+"r": 7,
+"gold": 387,
+"wood": 0,
+"army": "10df5bc76613712a",
+"n_army": 17,
+"line": "7962229c24431d96",
+"n_line": 38,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "b431ee1c65b13664",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 372,
+"cheap": 0,
+"researched": 7,
+"max_count": 46,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+50,
+0
+],
+"auto": [
+-137,
+0
+]
+},
+{
+"r": 8,
+"gold": 453,
+"wood": 0,
+"army": "748207149a49ddf1",
+"n_army": 19,
+"line": "11e1f8e815560788",
+"n_line": 56,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "efb9edd9475c8171",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 372,
+"cheap": 0,
+"researched": 7,
+"max_count": 62,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+36,
+0
+],
+"auto": [
+30,
+0
+]
+},
+{
+"r": 9,
+"gold": 9867,
+"wood": 0,
+"army": "00d2811b0ecd72c6",
+"n_army": 21,
+"line": "2324b02a1caace54",
+"n_line": 78,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "a2d9f9b0adf3ea25",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 14206,
+"cheap": 0,
+"researched": 7,
+"max_count": 80,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+28,
+0
+],
+"auto": [
+9386,
+0
+]
+},
+{
+"r": 10,
+"gold": 16681,
+"wood": 0,
+"army": "bc8e167300e25348",
+"n_army": 23,
+"line": "8a1fcf799def46fd",
+"n_line": 89,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "fa633d63affd4d55",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 22343,
+"cheap": 0,
+"researched": 7,
+"max_count": 92,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+160,
+0
+],
+"auto": [
+6654,
+0
+]
+},
+{
+"r": 11,
+"gold": 30304,
+"wood": 2,
+"army": "04b302629857fe7c",
+"n_army": 25,
+"line": "3a51ea3ca74c52f0",
+"n_line": 29,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "b3e6c651c42f12a3",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 38574,
+"cheap": 0,
+"researched": 7,
+"max_count": 92,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+816,
+2
+],
+"auto": [
+12807,
+0
+]
+},
+{
+"r": 12,
+"gold": 30322,
+"wood": 2,
+"army": "a303724bbe924866",
+"n_army": 27,
+"line": "a57961c975f228ee",
+"n_line": 57,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "31c330bf3a6b1a3d",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 38574,
+"cheap": 0,
+"researched": 7,
+"max_count": 92,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+18,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 13,
+"gold": 30342,
+"wood": 2,
+"army": "c1cafcd359c10b93",
+"n_army": 29,
+"line": "d4ec647c2ed3022e",
+"n_line": 83,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "bd98e52adbe71943",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 38574,
+"cheap": 0,
+"researched": 7,
+"max_count": 92,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+20,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"policy_easy_1002": [
+{
+"r": 2,
+"gold": 66,
+"wood": 0,
+"army": "379e3cb0412506fc",
+"n_army": 7,
+"line": "4af03d8f71575d88",
+"n_line": 26,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "e65f3e4a44e3e9f6",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 28,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+6,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 3,
+"gold": 90,
+"wood": 0,
+"army": "909fa239983528aa",
+"n_army": 9,
+"line": "caedead06e1b2b9a",
+"n_line": 48,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "9e6de45cd2f36ec9",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 50,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+24,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 4,
+"gold": 126,
+"wood": 0,
+"army": "a42d6df1717a79e3",
+"n_army": 11,
+"line": "a282b93cc29a9f29",
+"n_line": 63,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "ea3ebbcf5449c706",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 70,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+36,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 5,
+"gold": 190,
+"wood": 0,
+"army": "995177941a7672d1",
+"n_army": 13,
+"line": "5dd95c8167ddb45e",
+"n_line": 76,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "6feca3d85bab3d34",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 81,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+64,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 6,
+"gold": 300,
+"wood": 0,
+"army": "c1d4b19577fc1163",
+"n_army": 15,
+"line": "841ccbb3525ca729",
+"n_line": 80,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "652dc369bbd529a6",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 85,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+110,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 6,
+"gold": 350,
+"wood": 0,
+"army": "c1d4b19577fc1163",
+"n_army": 15,
+"line": "976aa7812f3fc58c",
+"n_line": 106,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 0,
+"lost": true,
+"rng": "b5d3b4dae0301aa8",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 107,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+50,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"legacy_easy_1003": [
+{
+"r": 2,
+"gold": 110,
+"wood": 0,
+"army": "b0373a51fafcf7b1",
+"n_army": 7,
+"line": "d00c50ca4e0d6701",
+"n_line": 9,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "5a0e61ce3d102a06",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 6,
+"max_count": 16,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+16,
+0
+],
+"auto": [
+34,
+0
+]
+},
+{
+"r": 3,
+"gold": 186,
+"wood": 0,
+"army": "7f6e47761c8512eb",
+"n_army": 9,
+"line": "a473bd69bca1ef1f",
+"n_line": 4,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "abb7903e16090a46",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 17,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+28,
+0
+],
+"auto": [
+48,
+0
+]
+},
+{
+"r": 4,
+"gold": 270,
+"wood": 0,
+"army": "440d75dc2aae09e0",
+"n_army": 11,
+"line": "53cbdbccc144a1d7",
+"n_line": 2,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "d6862ce88bb694c9",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 17,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+60,
+0
+],
+"auto": [
+24,
+0
+]
+},
+{
+"r": 5,
+"gold": 436,
+"wood": 0,
+"army": "850b3cff0f00f454",
+"n_army": 13,
+"line": "bef85961e494ce94",
+"n_line": 9,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "89388462ec5c5b2e",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 17,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+80,
+0
+],
+"auto": [
+86,
+0
+]
+},
+{
+"r": 6,
+"gold": 491,
+"wood": 0,
+"army": "6b2fb5c524cca99f",
+"n_army": 15,
+"line": "c2063a7e9cbac971",
+"n_line": 26,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "797847df46431610",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 31,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+50,
+0
+],
+"auto": [
+5,
+0
+]
+},
+{
+"r": 7,
+"gold": 18168,
+"wood": 0,
+"army": "25f8e7df3bb2bc58",
+"n_army": 17,
+"line": "41b8bce00b19c2be",
+"n_line": 43,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "13f6970730aa0134",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 22111,
+"cheap": 0,
+"researched": 7,
+"max_count": 49,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+50,
+0
+],
+"auto": [
+17627,
+0
+]
+},
+{
+"r": 8,
+"gold": 18418,
+"wood": 0,
+"army": "4fb7823bbc088d6d",
+"n_army": 19,
+"line": "0a19c01f2ddc49ea",
+"n_line": 63,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "af0b02f77c41ce29",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 24320,
+"cheap": 0,
+"researched": 7,
+"max_count": 66,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+24,
+0
+],
+"auto": [
+226,
+0
+]
+},
+{
+"r": 9,
+"gold": 23028,
+"wood": 0,
+"army": "26d07e1a2606df7e",
+"n_army": 21,
+"line": "cc5a58ca4e92c84f",
+"n_line": 76,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "4edbbf73b1044183",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 30342,
+"cheap": 0,
+"researched": 7,
+"max_count": 81,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+28,
+0
+],
+"auto": [
+4582,
+0
+]
+},
+{
+"r": 10,
+"gold": 26087,
+"wood": 0,
+"army": "7c86e9196b1909ab",
+"n_army": 23,
+"line": "74f026b381851372",
+"n_line": 85,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "c0e272c35d0ecf68",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35242,
+"cheap": 0,
+"researched": 7,
+"max_count": 88,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+96,
+0
+],
+"auto": [
+2963,
+0
+]
+},
+{
+"r": 11,
+"gold": 26939,
+"wood": 2,
+"army": "0d290dfa6a8e5acf",
+"n_army": 25,
+"line": "6a3d7bda95abd9c5",
+"n_line": 29,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "a3f4fae9a443580b",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35242,
+"cheap": 0,
+"researched": 7,
+"max_count": 88,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+852,
+2
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 12,
+"gold": 26975,
+"wood": 2,
+"army": "7a5317a404f2df9f",
+"n_army": 27,
+"line": "1ec3a9bdf6cf80f1",
+"n_line": 58,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "4486db0f0855c572",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35242,
+"cheap": 0,
+"researched": 7,
+"max_count": 88,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+36,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 13,
+"gold": 27035,
+"wood": 2,
+"army": "b280fb8421249a4f",
+"n_army": 29,
+"line": "1736f38dafeb9fa9",
+"n_line": 84,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "b7ce2de6a8add8f7",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35242,
+"cheap": 0,
+"researched": 7,
+"max_count": 88,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+60,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"policy_easy_1003": [
+{
+"r": 2,
+"gold": 64,
+"wood": 0,
+"army": "ae7468a2e2f5bcac",
+"n_army": 7,
+"line": "1cc6659270d51dde",
+"n_line": 28,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "1200013cc37fa6ed",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 29,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+4,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 3,
+"gold": 80,
+"wood": 0,
+"army": "763273ab4d57a3a9",
+"n_army": 9,
+"line": "3737d1c51da9cba4",
+"n_line": 47,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "86e670a0c17b2807",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 50,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+16,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 4,
+"gold": 104,
+"wood": 0,
+"army": "6f933f0dd941c5a9",
+"n_army": 11,
+"line": "b0f2a08b762e8386",
+"n_line": 64,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "4fc15ac6ab09071c",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 67,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+24,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 5,
+"gold": 248,
+"wood": 0,
+"army": "74ae795fbcd73374",
+"n_army": 13,
+"line": "010bc645c2050d35",
+"n_line": 61,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "da87d165055c14a5",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 71,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+144,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 6,
+"gold": 268,
+"wood": 0,
+"army": "3ac6f34f60b42b20",
+"n_army": 15,
+"line": "28ed015a8b9b77d3",
+"n_line": 77,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "3fa728530baae64c",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 81,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+20,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 7,
+"gold": 318,
+"wood": 0,
+"army": "7caf19709be29808",
+"n_army": 17,
+"line": "8f27e835ee99b2c8",
+"n_line": 97,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 4,
+"lost": false,
+"rng": "7b16cf052de11c0a",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 102,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+50,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 7,
+"gold": 318,
+"wood": 0,
+"army": "7caf19709be29808",
+"n_army": 17,
+"line": "9868465a75d5f23d",
+"n_line": 103,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 0,
+"lost": true,
+"rng": "7b16cf052de11c0a",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 102,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+0,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"legacy_easy_1004": [
+{
+"r": 2,
+"gold": 52,
+"wood": 0,
+"army": "7e8ec3ba81ab03af",
+"n_army": 7,
+"line": "ddb763878e2048d5",
+"n_line": 10,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "c660f43fb912c90a",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 6,
+"max_count": 18,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+10,
+0
+],
+"auto": [
+-18,
+0
+]
+},
+{
+"r": 3,
+"gold": 111,
+"wood": 0,
+"army": "e38fa007f0259ffa",
+"n_army": 9,
+"line": "4f53cda18c2baa0c",
+"n_line": 0,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "3ca8b77fd899df7a",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 18,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+40,
+0
+],
+"auto": [
+19,
+0
+]
+},
+{
+"r": 4,
+"gold": 162,
+"wood": 0,
+"army": "a56cf3f1c776bed8",
+"n_army": 11,
+"line": "4f53cda18c2baa0c",
+"n_line": 0,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "91f6faee988792ba",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 18,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+48,
+0
+],
+"auto": [
+3,
+0
+]
+},
+{
+"r": 5,
+"gold": 213,
+"wood": 0,
+"army": "1a6fc64118e1892d",
+"n_army": 13,
+"line": "e690a2fea17e90ed",
+"n_line": 11,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "c25d8fa4b95032d8",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 18,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+48,
+0
+],
+"auto": [
+3,
+0
+]
+},
+{
+"r": 6,
+"gold": 281,
+"wood": 0,
+"army": "86d67bb11d96d88f",
+"n_army": 15,
+"line": "83cb4b7c55b57816",
+"n_line": 29,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "475734cf01ba182c",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 33,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+40,
+0
+],
+"auto": [
+28,
+0
+]
+},
+{
+"r": 7,
+"gold": 375,
+"wood": 0,
+"army": "49039b5de73af628",
+"n_army": 17,
+"line": "c1836445cbd46292",
+"n_line": 38,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "43069c8c40789257",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 46,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+60,
+0
+],
+"auto": [
+34,
+0
+]
+},
+{
+"r": 8,
+"gold": 483,
+"wood": 0,
+"army": "b6b5b49d49b395e8",
+"n_army": 19,
+"line": "62876ee1bb0806ef",
+"n_line": 55,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "2b9b259bf388d711",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 60,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+36,
+0
+],
+"auto": [
+72,
+0
+]
+},
+{
+"r": 9,
+"gold": 18276,
+"wood": 0,
+"army": "d784dca00f004098",
+"n_army": 21,
+"line": "d773605deb3e824b",
+"n_line": 75,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "c88fc5fbd8112f7e",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 22191,
+"cheap": 0,
+"researched": 7,
+"max_count": 77,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+56,
+0
+],
+"auto": [
+17737,
+0
+]
+},
+{
+"r": 10,
+"gold": 22862,
+"wood": 0,
+"army": "ce5b4e20795c7434",
+"n_army": 23,
+"line": "5ff1ae2a5271b1d4",
+"n_line": 85,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "d5acadd50ef5b35a",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 28123,
+"cheap": 0,
+"researched": 7,
+"max_count": 90,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+160,
+0
+],
+"auto": [
+4426,
+0
+]
+},
+{
+"r": 11,
+"gold": 28322,
+"wood": 2,
+"army": "ea639b0d88fd6383",
+"n_army": 25,
+"line": "0b25983c21e4cfa0",
+"n_line": 24,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "9cc0e45596d5ebb9",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35157,
+"cheap": 0,
+"researched": 7,
+"max_count": 90,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+888,
+2
+],
+"auto": [
+4572,
+0
+]
+},
+{
+"r": 12,
+"gold": 28340,
+"wood": 2,
+"army": "16375f45a2e965aa",
+"n_army": 27,
+"line": "f9a54dab2d4edb6f",
+"n_line": 54,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "6f434622a96bbaa0",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35157,
+"cheap": 0,
+"researched": 7,
+"max_count": 90,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+18,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 13,
+"gold": 28340,
+"wood": 2,
+"army": "e3a29a7e3b5324ec",
+"n_army": 29,
+"line": "ed47c2d23cbe960e",
+"n_line": 80,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 20,
+"lost": false,
+"rng": "f836900c564d937f",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35157,
+"cheap": 0,
+"researched": 7,
+"max_count": 90,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+0,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"policy_easy_1004": [
+{
+"r": 2,
+"gold": 60,
+"wood": 0,
+"army": "c8f5673d69d1dc47",
+"n_army": 7,
+"line": "838f9a445ca0eaaf",
+"n_line": 26,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "1290cd5c97eaf095",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 28,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+0,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 3,
+"gold": 88,
+"wood": 0,
+"army": "ea2f436c522bab3f",
+"n_army": 9,
+"line": "82744de6820f30c8",
+"n_line": 46,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "bf754e99052c9244",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 49,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+28,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 4,
+"gold": 112,
+"wood": 0,
+"army": "8922abd8fcc22f31",
+"n_army": 11,
+"line": "e77c556633410c18",
+"n_line": 62,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "98942f9e00eba95e",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 69,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+24,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 5,
+"gold": 168,
+"wood": 0,
+"army": "c4c6ec2a0d336672",
+"n_army": 13,
+"line": "ac622368aa5f0e6f",
+"n_line": 71,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "900198999a5cc407",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 76,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+56,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 6,
+"gold": 228,
+"wood": 0,
+"army": "4208b3e5ddc8d656",
+"n_army": 15,
+"line": "7eec672884bd5ec6",
+"n_line": 73,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "af54b792f4c6bc9c",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 78,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+60,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 7,
+"gold": 258,
+"wood": 0,
+"army": "de5400158c6bc1e7",
+"n_army": 17,
+"line": "31507a8b5d6ac345",
+"n_line": 95,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 12,
+"lost": false,
+"rng": "7ea2a30d41d8578f",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 102,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+30,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 7,
+"gold": 282,
+"wood": 0,
+"army": "de5400158c6bc1e7",
+"n_army": 17,
+"line": "361c6a2623e261ab",
+"n_line": 104,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 0,
+"lost": true,
+"rng": "4dd1c075fc747569",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 102,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+24,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"legacy_normal_1000": [
+{
+"r": 2,
+"gold": 99,
+"wood": 0,
+"army": "e4412620cc58db11",
+"n_army": 7,
+"line": "bac21f57199e84fb",
+"n_line": 13,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "1f76924e1749075c",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 6,
+"max_count": 20,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+12,
+0
+],
+"auto": [
+27,
+0
+]
+},
+{
+"r": 3,
+"gold": 144,
+"wood": 0,
+"army": "6b58ce4d1f3f1390",
+"n_army": 9,
+"line": "6926978703c7bf4a",
+"n_line": 20,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "efde67a924e722c4",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 29,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+12,
+0
+],
+"auto": [
+33,
+0
+]
+},
+{
+"r": 4,
+"gold": 263,
+"wood": 0,
+"army": "914fffd6ed5a570f",
+"n_army": 11,
+"line": "65eec6f2d821b7b9",
+"n_line": 22,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "cea4caca737ee85b",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 32,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+66,
+0
+],
+"auto": [
+53,
+0
+]
+},
+{
+"r": 5,
+"gold": 389,
+"wood": 0,
+"army": "1a0ddd1aa23da9e3",
+"n_army": 13,
+"line": "a4bf760f31cf3cee",
+"n_line": 30,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "ef80873f11448df0",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 36,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+64,
+0
+],
+"auto": [
+62,
+0
+]
+},
+{
+"r": 6,
+"gold": 452,
+"wood": 0,
+"army": "152884456e4c4cdd",
+"n_army": 15,
+"line": "f4915405d45b4cd7",
+"n_line": 39,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "1afe13a5a0342a3d",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 47,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+60,
+0
+],
+"auto": [
+3,
+0
+]
+},
+{
+"r": 7,
+"gold": 11887,
+"wood": 0,
+"army": "35d8a5833bef51cf",
+"n_army": 17,
+"line": "c2f54415fe6d0319",
+"n_line": 55,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "f29f7bc327758e08",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 15823,
+"cheap": 0,
+"researched": 7,
+"max_count": 61,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+70,
+0
+],
+"auto": [
+11365,
+0
+]
+},
+{
+"r": 8,
+"gold": 16994,
+"wood": 0,
+"army": "387892c85743e48a",
+"n_army": 19,
+"line": "ddc4433b71654ef9",
+"n_line": 75,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "7b233d4cb3cb3652",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 22866,
+"cheap": 0,
+"researched": 7,
+"max_count": 78,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+48,
+0
+],
+"auto": [
+5059,
+0
+]
+},
+{
+"r": 9,
+"gold": 26015,
+"wood": 0,
+"army": "0e31b833cd7f7cda",
+"n_army": 21,
+"line": "5bb68bbb77497dc9",
+"n_line": 80,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "dc86e73f7581941b",
+"procs": [
+0
+],
+"graduated": false,
+"high": 0,
+"high_won": 33273,
+"cheap": 0,
+"researched": 7,
+"max_count": 85,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+56,
+0
+],
+"auto": [
+8965,
+0
+]
+},
+{
+"r": 10,
+"gold": 27766,
+"wood": 0,
+"army": "5b16f71d6ccfdc02",
+"n_army": 23,
+"line": "57e9b79dc52876a4",
+"n_line": 97,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 16,
+"lost": false,
+"rng": "854efb8b8f66d64e",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35428,
+"cheap": 0,
+"researched": 7,
+"max_count": 99,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+96,
+0
+],
+"auto": [
+1655,
+0
+]
+},
+{
+"r": 11,
+"gold": 28492,
+"wood": 2,
+"army": "babb2f145a709303",
+"n_army": 25,
+"line": "861a06bdace4af6a",
+"n_line": 55,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 16,
+"lost": false,
+"rng": "7886e8bb51c35600",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35428,
+"cheap": 0,
+"researched": 7,
+"max_count": 99,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+726,
+2
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 12,
+"gold": 28546,
+"wood": 2,
+"army": "026c5e9287961373",
+"n_army": 27,
+"line": "c6ee15e6f5d880a7",
+"n_line": 71,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 16,
+"lost": false,
+"rng": "95e4cc52b9085cdf",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35428,
+"cheap": 0,
+"researched": 7,
+"max_count": 99,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+54,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 12,
+"gold": 28546,
+"wood": 2,
+"army": "026c5e9287961373",
+"n_army": 27,
+"line": "7216704c2ccc6a16",
+"n_line": 102,
+"boss_left": "07d1f2a7727fc3fe",
+"deaths": 0,
+"lost": true,
+"rng": "16a00ff4db063bb4",
+"procs": [
+0
+],
+"graduated": true,
+"high": 0,
+"high_won": 35428,
+"cheap": 0,
+"researched": 7,
+"max_count": 102,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+0,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"policy_empty_1001": [
+{
+"r": 2,
+"gold": 60,
+"wood": 0,
+"army": "06216424553c13a2",
+"n_army": 2,
+"line": "934232595975e635",
+"n_line": 35,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "e554a40346c3829b",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 35,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+0,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 3,
+"gold": 60,
+"wood": 0,
+"army": "4fe1d2dd893158c6",
+"n_army": 4,
+"line": "0b962b8dd5ce647c",
+"n_line": 70,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "f6357e769a243dc7",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 70,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+0,
+0
+],
+"auto": [
+0,
+0
+]
+},
+{
+"r": 3,
+"gold": 66,
+"wood": 0,
+"army": "4fe1d2dd893158c6",
+"n_army": 4,
+"line": "60478adcacac37a5",
+"n_line": 102,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 0,
+"lost": true,
+"rng": "6dfd8d6d8c47b049",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 1,
+"researched": 0,
+"max_count": 102,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+6,
+0
+],
+"auto": [
+0,
+0
+]
+}
+],
+"legacy_hard_1002": [
+{
+"r": 2,
+"gold": 33,
+"wood": 0,
+"army": "05659b2127368cd7",
+"n_army": 7,
+"line": "0e7c896fcbcd8ce7",
+"n_line": 22,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "1e7ab1267fae0a96",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 6,
+"max_count": 24,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+8,
+0
+],
+"auto": [
+-35,
+0
+]
+},
+{
+"r": 3,
+"gold": 93,
+"wood": 0,
+"army": "822af75ab3ce166e",
+"n_army": 9,
+"line": "5ca2511e54d46784",
+"n_line": 47,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "0a9dc3da54755d66",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 48,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+16,
+0
+],
+"auto": [
+44,
+0
+]
+},
+{
+"r": 4,
+"gold": 151,
+"wood": 0,
+"army": "f8c627ef1af2d890",
+"n_army": 11,
+"line": "d3b5fc5b5dab101d",
+"n_line": 60,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "b95e1fa25c935764",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 62,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+24,
+0
+],
+"auto": [
+34,
+0
+]
+},
+{
+"r": 5,
+"gold": 304,
+"wood": 0,
+"army": "0fcfc729c8b85972",
+"n_army": 13,
+"line": "c7f43220801bfd23",
+"n_line": 67,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "9e45714631d3da7a",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 68,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+104,
+0
+],
+"auto": [
+49,
+0
+]
+},
+{
+"r": 6,
+"gold": 462,
+"wood": 0,
+"army": "591d3c113da027b1",
+"n_army": 15,
+"line": "38b75e226b5a8084",
+"n_line": 75,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 20,
+"lost": false,
+"rng": "338ccc397ddd172c",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 0,
+"cheap": 0,
+"researched": 7,
+"max_count": 79,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+100,
+0
+],
+"auto": [
+58,
+0
+]
+},
+{
+"r": 6,
+"gold": 455,
+"wood": 0,
+"army": "591d3c113da027b1",
+"n_army": 15,
+"line": "cfb7e55970cf9007",
+"n_line": 89,
+"boss_left": "4f53cda18c2baa0c",
+"deaths": 0,
+"lost": true,
+"rng": "91afc3fe9deb2afd",
+"procs": [
+0
+],
+"graduated": false,
+"high": 7,
+"high_won": 391,
+"cheap": 0,
+"researched": 7,
+"max_count": 89,
+"boss_timeout": false,
+"select_wisps": 0,
+"mand": [
+80,
+0
+],
+"auto": [
+-87,
+0
+]
+}
+]
+}
+}

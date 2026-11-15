@@ -1,0 +1,30 @@
+# Build output
+/rust/target/
+/rust/target-dbg/
+/rust/target-inter/
+/rust/target-story/
+/target/
+target/
+
+# Scratch / probe workspaces that carry their own build trees
+/rust/scratch/
+/rust/scratch_*/
+/rust/scratch-*/
+/scratch/
+/probe_scratch/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Large local artifacts (kept on disk, not in git)
+/logs/
+/ordr_frozen_*/
+*.w3x
+/.git_local_backup_*/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+nul

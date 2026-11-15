@@ -1,0 +1,73 @@
+"""항법 (navigation) choice catalog from the 2.331 script. Only choices with a fully traced effect are implemented.
+
+Mechanism: custom-UI sync events. AcF(prefix, code) (:4035) registers BlzTriggerRegisterPlayerSyncEvent for
+Player(0..3); the payload S2I(BlzGetTriggerSyncData()) is the sub-choice index.
+  NAVI_1IDX -> HPo -> UPo (연합세력)     NAVI_2IDX -> lxt     NAVI_3IDX -> axt     NAVI_4IDX -> Vxt
+  NAVI_5IDX -> ALo (random: NLo=Mto(1,4) category, WLo=Mto(1,3) choice, Ev re-roll rules)
+Direct handlers (HPo :14555, ILo :15979 -> CPo, oLo :62816 -> PPo, qPo :65579 -> gPo) reject Dk<20 and return if
+DW is already set; HPo/ILo/oLo/ALo set DW before calling. qPo does not, but gPo sets DW itself in every success
+branch (:5813/:5831/:5849) and its failure branches (Ev conditions) return without effect, so it is still one-time.
+"""
+from __future__ import annotations
+
+CHOICES = [
+    # (action, category fn, idx, name, status, reason, cite)
+    ('navi:UPo:1', 'UPo', 1, '일석이조', 'partial', 'modelled: Av=1; pPo retro yEt(sum of xWo counters); Pco +2 e0IX per 조합 with point value>100, counted on the policy fuse:<ab> path only. classification uses unit_state.has_ability (xnF/pnF add no abilities, QI conditions before xWo are read-only: Step 19). unknown/not modelled: hero test is an engine-convention ASSUMPTION, compat auto-fuse paths not counted, mco timeout default (:62205), other players', ':5686-:5698,:5679,:77014,:24486'),
+    ('navi:UPo:2', 'UPo', 2, '긴급소집', 'implemented', 'A09C +3 charges; wildcard:<uid> clones an owned special (RcF :26721); FXo (:69773) +1 grants are modelled through Q005 (step36 audit); not modelled: Player(7) targets (board filled by ISF :15993 in dx(이세계) only)', ':5699-:5708'),
+    ('navi:UPo:3', 'UPo', 3, '특성공학', 'full', 'UPo SPo==3 :5716-:5731: Av=3; A082 unavailable (:5721); A0VD on wW enables Pqt/trait_engineering; Kp/chct+1 (:5723); A0K8 level=Kp+1 on wW (:5724); FOOD_USED+1 (:5725).', ':5716-:5731'),
+    ('navi:gPo:1', 'gPo', 1, '계엄령', 'partial', 'rejected if Ev>=1. Ev = dco :49320 counter (+1 per counted policy 조합, never decremented; compat auto-fuse not counted). modelled: h0C8 to army at start (holdposition :5868-:5872), A0II level 2; vxo :74416 blocks every KING recipe. not modelled: h0C8 ability effects (A0OV/A0VI/A0II/A0QF), hero test ASSUMPTION, A0II lv2 effect', ':5806-:5823,:5868-:5872,:74416,:49320'),
+    ('navi:gPo:2', 'gPo', 2, '바운티헌터', 'partial', 'rejected if Ev>=2. Ev = dco :49320 counter (+1 per counted policy 조합, never decremented; compat auto-fuse not counted). modelled: h0C8 to army at start (holdposition :5868-:5872); vxo: KING recipes blocked once Ev>=1. not modelled: h0C8 ability effects (A0OV/A0VI/A0II/A0QF), hero test ASSUMPTION, p0o :63857 kill roll Mto(1,10000)<=1+Zp -> h075 (Zp+8 on miss) - combat-kill RNG path', ':5824-:5841,:63857,:74423'),
+    ('navi:gPo:3', 'gPo', 3, '로얄로더', 'partial', 'rejected if Ev>=2. Ev = dco :49320 counter (+1 per counted policy 조합, never decremented; compat auto-fuse not counted). modelled: h0C8 to army at start (holdposition :5868-:5872); vxo: KING blocked once Ev>=1; lPo/gCo retro + dco future: A0IW/A0VQ added (presence only). not modelled: h0C8 ability effects (A0OV/A0VI/A0II/A0QF), hero test ASSUMPTION, A0IW/A0VQ effects, yW/OcF hD type registration', ':5842-:5862,:13110,:49323,:58704'),
+    ('navi:PPo:1', 'PPo', 1, '카지노', 'partial', 'modelled: pv=1, Cv+1, h06B/h06C TechMaxAllowed 0 (all entrypoints), YnF(h06D) pv==1 branches (no 4% h05X, XnF=0); Cv consumed by reroll:<uid> (A0YE lCF :58516). not modelled: dx(이세계) Hx/IUt/wnF branches', ':5576-:5597,:33817,:33829'),
+    ('navi:PPo:2', 'PPo', 2, '리스크헷지', 'partial', 'Step41: modelled pv=2, Cv+2, YnF fail +1 lumber AND extra h06G 행운의 토큰 (:33804-:33807), reroll:<uid> lumber waiver (lCF wCF=0). not modelled: RCF (A0YZ 리롤) token waiver (:25868) dx(이세계) only — A0YZ only from A0MA/wnF; wnF(이세계) Bx', ':5599-:5613,:33804'),
+    ('navi:PPo:3', 'PPo', 3, '환전소', 'partial', 'modelled: pv=3, h06D TechMax 0, h0BU+I009 (콤푸 charges 0), ICF +1 콤푸 per h06C; exchange:A0CI/A0EZ/A0DB/A0IY/A0JR/A0BV(유니크 아이템 발굴)/A0MA(랜덤유닛, dx). Step42: dx A0MA enable :5634-:5637 mask-gated. not modelled: dx(이세계) stock branch, I009 item drop/trade (engine inventory; map has no UnitDropItem/SetItemDroppable on Yp; base soul idro uncited)', ':5615-:5645,:15613,:83323-:83329'),
+    ('navi:CPo:1', 'CPo', 1, '최대출력', 'partial', 'KC = h08A helper (b9o :36423, not army); ILo :15968 gates only Dk<20/DW. modelled: R037 flag, KC A0BZ/A0BY/A07X/A07W level 2, A07T removed, A095/A0UY added (state only). not modelled: every KC cast/mana effect, R037 consumer', ':5512-:5531,:15968'),
+    ('navi:CPo:2', 'CPo', 2, '연금술', 'partial', 'KC = h08A helper (b9o :36423, not army); ILo :15968 gates only Dk<20/DW. modelled: R037 flag, A0J2 added to KC (state only). not modelled: A0J2 연금술 cast effect, KC casts', ':5532-:5544'),
+    ('navi:CPo:3', 'CPo', 3, '역발상', 'partial', 'KC = h08A helper (b9o :36423, not army); ILo :15968 gates only Dk<20/DW. modelled: KC A0BZ/A0BY/A07X/A07T/A07U removed (left: amcs<=150), h05X into army at start (no order), DAo(p,1,1) unique dig stack Jv+1. not modelled: unique dig use, h05X ability effects, KC casts', ':5545-:5567,:5461'),
+    ('navi:random', 'ALo', 0, '랜덤 항법', 'full', 'ALo :5878-:5916: NLo=Mto(1,4), WLo=Mto(1,3); Ev>=2 re-rolls NLo=Mto(1,3) then +1 if >=2; Ev==1&WLo==1 re-rolls WLo=Mto(2,3); DW+lW then UPo/gPo/PPo/CPo(WLo). All 12 outcomes dispatch through the same handlers as the direct choices.', ':5878-:5916,:5881-:5909'),
+]
+GATE = {'round_min': 20, 'one_time_flag': 'DW', 'mechanism': 'BlzTriggerRegisterPlayerSyncEvent NAVI_kIDX'}
+
+
+
+# ALo category index -> family prefix (:5902-:5909)
+ALO_FAMILY = {1: 'UPo', 2: 'gPo', 3: 'PPo', 4: 'CPo'}
+
+
+def alo_dispatch(nlo: int, wlo: int) -> str:
+    """ALo :5902-:5909 maps (NLo, WLo) to the direct navi action key."""
+    return f'navi:{ALO_FAMILY[nlo]}:{wlo}'
+
+
+def alo_reroll_nlo(draw: int) -> int:
+    """ALo :5892-:5894: after Ev>=2, NLo=Mto(1,3); if NLo>=2 then NLo+=1 (skip gPo)."""
+    return draw + 1 if draw >= 2 else draw
+
+
+def alo_roll(mto, ev: int):
+    """Source-faithful ALo draw sequence on a shared Mto(lo,hi) callable. Returns (action, draws)."""
+    draws = []
+    nlo = mto(1, 4); draws.append((1, 4, nlo))
+    wlo = mto(1, 3); draws.append((1, 3, wlo))
+    if nlo == 2:
+        if ev >= 2:
+            n2 = mto(1, 3); draws.append((1, 3, n2))
+            nlo = alo_reroll_nlo(n2)
+        elif ev == 1 and wlo == 1:
+            wlo = mto(2, 3); draws.append((2, 3, wlo))
+    return alo_dispatch(nlo, wlo), draws
+
+
+def implemented():
+    return [c[0] for c in CHOICES if c[4] in ('implemented', 'full')]
+
+
+def partial():
+    return [c[0] for c in CHOICES if c[4] == 'partial']
+
+
+def coverage():
+    return {'source_choices': 12, 'random_entry': 1, 'implemented': implemented(), 'partial': partial(),
+            'partial_missing': {c[0]: c[5] for c in CHOICES if c[4] == 'partial'},
+            'full': [c[0] for c in CHOICES if c[4] == 'full'],
+            'unsupported': {c[0]: c[5] for c in CHOICES if c[4] == 'unsupported'}}

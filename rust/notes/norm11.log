@@ -1,0 +1,6 @@
+memory: 24 episodes, chunk 4, projected peak <= 1920 MB of 2048 MB budget
+memory: 24 seeds exceed one chunk of 4 (a single batch would project to 11520 MB), so each pass applies 6 update(s) instead of 1 (chunked update cadence)
+init policy: continuing from notes/ck_norm10.json (1041 weights)
+threads: 6 of 32
+cem structural scope: 68 action:kind slot(s)
+cem search scope: 874 of 1041 feature slots are action-discriminative

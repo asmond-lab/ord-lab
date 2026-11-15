@@ -1,0 +1,82 @@
+[package]
+name = "or-ordr-learn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Linear softmax policy, REINFORCE, and the six-stage curriculum."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+or-ordr-core.workspace = true
+# Rollout fan-out in `eval::run_training`/`run_eval_parallel`: episodes are independent, the
+# update is not.
+rayon = "1"
+
+[features]
+# Off by default and never enabled by the CLI. Re-enables the shaped CEM fitness, a non-zero
+# initial policy, `--allow-unordered` and non-win/loss training returns for offline diagnosis
+# only; nothing built with it is training or promotion evidence (FOUNDATION 2026-11-15).
+diagnostic = []
+
+# FOUNDATION 2026-11-15: every example below builds a hand-written / encoded / replay-derived
+# policy, a scripted priority walk, or a shaped return. They are diagnostics, not training paths,
+# and only build with `--features diagnostic` (tests/learning_contract.rs pins this list).
+[[example]]
+name = "cem_bootstrap"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "family_cem"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "family_needle"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "induced_family_needle"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "learner_reach_probe"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "order_minimality"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "policy_trace"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "priority_encode"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "scope_coverage"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "shaping_signal"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "token_value"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "ucz_probe"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "ucz_round40_check"
+required-features = ["diagnostic"]
+
+[[example]]
+name = "wisp_probe"
+required-features = ["diagnostic"]

@@ -1,0 +1,2611 @@
+//! Linear softmax policy over the v29 feature schema and the map's action catalogue.
+//!
+//! The *action* is encoded in the feature vector, not in a separate weight row: one weights vector
+//! scores every legal action. Feature values come only from the current observation and the
+//! action's own identity/cited cost. No future rolls, no plan targets, no DPS.
+//!
+//! # Slots 0..1016: the oracle block
+//!
+//! The first 1,016 slots reproduce `ordr/linear_policy.py` value for value, which is what
+//! `tests::the_feature_vector_matches_the_python_golden` pins against `feature_golden.json`. That
+//! block puts every observation scalar into every action's vector, so softmax treats it as a shared
+//! constant and cancels it: no action in the oracle block can condition on state.
+//!
+//! # Slots 1016..: the Rust interaction block
+//!
+//! [`INTERACTION_TERMS`] appends `resource x action` products so a scarce resource raises only the
+//! logit of the action that spends it. This is a deliberate departure from the oracle: with the
+//! oracle block alone a policy cannot learn that holding 34 wisps means "open a wisp", because the
+//! wisp count is identical in every action's vector. The golden stays pinned to the 1,016 oracle
+//! slots and the interaction block is verified separately.
+//!
+//! # Known oracle defect: the name list does not describe the value layout
+//!
+//! `feature_schema()` in `ordr/linear_policy.py` places the 262 `state:unit:*` names before the
+//! `action:kind:*` block, but `feature_vector()` writes the 18 action-kind one-hots first and the
+//! 262 army counts 48 slots later. The result vector is still 1,016 long and the learning is
+//! positional, so training works; the names are simply misaligned with the values for indices
+//! 49..359. This port reproduces the *values* exactly (the learned quantity) and keeps the oracle
+//! name list verbatim (the checkpoint identifier). Do not "fix" either side: either change breaks
+//! checkpoint compatibility.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::OnceLock;
+
+use or_ordr_core::episode::Difficulty;
+use serde::{Deserialize, Serialize};
+
+use crate::sha256;
+use crate::LearnError;
+
+/// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block plus the
+/// 262-slot fusion-output block. Every `fuse:<ability>` used to share one `"fuse"` one-hot, so the
+/// 237 recipes were indistinguishable to the policy and it replayed the two cheapest forever.
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 8;
+
+/// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
+/// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
+/// softmax as a shared constant and cancels, so the policy cannot see a scarce resource.
+///
+/// `trait_points / 4.0` is the one row whose divisor is a VERIFIED COST rather than a spread.
+/// Four points is what `EZt` :10343-:10355 charges (`:10355` subtracts exactly `4`, and
+/// `TRAIT_COST_POINTS` is 4 at :62062), so the term reads 1.0 exactly when `ascend` is affordable
+/// and 0.75/0.5/0.25 at 3/2/1 points - the gradient the search needs to buy the missing points.
+/// The reachable stock is small and bounded: `buy_h0al` pays 1 (stock is 1 at reset,
+/// `episode.rs` `h0al_stock = 1`, never replenished), `navi:UPo:3` pays 1 once (`UPo` :5725),
+/// `hidden:admiral` pays 1, and `trait_engineering` (`Pqt` :24761) pays 1 per 2 held wisps + 1
+/// lumber. Easy earns two held wisps a round for 41 rounds plus story wisps (the seed-2000 run ends
+/// holding 35), so the engineering loop alone can reach ~40-45 points late - `clamp_top(...,2.0)`
+/// keeps that band below the ceiling until 8 points. A saturating divisor would flatten 1..4 into
+/// one value and erase exactly the affordable/not-affordable step this action turns on.
+pub const INTERACTION_TERMS: [(&str, f64, &str); 19] = [
+    // 60, not 20: the value is `clamp_top(held_wisps / scale, 2.0)`, so a divisor of 20 saturated at
+    // 40 and 34/40/90 wisps all read 2.0. Easy grants two wisps a round for 41 rounds plus story
+    // wisps, so the reachable stock is ~0-90; 60 keeps the term rising across that whole band
+    // (34 -> 0.57, 40 -> 0.67, 90 -> 1.50) and never hits the ceiling where the logit stops growing.
+    ("held_wisps", 60.0, "open_wisp"),
+    ("select_wisps", 10.0, "select_wisp*"),
+    ("gold", 100.0, "buy_supply"),
+    ("gold", 2000.0, "buy_wood"),
+    ("gold", 3000.0, "buy_h0az"),
+    ("gold", 100.0, "buy_h06f"),
+    ("wood", 20.0, "buy_supply"),
+    ("line_count", 20.0, "advance"),
+    ("army_size", 50.0, "fuse*"),
+    ("boss", 1.0, "fuse*"),
+    ("boss", 1.0, "advance"),
+    ("high_made", 3.0, "fuse*"),
+    ("fusions_total", 20.0, "fuse*"),
+    ("select_wisps", 10.0, "quest_swap*"),
+    ("wood", 20.0, "quest_swap*"),
+    ("kompu", 3.0, "exchange:A0DB"),
+    ("high_stock", 3.0, "buy_h0az"),
+    // Four points is the `EZt` :10355 cost, so this term is 1.0 exactly at affordability.
+    // 14 is the story's stage count, so the term reads 0.0 at the start and 1.0 once every stage is
+    // cleared. Without it `observation.story_stage` reaches no feature at all: the policy cannot see
+    // that the story is stalled at stage 4, and the story pays 76,480 gold plus 32 lumber across its
+    // fourteen rows - the funding the top-tier recipes need.
+    //
+    // The token is `story_attack`, not `advance`: a stage advances only when its body dies
+    // (`episode.rs` pays `pay_story_reward(killed)` then `story_spawn(killed + 1)` inside the
+    // `story_hp <= 0` branch), so `advance` moves the lane and never the story.
+    ("story_stage", 14.0, "story_attack"),
+    ("trait_points", 4.0, "ascend"),
+    // NOTE: a 20th row cannot simply be appended here. `FeatureSchema::v28` emits the interaction
+    // names first and the seven `fuse_output`/`select_wisp` tail slots after them, and `from_json`
+    // accepts an old checkpoint only when its names are a strict PREFIX of the new schema. Adding a
+    // row mid-list (or here, before the tail) reorders the fingerprint and rejects `ck_norm16`.
+    // The gold-affordability term therefore lives in `FUSE_GOLD_SLOT` after the tail instead.
+];
+
+/// Compile-time pin: the frozen schema is 1,016 wide. Changing the constant without updating this
+/// assertion (and the oracle-generated schema) cannot compile.
+const _: () = assert!(
+    FEATURE_WIDTH >= 1016,
+    "FEATURE_SCHEMA_V29 keeps the oracle block"
+);
+const _: () = assert!(
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 8,
+    "feature_vector returns [f64; FEATURE_WIDTH]"
+);
+/// `linear_policy.SCHEMA_VERSION`.
+pub const SCHEMA_VERSION: u32 = 30;
+/// The first ten slots, in order: `round/50, gold/1000, wood/20, deaths/20, army_size/50,
+/// stock_supply/2, select_wisps/10, wood_stock/5, rare_left/1, line_count/20`.
+pub const STATE_SCALARS: [(&str, f64); 10] = [
+    ("round", 50.0),
+    ("gold", 1000.0),
+    ("wood", 20.0),
+    ("deaths", 20.0),
+    ("army_size", 50.0),
+    ("stock_supply", 2.0),
+    ("select_wisps", 10.0),
+    ("wood_stock", 5.0),
+    ("rare_left", 1.0),
+    ("line_count", 20.0),
+];
+
+/// One action in the map's own dispatch form (`advance`, `fuse:A005`, `wildcard:7`, ...), exactly
+/// as `env.step` receives it. The simulator's `step` consumes one of these.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ActionId(String);
+
+impl ActionId {
+    pub fn new(action: impl Into<String>) -> Self {
+        Self(action.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for ActionId {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl std::fmt::Display for ActionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A unit the player owns, as `env.observe()['units']` exposes it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnitObs {
+    pub id: u32,
+    pub raw: String,
+    #[serde(default)]
+    pub ability_levels: BTreeMap<String, u32>,
+    pub speed: f64,
+    pub in_story: bool,
+    pub order_move: bool,
+}
+
+/// One quest slot, as `env.observe()['quest_slots']` exposes it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuestSlot {
+    pub slot: u8,
+    pub code: String,
+    pub done: bool,
+}
+
+/// The observation the feature builder consumes: exactly the fields `feature_vector` reads, in the
+/// shape of contract section D, with the string-keyed parts given typed fields.
+///
+/// The learner never reads anything else: no environment internals, no future rolls, no hidden
+/// state. A simulator fills this from its own observation.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Observation {
+    pub difficulty: Difficulty,
+    pub round: f64,
+    pub gold: f64,
+    pub wood: f64,
+    pub deaths: f64,
+    pub army_size: f64,
+    pub stock_supply: f64,
+    pub select_wisps: f64,
+    pub wood_stock: f64,
+    pub rare_left: f64,
+    pub line_count: f64,
+    pub line_armor_max: f64,
+    pub graduated: bool,
+    /// `state.high`: the high-shop gamble stock. `buy_h0az` is masked out at zero.
+    pub high_stock: f64,
+    /// `high_won`: running high-gamble total; `graduated` fires at 35,000.
+    pub high_won: f64,
+    pub have_r00h: bool,
+    pub fusions_total: f64,
+    pub fusion_counters: std::collections::BTreeMap<String, i64>,
+    pub high_made: f64,
+    pub fuses_this_round: f64,
+    pub ifct_lv: f64,
+    pub upgrades: BTreeMap<String, u32>,
+    /// Rawcodes of the army, in the environment's list order.
+    pub army: Vec<String>,
+    pub boss: bool,
+    pub phase_combat: bool,
+    pub combat_time: f64,
+    pub combat_length: f64,
+    pub units: Vec<UnitObs>,
+    pub held_wisps: f64,
+    pub navigation: String,
+    pub trait_points: f64,
+    /// `ships_sold`: `h060` sales, the only guaranteed lumber source (`env.rs:2998`).
+    pub ships_sold: f64,
+    pub wildcard_charges: f64,
+    pub rare_reroll_charges: f64,
+    pub pv: i64,
+    /// `sum(obs['fusion_counters'].values())`.
+    pub fusion_counters_total: f64,
+    pub kompu: f64,
+    pub top_tier: f64,
+    pub vv: f64,
+    pub unique_dig_stack: f64,
+    pub quest_swap_used: bool,
+    /// `qt[p]`: select-wisp uses so far, the counter `Q001` completes on.
+    pub qt: f64,
+    /// `EJ[p]` from `QIo` :24937: lumber picked up, the counter `Q002` (`목재수집`) completes on.
+    pub lumber_gathered: f64,
+    pub quest_slots: Vec<QuestSlot>,
+    pub recycle_count: f64,
+    pub held_e017: f64,
+    pub held_e019: f64,
+    pub held_e016: f64,
+    pub held_e01a: f64,
+    pub story_stage: f64,
+    pub story_hp_frac: f64,
+    pub pending_casts: f64,
+    pub on_cooldown: f64,
+    pub casting_uids: Vec<u32>,
+    pub item_flags: Vec<String>,
+    pub nv: f64,
+    pub ao: bool,
+    pub berries: f64,
+    /// `boss_timeout`: a boss row was still on the line when its round ended, which `Vfo`
+    /// (:31503-:31515) turns into an elimination. This is the defeat cause the difficulty ladder
+    /// hits from normal up, where the boss rounds are the only rounds a full line never explains;
+    /// it is observation-only and is not a feature, so adding it cannot move a policy's score.
+    pub boss_timeout: bool,
+    pub boss_hp_left: Option<f64>,
+    /// The boss's full health bar for the round that timed out, so `boss_hp_left` can be read as a
+    /// fraction instead of a raw number the learner would have to know the table for.
+    pub boss_max_hp: f64,
+    /// `(auto-attack, proc)` damage the army dealt to the final boss row this episode.
+    /// Observation-only: it is not a feature, so adding it cannot move a policy's score.
+    #[serde(default)]
+    pub boss_auto_damage: f64,
+    #[serde(default)]
+    pub boss_proc_damage: f64,
+}
+
+impl Observation {
+    /// Rawcode -> count, in the army list's order of first appearance.
+    pub fn army_counts(&self) -> BTreeMap<String, u32> {
+        let mut counts: BTreeMap<String, u32> = BTreeMap::new();
+        for raw in &self.army {
+            *counts.entry(raw.clone()).or_insert(0) += 1;
+        }
+        counts
+    }
+
+    fn unit(&self, id: &str) -> Option<&UnitObs> {
+        self.units.iter().find(|unit| unit.id.to_string() == id)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Embedded oracle tables
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct RawRecipe {
+    needs: BTreeMap<String, i64>,
+    gold: f64,
+    wood: f64,
+    outputs: Vec<(String, i64)>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawTables {
+    schema: Vec<String>,
+    schema_sha256: String,
+    unit_catalog: Vec<String>,
+    upgrade_keys: Vec<String>,
+    fuse_catalog: Vec<String>,
+    research_catalog: Vec<String>,
+    hidden_catalog: Vec<String>,
+    action_kinds: Vec<String>,
+    select_raws: Vec<String>,
+    exchange_spells: Vec<String>,
+    exchange_spells_v25: Vec<String>,
+    nv_trait_actions: Vec<String>,
+    trait_spells: Vec<String>,
+    recipes: HashMap<String, RawRecipe>,
+    recipe_costs: HashMap<String, [f64; 2]>,
+    unit_stats: HashMap<String, [f64; 3]>,
+    upgrade_bonus: HashMap<String, Vec<(String, f64, f64)>>,
+    supported_traits: HashMap<String, Vec<String>>,
+    oo: Vec<String>,
+    board_index: HashMap<String, i64>,
+    costs: HashMap<String, f64>,
+    ifct_lv_step: f64,
+    ifct_rows: HashMap<String, u32>,
+    research_cost: HashMap<String, [f64; 3]>,
+}
+
+/// Recipe data the fuse features need.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recipe {
+    pub needs: BTreeMap<String, i64>,
+    pub gold: f64,
+    pub wood: f64,
+    pub outputs: Vec<(String, i64)>,
+}
+
+/// Oracle-derived tables, parsed once.
+#[derive(Debug)]
+struct Tables {
+    schema: Vec<String>,
+    schema_sha256: String,
+    schema_index: HashMap<String, usize>,
+    unit_catalog: Vec<String>,
+    upgrade_keys: Vec<String>,
+    fuse_index: HashMap<String, usize>,
+    research_catalog: Vec<String>,
+    hidden_catalog: Vec<String>,
+    research_index: HashMap<String, usize>,
+    hidden_index: HashMap<String, usize>,
+    action_kinds: Vec<String>,
+    select_raws: Vec<String>,
+    exchange_spells: Vec<String>,
+    exchange_spells_v25: Vec<String>,
+    nv_trait_actions: Vec<String>,
+    trait_spells: Vec<String>,
+    recipes: HashMap<String, Recipe>,
+    recipe_costs: HashMap<String, [f64; 2]>,
+    unit_stats: HashMap<String, [f64; 3]>,
+    upgrade_bonus: HashMap<String, Vec<(String, f64, f64)>>,
+    supported_traits: HashMap<String, String>,
+    oo: HashSet<String>,
+    board_index: HashMap<String, i64>,
+    costs: HashMap<String, f64>,
+    ifct_lv_step: f64,
+    ifct_rows: HashMap<String, u32>,
+    research_cost: HashMap<String, [f64; 3]>,
+}
+
+const EXTRA_ACTIONS: [&str; 2] = ["buy_h0ax", "buy_h0al"];
+/// Actions the policy may choose that have no slot in the frozen 1,016-value oracle block.
+///
+/// [`EXTRA_ACTIONS`] must not grow: those two names are one-hot slots inside the golden-pinned
+/// 1,016 values, so a third entry shifts every later block and breaks `feature_golden.json`.
+/// `ascend` is conditioned by its own interaction row (`interaction:trait_points:ascend`), which is
+/// where its signal lives, so it only needs the vocabulary gate here. `story_attack` is the same
+/// shape: its signal is `interaction:story_stage:story_attack`.
+const VOCAB_ONLY_ACTIONS: [&str; 2] = ["ascend", "story_attack"];
+const NAVI_ACTIONS: [&str; 4] = [
+    "navi:UPo:3",
+    "trait_engineering",
+    "open_wisp",
+    "open_evolution",
+];
+const HELD_ITEM_ACTIONS: [&str; 3] = ["open_e017", "open_e019", "open_e016"];
+const E015_ACTION: &str = "open_e015";
+const FORTUNE_ACTION: &str = "fortune";
+const CLOCK_ACTION: &str = "wait";
+const E01A_ACTIONS: [&str; 3] = ["open_e01A:mc", "open_e01A:Gc", "open_e01A:rc"];
+const ITEM_FLAG_IDS: [&str; 3] = ["AI00", "AI01", "AI02"];
+const MOVE_TARGETS: [&str; 4] = ["entry", "exit", "oc", "start"];
+
+fn tables() -> &'static Tables {
+    static TABLES: OnceLock<Tables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let raw: RawTables = serde_json::from_str(include_str!("../data/learner_v28.json"))
+            .expect("the embedded learner tables are generated from the oracle and must parse");
+        let index = |names: &[String]| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| (name.clone(), index))
+                .collect::<HashMap<_, _>>()
+        };
+        Tables {
+            schema_index: index(&raw.schema),
+            schema: raw.schema,
+            schema_sha256: raw.schema_sha256,
+            fuse_index: index(&raw.fuse_catalog),
+            research_index: index(&raw.research_catalog),
+            hidden_index: index(&raw.hidden_catalog),
+            research_catalog: raw.research_catalog,
+            hidden_catalog: raw.hidden_catalog,
+            unit_catalog: raw.unit_catalog,
+            upgrade_keys: raw.upgrade_keys,
+            action_kinds: raw.action_kinds,
+            select_raws: raw.select_raws,
+            exchange_spells: raw.exchange_spells,
+            exchange_spells_v25: raw.exchange_spells_v25,
+            nv_trait_actions: raw.nv_trait_actions,
+            trait_spells: raw.trait_spells,
+            recipes: raw
+                .recipes
+                .into_iter()
+                .map(|(ability, recipe)| {
+                    (
+                        ability,
+                        Recipe {
+                            needs: recipe.needs,
+                            gold: recipe.gold,
+                            wood: recipe.wood,
+                            outputs: recipe.outputs,
+                        },
+                    )
+                })
+                .collect(),
+            recipe_costs: raw.recipe_costs,
+            unit_stats: raw.unit_stats,
+            upgrade_bonus: raw.upgrade_bonus,
+            supported_traits: raw
+                .supported_traits
+                .into_iter()
+                .filter_map(|(spell, spec): (String, Vec<String>)| {
+                    spec.get(2).map(|ability| (spell, ability.clone()))
+                })
+                .collect::<HashMap<_, _>>(),
+            oo: raw.oo.into_iter().collect(),
+            board_index: raw.board_index,
+            costs: raw.costs,
+            ifct_lv_step: raw.ifct_lv_step,
+            ifct_rows: raw.ifct_rows,
+            research_cost: raw.research_cost,
+        }
+    })
+}
+
+/// Ordered feature names of the frozen v28 schema (the checkpoint identifier).
+pub fn schema_names() -> &'static [String] {
+    &tables().schema
+}
+
+/// Index of a feature name in the v28 schema.
+pub fn feature_index(name: &str) -> Option<usize> {
+    tables().schema_index.get(name).copied()
+}
+
+/// `sha256(json.dumps(list(FEATURE_SCHEMA)))` from the oracle.
+pub fn schema_sha256() -> &'static str {
+    &tables().schema_sha256
+}
+
+/// Python's `json.dumps(list(schema))`: `["a", "b"]` with `", "` separators and ASCII output.
+pub fn python_schema_json(names: &[String]) -> String {
+    let mut out = String::from("[");
+    for (index, name) in names.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        out.push('"');
+        for character in name.chars() {
+            match character {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
+                    out.push_str(&format!("\\u{:04x}", c as u32));
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+    out.push(']');
+    out
+}
+
+/// Ordered feature names with a stable fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureSchema {
+    pub names: Vec<String>,
+}
+
+impl Default for FeatureSchema {
+    fn default() -> Self {
+        Self::v28()
+    }
+}
+
+impl FeatureSchema {
+    pub fn new(names: Vec<String>) -> Self {
+        Self { names }
+    }
+
+    /// The frozen v28 schema (1,016 names) plus the Rust interaction names.
+    pub fn v28() -> Self {
+        let mut names = schema_names().to_vec();
+        for (resource, _, action) in INTERACTION_TERMS {
+            names.push(format!("interaction:{resource}:{action}"));
+        }
+        for name in [
+            "fuse_output:strength",
+            "fuse_output:strong",
+            "fuse_output:strength_log",
+            "fuse_output:affordable",
+            "fuse_output:net_sign",
+            "fuse_output:potential",
+            "select_wisp:held_frac",
+            // Appended after the historical tail so every earlier name stays a strict prefix.
+            "fuse_output:gold_affordable",
+        ] {
+            names.push(name.to_owned());
+        }
+        Self { names }
+    }
+
+    pub fn index(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|entry| entry == name)
+    }
+
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    /// `sha256(json.dumps(list(names)))`, the oracle's checkpoint fingerprint.
+    pub fn fingerprint(&self) -> String {
+        sha256::hex(python_schema_json(&self.names).as_bytes())
+    }
+
+    /// True when this is the frozen v28 schema, value for value.
+    pub fn is_v28(&self) -> bool {
+        self.names == schema_names()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Feature extraction
+// ---------------------------------------------------------------------------------------------
+
+fn clamp_top(value: f64, top: f64) -> f64 {
+    value.min(top)
+}
+
+/// `rules.unit_count_limit`: the line unit cap the player sees.
+pub fn line_limit(difficulty: Difficulty, round: u32) -> u32 {
+    let base = match difficulty {
+        Difficulty::Easy | Difficulty::Normal => 100,
+        Difficulty::Hard => 80,
+        Difficulty::Hell | Difficulty::God | Difficulty::Nightmare => 70,
+    };
+    if round >= 41 {
+        match difficulty {
+            Difficulty::God => 55,
+            Difficulty::Nightmare => 50,
+            _ => base,
+        }
+    } else {
+        base
+    }
+}
+
+fn cap_for(observation: &Observation) -> f64 {
+    line_limit(observation.difficulty, observation.round as u32) as f64
+}
+
+fn upgrade_level(observation: &Observation, uid: &str) -> f64 {
+    observation.upgrades.get(uid).copied().unwrap_or(0) as f64
+}
+
+/// `upgrades.bonus(raw, levels)`: researched attack-damage bonus shown on the unit card.
+fn upgrade_bonus(raw: &str, observation: &Observation) -> f64 {
+    let Some(rows) = tables().upgrade_bonus.get(raw) else {
+        return 0.0;
+    };
+    let mut total = 0.0;
+    for (uid, base, per_level) in rows {
+        let level = observation.upgrades.get(uid).copied().unwrap_or(0);
+        if level > 0 {
+            total += base + per_level * f64::from(level - 1);
+        }
+    }
+    total
+}
+
+/// `(min, max)` attack damage the unit card shows: `ua1b+ua1d .. ua1b+ua1d*ua1s` plus researched bonus.
+pub fn shown_damage(raw: &str, observation: &Observation) -> (f64, f64) {
+    let stats = tables()
+        .unit_stats
+        .get(raw)
+        .copied()
+        .unwrap_or([0.0, 0.0, 0.0]);
+    let (dmg, dice, sides) = (stats[0], stats[1], stats[2]);
+    let bonus = upgrade_bonus(raw, observation);
+    (dmg + dice + bonus, dmg + dice * sides + bonus)
+}
+
+fn damage_sum<'a>(
+    pairs: impl Iterator<Item = (&'a String, f64)>,
+    observation: &Observation,
+) -> (f64, f64) {
+    let mut low = 0.0;
+    let mut high = 0.0;
+    for (raw, count) in pairs {
+        let (minimum, maximum) = shown_damage(raw, observation);
+        low += minimum * count;
+        high += maximum * count;
+    }
+    (
+        (1.0 + low.max(0.0)).log10() / 7.0,
+        (1.0 + high.max(0.0)).log10() / 7.0,
+    )
+}
+
+/// Map-visible action cost `(gold, wood)` at this observation.
+/// Summed base damage of the army, which is what separates twenty low-tier bodies from a few fused
+/// ones. Percentile-free: the tables' first `unit_stats` slot is the base damage.
+pub fn army_power(army: &[String]) -> f64 {
+    let tables = tables();
+    army.iter()
+        .map(|raw| {
+            tables
+                .unit_stats
+                .get(raw)
+                .map(|stats| stats[0])
+                .unwrap_or(0.0)
+        })
+        .sum()
+}
+
+pub fn unit_potential(raw: &str) -> f64 {
+    static POTENTIAL: OnceLock<HashMap<String, f64>> = OnceLock::new();
+    let table = POTENTIAL.get_or_init(|| {
+        let tables = tables();
+        fn walk(
+            unit: &str,
+            recipes: &HashMap<String, Recipe>,
+            stats: &HashMap<String, [f64; 3]>,
+            memo: &mut HashMap<String, f64>,
+            depth: usize,
+        ) -> f64 {
+            if let Some(cached) = memo.get(unit) {
+                return *cached;
+            }
+            if depth > 8 {
+                return stats.get(unit).map(|row| row[0]).unwrap_or(0.0);
+            }
+            let own = stats.get(unit).map(|row| row[0]).unwrap_or(0.0);
+            memo.insert(unit.to_owned(), own);
+            let mut best = own;
+            for recipe in recipes.values() {
+                if !recipe.needs.contains_key(unit) {
+                    continue;
+                }
+                for (out, _) in &recipe.outputs {
+                    best = best.max(walk(out, recipes, stats, memo, depth + 1));
+                }
+            }
+            memo.insert(unit.to_owned(), best);
+            best
+        }
+        let mut built = HashMap::new();
+        for raw in tables.unit_stats.keys() {
+            walk(raw, &tables.recipes, &tables.unit_stats, &mut built, 0);
+        }
+        built
+    });
+    table.get(raw).copied().unwrap_or(0.0)
+}
+
+pub fn unit_depth(raw: &str) -> f64 {
+    static DEPTH: OnceLock<HashMap<String, f64>> = OnceLock::new();
+    let table = DEPTH.get_or_init(|| {
+        let tables = tables();
+        let mut depth: HashMap<String, f64> = HashMap::new();
+        for raw in tables.select_raws.iter() {
+            depth.insert(raw.clone(), 0.0);
+        }
+        for _ in 0..12 {
+            let mut changed = false;
+            for recipe in tables.recipes.values() {
+                if !recipe.needs.keys().all(|need| depth.contains_key(need)) {
+                    continue;
+                }
+                let next = recipe
+                    .needs
+                    .keys()
+                    .filter_map(|need| depth.get(need).copied())
+                    .fold(0.0f64, f64::max)
+                    + 1.0;
+                for (out, _) in &recipe.outputs {
+                    let slot = depth.entry(out.clone()).or_insert(f64::INFINITY);
+                    if next < *slot {
+                        *slot = next;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        depth
+    });
+    table.get(raw).copied().unwrap_or(0.0)
+}
+
+pub fn army_depth_max(army: &[String]) -> f64 {
+    army.iter().map(|raw| unit_depth(raw)).fold(0.0, f64::max)
+}
+
+pub fn army_depth_deep(army: &[String]) -> f64 {
+    army.iter().filter(|raw| unit_depth(raw) >= 3.0).count() as f64
+}
+
+pub fn unit_demand(raw: &str) -> f64 {
+    static DEMAND: OnceLock<HashMap<String, f64>> = OnceLock::new();
+    let table = DEMAND.get_or_init(|| {
+        let tables = tables();
+        let mut demand: HashMap<String, f64> = HashMap::new();
+        for recipe in tables.recipes.values() {
+            for need in recipe.needs.keys() {
+                *demand.entry(need.clone()).or_insert(0.0) += 1.0;
+            }
+        }
+        demand
+    });
+    table.get(raw).copied().unwrap_or(0.0)
+}
+
+pub fn army_demand(army: &[String]) -> f64 {
+    army.iter().map(|raw| unit_demand(raw)).sum()
+}
+
+pub fn army_potential(army: &[String]) -> f64 {
+    army.iter().map(|raw| unit_potential(raw)).sum()
+}
+
+pub fn army_strong(army: &[String]) -> f64 {
+    let tables = tables();
+    army.iter()
+        .filter(|raw| {
+            tables
+                .unit_stats
+                .get(*raw)
+                .is_some_and(|stats| stats[0] >= 6_000.0)
+        })
+        .count() as f64
+}
+
+pub fn army_top(army: &[String]) -> f64 {
+    let tables = tables();
+    army.iter()
+        .filter_map(|raw| tables.unit_stats.get(raw).map(|stats| stats[0]))
+        .fold(0.0, f64::max)
+}
+
+pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
+    let tables = tables();
+    let cost = |name: &str| tables.costs.get(name).copied().unwrap_or(0.0);
+    match action {
+        "buy_supply" => (cost("SUPPLY_COST"), 0.0),
+        "gamble_h06B" | "gamble" => (cost("GAMBLE_GOLD"), cost("GAMBLE_WOOD")),
+        "gamble_h06C" => (cost("MID_GOLD"), cost("MID_WOOD")),
+        "gamble_h06D" => (cost("HIGHU_GOLD"), cost("HIGHU_WOOD")),
+        "gamble_h069" => (cost("ABSALOM_GOLD"), cost("ABSALOM_WOOD")),
+        "buy_wood" => (cost("WOOD_BUY_COST"), 0.0),
+        "buy_rare" => (cost("RARE_COST"), 0.0),
+        "buy_h0az" => (cost("HIGH_COST"), 0.0),
+        "buy_h06f" => (cost("CHEAP_COST"), 0.0),
+        "buy_h0ax" => (cost("H0AX_COST"), 0.0),
+        "buy_h0al" => (cost("H0AL_COST"), 0.0),
+        "trait_engineering" => (0.0, 1.0),
+        _ => {
+            if let Some(ability) = action.strip_prefix("fuse:") {
+                let cost = tables
+                    .recipe_costs
+                    .get(ability)
+                    .copied()
+                    .unwrap_or([0.0, 0.0]);
+                let (gold, wood) = (cost[0], cost[1]);
+                let rows = tables.ifct_rows.get(ability).copied().unwrap_or(0);
+                let mut current = observation.ifct_lv;
+                let mut extra = 0.0;
+                for _ in 0..rows {
+                    extra += current;
+                    current += tables.ifct_lv_step;
+                }
+                (gold, wood + extra)
+            } else if let Some(uid) = action.strip_prefix("research:") {
+                let level = upgrade_level(observation, uid);
+                let row = tables
+                    .research_cost
+                    .get(uid)
+                    .copied()
+                    .unwrap_or([0.0, 0.0, 0.0]);
+                (row[0] + row[1] * level, row[2])
+            } else {
+                (0.0, 0.0)
+            }
+        }
+    }
+}
+
+/// Fail-closed filter identical to `linear_policy.action_supported`.
+pub fn action_supported(action: &str) -> bool {
+    let tables = tables();
+    if let Some(raw) = action.strip_prefix("select_wisp:") {
+        return tables.select_raws.iter().any(|candidate| candidate == raw);
+    }
+    if matches!(
+        action,
+        "navi:UPo:1"
+            | "navi:UPo:2"
+            | "navi:UPo:3"
+            | "navi:PPo:1"
+            | "navi:PPo:2"
+            | "navi:PPo:3"
+            | "navi:gPo:1"
+            | "navi:gPo:2"
+            | "navi:gPo:3"
+            | "navi:CPo:1"
+            | "navi:CPo:2"
+            | "navi:CPo:3"
+            | "navi:random"
+            | "warehouse:ao_toggle"
+            | "sell_ship"
+    ) {
+        return true;
+    }
+    if let Some(spell) = action.strip_prefix("fuse:") {
+        return tables.fuse_index.contains_key(spell);
+    }
+    if let Some(spell) = action.strip_prefix("exchange:") {
+        return tables
+            .exchange_spells_v25
+            .iter()
+            .any(|candidate| candidate == spell);
+    }
+    if action.starts_with("warehouse:store:")
+        || action.starts_with("warehouse:take:")
+        || action.starts_with("berry_shop:skin:")
+    {
+        return true;
+    }
+    if let Some(raw) = action.strip_prefix("wildcard_board:") {
+        return tables.board_index.contains_key(raw);
+    }
+    if let Some(name) = action.strip_prefix("hidden:") {
+        return tables.hidden_index.contains_key(name);
+    }
+    if let Some(uid) = action.strip_prefix("recycle:") {
+        return uid.parse::<u32>().is_ok();
+    }
+    if let Some(rest) = action.strip_prefix("sell:") {
+        let parts: Vec<&str> = rest.split(':').collect();
+        return parts.len() == 2
+            && ["rare", "special", "uncommon", "loot"].contains(&parts[0])
+            && parts[1].parse::<u32>().is_ok();
+    }
+    if let Some(slot) = action.strip_prefix("quest_swap:") {
+        return matches!(slot, "0" | "1" | "2");
+    }
+    if let Some(rest) = action.strip_prefix("move:") {
+        let parts: Vec<&str> = rest.split(':').collect();
+        return parts.len() == 2
+            && parts[0].parse::<u32>().is_ok()
+            && MOVE_TARGETS.contains(&parts[1]);
+    }
+    if let Some(uid) = action.strip_prefix("stop:") {
+        return uid.parse::<u32>().is_ok();
+    }
+    if let Some(uid) = action
+        .strip_prefix("wildcard:")
+        .or_else(|| action.strip_prefix("reroll:"))
+    {
+        return uid.parse::<u32>().is_ok();
+    }
+    if let Some(rest) = action.strip_prefix("trait:") {
+        if let Some((spell, _unit)) = rest.split_once('@') {
+            return tables.supported_traits.contains_key(spell)
+                || tables.nv_trait_actions.iter().any(|name| name == spell);
+        }
+        return false;
+    }
+    if tables.action_kinds.iter().any(|kind| kind == action)
+        || EXTRA_ACTIONS.contains(&action)
+        || VOCAB_ONLY_ACTIONS.contains(&action)
+        || NAVI_ACTIONS.contains(&action)
+        || HELD_ITEM_ACTIONS.contains(&action)
+        || action == E015_ACTION
+        || action == FORTUNE_ACTION
+        || E01A_ACTIONS.contains(&action)
+        || action == CLOCK_ACTION
+    {
+        return true;
+    }
+    if let Some(ability) = action.strip_prefix("fuse:") {
+        return tables.fuse_index.contains_key(ability);
+    }
+    if let Some(uid) = action.strip_prefix("research:") {
+        return tables.research_index.contains_key(uid);
+    }
+    false
+}
+
+/// `linear_policy.policy_legal_actions`'s ordering key. Numeric and textual keys never mix within
+/// one priority class, matching Python's tuple comparison.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum SortKey {
+    Number(i64),
+    Text(String),
+}
+
+fn sort_key(action: &str) -> (u8, SortKey) {
+    let tables = tables();
+    let number = |value: i64| (0u8, SortKey::Number(value));
+    if let Some(index) = tables.action_kinds.iter().position(|kind| kind == action) {
+        return number(index as i64);
+    }
+    if let Some(index) = EXTRA_ACTIONS.iter().position(|name| *name == action) {
+        return number((tables.action_kinds.len() + index) as i64);
+    }
+    if let Some(index) = NAVI_ACTIONS.iter().position(|name| *name == action) {
+        return number((tables.action_kinds.len() + EXTRA_ACTIONS.len() + index) as i64);
+    }
+    if let Some(name) = action.strip_prefix("hidden:") {
+        let index = tables
+            .hidden_index
+            .get(name)
+            .copied()
+            .unwrap_or(1_000_000_000);
+        return (1, SortKey::Number(index as i64));
+    }
+    if let Some(ability) = action.strip_prefix("fuse:") {
+        let index = tables
+            .fuse_index
+            .get(ability)
+            .copied()
+            .unwrap_or(1_000_000_000);
+        return (2, SortKey::Number(index as i64));
+    }
+    if let Some(uid) = action.strip_prefix("research:") {
+        let index = tables
+            .research_index
+            .get(uid)
+            .copied()
+            .unwrap_or(1_000_000_000);
+        return (3, SortKey::Number(index as i64));
+    }
+    if let Some(rest) = action.strip_prefix("trait:") {
+        return (5, SortKey::Text(rest.to_owned()));
+    }
+    if action == "navi:UPo:2" {
+        return (0, SortKey::Number(1_000_000));
+    }
+    if action == "navi:UPo:1" {
+        return (0, SortKey::Number(1_000_010));
+    }
+    if let Some(digit) = action.strip_prefix("navi:PPo:") {
+        if let Ok(level) = digit.parse::<i64>() {
+            return (0, SortKey::Number(1_000_000 + level));
+        }
+    }
+    if let Some(index) = HELD_ITEM_ACTIONS.iter().position(|name| *name == action) {
+        return (0, SortKey::Number(1_000_020 + index as i64));
+    }
+    if action == E015_ACTION {
+        return (0, SortKey::Number(1_000_024));
+    }
+    if action == FORTUNE_ACTION {
+        return (0, SortKey::Number(1_000_060));
+    }
+    if action == CLOCK_ACTION {
+        return (0, SortKey::Number(1_000_040));
+    }
+    if let Some(index) = E01A_ACTIONS.iter().position(|name| *name == action) {
+        return (0, SortKey::Number(1_000_050 + index as i64));
+    }
+    if action.starts_with("exchange:") {
+        return (10, SortKey::Text(action.to_owned()));
+    }
+    if let Some(uid) = action.strip_prefix("recycle:") {
+        return (11, SortKey::Number(uid.parse().unwrap_or(0)));
+    }
+    if let Some(rest) = action.strip_prefix("sell:") {
+        let parts: Vec<&str> = rest.split(':').collect();
+        return (
+            11,
+            SortKey::Number(parts.get(1).and_then(|uid| uid.parse().ok()).unwrap_or(0)),
+        );
+    }
+    if let Some(slot) = action.strip_prefix("quest_swap:") {
+        return (12, SortKey::Number(slot.parse().unwrap_or(0)));
+    }
+    if let Some(digit) = action.strip_prefix("navi:CPo:") {
+        if let Ok(level) = digit.parse::<i64>() {
+            return (0, SortKey::Number(1_000_030 + level));
+        }
+    }
+    if let Some(digit) = action.strip_prefix("navi:gPo:") {
+        if let Ok(level) = digit.parse::<i64>() {
+            return (0, SortKey::Number(1_000_020 + level));
+        }
+    }
+    if let Some(raw) = action.strip_prefix("wildcard_board:") {
+        let index = tables
+            .board_index
+            .get(raw)
+            .copied()
+            .unwrap_or(1_000_000_000);
+        return (7, SortKey::Number(1000 + index));
+    }
+    if let Some(uid) = action.strip_prefix("wildcard:") {
+        return (7, SortKey::Number(uid.parse().unwrap_or(0)));
+    }
+    if let Some(uid) = action.strip_prefix("reroll:") {
+        return (8, SortKey::Number(uid.parse().unwrap_or(0)));
+    }
+    if action.starts_with("move:") || action.starts_with("stop:") {
+        return (9, SortKey::Text(action.to_owned()));
+    }
+    if let Some(raw) = action.strip_prefix("select_wisp:") {
+        let index = tables
+            .select_raws
+            .iter()
+            .position(|candidate| candidate == raw)
+            .map(|index| index as i64)
+            .unwrap_or(99);
+        return (6, SortKey::Number(index));
+    }
+    (4, SortKey::Text(action.to_owned()))
+}
+
+/// Canonical priority-ordered legal action list for an observation.
+pub fn prioritize(actions: impl IntoIterator<Item = ActionId>) -> Vec<ActionId> {
+    let mut seen = HashSet::new();
+    let mut unique: Vec<ActionId> = actions
+        .into_iter()
+        .filter(|action| action_supported(action.as_str()))
+        .filter(|action| seen.insert(action.clone()))
+        .collect();
+    unique.sort_by_cached_key(|action| sort_key(action.as_str()));
+    unique
+}
+
+fn one_hot_into(values: &mut Vec<f64>, names: &[String], target: &str) {
+    for name in names {
+        values.push(if name == target { 1.0 } else { 0.0 });
+    }
+}
+
+/// The exact `ordr.linear_policy.feature_vector`, as a fixed-size array.
+///
+/// `FEATURE_WIDTH` is part of the return type, so every call site is checked by the compiler: a
+/// schema edit that changes the width cannot compile, not merely fail a test.
+#[inline]
+pub fn feature_vector(observation: &Observation, action: &ActionId) -> [f64; FEATURE_WIDTH] {
+    feature_vector_str(observation, action.as_str())
+}
+
+/// [`feature_vector`] for the learner's internal string callers.
+#[inline]
+pub fn feature_vector_str(observation: &Observation, action: &str) -> [f64; FEATURE_WIDTH] {
+    feature_values(observation, action)
+        .try_into()
+        .expect("feature_values must produce exactly FEATURE_WIDTH values")
+}
+
+fn feature_values(observation: &Observation, action: &str) -> Vec<f64> {
+    let tables = tables();
+    let mut values: Vec<f64> = Vec::with_capacity(FEATURE_WIDTH);
+
+    // 10 state scalars.
+    for (name, scale) in STATE_SCALARS {
+        let raw = match name {
+            "round" => observation.round,
+            "gold" => observation.gold,
+            "wood" => observation.wood,
+            "deaths" => observation.deaths,
+            "army_size" => observation.army_size,
+            "stock_supply" => observation.stock_supply,
+            "select_wisps" => observation.select_wisps,
+            "wood_stock" => observation.wood_stock,
+            "rare_left" => observation.rare_left,
+            "high_made" => observation.high_made,
+            "kompu" => observation.kompu,
+            "high_stock" => observation.high_stock,
+            "high_won" => observation.high_won,
+            "fusions_total" => observation.fusions_total,
+            "boss" => {
+                if observation.boss {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            "line_count" => observation.line_count,
+            other => unreachable!("unknown state scalar {other}"),
+        };
+        values.push(raw / scale);
+    }
+
+    // STATE_RAW: seven slots, four of them deprecated v20 (always 0).
+    let round = observation.round;
+    let line = observation.line_count;
+    let deaths = observation.deaths;
+    values.push(0.0); // deprecated v20: line_pressure
+    let cap = cap_for(observation);
+    values.push(if cap > 0.0 {
+        (line / cap).min(1.0)
+    } else {
+        0.0
+    });
+    values.extend([0.0, 0.0, 0.0]); // deprecated v20: line_near_cap, round_phase_late, round_phase_end
+    values.push(((20.0 - deaths) / 20.0).max(0.0));
+    values.push(0.0); // deprecated v20: army_deficit
+                      // `graduated` is a gate, not a reward: it opens `buy_wood`/`buy_rare` and closes `buy_h0az`, so a
+                      // shared scalar here teaches the policy to avoid the flag while the real decision belongs to the
+                      // per-action masks. Emitting 0 keeps the slot (checkpoint layout) and removes the incentive.
+    values.push(0.0);
+    values.push(if observation.have_r00h { 1.0 } else { 0.0 });
+    values.push(clamp_top(observation.fusions_total / 100.0, 1.0));
+    values.push(clamp_top(observation.high_made / 5.0, 1.0));
+    for uid in &tables.upgrade_keys {
+        values.push(upgrade_level(observation, uid) / 20.0);
+    }
+
+    let kind = if action.starts_with("fuse:") {
+        "fuse"
+    } else if action.starts_with("research:") {
+        "research"
+    } else {
+        action
+    };
+    one_hot_into(&mut values, &tables.action_kinds, kind);
+
+    for name in &tables.hidden_catalog {
+        values.push(
+            if action
+                .strip_prefix("hidden:")
+                .is_some_and(|target| target == name)
+            {
+                1.0
+            } else {
+                0.0
+            },
+        );
+    }
+    for uid in &tables.research_catalog {
+        values.push(
+            if action
+                .strip_prefix("research:")
+                .is_some_and(|target| target == uid)
+            {
+                1.0
+            } else {
+                0.0
+            },
+        );
+    }
+
+    let (gold_cost, wood_cost) = action_cost(action, observation);
+    values.push(gold_cost / 1000.0);
+    values.push(wood_cost / 20.0);
+    let counts = observation.army_counts();
+    for raw in &tables.unit_catalog {
+        values.push(f64::from(counts.get(raw).copied().unwrap_or(0)) / 10.0);
+    }
+
+    let empty_needs = BTreeMap::new();
+    let empty_outputs: Vec<(String, i64)> = Vec::new();
+    let (needs, outputs) = match action.strip_prefix("fuse:") {
+        Some(ability) => match tables.recipes.get(ability) {
+            Some(recipe) => (&recipe.needs, recipe.outputs.as_slice()),
+            None => (&empty_needs, empty_outputs.as_slice()),
+        },
+        None => (&empty_needs, empty_outputs.as_slice()),
+    };
+    let need_sum: f64 = if needs.is_empty() {
+        0.0
+    } else {
+        needs.values().map(|count| *count as f64).sum()
+    };
+    let have_sum: f64 = needs
+        .keys()
+        .map(|raw| f64::from(counts.get(raw).copied().unwrap_or(0)))
+        .sum();
+    let deficit: f64 = needs
+        .iter()
+        .map(|(raw, need)| (need - i64::from(counts.get(raw).copied().unwrap_or(0))).max(0) as f64)
+        .sum();
+    let (min_ratio, ready) = if needs.is_empty() {
+        (0.0, 0.0)
+    } else {
+        let mut minimum = f64::INFINITY;
+        for (raw, need) in needs {
+            if *need != 0 {
+                let ratio = f64::from(counts.get(raw).copied().unwrap_or(0)) / (*need as f64);
+                minimum = minimum.min(ratio);
+            }
+        }
+        let minimum = if minimum.is_finite() { minimum } else { 0.0 };
+        (minimum, if deficit <= 0.0 { 1.0 } else { 0.0 })
+    };
+    let out_sum: f64 = outputs.iter().map(|(_, count)| *count as f64).sum();
+    let net_units = out_sum - need_sum;
+    let fuses_this_round = observation.fuses_this_round;
+    values.extend([
+        need_sum / 10.0,
+        have_sum / 10.0,
+        deficit / 10.0,
+        min_ratio,
+        ready,
+        out_sum / 10.0,
+        net_units / 5.0,
+        if net_units > 0.0 { 1.0 } else { 0.0 },
+        0.0, // deprecated v19: action:out_strength_log
+        0.0, // deprecated v20: action:fuse_quota_hit
+    ]);
+    for raw in &tables.unit_catalog {
+        values.push(needs.get(raw).copied().unwrap_or(0) as f64 / 10.0);
+    }
+    for raw in &tables.unit_catalog {
+        values.push(if needs.contains_key(raw) {
+            f64::from(counts.get(raw).copied().unwrap_or(0)) / 10.0
+        } else {
+            0.0
+        });
+    }
+    values.extend([0.0, 0.0, 0.0, 0.0]); // deprecated v19
+    for name in EXTRA_ACTIONS {
+        values.push(if action == name { 1.0 } else { 0.0 });
+    }
+
+    values.push(if observation.phase_combat { 1.0 } else { 0.0 });
+    values.push(
+        if observation.phase_combat && observation.combat_length > 0.0 {
+            observation.combat_time / observation.combat_length
+        } else {
+            0.0
+        },
+    );
+
+    // Trait features (v4/v5): action kind, points, which trait, target's observed state only.
+    let points = clamp_top(observation.trait_points / 4.0, 2.0);
+    let trait_split = action
+        .strip_prefix("trait:")
+        .and_then(|rest| rest.split_once('@'));
+    if let Some((spell, uid)) = trait_split {
+        let target = observation.unit(uid);
+        values.extend([1.0, 0.0, 0.0, points]);
+        for name in &tables.trait_spells {
+            values.push(if name == spell { 1.0 } else { 0.0 });
+        }
+        let supported = tables.supported_traits.get(spell);
+        let (same, level) = match (target, supported) {
+            (Some(unit), Some(ability)) => {
+                let same = observation
+                    .units
+                    .iter()
+                    .filter(|candidate| candidate.raw == unit.raw)
+                    .count();
+                let level = unit.ability_levels.get(ability).copied().unwrap_or(1);
+                (clamp_top(same as f64 / 10.0, 2.0), f64::from(level) / 2.0)
+            }
+            _ => (0.0, 0.0),
+        };
+        values.extend([same, level]);
+    } else {
+        values.extend([0.0, 0.0, 0.0, points]);
+        values.extend(vec![0.0; 5]);
+    }
+
+    for name in NAVI_ACTIONS {
+        values.push(if action == name { 1.0 } else { 0.0 });
+    }
+    values.push(clamp_top(observation.held_wisps / 20.0, 2.0));
+    values.push(if observation.navigation == "특성공학" {
+        1.0
+    } else {
+        0.0
+    });
+
+    let pick = action.strip_prefix("select_wisp:");
+    values.push(if pick.is_some() { 1.0 } else { 0.0 });
+    for raw in &tables.select_raws {
+        values.push(if pick == Some(raw.as_str()) { 1.0 } else { 0.0 });
+    }
+
+    values.push(if action == "navi:UPo:2" { 1.0 } else { 0.0 });
+    let wild = action.starts_with("wildcard:") || action.starts_with("wildcard_board:");
+    values.push(if wild { 1.0 } else { 0.0 });
+    values.push(clamp_top(observation.wildcard_charges / 3.0, 2.0));
+    let mut same = 0.0;
+    if let Some(uid) = action.strip_prefix("wildcard:") {
+        if let Some(target) = observation.unit(uid) {
+            let count = observation
+                .units
+                .iter()
+                .filter(|candidate| candidate.raw == target.raw)
+                .count();
+            same = clamp_top(count as f64 / 10.0, 2.0);
+        }
+    }
+    values.push(same);
+
+    values.push(if action == "navi:PPo:1" { 1.0 } else { 0.0 });
+    values.push(if action == "navi:PPo:2" { 1.0 } else { 0.0 });
+    let ppo = matches!(action, "navi:PPo:1" | "navi:PPo:2");
+    values.push(if ppo {
+        clamp_top(observation.rare_reroll_charges / 5.0, 2.0)
+    } else {
+        0.0
+    });
+    values.push(if action == "gamble_h06D" && observation.pv == 1 {
+        1.0
+    } else {
+        0.0
+    });
+    values.push(if action == "gamble_h06D" && observation.pv == 2 {
+        1.0
+    } else {
+        0.0
+    });
+
+    let reroll = action.strip_prefix("reroll:");
+    let (mut reroll_in, mut reroll_same) = (0.0, 0.0);
+    if let Some(uid) = reroll {
+        if let Some(target) = observation.unit(uid) {
+            reroll_in = if tables.oo.contains(&target.raw) {
+                1.0
+            } else {
+                0.0
+            };
+            let count = observation
+                .units
+                .iter()
+                .filter(|candidate| candidate.raw == target.raw)
+                .count();
+            reroll_same = clamp_top(count as f64 / 10.0, 2.0);
+        }
+    }
+    values.push(if reroll.is_some() { 1.0 } else { 0.0 });
+    values.push(reroll_in);
+    values.push(if reroll.is_some() {
+        clamp_top(observation.rare_reroll_charges / 5.0, 2.0)
+    } else {
+        0.0
+    });
+    values.push(if reroll.is_some() && observation.pv == 2 {
+        1.0
+    } else {
+        0.0
+    });
+    values.push(reroll_same);
+
+    let move_parts: Option<Vec<&str>> =
+        if action.starts_with("move:") || action.starts_with("stop:") {
+            Some(action.split(':').collect())
+        } else {
+            None
+        };
+    for target in MOVE_TARGETS {
+        values.push(
+            if move_parts
+                .as_ref()
+                .is_some_and(|parts| parts.len() == 3 && parts[0] == "move" && parts[2] == target)
+            {
+                1.0
+            } else {
+                0.0
+            },
+        );
+    }
+    values.push(
+        if move_parts.as_ref().is_some_and(|parts| parts[0] == "stop") {
+            1.0
+        } else {
+            0.0
+        },
+    );
+    let (mut speed, mut story, mut order_move) = (0.0, 0.0, 0.0);
+    if let Some(parts) = &move_parts {
+        if let Some(unit) = observation.unit(parts[1]) {
+            speed = clamp_top(unit.speed / 522.0, 2.0);
+            story = if unit.in_story { 1.0 } else { 0.0 };
+            order_move = if unit.order_move { 1.0 } else { 0.0 };
+        }
+    }
+    values.extend([speed, story, order_move]);
+
+    values.push(if action == "navi:UPo:1" { 1.0 } else { 0.0 });
+    values.push(clamp_top(observation.fusion_counters_total / 10.0, 2.0));
+    values.push(if observation.navigation == "일석이조" {
+        1.0
+    } else {
+        0.0
+    });
+
+    values.push(if action == "navi:PPo:3" { 1.0 } else { 0.0 });
+    for spell in &tables.exchange_spells {
+        let label = format!("exchange:{spell}");
+        values.push(if action == label { 1.0 } else { 0.0 });
+    }
+    values.push(clamp_top(observation.kompu / 20.0, 2.0));
+    values.push(if observation.navigation == "환전소" {
+        1.0
+    } else {
+        0.0
+    });
+
+    for level in 1..=3 {
+        let label = format!("navi:gPo:{level}");
+        values.push(if action == label { 1.0 } else { 0.0 });
+    }
+    values.push(clamp_top(observation.top_tier / 2.0, 2.0));
+    values.push(observation.vv / 3.0);
+
+    for level in 1..=3 {
+        let label = format!("navi:CPo:{level}");
+        values.push(if action == label { 1.0 } else { 0.0 });
+    }
+    values.push(clamp_top(observation.unique_dig_stack / 10.0, 2.0));
+    values.push(
+        if matches!(
+            observation.navigation.as_str(),
+            "최대출력" | "연금술" | "역발상"
+        ) {
+            1.0
+        } else {
+            0.0
+        },
+    );
+
+    let recycle = action.strip_prefix("recycle:");
+    values.push(if recycle.is_some() { 1.0 } else { 0.0 });
+    values.push(if recycle.is_some() {
+        (observation.recycle_count as i64).rem_euclid(3) as f64 / 2.0
+    } else {
+        0.0
+    });
+    let mut same = 0.0;
+    if let Some(uid) = recycle {
+        if let Some(target) = observation.unit(uid) {
+            let count = observation
+                .units
+                .iter()
+                .filter(|candidate| candidate.raw == target.raw)
+                .count();
+            same = clamp_top(count as f64 / 10.0, 2.0);
+        }
+    }
+    values.push(same);
+
+    let quest_swap = action.strip_prefix("quest_swap:");
+    values.push(if quest_swap.is_some() { 1.0 } else { 0.0 });
+    values.push(if observation.quest_swap_used {
+        1.0
+    } else {
+        0.0
+    });
+    values.push(
+        observation
+            .quest_slots
+            .iter()
+            .filter(|slot| slot.done)
+            .count() as f64
+            / 3.0,
+    );
+    values.push(if quest_swap.is_some() {
+        ((10.0 - round) / 10.0).max(0.0)
+    } else {
+        0.0
+    });
+    let slot = quest_swap.and_then(|text| text.parse::<u8>().ok());
+    let shown = slot.and_then(|slot| {
+        observation
+            .quest_slots
+            .iter()
+            .find(|candidate| candidate.slot == slot)
+    });
+    values.push(slot.map_or(0.0, |slot| f64::from(slot) / 2.0));
+    values.push(shown.map_or(0.0, |shown| {
+        let digits = shown.code.chars().skip(1).collect::<String>();
+        digits.parse::<f64>().unwrap_or(0.0) / 17.0
+    }));
+
+    let (output_low, output_high) = if outputs.is_empty() {
+        (0.0, 0.0)
+    } else {
+        damage_sum(
+            outputs.iter().map(|(raw, count)| (raw, *count as f64)),
+            observation,
+        )
+    };
+    values.extend([output_low, output_high]);
+    let (army_low, army_high) = damage_sum(
+        counts.iter().map(|(raw, count)| (raw, f64::from(*count))),
+        observation,
+    );
+    values.extend([army_low, army_high]);
+
+    values.push(cap / 200.0);
+    values.push(fuses_this_round / 10.0);
+
+    for name in HELD_ITEM_ACTIONS {
+        values.push(if action == name { 1.0 } else { 0.0 });
+    }
+    values.push(clamp_top(observation.held_e017 / 10.0, 2.0));
+    values.push(clamp_top(observation.held_e019 / 10.0, 2.0));
+    values.push(clamp_top(observation.held_e016 / 10.0, 2.0));
+    values.push(observation.story_stage / 14.0);
+    values.push(observation.story_hp_frac);
+
+    values.push(if action == CLOCK_ACTION { 1.0 } else { 0.0 });
+    values.push(clamp_top(observation.pending_casts / 5.0, 2.0));
+    values.push(clamp_top(observation.on_cooldown / 10.0, 2.0));
+    let target = action
+        .split_once('@')
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| action.rsplit(':').next().unwrap_or(""));
+    let target_uid = target.parse::<u32>().ok();
+    values.push(
+        if target_uid.is_some_and(|uid| observation.casting_uids.contains(&uid)) {
+            1.0
+        } else {
+            0.0
+        },
+    );
+    for name in E01A_ACTIONS {
+        values.push(if action == name { 1.0 } else { 0.0 });
+    }
+    values.push(clamp_top(observation.held_e01a / 10.0, 2.0));
+
+    for flag in ITEM_FLAG_IDS {
+        values.push(if observation.item_flags.iter().any(|item| item == flag) {
+            1.0
+        } else {
+            0.0
+        });
+    }
+    values.push(clamp_top(observation.nv / 2.0, 2.0));
+    let trait_spell = action
+        .strip_prefix("trait:")
+        .and_then(|rest| rest.split_once('@'))
+        .map(|(spell, _)| spell);
+    for name in &tables.nv_trait_actions {
+        values.push(if trait_spell == Some(name.as_str()) {
+            1.0
+        } else {
+            0.0
+        });
+    }
+
+    values.push(if action == "navi:random" { 1.0 } else { 0.0 });
+    for spell in ["A0BV", "A0MA"] {
+        let label = format!("exchange:{spell}");
+        values.push(if action == label { 1.0 } else { 0.0 });
+    }
+    values.push(if action.starts_with("warehouse:store:") {
+        1.0
+    } else {
+        0.0
+    });
+    values.push(if action.starts_with("warehouse:take:") {
+        1.0
+    } else {
+        0.0
+    });
+    values.push(if action == "warehouse:ao_toggle" {
+        1.0
+    } else {
+        0.0
+    });
+    values.push(if observation.ao { 1.0 } else { 0.0 });
+    values.push(if action.starts_with("berry_shop:skin:") {
+        1.0
+    } else {
+        0.0
+    });
+    values.push(clamp_top(observation.berries / 150.0, 1.0));
+    values.push(if action.starts_with("hidden:") {
+        1.0
+    } else {
+        0.0
+    });
+
+    // Interaction block: state x action. The oracle's 1,016 slots put every observation scalar in
+    // every action's vector, so softmax cancels it and no action can condition on state. These slots
+    // multiply a scarce resource by the action that spends it.
+    for (resource, scale, token) in INTERACTION_TERMS {
+        let amount = match resource {
+            "held_wisps" => observation.held_wisps,
+            "story_stage" => observation.story_stage,
+            "select_wisps" => observation.select_wisps,
+            "gold" => observation.gold / 100.0,
+            "wood" => observation.wood,
+            "line_count" => observation.line_count,
+            "army_size" => observation.army_size,
+            "wildcard_charges" => observation.wildcard_charges,
+            "rare_left" => observation.rare_left,
+            "boss" => {
+                if observation.boss {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            "high_made" => observation.high_made,
+            "fusions_total" => observation.fusions_total,
+            "kompu" => observation.kompu,
+            "high_stock" => observation.high_stock,
+            "trait_points" => observation.trait_points,
+            other => unreachable!("unknown interaction resource {other}"),
+        };
+        let hit = if action == token {
+            1.0
+        } else if let Some(prefix) = token.strip_suffix('*') {
+            if action.starts_with(prefix) {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        values.push(clamp_top(amount / scale, 2.0) * hit);
+    }
+    let fuse_output = action
+        .strip_prefix("fuse:")
+        .and_then(|ability| tables.recipes.get(ability))
+        .and_then(|recipe| recipe.outputs.first())
+        .map(|(raw, _)| raw.as_str());
+    let output_strength = fuse_output
+        .and_then(|raw| tables.unit_stats.get(raw))
+        .map(|stats| stats[0])
+        .unwrap_or(0.0);
+    values.push((output_strength / 625_000.0).min(1.0));
+    values.push(if output_strength >= 25_000.0 {
+        1.0
+    } else {
+        0.0
+    });
+    values.push((output_strength / 1_000.0).max(0.0).log10().max(0.0) / 3.0);
+    values.push(min_ratio.clamp(0.0, 1.0));
+    values.push(net_units.signum());
+    let output_potential = fuse_output.map(unit_potential).unwrap_or(0.0);
+    values.push((output_potential / 625_000.0).min(1.0));
+
+    // `select_wisp:held_frac`: how much of THIS raw the army already holds, so the choice can
+    // depend on the current composition instead of on one fixed preference.
+    //
+    // The nine `select_wisp:raw:*` slots alone are pure action identifiers: 1.0 for their own row
+    // and 0.0 for every other row, identical at every state. A softmax over them can therefore
+    // only learn one constant ordering, and a measured normal run did exactly that - it issued
+    // `select_wisp:h006` 227 times and no other raw once. That is enough to pick a favourite and
+    // useless for building a recipe, which needs a different common at different times.
+    //
+    // `army_counts` is the material the player holds right now, and the map's even-round
+    // `wisp_pick` (`episode.rs:4210-4239`) only tops up the SHARED DRAW counts, not the army, so a
+    // unit spent by a fusion is never replaced by the balancing draw. Holding the wanted common is
+    // therefore the scarce thing, and this slot is the only feature that reports it per action.
+    let held_for_action = action
+        .strip_prefix("select_wisp:")
+        .map(|raw| {
+            let counts = observation.army_counts();
+            f64::from(counts.get(raw).copied().unwrap_or(0))
+        })
+        .unwrap_or(0.0);
+    values.push(clamp_top(held_for_action / 1.0, 2.0));
+    // `fuse_output:gold_affordable`: the fusion's own gold price measured against the gold on hand.
+    //
+    // Every other fusion slot reports the MATERIAL side - `min_ratio`, `ready`, `deficit` all read
+    // `army_counts` - so "materials complete, cannot pay" and "can fuse this instant" produced the
+    // same vector. That is exactly the normal-difficulty wall: the r50 boss takes 99.9% of its
+    // damage from `boss_proc_damage` (`episode.rs:1646`, `h0CK`'s `LIFE * 0.025`), `h0CK` is carried
+    // by 16/18 wins and 0/82 losses, and the `A0K6` recipe that makes it costs 5000 gold while a
+    // winning run ends on 4921..5515 and a losing one on 200..1356. `action_cost` already resolves
+    // that 5000 for `fuse:<ability>`; no feature ever multiplied it by the balance.
+    //
+    // `clamp_top(x, 1.0)` saturates at affordable, matching `the_ascend_interaction_is_affordable_at_four`'s
+    // step reading: the useful distinction is binary (can pay now / cannot), and above 1.0 the
+    // surplus is already captured by the plain `gold` state scalar.
+    let fuse_gold_cost = action
+        .strip_prefix("fuse:")
+        .map(|_| action_cost(action, observation).0)
+        .unwrap_or(0.0)
+        .max(0.0);
+    let gold_affordable = if fuse_gold_cost <= 0.0 {
+        0.0
+    } else {
+        (observation.gold / fuse_gold_cost).clamp(0.0, 1.0)
+    };
+    values.push(gold_affordable);
+
+    // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
+    // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
+    // overrides), so the pick is not what separates wins from losses and the slot stays out.
+
+    assert_eq!(
+        values.len(),
+        FEATURE_WIDTH,
+        "feature_vector must produce exactly {FEATURE_WIDTH} values"
+    );
+    values
+}
+
+// ---------------------------------------------------------------------------------------------
+// Policy
+// ---------------------------------------------------------------------------------------------
+
+/// Policy parameters: one `f64` per feature slot, `weights.len() == FEATURE_WIDTH`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinearSoftmaxPolicy {
+    pub schema: FeatureSchema,
+    pub weights: Vec<f64>,
+}
+
+impl Default for LinearSoftmaxPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LinearSoftmaxPolicy {
+    /// Uniform-initialised (all-zero) policy over the frozen schema.
+    pub fn new() -> Self {
+        Self {
+            schema: FeatureSchema::v28(),
+            weights: vec![0.0; FEATURE_WIDTH],
+        }
+    }
+
+    /// Validate a weight vector against the frozen schema.
+    pub fn with_weights(weights: Vec<f64>) -> Result<Self, LearnError> {
+        if weights.len() != FEATURE_WIDTH {
+            return Err(LearnError::Dimension {
+                weights: weights.len(),
+                schema: FEATURE_WIDTH,
+            });
+        }
+        Ok(Self {
+            schema: FeatureSchema::v28(),
+            weights,
+        })
+    }
+
+    /// Raw score `w . phi` for one feature row.
+    pub fn score(&self, features: &[f64]) -> Result<f64, LearnError> {
+        if features.len() != self.schema.len() {
+            return Err(LearnError::FeatureMismatch {
+                features: features.len(),
+                schema: self.schema.len(),
+            });
+        }
+        if self.weights.len() != self.schema.len() {
+            return Err(LearnError::ActionMismatch {
+                actions: self.schema.len(),
+                weights: self.weights.len(),
+            });
+        }
+        Ok(self
+            .weights
+            .iter()
+            .zip(features)
+            .map(|(weight, value)| weight * value)
+            .sum())
+    }
+
+    /// Softmax over the legal-action feature rows, with the oracle's uniform fallback.
+    pub fn probabilities(&self, phis: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<f64>), LearnError> {
+        if phis.is_empty() {
+            return Err(LearnError::EmptyActions);
+        }
+        let scores = phis
+            .iter()
+            .map(|row| self.score(row))
+            .collect::<Result<Vec<_>, _>>()?;
+        let maximum = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let exps: Vec<f64> = scores.iter().map(|score| (score - maximum).exp()).collect();
+        let total: f64 = exps.iter().sum();
+        let probabilities = if !total.is_finite() || total <= 0.0 {
+            vec![1.0 / phis.len() as f64; phis.len()]
+        } else {
+            exps.iter().map(|value| value / total).collect()
+        };
+        Ok((scores, probabilities))
+    }
+
+    /// Deterministic legal argmax; ties resolve to the first row (the oracle's `argmax` rule).
+    pub fn act_argmax(&self, phis: &[Vec<f64>]) -> Result<usize, LearnError> {
+        let (scores, _) = self.probabilities(phis)?;
+        let mut best = 0;
+        for (index, score) in scores.iter().enumerate() {
+            if *score > scores[best] {
+                best = index;
+            }
+        }
+        Ok(best)
+    }
+
+    /// Sample one action from the softmax. `uniform` is a uniform draw in `[0, 1)`; the mapping is
+    /// `rng.choices`' cumulative-weight bisect, so a seeded RNG replays identically.
+    pub fn sample(
+        &self,
+        phis: &[Vec<f64>],
+        uniform: f64,
+    ) -> Result<(usize, f64, Vec<f64>), LearnError> {
+        let (_, probabilities) = self.probabilities(phis)?;
+        let total: f64 = probabilities.iter().sum();
+        let target = uniform.clamp(0.0, 1.0) * total;
+        let mut cumulative = 0.0;
+        let mut index = probabilities.len() - 1;
+        for (candidate, probability) in probabilities.iter().enumerate() {
+            cumulative += probability;
+            if cumulative > target {
+                index = candidate;
+                break;
+            }
+        }
+        let log_prob = probabilities[index].max(1e-12).ln();
+        Ok((index, log_prob, probabilities))
+    }
+
+    /// One raw gradient step: `w += lr * grad`. Non-finite results are rejected, never stored.
+    pub fn apply_gradient(
+        &mut self,
+        gradient: &[f64],
+        learning_rate: f64,
+    ) -> Result<f64, LearnError> {
+        if gradient.len() != self.weights.len() {
+            return Err(LearnError::Dimension {
+                weights: gradient.len(),
+                schema: self.weights.len(),
+            });
+        }
+        let before = self.weights.clone();
+        let mut delta = 0.0;
+        for (weight, grad) in self.weights.iter_mut().zip(gradient) {
+            *weight += learning_rate * grad;
+            delta += (learning_rate * grad) * (learning_rate * grad);
+        }
+        if self.weights.iter().any(|weight| !weight.is_finite()) {
+            self.weights = before;
+            return Err(LearnError::NonFiniteWeights);
+        }
+        Ok(delta.sqrt())
+    }
+
+    /// Checkpoint payload, field-for-field with `LinearSoftmaxPolicy.save`.
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            weights: self.weights.clone(),
+            feature_schema: self.schema.names.clone(),
+            dim: self.weights.len(),
+            schema_version: SCHEMA_VERSION,
+            schema_sha256: self.schema.fingerprint(),
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(&self.checkpoint())
+    }
+
+    /// Load a checkpoint against the frozen schema.
+    ///
+    /// An older checkpoint whose schema is a strict PREFIX of the current one is padded with 0.0
+    /// instead of rejected. A zero weight makes a new feature slot contribute nothing, so a padded
+    /// policy scores every action exactly as it did before the slot existed - the load is lossless
+    /// and no prior training run is thrown away when the schema grows. A checkpoint that is not a
+    /// prefix (different names, or longer than current) is still rejected, so no silent migration
+    /// can reorder existing weights.
+    pub fn from_json(text: &str) -> Result<Self, LearnError> {
+        let checkpoint: Checkpoint = serde_json::from_str(text)
+            .map_err(|error| LearnError::BadCheckpoint(error.to_string()))?;
+        let current = FeatureSchema::v28();
+        if checkpoint.dim != checkpoint.weights.len() {
+            return Err(LearnError::Dimension {
+                weights: checkpoint.weights.len(),
+                schema: checkpoint.dim,
+            });
+        }
+        let prefix = current.names.starts_with(&checkpoint.feature_schema);
+        if !prefix {
+            return Err(LearnError::SchemaMismatch {
+                expected: current.fingerprint(),
+                found: checkpoint.schema_sha256,
+            });
+        }
+        let mut weights = checkpoint.weights;
+        if weights.len() != FEATURE_WIDTH {
+            if weights.len() > FEATURE_WIDTH {
+                return Err(LearnError::Dimension {
+                    weights: weights.len(),
+                    schema: FEATURE_WIDTH,
+                });
+            }
+            weights.resize(FEATURE_WIDTH, 0.0);
+        }
+        Self::with_weights(weights)
+    }
+}
+
+/// On-disk checkpoint shape (the Python oracle's `weights` JSON).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub weights: Vec<f64>,
+    pub feature_schema: Vec<String>,
+    pub dim: usize,
+    pub schema_version: u32,
+    pub schema_sha256: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Leakage check: the feature vector may read only state the player already holds.
+    ///
+    /// `boss_timeout` is future information in the strict sense: `Vfo` sets it at a round boundary
+    /// when a boss row was still alive, so it describes a round that has already ENDED and is a
+    /// terminal-ish diagnostic, not something a player sees while choosing. No slot may read it.
+    ///
+    /// `story_stage` and `combat_length` are deliberately NOT in this list: both are live state the
+    /// player sees (`story_stage` is the stage counter `rv`, and `story_attack` is the action that
+    /// advances it), so a feature may legitimately condition on them.
+    #[test]
+    fn no_feature_reads_the_round_boundary_diagnostic() {
+        let base = rich_observation();
+        let mut flagged = base.clone();
+        flagged.boss_timeout = !base.boss_timeout;
+
+        for action in ["advance", "story_attack", "fuse:A00D", "select_wisp:h006"] {
+            assert_eq!(
+                fv(&base, action),
+                fv(&flagged, action),
+                "`{action}` must not read the round-boundary `boss_timeout` flag"
+            );
+        }
+    }
+
+    /// The observation carries no seed, so no feature can key on it.
+    ///
+    /// `Observation` is built from `EpisodeState`; the reward tests in `or-ordr-core` pin that the
+    /// state never stores `config.seed`. This test pins the learner side of the same rule: two
+    /// observations that differ only in a field the map never exposes must produce one vector.
+    #[test]
+    fn the_feature_vector_is_a_pure_function_of_the_observation() {
+        let observation = rich_observation();
+        let again = observation.clone();
+        assert_eq!(
+            fv(&observation, "fuse:A00D"),
+            fv(&again, "fuse:A00D"),
+            "the vector must not depend on call order or hidden global state"
+        );
+    }
+
+    /// String-action convenience for the oracle-shaped tests below.
+    fn fv(observation: &Observation, action: &str) -> Vec<f64> {
+        feature_vector(observation, &ActionId::from(action)).to_vec()
+    }
+
+    fn rich_observation() -> Observation {
+        Observation {
+            difficulty: Difficulty::Hard,
+            round: 37.0,
+            gold: 4321.0,
+            wood: 17.0,
+            deaths: 12.0,
+            army_size: 7.0,
+            stock_supply: 1.0,
+            select_wisps: 2.0,
+            wood_stock: 1.0,
+            rare_left: 2.0,
+            line_count: 9.0,
+            line_armor_max: 0.0,
+            graduated: false,
+            have_r00h: true,
+            fusions_total: 31.0,
+            fusion_counters: std::collections::BTreeMap::new(),
+            high_made: 2.0,
+            fuses_this_round: 2.0,
+            ifct_lv: 0.0,
+            upgrades: [("R000".to_owned(), 3), ("R002".to_owned(), 1)]
+                .into_iter()
+                .collect(),
+            army: vec![
+                "h001".to_owned(),
+                "h002".to_owned(),
+                "h002".to_owned(),
+                "h003".to_owned(),
+                "h003".to_owned(),
+                "h003".to_owned(),
+                "h003".to_owned(),
+            ],
+            phase_combat: true,
+            combat_time: 3.0,
+            combat_length: 32.0,
+            units: vec![
+                UnitObs {
+                    id: 7,
+                    raw: "h002".to_owned(),
+                    ability_levels: [("A0RN".to_owned(), 2)].into_iter().collect(),
+                    speed: 320.0,
+                    in_story: true,
+                    order_move: true,
+                },
+                UnitObs {
+                    id: 9,
+                    raw: "h002".to_owned(),
+                    ability_levels: BTreeMap::new(),
+                    speed: 270.0,
+                    in_story: false,
+                    order_move: false,
+                },
+            ],
+            held_wisps: 3.0,
+            boss: false,
+            qt: 0.0,
+            lumber_gathered: 0.0,
+            high_stock: 0.0,
+            high_won: 0.0,
+            navigation: "최대출력".to_owned(),
+            trait_points: 2.0,
+            ships_sold: 0.0,
+            wildcard_charges: 2.0,
+            rare_reroll_charges: 4.0,
+            pv: 1,
+            fusion_counters_total: 8.0,
+            kompu: 4.0,
+            top_tier: 1.0,
+            vv: 2.0,
+            unique_dig_stack: 3.0,
+            quest_swap_used: true,
+            quest_slots: vec![
+                QuestSlot {
+                    slot: 0,
+                    code: "Q003".to_owned(),
+                    done: true,
+                },
+                QuestSlot {
+                    slot: 1,
+                    code: "Q011".to_owned(),
+                    done: false,
+                },
+                QuestSlot {
+                    slot: 2,
+                    code: "Q005".to_owned(),
+                    done: false,
+                },
+            ],
+            recycle_count: 5.0,
+            held_e017: 1.0,
+            held_e019: 0.0,
+            held_e016: 2.0,
+            held_e01a: 1.0,
+            story_stage: 3.0,
+            story_hp_frac: 0.42,
+            pending_casts: 2.0,
+            on_cooldown: 4.0,
+            casting_uids: vec![7, 9],
+            item_flags: vec!["AI01".to_owned()],
+            nv: 1.0,
+            ao: true,
+            berries: 55.0,
+            boss_timeout: false,
+            boss_hp_left: None,
+            boss_max_hp: 0.0,
+            boss_auto_damage: 0.0,
+            boss_proc_damage: 0.0,
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct Golden {
+        schema_sha256: String,
+        width: usize,
+        positions: BTreeMap<String, usize>,
+        cases: Vec<GoldenCase>,
+    }
+
+    #[derive(Deserialize)]
+    struct GoldenCase {
+        obs: Observation,
+        action: String,
+        features: Vec<f64>,
+    }
+
+    #[test]
+    fn the_feature_vector_matches_the_python_golden() {
+        // 71 (observation, action) pairs produced by the oracle's `feature_vector`, spanning all
+        // 55 action forms plus a minimal, a mid-game and a rich observation. This pins the value
+        // layout slot by slot, including every append-only block and every deprecated zero.
+        let golden: Golden =
+            serde_json::from_str(include_str!("../data/feature_golden.json")).expect("golden");
+        // The golden pins the oracle's 1,016-slot block. The Rust interaction block lives past it.
+        assert_eq!(golden.width, 1016);
+        assert_eq!(golden.schema_sha256, schema_sha256());
+        for (name, position) in &golden.positions {
+            assert_eq!(feature_index(name), Some(*position), "{name}");
+        }
+        assert!(!golden.cases.is_empty());
+        for case in &golden.cases {
+            let vector = fv(&case.obs, &case.action);
+            assert_eq!(
+                vector.len(),
+                case.features.len() + INTERACTION_TERMS.len() + 8,
+                "width for {}",
+                case.action
+            );
+            for (slot, (rust, python)) in vector.iter().zip(case.features.iter()).enumerate() {
+                assert!(
+                    (rust - python).abs() <= 1e-9,
+                    "slot {slot} for `{}`: rust {rust} python {python}",
+                    case.action
+                );
+            }
+            for (offset, (resource, _scale, token)) in INTERACTION_TERMS.iter().enumerate() {
+                let slot = 1016 + offset;
+                let prefix = token.strip_suffix('*');
+                let applies = case.action == *token
+                    || prefix.is_some_and(|prefix| case.action.starts_with(prefix));
+                if !applies {
+                    assert_eq!(
+                        vector[slot], 0.0,
+                        "{resource}:{} must stay zero",
+                        case.action
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_schema_is_the_frozen_v28_schema() {
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 8);
+        assert_eq!(schema_names().len(), 1016);
+        assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
+        assert_eq!(
+            schema_sha256(),
+            "128caff701ec83ab9452afd251e2ac0c861d154928e85d50756b73bec17c8f70"
+        );
+        assert_eq!(schema_names()[1015], "action:kind:hidden");
+        assert_eq!(
+            FeatureSchema::v28().names[1016],
+            "interaction:held_wisps:open_wisp"
+        );
+    }
+
+    #[test]
+    fn the_ascend_interaction_is_affordable_at_four() {
+        // `EZt` :10355 charges exactly four points, so the divisor is the cost, not a spread: the
+        // term reads 1.0 at affordability and 0.0 with no points, which is the step the action needs.
+        let mut none = rich_observation();
+        none.trait_points = 0.0;
+        let mut four = rich_observation();
+        four.trait_points = 4.0;
+
+        let slot = 1016
+            + INTERACTION_TERMS
+                .iter()
+                .position(|(_, _, token)| *token == "ascend")
+                .expect("the ascend row exists");
+        assert_eq!(
+            FeatureSchema::v28().names[slot],
+            "interaction:trait_points:ascend",
+            "the ascend row sits where the schema recorded it"
+        );
+        let broke = fv(&none, "ascend");
+        let affordable = fv(&four, "ascend");
+        assert_eq!(broke[slot], 0.0, "zero points must not afford the cast");
+        assert_eq!(affordable[slot], 1.0, "four points reads exactly 1.0");
+        assert_ne!(broke, affordable, "the observation must move the feature");
+
+        // The row is gated on its own action: no other token may pick up the points.
+        for action in ["advance", "noop", "fuse:A005", "trait_engineering"] {
+            assert_eq!(
+                fv(&four, action)[slot],
+                0.0,
+                "{action} must not carry the ascend interaction"
+            );
+        }
+        // Three points is below the cost and must read strictly under 1.0, so the search still sees
+        // how far it is from affording the cast.
+        let mut three = rich_observation();
+        three.trait_points = 3.0;
+        let partial = fv(&three, "ascend")[slot];
+        assert!(
+            partial > 0.0 && partial < 1.0,
+            "three points must read strictly between 0 and 1, got {partial}"
+        );
+    }
+
+    #[test]
+    fn the_held_wisp_interaction_separates_thirty_four_from_forty() {
+        // Easy grants two wisps per round for 41 rounds plus story wisps, so `held_wisps` reaches
+        // ~90 when the policy never opens one. The divisor was 20.0 with a hard clamp at 2.0, which
+        // put 34 and 40 both at 2.0: the feature was flat across the whole band the runs live in,
+        // so `open_wisp`'s logit could not grow as the stock piled up. 60.0 keeps it rising.
+        let mut low = rich_observation();
+        low.held_wisps = 34.0;
+        let mut high = rich_observation();
+        high.held_wisps = 40.0;
+
+        let low_open = fv(&low, "open_wisp");
+        let high_open = fv(&high, "open_wisp");
+        let slot = 1016;
+        assert_eq!(
+            FeatureSchema::v28().names[slot],
+            "interaction:held_wisps:open_wisp",
+            "slot 1016 is the held-wisp/open_wisp interaction"
+        );
+        assert!(
+            (low_open[slot] - 34.0 / 60.0).abs() < 1e-12,
+            "34 wisps must read as 0.567, not the 2.0 clamp: {}",
+            low_open[slot]
+        );
+        assert!(
+            high_open[slot] > low_open[slot] + 0.05,
+            "40 must outrank 34 by a real margin: {} vs {}",
+            high_open[slot],
+            low_open[slot]
+        );
+        // The term is gated on the action, so another action carries none of it.
+        assert_eq!(fv(&high, "advance")[slot], 0.0);
+    }
+
+    #[test]
+    fn the_ten_scalars_are_at_positions_zero_through_nine() {
+        let observation = rich_observation();
+        let vector = fv(&observation, "advance");
+        let expected = [
+            37.0 / 50.0,
+            4321.0 / 1000.0,
+            17.0 / 20.0,
+            12.0 / 20.0,
+            7.0 / 50.0,
+            1.0 / 2.0,
+            2.0 / 10.0,
+            1.0 / 5.0,
+            2.0 / 1.0,
+            9.0 / 20.0,
+        ];
+        assert_eq!(&vector[..10], &expected[..]);
+        for (index, (name, scale)) in STATE_SCALARS.iter().enumerate() {
+            let name_index = schema_names()
+                .iter()
+                .position(|entry| entry == &format!("state:{name}"))
+                .expect("state scalar has a schema name");
+            assert_eq!(name_index, index);
+            assert_eq!(
+                vector[index],
+                match *name {
+                    "round" => observation.round,
+                    "gold" => observation.gold,
+                    "wood" => observation.wood,
+                    "deaths" => observation.deaths,
+                    "army_size" => observation.army_size,
+                    "stock_supply" => observation.stock_supply,
+                    "select_wisps" => observation.select_wisps,
+                    "wood_stock" => observation.wood_stock,
+                    "rare_left" => observation.rare_left,
+                    "line_count" => observation.line_count,
+                    other => panic!("unexpected scalar {other}"),
+                } / scale
+            );
+        }
+    }
+
+    #[test]
+    fn every_vector_is_exactly_the_pinned_width() {
+        let observation = rich_observation();
+        for action in [
+            "noop",
+            "advance",
+            "fuse:A005",
+            "research:R000",
+            "hidden:door",
+            "trait:A0RN@7",
+            "wildcard_board:h01K",
+            "wait",
+            "navi:CPo:2",
+        ] {
+            assert_eq!(fv(&observation, action).len(), FEATURE_WIDTH);
+        }
+        assert_eq!(fv(&Observation::default(), "advance").len(), FEATURE_WIDTH);
+    }
+
+    #[test]
+    fn the_width_is_enforced_by_the_feature_vector_type() {
+        // `FEATURE_WIDTH` is part of the return type: an edit that changes the schema width
+        // fails to compile at every call site instead of only failing a test.
+        let vector: [f64; FEATURE_WIDTH] =
+            feature_vector(&Observation::default(), &ActionId::from("advance"));
+        assert_eq!(
+            std::mem::size_of_val(&vector),
+            FEATURE_WIDTH * std::mem::size_of::<f64>()
+        );
+    }
+
+    #[test]
+    fn deprecated_slots_are_zero_for_every_legal_action() {
+        // V19/V20 deprecated names must keep their positions and carry 0.0.
+        let observation = rich_observation();
+        let deprecated = [
+            "state:line_pressure",
+            "state:line_near_cap",
+            "state:round_phase_late",
+            "state:round_phase_end",
+            "state:army_deficit",
+            "state:best_ready_power_log",
+            "state:best_ready_gap",
+            "state:power_need_ratio",
+            "state:round_deadline_pressure",
+            "action:out_strength_log",
+            "action:fuse_quota_hit",
+        ];
+        for action in ["noop", "advance", "fuse:A005"] {
+            let vector = fv(&observation, action);
+            for name in deprecated {
+                let index = feature_index(name).expect(name);
+                assert_eq!(vector[index], 0.0, "{name} at {index} for {action}");
+            }
+        }
+    }
+
+    #[test]
+    fn wildcard_board_counts_as_wild() {
+        let observation = Observation::default();
+        let board = fv(&observation, "wildcard_board:h01K");
+        let unit = fv(&observation, "wildcard:7");
+        // The `wildcard:` aggregate slot is the 17th value of the v8 block.
+        let schema_index = feature_index("action:kind:wildcard").expect("wildcard slot");
+        // The oracle only names `action:kind:wildcard`; the value lives where the vector writes it.
+        let _ = schema_index;
+        let wild_offset = 49 + 18 + 10 + 18 + 2 + 262 + 10 + 262 + 262 + 4 + 2 + 2 + 9 + 6 + 10 + 1;
+        assert_eq!(board[wild_offset], 1.0);
+        assert_eq!(unit[wild_offset], 1.0);
+    }
+
+    #[test]
+    fn action_priority_matches_the_oracle() {
+        let actions = vec![
+            ActionId::from("wildcard:9"),
+            ActionId::from("wildcard_board:h01K"),
+            ActionId::from("advance"),
+            ActionId::from("fuse:A005"),
+            ActionId::from("fuse:A006"),
+            ActionId::from("hidden:door"),
+            ActionId::from("research:R000"),
+            ActionId::from("navi:PPo:2"),
+            ActionId::from("exchange:A0CI"),
+            ActionId::from("recycle:9"),
+            ActionId::from("recycle:2"),
+            ActionId::from("advance"),
+            ActionId::from("wait"),
+            ActionId::from("select_wisp:h003"),
+        ];
+        let ordered: Vec<String> = prioritize(actions)
+            .into_iter()
+            .map(|action| action.as_str().to_owned())
+            .collect();
+        assert_eq!(ordered[0], "advance");
+        assert_eq!(ordered[1], "navi:PPo:2");
+        assert_eq!(ordered[2], "wait");
+        assert_eq!(ordered[3], "hidden:door");
+        assert_eq!(ordered[4], "fuse:A005");
+        assert_eq!(ordered[5], "fuse:A006");
+        assert_eq!(ordered[6], "research:R000");
+        assert_eq!(ordered[7], "select_wisp:h003");
+        assert!(ordered.contains(&"wildcard:9".to_owned()));
+        let board_index = ordered
+            .iter()
+            .position(|action| action.starts_with("wildcard_board:"))
+            .expect("board action survives");
+        let unit_index = ordered
+            .iter()
+            .position(|action| action == "wildcard:9")
+            .expect("wildcard action survives");
+        // `wildcard:<uid>` is (7, uid) and `wildcard_board:<raw>` is (7, 1000 + board index).
+        assert!(unit_index < board_index);
+        assert_eq!(
+            ordered
+                .iter()
+                .filter(|action| action.as_str() == "advance")
+                .count(),
+            1,
+            "duplicates are removed"
+        );
+        assert_eq!(ordered[ordered.len() - 1], "recycle:9");
+        assert!(
+            ordered
+                .iter()
+                .position(|action| action == "exchange:A0CI")
+                .expect("exchange")
+                < ordered
+                    .iter()
+                    .position(|action| action == "recycle:2")
+                    .expect("recycle")
+        );
+    }
+
+    #[test]
+    fn every_action_the_mask_can_offer_is_supported() {
+        // `NAVI_ACTIONS` feeds the feature block and the core mask, but `action_supported` gates the
+        // POLICY's own vocabulary. `navi:UPo:3` sat in the first two and not the third, so the mask
+        // offered the engineering navigation and the policy could never pick it: trait points stayed
+        // at zero for the whole session and `top-tier made` could not move.
+        for action in NAVI_ACTIONS {
+            assert!(
+                action_supported(action),
+                "{action} is offered by the mask but missing from the policy vocabulary"
+            );
+        }
+        assert!(
+            action_supported("sell_ship"),
+            "the only guaranteed lumber source must be selectable"
+        );
+        for action in ["navi:UPo:3", "navi:PPo:3", "navi:CPo:3", "navi:random"] {
+            assert!(action_supported(action), "{action}");
+        }
+    }
+
+    #[test]
+    fn two_recipes_that_differ_only_in_their_output_are_told_apart() {
+        let tables = tables();
+        let observation = Observation::default();
+        let mut distinct = 0usize;
+        let mut seen: Vec<Vec<f64>> = Vec::new();
+        for ability in tables.fuse_index.keys().take(40) {
+            let vector = feature_values(&observation, &format!("fuse:{ability}"));
+            if !seen.iter().any(|prior| prior == &vector) {
+                distinct += 1;
+                seen.push(vector);
+            }
+        }
+        assert!(
+            distinct > 1,
+            "forty recipes produced {distinct} distinct vectors, so the policy cannot tell them apart"
+        );
+    }
+
+    #[test]
+    fn every_recipe_in_the_catalog_is_selectable() {
+        let tables = tables();
+        assert!(
+            tables.fuse_index.len() > 100,
+            "the catalog holds hundreds of recipes, so the index must too"
+        );
+        let missing: Vec<&String> = tables
+            .fuse_index
+            .keys()
+            .filter(|ability| !action_supported(&format!("fuse:{ability}")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{} recipes are in the catalog but not the policy vocabulary: {:?}",
+            missing.len(),
+            &missing[..missing.len().min(8)]
+        );
+    }
+
+    #[test]
+    fn unsupported_actions_are_rejected() {
+        for action in [
+            "gamble",
+            "fuse:NOTARECIPE",
+            "research:NOPE",
+            "hidden:nope",
+            "select_wisp:zzz",
+            "exchange:NOPE",
+            "move:7:nowhere",
+            "stop:x",
+            "recycle:x",
+            "sell:nope:7",
+            "sell:rare",
+            "sell:rare:nope",
+            "trait:NOPE:7",
+            "wildcard_board:nope",
+        ] {
+            assert!(!action_supported(action), "{action} must be unsupported");
+        }
+        for action in [
+            "advance",
+            "buy_supply",
+            "fuse:A005",
+            "research:R000",
+            "hidden:door",
+            "select_wisp:h003",
+            "exchange:A0MA",
+            "move:7:oc",
+            "stop:7",
+            "recycle:7",
+            "sell:rare:7",
+            "trait:A0RN@7",
+            "wildcard_board:h01K",
+            "wait",
+            "open_e01A:mc",
+            "story_attack",
+        ] {
+            assert!(action_supported(action), "{action} must be supported");
+        }
+    }
+    #[test]
+    fn the_story_interaction_uses_the_attack_token_not_advance() {
+        // The story advances by killing the body, not by `advance`: `episode.rs` pays
+        // `pay_story_reward(killed)` and spawns `killed + 1` only inside the `story_hp <= 0`
+        // branch of `damage_story_at`. A row gated on `advance` therefore never supplied the
+        // signal the policy needed to attack the stage, so the term was dead weight.
+        let slot = 1016
+            + INTERACTION_TERMS
+                .iter()
+                .position(|(_, _, token)| *token == "story_attack")
+                .expect("the story row must name the attack token");
+        assert_eq!(
+            FeatureSchema::v28().names[slot],
+            "interaction:story_stage:story_attack"
+        );
+        let observation = rich_observation();
+        assert!(
+            observation.story_stage > 0.0,
+            "the fixture must have a stage"
+        );
+        assert!(
+            fv(&observation, "story_attack")[slot] > 0.0,
+            "the story term must fire on the attack token"
+        );
+        assert_eq!(
+            fv(&observation, "advance")[slot],
+            0.0,
+            "`advance` must not carry the story term: it cannot damage the body"
+        );
+        // The divisor stays 14, so the term reaches exactly 1.0 on the last living stage.
+        let mut last = observation.clone();
+        last.story_stage = 14.0;
+        assert!((fv(&last, "story_attack")[slot] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn softmax_is_normalised_and_excludes_nonfinite_totals() {
+        let policy = LinearSoftmaxPolicy::new();
+        let phis = vec![
+            fv(&rich_observation(), "advance"),
+            fv(&rich_observation(), "noop"),
+        ];
+        let (_, probabilities) = policy.probabilities(&phis).expect("softmax");
+        assert!((probabilities.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        assert!(probabilities.iter().all(|value| *value > 0.0));
+    }
+
+    #[test]
+    fn checkpoint_round_trips_and_rejects_a_foreign_schema() {
+        let policy = LinearSoftmaxPolicy::new();
+        let text = policy.to_json().expect("checkpoint");
+        let loaded = LinearSoftmaxPolicy::from_json(&text).expect("load");
+        assert_eq!(loaded.weights, policy.weights);
+        assert_eq!(
+            loaded.schema.fingerprint(),
+            FeatureSchema::v28().fingerprint()
+        );
+
+        let wrong = text.replace(&format!("\"dim\": {FEATURE_WIDTH}"), "\"dim\": 2");
+        assert!(LinearSoftmaxPolicy::from_json(&wrong).is_err());
+
+        // A shorter PREFIX of the schema loads with the missing slots zero-filled, so growing the
+        // schema cannot throw away a trained policy. The padded policy must score exactly as the
+        // original did, which is what makes the migration lossless.
+        let mut checkpoint: Checkpoint = serde_json::from_str(&text).expect("checkpoint");
+        checkpoint.feature_schema.truncate(FEATURE_WIDTH - 1);
+        checkpoint.weights.truncate(FEATURE_WIDTH - 1);
+        checkpoint.dim = FEATURE_WIDTH - 1;
+        let padded = LinearSoftmaxPolicy::from_json(&serde_json::to_string(&checkpoint).expect("json"))
+            .expect("prefix load");
+        assert_eq!(padded.weights.len(), FEATURE_WIDTH);
+        assert_eq!(padded.weights[FEATURE_WIDTH - 1], 0.0);
+
+        // A schema whose names are not a prefix of the current one is still rejected.
+        let mut foreign: Checkpoint = serde_json::from_str(&text).expect("checkpoint");
+        foreign.feature_schema[0] = "not:a:real:slot".to_owned();
+        assert!(LinearSoftmaxPolicy::from_json(&serde_json::to_string(&foreign).expect("json")).is_err());
+    }
+
+    #[test]
+    fn action_cost_uses_the_cited_tables() {
+        let observation = rich_observation();
+        assert_eq!(action_cost("buy_supply", &observation), (100.0, 0.0));
+        assert_eq!(action_cost("gamble_h06D", &observation), (2000.0, 4.0));
+        // R000 is a researchable upgrade with 3 levels already invested.
+        let (gold, wood) = action_cost("research:R000", &observation);
+        assert!(gold > 0.0 && gold.is_finite());
+        assert!(wood >= 0.0);
+    }
+}

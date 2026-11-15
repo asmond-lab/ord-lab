@@ -1,0 +1,9190 @@
+{
+ "groups": [
+  {
+   "name": "흔함",
+   "units": [
+    {
+     "id": "unit_1746119237460_7641",
+     "name": "풀이감 : 102(신/악몽)",
+     "image": "https://media.tmo.gg/production-5ac270bd-e3bb-4c1e-b744-d67ddfbdd711",
+     "desc": "",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "흔함",
+     "abilities": {
+      "이동속도 감소": "true",
+      "발동이동속도 감소": "true",
+      "스턴": "true",
+      "광폭화": "true",
+      "보스 잡기": "true",
+      "공중이동": "true",
+      "순간이동": "true",
+      "바제스": "true",
+      "체력 재생": "true",
+      "마나 재생": "true",
+      "공격력 증가": "true",
+      "발동공격력 증가": "true",
+      "공격속도 증가": "true",
+      "방어력 감소": "true",
+      "발동방어력 감소": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "RANDOM",
+     "name": "풀방깍 : 신(201) / 악몽(211)",
+     "image": "https://media.tmo.gg/production-26f9af87-b9cb-40ab-bd0d-091986b1fe97",
+     "stuffs": [],
+     "codes": [],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {
+      "아머브레이크": "true",
+      "보조딜": "true",
+      "단일방어력 감소": "true",
+      "중첩방어력 감소": "true",
+      "단일마법 대미지 증가": "true",
+      "모든피해증가": "true",
+      "단일": "true",
+      "끝딜": "true",
+      "범위 전체 체력 퍼센트 대미지": "true",
+      "범위 현재 체력 퍼센트 대미지": "true",
+      "범위 잃은 체력 퍼센트 대미지": "true",
+      "폭발형 대미지 증폭": "true",
+      "마법 대미지 증가": "true",
+      "마법 방어력 감소": "true",
+      "유닛삭제": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "810e",
+     "name": "위습",
+     "image": "https://media.tmo.gg/production-0c878bb3-2c27-4385-87c7-939aa060ccbc",
+     "stuffs": [],
+     "codes": [
+      "810e"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": true
+    },
+    {
+     "id": "300h",
+     "name": "루피",
+     "image": "https://media.tmo.gg/production-59e66e39-1720-4604-8883-9706e8978d01",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "300h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "200h",
+     "name": "조로",
+     "image": "https://media.tmo.gg/production-f39d6362-a4c7-4cde-beb9-795ba382ff63",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "200h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "100h",
+     "name": "나미",
+     "image": "https://media.tmo.gg/production-491a09f7-93df-4d21-b098-96b87e4d41b2",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "100h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "700h",
+     "name": "우솝",
+     "image": "https://media.tmo.gg/production-1ad505fe-c199-4b2b-84db-4aca7f599607",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "700h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "400h",
+     "name": "상디",
+     "image": "https://media.tmo.gg/production-63e0fa6d-7e9f-4abe-9846-4d40694e750f",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "400h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "800h",
+     "name": "쵸파",
+     "image": "https://media.tmo.gg/production-c3729a1e-b620-44d9-af76-898f6ac36ae2",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "800h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "500h",
+     "name": "버기",
+     "image": "https://media.tmo.gg/production-0e2fe5d6-b560-4a91-91f8-d00c31ea5df5",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "500h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "900h",
+     "name": "해군 총병",
+     "image": "https://media.tmo.gg/production-575b3015-db9f-4ce4-a340-beb1365d1d23",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "900h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "600h",
+     "name": "해군 칼병",
+     "image": "https://media.tmo.gg/production-5721c439-2d3c-4dab-91cb-a316751f0b9b",
+     "stuffs": [
+      {
+       "id": "810e",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "600h"
+     ],
+     "groupName": "흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    }
+   ]
+  },
+  {
+   "name": "안흔함",
+   "units": [
+    {
+     "id": "E00h",
+     "name": "타시기",
+     "image": "https://media.tmo.gg/production-cc85cef5-f258-424e-8bbe-ba8669647955",
+     "stuffs": [
+      {
+       "id": "600h",
+       "count": 1
+      },
+      {
+       "id": "900h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "E00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "J00h",
+     "name": "페로나",
+     "image": "https://media.tmo.gg/production-bc3f2bf3-32b1-4c38-91cf-9eda097617b3",
+     "stuffs": [
+      {
+       "id": "500h",
+       "count": 1
+      },
+      {
+       "id": "100h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "J00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "O00h",
+     "name": "로빈",
+     "image": "https://media.tmo.gg/production-dd39cf5d-bf32-4250-8a53-ecd505588bd2",
+     "stuffs": [
+      {
+       "id": "100h",
+       "count": 1
+      },
+      {
+       "id": "400h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "O00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "C00h",
+     "name": "베포",
+     "image": "https://media.tmo.gg/production-95ec389b-1b39-4974-b5c8-bf2084f3a7e3",
+     "stuffs": [
+      {
+       "id": "800h",
+       "count": 1
+      },
+      {
+       "id": "300h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "C00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "D00h",
+     "name": "브룩",
+     "image": "https://media.tmo.gg/production-c8819df3-db41-466b-a5d4-a3ae1a054611",
+     "stuffs": [
+      {
+       "id": "200h",
+       "count": 1
+      },
+      {
+       "id": "800h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "D00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "M00h",
+     "name": "블루노",
+     "image": "https://media.tmo.gg/production-70e3e3ae-1b18-4e14-9ecf-d6076edabc8b",
+     "stuffs": [
+      {
+       "id": "900h",
+       "count": 2
+      }
+     ],
+     "codes": [
+      "M00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "K00h",
+     "name": "에이스",
+     "image": "https://media.tmo.gg/production-230de2c0-e1ae-4001-aa9d-30fa34615288",
+     "stuffs": [
+      {
+       "id": "300h",
+       "count": 1
+      },
+      {
+       "id": "900h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "K00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "I00h",
+     "name": "이나즈마",
+     "image": "https://media.tmo.gg/production-a2e84f84-3e62-4cfd-9683-783b36bfd4b8",
+     "stuffs": [
+      {
+       "id": "400h",
+       "count": 1
+      },
+      {
+       "id": "200h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "I00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "G00h",
+     "name": "쵸파 럼블볼",
+     "image": "https://media.tmo.gg/production-b023f225-9e42-4fc7-98ff-0b9365a0d1a5",
+     "stuffs": [
+      {
+       "id": "800h",
+       "count": 2
+      }
+     ],
+     "codes": [
+      "G00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "N00h",
+     "name": "저격왕 우솝",
+     "image": "https://media.tmo.gg/production-07148be9-25d1-4d01-a196-d4ddab6ae2d8",
+     "stuffs": [
+      {
+       "id": "700h",
+       "count": 2
+      }
+     ],
+     "codes": [
+      "N00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "A00h",
+     "name": "후쿠로",
+     "image": "https://media.tmo.gg/production-52c43972-c242-41d0-8b5d-352c754e708d",
+     "stuffs": [
+      {
+       "id": "600h",
+       "count": 2
+      }
+     ],
+     "codes": [
+      "A00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "L00h",
+     "name": "프랑키",
+     "image": "https://media.tmo.gg/production-2064a529-dd5c-4a59-8f77-60f9e63f287d",
+     "stuffs": [
+      {
+       "id": "700h",
+       "count": 1
+      },
+      {
+       "id": "300h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "L00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "F00h",
+     "name": "하찌",
+     "image": "https://media.tmo.gg/production-91651004-c70f-477f-8bb0-71d25d335976",
+     "stuffs": [
+      {
+       "id": "900h",
+       "count": 1
+      },
+      {
+       "id": "100h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "F00h"
+     ],
+     "groupName": "안흔함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    }
+   ]
+  },
+  {
+   "name": "기타",
+   "units": [
+    {
+     "id": "unit_1767884906256_4990",
+     "name": "레일리(히든)",
+     "image": "https://media.tmo.gg/production-dce98d2b-93c5-4cd2-b563-d692aabe3bce",
+     "desc": "",
+     "codes": [
+      "X50h"
+     ],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884840242_5227",
+     "name": "랜덤유닛",
+     "image": "https://media.tmo.gg/production-fbde617c-e25a-4119-bdeb-1dab1f0b4b16",
+     "desc": "",
+     "codes": [
+      "RANDOM"
+     ],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884871133_6843",
+     "name": "토큰",
+     "image": "https://media.tmo.gg/production-0b60ea07-3ed3-4b90-8f7b-c772e18b8b6c",
+     "desc": "",
+     "codes": [
+      "G60h"
+     ],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884889420_456",
+     "name": "좀비",
+     "image": "https://media.tmo.gg/production-a7581f57-35ab-4439-a8aa-8d8d72af186a",
+     "desc": "",
+     "codes": [
+      "H00h"
+     ],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884925665_1037",
+     "name": "해적선",
+     "image": "https://media.tmo.gg/production-82cb843d-2988-4cc4-8b94-f19a4274814d",
+     "desc": "",
+     "codes": [
+      "060h"
+     ],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884970331_9084",
+     "name": "고대의 배",
+     "image": "https://media.tmo.gg/production-f9421366-8b8c-4cd1-9e78-ad8e7e031ae3",
+     "desc": "",
+     "codes": [
+      "Y50h"
+     ],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884940750_9880",
+     "name": "초월쿠마",
+     "image": "https://media.tmo.gg/production-00b198ed-d5a4-4eb9-82de-cb2ed93798b3",
+     "desc": "",
+     "codes": [
+      "S40h"
+     ],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884989406_3833",
+     "name": "미니 스트로맨🚁",
+     "image": "https://media.tmo.gg/production-2eedc4c6-23f4-48cc-a3ec-b789a45a96aa",
+     "desc": "쿨타임 111초 마다 점치기 가능.\n방어력 감소 7\n이동속도 감소 7",
+     "codes": [
+      "L80h"
+     ],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {
+      "방어력 감소": 7,
+      "이동속도 감소": 7
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767885034730_2200",
+     "name": "미니 라분",
+     "image": "https://media.tmo.gg/production-eeedcdc8-6386-49e3-af30-9b52c99fd8a4",
+     "desc": "",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779016778159_2512",
+     "name": "그린블러드",
+     "image": "https://media.tmo.gg/production-9d04a79a-671e-4fd4-a740-88ed7c5e88aa",
+     "desc": "",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "기타",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "특별함",
+   "units": [
+    {
+     "id": "H10h",
+     "name": "로우 (공속버프)  // 로우",
+     "image": "https://media.tmo.gg/production-4ee89d54-37c9-4ff3-a833-daef77f2eb2e",
+     "stuffs": [
+      {
+       "id": "C00h",
+       "count": 1
+      },
+      {
+       "id": "E00h",
+       "count": 1
+      },
+      {
+       "id": "500h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "H10h",
+      "380H"
+     ],
+     "groupName": "특별함",
+     "desc": "공속 100퍼 버프7초",
+     "abilities": {
+      "공격속도 증가": ""
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "G10h",
+     "name": "도킹5 // 로우",
+     "image": "https://media.tmo.gg/production-5adaaf78-b0ad-417c-bd49-170dafa33d4e",
+     "stuffs": [
+      {
+       "id": "L00h",
+       "count": 2
+      },
+      {
+       "id": "200h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "G10h",
+      "BA0H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "D10h",
+     "name": "가드포인트 (공증7)  // 상디",
+     "image": "https://media.tmo.gg/production-abb0749f-76e7-4bd9-9dfc-cccafe8a9593",
+     "abilities": {
+      "공격력 증가": 7
+     },
+     "desc": "공격력 증가(공증): 7",
+     "stuffs": [
+      {
+       "id": "G00h",
+       "count": 1
+      },
+      {
+       "id": "I00h",
+       "count": 1
+      },
+      {
+       "id": "600h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "D10h",
+      "AB0H"
+     ],
+     "groupName": "특별함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Y00h",
+     "name": "키드 (이감5) // 상디",
+     "image": "https://media.tmo.gg/production-1f0c0c53-f14d-49fa-bb52-76c009a54eb9",
+     "abilities": {
+      "이동속도 감소": 5
+     },
+     "desc": "이동속도 감소(이감): 5",
+     "stuffs": [
+      {
+       "id": "J00h",
+       "count": 1
+      },
+      {
+       "id": "C00h",
+       "count": 1
+      },
+      {
+       "id": "500h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Y00h"
+     ],
+     "groupName": "특별함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "310h",
+     "name": "상디 검은다리 // 상디",
+     "image": "https://media.tmo.gg/production-9b709290-207f-4632-8c99-eeb8ab886803",
+     "stuffs": [
+      {
+       "id": "400h",
+       "count": 3
+      }
+     ],
+     "codes": [
+      "310h",
+      "U70H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "610h",
+     "name": "바질 호킨스 (방깍3) // 제프",
+     "image": "https://media.tmo.gg/production-b2ab7eb5-9c4c-4e53-af94-fe20450aa60e",
+     "abilities": {
+      "방어력 감소": 3
+     },
+     "desc": "방어력 감소(방깎): 3",
+     "stuffs": [
+      {
+       "id": "J00h",
+       "count": 1
+      },
+      {
+       "id": "M00h",
+       "count": 1
+      },
+      {
+       "id": "700h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "610h",
+      "Y70H"
+     ],
+     "groupName": "특별함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "X00h",
+     "name": "이나즈마 혁명군 // 제프",
+     "image": "https://media.tmo.gg/production-e4fae636-6e36-4632-8d28-571e3fc7f2a1",
+     "stuffs": [
+      {
+       "id": "I00h",
+       "count": 2
+      }
+     ],
+     "codes": [
+      "X00h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "410h",
+     "name": "봉쿠레 // 제프",
+     "image": "https://media.tmo.gg/production-f40941f3-aa84-4385-9f07-c4389d7290fc",
+     "stuffs": [
+      {
+       "id": "I00h",
+       "count": 1
+      },
+      {
+       "id": "O00h",
+       "count": 1
+      },
+      {
+       "id": "100h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "410h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "E10h",
+     "name": "두뇌강화 (방깍3) // 슈가",
+     "image": "https://media.tmo.gg/production-f75fa3cd-6cf0-4a2d-bcd3-84412d341b0f",
+     "abilities": {
+      "방어력 감소": 3
+     },
+     "desc": "방어력 감소(방깎): 3",
+     "stuffs": [
+      {
+       "id": "G00h",
+       "count": 1
+      },
+      {
+       "id": "O00h",
+       "count": 1
+      },
+      {
+       "id": "500h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "E10h"
+     ],
+     "groupName": "특별함",
+     "commands": []
+    },
+    {
+     "id": "W00h",
+     "name": "조로 귀기 // 슈가",
+     "image": "https://media.tmo.gg/production-8196f734-8ff6-46f1-92bc-fff0bf2a01c4",
+     "stuffs": [
+      {
+       "id": "200h",
+       "count": 3
+      }
+     ],
+     "codes": [
+      "W00h",
+      "S70H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "F10h",
+     "name": "스모커  (이감5) // 벤 베크만",
+     "image": "https://media.tmo.gg/production-d2821cb6-9040-42c0-a3d4-d12842f72a32",
+     "abilities": {
+      "이동속도 감소": 5
+     },
+     "desc": "이동속도 감소(이감): 5",
+     "stuffs": [
+      {
+       "id": "900h",
+       "count": 1
+      },
+      {
+       "id": "E00h",
+       "count": 1
+      },
+      {
+       "id": "600h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "F10h",
+      "V70H"
+     ],
+     "groupName": "특별함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Q00h",
+     "name": "에넬 // 벤 베크만",
+     "image": "https://media.tmo.gg/production-a8412281-418a-4d84-8c38-bfaa6fc490a0",
+     "stuffs": [
+      {
+       "id": "N00h",
+       "count": 1
+      },
+      {
+       "id": "C00h",
+       "count": 1
+      },
+      {
+       "id": "400h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Q00h",
+      "GB0H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Z00h",
+     "name": "우솝 화염탄 // 벤 베크만",
+     "image": "https://media.tmo.gg/production-c661176e-927f-463f-8c98-4b2ad0d99135",
+     "stuffs": [
+      {
+       "id": "N00h",
+       "count": 2
+      }
+     ],
+     "codes": [
+      "Z00h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "A10h",
+     "name": "크로커다일 (이감5) // 아카이누",
+     "image": "https://media.tmo.gg/production-f0e25ad7-4c7f-4a21-aec0-c2d364b3b17b",
+     "abilities": {
+      "이동속도 감소": 5
+     },
+     "desc": "이동속도 감소(이감): 5",
+     "stuffs": [
+      {
+       "id": "L00h",
+       "count": 1
+      },
+      {
+       "id": "N00h",
+       "count": 1
+      },
+      {
+       "id": "500h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "A10h",
+      "8B0H"
+     ],
+     "groupName": "특별함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "010h",
+     "name": "압살롬 ",
+     "image": "https://media.tmo.gg/production-5fe44592-0d07-4bb8-b06b-c4b6fc15a0ed",
+     "stuffs": [
+      {
+       "id": "100h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884889420_456",
+       "count": 3
+      }
+     ],
+     "codes": [
+      "010h",
+      "W70H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "110h",
+     "name": "아론 // 반 더 데켄",
+     "image": "https://media.tmo.gg/production-df91bd40-8677-4d78-b36f-4d35170b5800",
+     "stuffs": [
+      {
+       "id": "F00h",
+       "count": 2
+      },
+      {
+       "id": "300h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "110h",
+      "9B0H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "I10h",
+     "name": "헤르메포 // 반 더 데켄",
+     "image": "https://media.tmo.gg/production-6ddbac8a-f93b-41ef-a056-9d7cb2333987",
+     "stuffs": [
+      {
+       "id": "D00h",
+       "count": 1
+      },
+      {
+       "id": "200h",
+       "count": 1
+      },
+      {
+       "id": "400h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "I10h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "810h",
+     "name": "징베 // 반 더 데켄",
+     "image": "https://media.tmo.gg/production-18aa3de3-c996-43b0-a6fa-c0345193705f",
+     "stuffs": [
+      {
+       "id": "K00h",
+       "count": 1
+      },
+      {
+       "id": "A00h",
+       "count": 1
+      },
+      {
+       "id": "500h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "810h",
+      "X70H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "C10h",
+     "name": "카포네 갱 벳지 // 반 더 데켄",
+     "image": "https://media.tmo.gg/production-84446a0d-3777-4424-b847-657f0122f534",
+     "stuffs": [
+      {
+       "id": "A00h",
+       "count": 1
+      },
+      {
+       "id": "500h",
+       "count": 1
+      },
+      {
+       "id": "900h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "C10h",
+      "8A0H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "V00h",
+     "name": "캡틴 크로 // 킨에몬",
+     "image": "https://media.tmo.gg/production-ded62d5d-8659-44b8-af65-b6b6d8773854",
+     "stuffs": [
+      {
+       "id": "F00h",
+       "count": 1
+      },
+      {
+       "id": "200h",
+       "count": 1
+      },
+      {
+       "id": "600h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "V00h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "B10h",
+     "name": "킬러 // 킨에몬",
+     "image": "https://media.tmo.gg/production-adff38e6-23f6-4811-a157-8c06d12ef15f",
+     "stuffs": [
+      {
+       "id": "E00h",
+       "count": 1
+      },
+      {
+       "id": "D00h",
+       "count": 1
+      },
+      {
+       "id": "500h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "B10h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "J10h",
+     "name": "에이스 // 킨에몬",
+     "image": "https://media.tmo.gg/production-801c57bc-c8f5-4837-bc43-bf52e268229b",
+     "stuffs": [
+      {
+       "id": "K00h",
+       "count": 2
+      },
+      {
+       "id": "700h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "J10h",
+      "280H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "910h",
+     "name": "챠카 // 카쿠",
+     "image": "https://media.tmo.gg/production-7f5ceff8-3bd3-4750-80c2-d6a40688cb46",
+     "stuffs": [
+      {
+       "id": "M00h",
+       "count": 1
+      },
+      {
+       "id": "A00h",
+       "count": 1
+      },
+      {
+       "id": "800h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "910h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "S00h",
+     "name": "로빈 오하라 // 카쿠",
+     "image": "https://media.tmo.gg/production-52ef9929-2254-4e5c-a3c0-5f873405e9d0",
+     "stuffs": [
+      {
+       "id": "O00h",
+       "count": 2
+      },
+      {
+       "id": "800h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "S00h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "K10h",
+     "name": "X-드레이크 // 시류",
+     "image": "https://media.tmo.gg/production-d289e799-37c4-46b0-8dd3-fc3848c36e69",
+     "stuffs": [
+      {
+       "id": "E00h",
+       "count": 1
+      },
+      {
+       "id": "A00h",
+       "count": 1
+      },
+      {
+       "id": "800h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "K10h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "B00h",
+     "name": "겟코 모리아 // 조로",
+     "image": "https://media.tmo.gg/production-420a9924-d522-48c5-95f9-71231269aa8f",
+     "stuffs": [
+      {
+       "id": "D00h",
+       "count": 2
+      },
+      {
+       "id": "400h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "B00h",
+      "BB0H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "710h",
+     "name": "바솔로뮤 쿠마 // 센토마루",
+     "image": "https://media.tmo.gg/production-238f1788-f043-4708-b124-d547f6cc7c74",
+     "stuffs": [
+      {
+       "id": "C00h",
+       "count": 1
+      },
+      {
+       "id": "L00h",
+       "count": 1
+      },
+      {
+       "id": "200h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "710h",
+      "AA0H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "R00h",
+     "name": "로브 루치 // 브룩 음악가",
+     "image": "https://media.tmo.gg/production-e0571ed9-58fb-4e7e-b06e-c4c5ec076caa",
+     "stuffs": [
+      {
+       "id": "A00h",
+       "count": 1
+      },
+      {
+       "id": "O00h",
+       "count": 1
+      },
+      {
+       "id": "300h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "R00h",
+      "080H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "210h",
+     "name": "스쿼드 // 죠즈",
+     "image": "https://media.tmo.gg/production-ec25584d-794b-4d69-8143-3d9662671940",
+     "stuffs": [
+      {
+       "id": "G00h",
+       "count": 1
+      },
+      {
+       "id": "L00h",
+       "count": 1
+      },
+      {
+       "id": "100h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "210h"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": []
+    },
+    {
+     "id": "T00h",
+     "name": "마르코 // 마르코",
+     "image": "https://media.tmo.gg/production-eb2b3566-d5d6-47a2-8377-5fa4d1ab88a5",
+     "stuffs": [
+      {
+       "id": "M00h",
+       "count": 1
+      },
+      {
+       "id": "K00h",
+       "count": 1
+      },
+      {
+       "id": "400h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "T00h",
+      "Z70H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "P00h",
+     "name": "나미 크리마텍트 // 키드",
+     "image": "https://media.tmo.gg/production-3f7d2f54-6fdf-45e4-8269-e0b4018bf9b6",
+     "abilities": {
+      "발동이동속도 감소": 11
+     },
+     "desc": "발동이동속도 감소(발동이감): 11",
+     "stuffs": [
+      {
+       "id": "100h",
+       "count": 3
+      }
+     ],
+     "codes": [
+      "P00h",
+      "180H"
+     ],
+     "groupName": "특별함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "U00h",
+     "name": "루피 기어세컨드 // 루피",
+     "image": "https://media.tmo.gg/production-71227f35-babb-4aff-8ca6-16dc786c632c",
+     "stuffs": [
+      {
+       "id": "300h",
+       "count": 3
+      }
+     ],
+     "codes": [
+      "U00h",
+      "T70H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "510h",
+     "name": "버기 마기탄 // 마젤란",
+     "image": "https://media.tmo.gg/production-71e8eec5-bf6a-405a-b39b-5bb5083b9d8f",
+     "stuffs": [
+      {
+       "id": "500h",
+       "count": 3
+      }
+     ],
+     "codes": [
+      "510h",
+      "E80H"
+     ],
+     "groupName": "특별함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "아이템",
+   "units": [
+    {
+     "id": "H00I",
+     "name": "우타의 헤드셋 (공속 10)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/utahead.png",
+     "stuffs": [],
+     "codes": [
+      "AI00"
+     ],
+     "groupName": "아이템",
+     "desc": "우타(영원) 조합 재료",
+     "abilities": {
+      "공격속도 증가": 10
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "700I",
+     "name": "태양신의 흔적 (공증 10)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sunofgod.png",
+     "stuffs": [],
+     "codes": [
+      "AI01"
+     ],
+     "groupName": "아이템",
+     "desc": "니카(영원) 조합 재료",
+     "abilities": {
+      "공격력 증가": 10
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747909742894_8934",
+     "name": "흑도 슈스이 (깍 5)",
+     "image": "https://media.tmo.gg/production-75c4d2a3-f8a0-4ff3-ac0d-9577d1f91841",
+     "desc": "조로(초월) 강화 재료",
+     "codes": [
+      "AI03"
+     ],
+     "stuffs": [],
+     "groupName": "아이템",
+     "abilities": {
+      "방어력 감소": 5
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Y00I",
+     "name": "불사조의 깃털 (체젠 0.5)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/feather.png",
+     "stuffs": [],
+     "codes": [
+      "AI02"
+     ],
+     "groupName": "아이템",
+     "desc": "마르코(제한) 조합 재료",
+     "abilities": {
+      "체력 재생": 0.5
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747910010409_6301",
+     "name": "하늘섬 전사의 창 (공증 7)",
+     "image": "https://media.tmo.gg/production-60131fb5-3c16-45db-859e-8b131f73c286",
+     "desc": "",
+     "codes": [
+      "AI07"
+     ],
+     "stuffs": [],
+     "groupName": "아이템",
+     "abilities": {
+      "공격력 증가": 7
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747909877453_6351",
+     "name": "거인족의 술잔 (마젠 0.5)",
+     "image": "https://media.tmo.gg/production-362739b8-3ec6-43c4-836b-e23f70d9a557",
+     "desc": "",
+     "codes": [
+      "AI05"
+     ],
+     "stuffs": [],
+     "groupName": "아이템",
+     "abilities": {
+      "마나 재생": 0.5
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747909982459_1999",
+     "name": "약주 (체젠 0.3)",
+     "image": "https://media.tmo.gg/production-ebae4c7c-c4ff-4678-b14c-d32596188e3c",
+     "desc": "",
+     "codes": [
+      "AI06"
+     ],
+     "stuffs": [],
+     "groupName": "아이템",
+     "abilities": {
+      "체력 재생": 0.3
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747910215126_7945",
+     "name": "가죽장갑 (공속증 4)",
+     "image": "https://media.tmo.gg/production-be9fa458-7768-4b22-91b3-8d13904da8be",
+     "desc": "",
+     "codes": [
+      "AI08"
+     ],
+     "stuffs": [],
+     "groupName": "아이템",
+     "abilities": {
+      "공격력 증가": 4
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747910031180_6270",
+     "name": "표식새김 (방깍 3)",
+     "image": "https://media.tmo.gg/production-d77f56d4-998d-459f-b279-1ebd938fa3d4",
+     "desc": "",
+     "codes": [
+      "AI14"
+     ],
+     "stuffs": [],
+     "groupName": "아이템",
+     "abilities": {
+      "방어력 감소": 3
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747909936117_6611",
+     "name": "둔화의지팡이 (이감7)",
+     "image": "https://media.tmo.gg/production-beccaedd-6a35-4563-82f0-03fedc9b1cac",
+     "desc": "",
+     "codes": [
+      "AI04"
+     ],
+     "stuffs": [],
+     "groupName": "아이템",
+     "abilities": {
+      "이동속도 감소": 7
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747910123456_7105",
+     "name": "무장도끼 (공증 5000)",
+     "image": "https://media.tmo.gg/production-e97f2f0a-cf5d-46a8-9ef0-9bd06a519622",
+     "desc": "",
+     "codes": [
+      "AI09"
+     ],
+     "stuffs": [],
+     "groupName": "아이템",
+     "abilities": {
+      "공격력 증가": 5
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "희귀함",
+   "units": [
+    {
+     "id": "Q10h",
+     "name": "거프 🚩// 스모커,시저",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/garprare.webp",
+     "stuffs": [
+      {
+       "id": "F10h",
+       "count": 1
+      },
+      {
+       "id": "K10h",
+       "count": 1
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Q10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Y10h",
+     "name": "모몬가 🚩// 스모커,에이스,아히",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/momonga.webp",
+     "stuffs": [
+      {
+       "id": "810h",
+       "count": 1
+      },
+      {
+       "id": "I10h",
+       "count": 1
+      },
+      {
+       "id": "F10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Y10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "E20h",
+     "name": "죠즈🚩 // 흰수염,미호,아히",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/jozu.webp",
+     "abilities": {
+      "스턴": 0.2
+     },
+     "stuffs": [
+      {
+       "id": "210h",
+       "count": 1
+      },
+      {
+       "id": "V00h",
+       "count": 1
+      },
+      {
+       "id": "C10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "E20h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "X90h",
+     "name": "X-드레이크 🚩// 킹",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/drakerare.webp",
+     "abilities": {
+      "이동속도 감소": 10,
+      "방어력 감소": 5
+     },
+     "desc": "이동속도 감소: 10\n방어력 감소 : 5\n킹전설 과 중복 안됨.",
+     "stuffs": [
+      {
+       "id": "K10h",
+       "count": 1
+      },
+      {
+       "id": "610h",
+       "count": 1
+      },
+      {
+       "id": "110h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "X90h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "I20h",
+     "name": "상디 디아블잠브 🚩// 샹크스,헨콕,카타쿠리",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sanji2.webp",
+     "stuffs": [
+      {
+       "id": "310h",
+       "count": 1
+      },
+      {
+       "id": "D10h",
+       "count": 1
+      },
+      {
+       "id": "Y00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "I20h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "K20h",
+     "name": "쵸파 혼포인트🚩(공증30퍼)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/chopperrare.webp",
+     "abilities": {
+      "공격력 증가": 30
+     },
+     "desc": "공격력 증가(공증): 30",
+     "stuffs": [
+      {
+       "id": "D10h",
+       "count": 1
+      },
+      {
+       "id": "I10h",
+       "count": 1
+      },
+      {
+       "id": "H10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "K20h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "X10h",
+     "name": "루피 기어서드 🚩// 바르톨,블랙마리아,카타쿠리",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/luffyrare.webp",
+     "stuffs": [
+      {
+       "id": "U00h",
+       "count": 1
+      },
+      {
+       "id": "410h",
+       "count": 1
+      },
+      {
+       "id": "Q00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "X10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "R10h",
+     "name": "키자루 🚩//센고쿠,시히,토키",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kizarurare.webp",
+     "stuffs": [
+      {
+       "id": "I10h",
+       "count": 1
+      },
+      {
+       "id": "H10h",
+       "count": 1
+      },
+      {
+       "id": "Y00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "R10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {
+      "순간이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Z10h",
+     "name": "마젤란 🚩// 시류,레이쥬,시키,스모커",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/magellan.webp",
+     "stuffs": [
+      {
+       "id": "810h",
+       "count": 1
+      },
+      {
+       "id": "510h",
+       "count": 1
+      },
+      {
+       "id": "J10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Z10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "620h",
+     "name": "시류 🚩// 라분,미히,검수",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shiryu.webp",
+     "stuffs": [
+      {
+       "id": "C10h",
+       "count": 1
+      },
+      {
+       "id": "K10h",
+       "count": 1
+      },
+      {
+       "id": "310h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "620h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "L20h",
+     "name": "로우 (공속버프) // 징베,사",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/law.webp",
+     "stuffs": [
+      {
+       "id": "H10h",
+       "count": 1
+      },
+      {
+       "id": "G10h",
+       "count": 1
+      },
+      {
+       "id": "E10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "L20h"
+     ],
+     "groupName": "희귀함",
+     "desc": "단일 공격속도 8초간 120%증가",
+     "abilities": {
+      "공격속도 증가": 0,
+      "순간이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "L50h",
+     "name": "사보 (깍10) //드래곤,사",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sabo.webp",
+     "abilities": {
+      "방어력 감소": 10
+     },
+     "desc": "방어력 감소(방깎): 10",
+     "stuffs": [
+      {
+       "id": "X00h",
+       "count": 1
+      },
+      {
+       "id": "710h",
+       "count": 1
+      },
+      {
+       "id": "T00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "L50h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "U10h",
+     "name": "바질 호킨스 (깍 10) // 킹,바",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/hawkinsrare.webp",
+     "abilities": {
+      "방어력 감소": 10
+     },
+     "desc": "방어력 감소(방깎): 10",
+     "stuffs": [
+      {
+       "id": "610h",
+       "count": 1
+      },
+      {
+       "id": "B10h",
+       "count": 1
+      },
+      {
+       "id": "H10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "U10h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "720h",
+     "name": "슈가 (체젠0.5) // 크래커",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sugar.webp",
+     "abilities": {
+      "체력 재생": 0.5
+     },
+     "desc": "체력 재생(체젠): 0.5",
+     "stuffs": [
+      {
+       "id": "E10h",
+       "count": 1
+      },
+      {
+       "id": "W00h",
+       "count": 1
+      },
+      {
+       "id": "J00h",
+       "count": 1
+      },
+      {
+       "id": "700h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "720h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "A20h",
+     "name": "이완  (0.2스턴, 1인공증) // 드래곤,료",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/ivankov.webp",
+     "abilities": {
+      "스턴": 0.2,
+      "공격력 증가": 35
+     },
+     "desc": "단일 공격력 증가(공증): 35\n스턴: 0.2",
+     "stuffs": [
+      {
+       "id": "X00h",
+       "count": 1
+      },
+      {
+       "id": "S00h",
+       "count": 1
+      },
+      {
+       "id": "A10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "A20h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "C20h",
+     "name": "우솝  (0.2스턴) // 카르가라",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/usopp3.webp",
+     "abilities": {
+      "스턴": 0.2,
+      "순간이동": "true"
+     },
+     "stuffs": [
+      {
+       "id": "Z00h",
+       "count": 1
+      },
+      {
+       "id": "C10h",
+       "count": 1
+      },
+      {
+       "id": "P00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "C20h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "N10h",
+     "name": "브룩 음악가 (공속 10) // 카르가라,나미",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/brook.webp",
+     "abilities": {
+      "공격속도 증가": 10
+     },
+     "desc": "공격속도 증가(공속): 10",
+     "stuffs": [
+      {
+       "id": "D00h",
+       "count": 1
+      },
+      {
+       "id": "B00h",
+       "count": 1
+      },
+      {
+       "id": "R00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "N10h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "B20h",
+     "name": "아오키지  (이감10, 0.2스턴)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/aokiji.webp",
+     "abilities": {
+      "이동속도 감소": 10,
+      "스턴": 0.2
+     },
+     "desc": "이동속도 감소(이감): 10\n스턴: 0.2",
+     "stuffs": [
+      {
+       "id": "S00h",
+       "count": 1
+      },
+      {
+       "id": "210h",
+       "count": 1
+      },
+      {
+       "id": "Q00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "B20h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "D20h",
+     "name": "키드 (이감15) // 로우,킬러",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kid.webp",
+     "abilities": {
+      "이동속도 감소": 15
+     },
+     "desc": "이동속도 감소(이감): 15",
+     "stuffs": [
+      {
+       "id": "Y00h",
+       "count": 1
+      },
+      {
+       "id": "P00h",
+       "count": 1
+      },
+      {
+       "id": "B10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "D20h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "H20h",
+     "name": "크로커다일 (이감15) // 후지토라,이",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/crocodile.webp",
+     "abilities": {
+      "이동속도 감소": 15,
+      "공격력 증가": 20
+     },
+     "desc": "이동속도 감소(이감): 15\n스킬 공격력 증가(공증): 20",
+     "stuffs": [
+      {
+       "id": "A10h",
+       "count": 1
+      },
+      {
+       "id": "810h",
+       "count": 1
+      },
+      {
+       "id": "410h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "H20h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "K50h",
+     "name": "페로나  (이감 20)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/perona.webp",
+     "abilities": {
+      "이동속도 감소": 20
+     },
+     "desc": "이동속도 감소(이감): 20",
+     "stuffs": [
+      {
+       "id": "010h",
+       "count": 1
+      },
+      {
+       "id": "J00h",
+       "count": 1
+      },
+      {
+       "id": "310h",
+       "count": 1
+      },
+      {
+       "id": "E10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "K50h"
+     ],
+     "groupName": "희귀함",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "V10h",
+     "name": "바제스 // 쵸파,레히",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/burgess.webp",
+     "abilities": {
+      "스턴": 0.2
+     },
+     "stuffs": [
+      {
+       "id": "610h",
+       "count": 1
+      },
+      {
+       "id": "T00h",
+       "count": 1
+      },
+      {
+       "id": "510h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "V10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "G20h",
+     "name": "제프  // 크래커",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/zeff.webp",
+     "stuffs": [
+      {
+       "id": "410h",
+       "count": 1
+      },
+      {
+       "id": "610h",
+       "count": 1
+      },
+      {
+       "id": "X00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "G20h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "J20h",
+     "name": "킨에몬 // 크래커",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kinemon.webp",
+     "stuffs": [
+      {
+       "id": "B10h",
+       "count": 1
+      },
+      {
+       "id": "J10h",
+       "count": 1
+      },
+      {
+       "id": "V00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "J20h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "P10h",
+     "name": "아카이누 // 징베,아카",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/akainu.webp",
+     "stuffs": [
+      {
+       "id": "J10h",
+       "count": 1
+      },
+      {
+       "id": "A10h",
+       "count": 1
+      },
+      {
+       "id": "X00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "P10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "T10h",
+     "name": "반 더 데켄 // 징베,아카",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/decken.webp",
+     "stuffs": [
+      {
+       "id": "110h",
+       "count": 1
+      },
+      {
+       "id": "I10h",
+       "count": 1
+      },
+      {
+       "id": "810h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "T10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "820h",
+     "name": "센토마루 // 울티,로우",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sentomaru.webp",
+     "stuffs": [
+      {
+       "id": "710h",
+       "count": 1
+      },
+      {
+       "id": "E10h",
+       "count": 1
+      },
+      {
+       "id": "C10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "820h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "S10h",
+     "name": "벤 베크만 // 울티,시류",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/beckman.webp",
+     "stuffs": [
+      {
+       "id": "Z00h",
+       "count": 1
+      },
+      {
+       "id": "F10h",
+       "count": 1
+      },
+      {
+       "id": "Q00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "S10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {
+      "순간이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "320h",
+     "name": "카쿠 // 루치,블랙마리아,시키",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kaku.webp",
+     "stuffs": [
+      {
+       "id": "R00h",
+       "count": 1
+      },
+      {
+       "id": "910h",
+       "count": 1
+      },
+      {
+       "id": "S00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "320h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "220h",
+     "name": "마르코 // 마르코,흰수염",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/marco.webp",
+     "stuffs": [
+      {
+       "id": "T00h",
+       "count": 1
+      },
+      {
+       "id": "910h",
+       "count": 1
+      },
+      {
+       "id": "D10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "220h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "F20h",
+     "name": "조로 현상금 사냥 // 조로,류마",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/zoro2.webp",
+     "stuffs": [
+      {
+       "id": "W00h",
+       "count": 1
+      },
+      {
+       "id": "B00h",
+       "count": 1
+      },
+      {
+       "id": "F10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "F20h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "M20h",
+     "name": "베이비 5",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/baby5.webp",
+     "stuffs": [
+      {
+       "id": "G10h",
+       "count": 1
+      },
+      {
+       "id": "710h",
+       "count": 1
+      },
+      {
+       "id": "R00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "M20h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "L10h",
+     "name": "도플라밍고",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/joker.webp",
+     "stuffs": [
+      {
+       "id": "D10h",
+       "count": 1
+      },
+      {
+       "id": "510h",
+       "count": 1
+      },
+      {
+       "id": "R00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "L10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "H40h",
+     "name": "미호크",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/mihawk.webp",
+     "stuffs": [
+      {
+       "id": "W00h",
+       "count": 1
+      },
+      {
+       "id": "V00h",
+       "count": 1
+      },
+      {
+       "id": "K10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "H40h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "W10h",
+     "name": "바르톨로메오",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/bartolomeo.webp",
+     "stuffs": [
+      {
+       "id": "V00h",
+       "count": 1
+      },
+      {
+       "id": "110h",
+       "count": 1
+      },
+      {
+       "id": "G10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "W10h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "M10h",
+     "name": "보아 핸콕",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/hancock.webp",
+     "stuffs": [
+      {
+       "id": "P00h",
+       "count": 1
+      },
+      {
+       "id": "110h",
+       "count": 1
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "M10h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "O10h",
+     "name": "비비",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/vivi.webp",
+     "stuffs": [
+      {
+       "id": "910h",
+       "count": 1
+      },
+      {
+       "id": "A10h",
+       "count": 1
+      },
+      {
+       "id": "P00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "O10h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "920h",
+     "name": "샹크스",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shanks.webp",
+     "stuffs": [
+      {
+       "id": "510h",
+       "count": 1
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      },
+      {
+       "id": "Z00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "920h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "120h",
+     "name": "검은수염 ",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/teach.webp",
+     "stuffs": [
+      {
+       "id": "J10h",
+       "count": 1
+      },
+      {
+       "id": "210h",
+       "count": 1
+      },
+      {
+       "id": "K10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "120h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "420h",
+     "name": "와이퍼",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/wiper.webp",
+     "stuffs": [
+      {
+       "id": "Q00h",
+       "count": 1
+      },
+      {
+       "id": "310h",
+       "count": 1
+      },
+      {
+       "id": "Z00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "420h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    },
+    {
+     "id": "520h",
+     "name": "류마",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/ryuma.webp",
+     "stuffs": [
+      {
+       "id": "B00h",
+       "count": 1
+      },
+      {
+       "id": "W00h",
+       "count": 1
+      },
+      {
+       "id": "J00h",
+       "count": 1
+      },
+      {
+       "id": "N00h",
+       "count": 1
+      },
+      {
+       "id": "600h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "520h"
+     ],
+     "groupName": "희귀함",
+     "desc": "",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "020h",
+     "name": "오즈",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/oars.webp",
+     "stuffs": [
+      {
+       "id": "B00h",
+       "count": 2
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "020h"
+     ],
+     "groupName": "희귀함",
+     "desc": ""
+    }
+   ]
+  },
+  {
+   "name": "[Tip] 보잡성능",
+   "units": [
+    {
+     "id": "unit_1787237947749_7241",
+     "name": "물딜 보잡 성능",
+     "image": "https://media.tmo.gg/production-70dfc7c8-863a-419a-8ffa-13dc658438e6",
+     "desc": "물딜 보잡 성능 비교(악몽 기준)\n1. 레드포스호 : 약 58%\n2. 히바리 : 약 56%\n3. 킬러 : 약 55%\n4. S-호크 : 약 54%\n\n(원랜디갤 참고)",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "[Tip] 보잡성능",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1787237979011_1410",
+     "name": "마딜 보잡 성능",
+     "image": "https://media.tmo.gg/production-f10e42f7-0ccc-428c-b0fe-05a09eec691f",
+     "desc": "마딜 보잡 성능 비교(악몽기준)\n1. 아카이누 히든 : 약 114%\n2. 루피 나이트메어 : 약 107%\n3. 코알라 : 약 97%\n4. 제파 전설 : 약 77%\n5. 피셔타이거 : 약 75%\n6. S-베어 : 약 57%\n7. 시노부 전설 : 약 53%\n8. 베이비5 변이 : 약 52%\n9. 네코마무시 : 약 47%\n10. 키쿠 히든 : 약 46%\n(마젠 높을수록 성능 오름)\n\n(원랜디갤 참고)",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "[Tip] 보잡성능",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "전설 [물딜]",
+   "units": [
+    {
+     "id": "G30h",
+     "name": "징베 💙🚢🚩17 (마젠2.5/조건깍25) - 징초 / 시라호시",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/jinbe.webp",
+     "abilities": {
+      "마나 재생": 2.5
+     },
+     "desc": "마나 재생: 2.5\n마나 스킬(광역마댐)\n아머브레이크 10이상인 적에게 방어력 25 감소 (1회 적용)\n\n바다 이동\n2.200바제스 클리어 불가능?",
+     "stuffs": [
+      {
+       "id": "T10h",
+       "count": 1
+      },
+      {
+       "id": "L20h",
+       "count": 1
+      },
+      {
+       "id": "P10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "G30h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "V20h",
+     "name": "스모커 💙🚩32 (이감50 암브)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/smoker.webp",
+     "abilities": {
+      "이동속도 감소": 50,
+      "아머브레이크": "true"
+     },
+     "desc": "이동속도 감소(이감): 50\n아머브레이크(암브)",
+     "stuffs": [
+      {
+       "id": "Q10h",
+       "count": 1
+      },
+      {
+       "id": "Y10h",
+       "count": 1
+      },
+      {
+       "id": "Z10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "V20h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "MC0h",
+     "name": "히바리 🚩21 (깍 22)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/hibari.png",
+     "desc": "2,000 범위 방어력 22 감소\n3단계크립까지 가능\n도시락 1회 공속버프부여\n파랑자리 -> 베이비5 창고 이동 -> 히바리 조합 = 1시 미션 가능",
+     "abilities": {
+      "방어력 감소": 22,
+      "보스 잡기": "true"
+     },
+     "stuffs": [
+      {
+       "id": "M20h",
+       "count": 1
+      },
+      {
+       "id": "N10h",
+       "count": 1
+      },
+      {
+       "id": "P10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "MC0h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "H30h",
+     "name": "샬롯 크래커 (깍25, 버프부여) - 카타쿠리 / 빅맘",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/cracker.webp",
+     "abilities": {
+      "방어력 감소": 25
+     },
+     "desc": "방어력 감소(방깎): 25\n공증,공속 영구버프 부여(쿨240초)",
+     "stuffs": [
+      {
+       "id": "G20h",
+       "count": 1
+      },
+      {
+       "id": "J20h",
+       "count": 1
+      },
+      {
+       "id": "720h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "H30h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "S30h",
+     "name": "울티 💖🏋🏾🚩16 (깍27) - 쵸초, 야마토 / 빅맘",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/ulti.webp",
+     "abilities": {
+      "방어력 감소": 27,
+      "바제스": true,
+      "보조딜": "true"
+     },
+     "desc": "방어력 감소(방깎): 27\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "K20h",
+       "count": 1
+      },
+      {
+       "id": "S10h",
+       "count": 1
+      },
+      {
+       "id": "820h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "S30h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "T20h",
+     "name": "마르코 💖🏋🏾🚁 (이감30)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/marco.webp",
+     "abilities": {
+      "이동속도 감소": 30,
+      "보조딜": true,
+      "바제스": true,
+      "공중이동": "true"
+     },
+     "desc": "이동속도 감소(이감): 30\n보조딜\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "220h",
+       "count": 1
+      },
+      {
+       "id": "M20h",
+       "count": 1
+      },
+      {
+       "id": "M10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "T20h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "630h",
+     "name": "센고쿠  (이감20 발동깍18 발동공증)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sengoku.webp",
+     "abilities": {
+      "발동방어력 감소": 18,
+      "발동공격력 증가": 40,
+      "이동속도 감소": 20,
+      "보조딜": true,
+      "광폭화": true
+     },
+     "desc": "발동방어력 감소(발동깎): 18\n발동공격력 증가(발동공증): 40\n이동속도 감소: 20\n보조딜",
+     "stuffs": [
+      {
+       "id": "P10h",
+       "count": 1
+      },
+      {
+       "id": "B20h",
+       "count": 1
+      },
+      {
+       "id": "R10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "630h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "F30h",
+     "name": "카르가라 🚁🚩20 (깍20,단일깍25) - 우초 / 테조로",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kalgara.webp",
+     "abilities": {
+      "방어력 감소": 20,
+      "단일방어력 감소": 20,
+      "공중이동": "true"
+     },
+     "desc": "방어력 감소(방깎): 20\n단일방어력 감소(단일방깎): 40\n스토리 대상으로는 20 방어력 감소 적용\n가반 중첩 불가",
+     "stuffs": [
+      {
+       "id": "C20h",
+       "count": 1
+      },
+      {
+       "id": "420h",
+       "count": 1
+      },
+      {
+       "id": "N10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "F30h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "O20h",
+     "name": "에이스 (깍33)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/aceld.webp",
+     "abilities": {
+      "방어력 감소": 33
+     },
+     "desc": "방어력 감소(방깎): 33",
+     "stuffs": [
+      {
+       "id": "220h",
+       "count": 1
+      },
+      {
+       "id": "Y10h",
+       "count": 1
+      },
+      {
+       "id": "120h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "O20h"
+     ],
+     "groupName": "전설 [물딜]"
+    },
+    {
+     "id": "A30h",
+     "name": "레일리 💙🏋🏾 (깍20, 암브, 공증)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/rayleighld.webp",
+     "abilities": {
+      "방어력 감소": 20,
+      "아머브레이크": true,
+      "보조딜": true,
+      "바제스": true,
+      "공격력 증가": 30
+     },
+     "desc": "방어력 감소 : 20\n공격력 증가 : 30\n아머브레이크\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "unit_1767884906256_4990",
+       "count": 1
+      },
+      {
+       "id": "820h",
+       "count": 1
+      },
+      {
+       "id": "810h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "A30h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1752901441310_3608",
+     "name": "쵸파 유력강화 (깍18 공속20)",
+     "image": "https://media.tmo.gg/production-8b615435-0338-4b96-be0b-1347f3155abf",
+     "desc": "방어력 감소 : 18\n공격속도 증가 : 20",
+     "codes": [
+      "K30h"
+     ],
+     "stuffs": [
+      {
+       "id": "K20h",
+       "count": 1
+      },
+      {
+       "id": "V10h",
+       "count": 1
+      },
+      {
+       "id": "T10h",
+       "count": 1
+      }
+     ],
+     "groupName": "전설 [물딜]",
+     "abilities": {
+      "방어력 감소": 18,
+      "공격속도 증가": 20
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "B30h",
+     "name": "흰수염 💖🏋🏾 (깍15 발동이감) - 흰불 / 검수초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/whitebeard.webp",
+     "abilities": {
+      "방어력 감소": 15,
+      "발동이동속도 감소": 35,
+      "보조딜": true,
+      "바제스": true
+     },
+     "desc": "방어력 감소(방깎): 15\n발동이동속도 감소(발동이감): 35\n보스, 스토리에서 추가 방어력 감소: 30\n단일 대상에게 전체 체력의 5% 대미지\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "E20h",
+       "count": 1
+      },
+      {
+       "id": "220h",
+       "count": 1
+      },
+      {
+       "id": "J20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "B30h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "830h",
+     "name": "시저 🚁 (깍30)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/caesar.webp",
+     "abilities": {
+      "방어력 감소": 30,
+      "공중이동": "true"
+     },
+     "desc": "방어력 감소(방깎): 30",
+     "stuffs": [
+      {
+       "id": "L10h",
+       "count": 1
+      },
+      {
+       "id": "R10h",
+       "count": 1
+      },
+      {
+       "id": "Q10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "830h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "HA0h",
+     "name": "킹 🚁🚩28 (이감10 깍5 발동깍30)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kingld.webp",
+     "abilities": {
+      "이동속도 감소": 10,
+      "방어력 감소": 5,
+      "발동방어력 감소": 30,
+      "공중이동": "true"
+     },
+     "desc": "이동속도 감소 : 10\n방어력 감소 : 5\n발동방어력 감소 : 30\nX드레이크와 중복 안됨.",
+     "stuffs": [
+      {
+       "id": "X90h",
+       "count": 1
+      },
+      {
+       "id": "U10h",
+       "count": 1
+      },
+      {
+       "id": "L10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "HA0h"
+     ],
+     "groupName": "전설 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "히든 [물딜]",
+   "units": [
+    {
+     "id": "W30h",
+     "name": "베르고 💙🚩33 (암브)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/vergo.webp",
+     "commands": [
+      "베르고조합",
+      "vergo"
+     ],
+     "abilities": {
+      "아머브레이크": "true"
+     },
+     "desc": "마나스킬(최대방깎 30, 스턴 2.5)\n공성업 할 수록 마나스킬깍 증가",
+     "stuffs": [
+      {
+       "id": "I20h",
+       "count": 1
+      },
+      {
+       "id": "W10h",
+       "count": 1
+      },
+      {
+       "id": "410h",
+       "count": 1
+      },
+      {
+       "id": "Z00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "W30h"
+     ],
+     "groupName": "히든 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "N30h",
+     "name": "료쿠규 💙🏋🏾🚩12 (깍25 발동깍15 발동이감20)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/aramaki.webp",
+     "commands": [
+      "료쿠규조합",
+      "ryokugyu"
+     ],
+     "abilities": {
+      "방어력 감소": 25,
+      "발동이동속도 감소": 20,
+      "바제스": true,
+      "발동방어력 감소": 15
+     },
+     "desc": "방어력 감소(방깎): 25\n나무덩쿨 스킬 발동 확률 8% (스킬 사용 시 발동이동속도 감소 효과)\n발동이동속도 감소(발동이감): 20\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "520h",
+       "count": 1
+      },
+      {
+       "id": "A20h",
+       "count": 1
+      },
+      {
+       "id": "W10h",
+       "count": 1
+      },
+      {
+       "id": "710h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "N30h"
+     ],
+     "groupName": "히든 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "M30h",
+     "name": "사보 🏋🏾🚩30 (깍20 이감25) - 사보초 / 바제스",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sabo.webp",
+     "commands": [
+      "사보조합 / sabo"
+     ],
+     "abilities": {
+      "이동속도 감소": 25,
+      "방어력 감소": 20,
+      "바제스": true
+     },
+     "desc": "이동속도 감소(이감): 25\n방어력 감소(방깎): 20\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "020h",
+       "count": 1
+      },
+      {
+       "id": "L20h",
+       "count": 1
+      },
+      {
+       "id": "L50h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "M30h"
+     ],
+     "groupName": "히든 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "340h",
+     "name": "미호크 🚩26 (깍25) - 조초 / 미영, 샹초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/mihawk.webp",
+     "commands": [
+      "검호조합",
+      "mihawk"
+     ],
+     "abilities": {
+      "방어력 감소": 25
+     },
+     "desc": "방어력 감소(방깎): 25",
+     "stuffs": [
+      {
+       "id": "H40h",
+       "count": 1
+      },
+      {
+       "id": "920h",
+       "count": 1
+      },
+      {
+       "id": "E20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "340h"
+     ],
+     "groupName": "히든 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "T30h",
+     "name": "레베카 (깍18)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/rebecca.webp",
+     "commands": [
+      "레베카조합",
+      "rebecca"
+     ],
+     "abilities": {
+      "방어력 감소": 18
+     },
+     "desc": "방어력 감소(방깎): 18",
+     "stuffs": [
+      {
+       "id": "720h",
+       "count": 1
+      },
+      {
+       "id": "V10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "T30h"
+     ],
+     "groupName": "히든 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "540h",
+     "name": "킬러 (광보잡, 깍12) - 카뱅 / x",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/killer.webp",
+     "commands": [
+      "킬러조합",
+      "killer"
+     ],
+     "abilities": {
+      "방어력 감소": 12,
+      "보스 잡기": true,
+      "광폭화": true
+     },
+     "desc": "보스 공격 시 40% 확률로 보스 현재 체력의 0.85%만큼 대미지\n유닛 3개를 동시에 공격",
+     "stuffs": [
+      {
+       "id": "D20h",
+       "count": 1
+      },
+      {
+       "id": "I10h",
+       "count": 1
+      },
+      {
+       "id": "B10h",
+       "count": 1
+      },
+      {
+       "id": "610h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "540h"
+     ],
+     "groupName": "히든 [물딜]",
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "전설 [스턴]",
+   "units": [
+    {
+     "id": "Q20h",
+     "name": "라분 🚢🚩13 (0.9스턴, 공속17)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/laboon.webp",
+     "abilities": {
+      "스턴": 0.9,
+      "공격속도 증가": 17
+     },
+     "desc": "기본 공격 250 범위 스플래쉬 대미지\n스턴: 0.9\n공격속도 증가(공속): 17\n바다이동",
+     "stuffs": [
+      {
+       "id": "N10h",
+       "count": 1
+      },
+      {
+       "id": "W10h",
+       "count": 1
+      },
+      {
+       "id": "620h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Q20h"
+     ],
+     "groupName": "전설 [스턴]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "030h",
+     "name": "쿠마 💙🏋🏾🚩30 (0.5스턴, w자석)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kumald.webp",
+     "abilities": {
+      "스턴": 0.5,
+      "순간이동": "true"
+     },
+     "desc": "범위의 적을 자석(W, 쿨타임 60초) 스킬로 자신의 바로 앞으로 이동시키고 스턴 사용\n스턴: 0.5\n1 도킹 + 스킬 사용 시 바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "820h",
+       "count": 1
+      },
+      {
+       "id": "M20h",
+       "count": 1
+      },
+      {
+       "id": "K20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "030h"
+     ],
+     "groupName": "전설 [스턴]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "W20h",
+     "name": "드래곤 (0.9스턴 이감10 깍10 공속5 공증25)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/dragon.webp",
+     "abilities": {
+      "스턴": 0.9,
+      "이동속도 감소": 10,
+      "방어력 감소": 10,
+      "공격속도 증가": 5,
+      "공격력 증가": 25
+     },
+     "desc": "스토리 진입 시 스토리 방어력 추가로 45 감소\n스턴: 0.9\n이동속도 감소(이감): 10\n방어력 감소(방깎): 10\n공격속도 증가(공속): 5\n공격력 증가(공증): 25",
+     "stuffs": [
+      {
+       "id": "A20h",
+       "count": 1
+      },
+      {
+       "id": "L50h",
+       "count": 1
+      },
+      {
+       "id": "O10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "W20h"
+     ],
+     "groupName": "전설 [스턴]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Z20h",
+     "name": "바르톨로메오 (1스턴, 깍 12)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/bartolomeo.webp",
+     "abilities": {
+      "스턴": 1,
+      "방어력 감소": 12
+     },
+     "desc": "스턴: 1\n방어력 감소: 12",
+     "stuffs": [
+      {
+       "id": "W10h",
+       "count": 1
+      },
+      {
+       "id": "X10h",
+       "count": 1
+      },
+      {
+       "id": "C20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Z20h"
+     ],
+     "groupName": "전설 [스턴]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "130h",
+     "name": "후지토라 (0.7스턴, 이감25, 마방깍)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/fujitorald.webp",
+     "abilities": {
+      "스턴": 0.7,
+      "이동속도 감소": 25,
+      "마법 방어력 감소": 1
+     },
+     "desc": "스턴: 0.7\n이동속도 감소(이감): 25\n마법 방어력 감소",
+     "stuffs": [
+      {
+       "id": "J20h",
+       "count": 1
+      },
+      {
+       "id": "L10h",
+       "count": 1
+      },
+      {
+       "id": "H20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "130h"
+     ],
+     "groupName": "전설 [스턴]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "530h",
+     "name": "샹크스 (0.9 스턴)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shanks.webp",
+     "abilities": {
+      "스턴": 0.9
+     },
+     "desc": "스턴: 0.9\n주변 750 범위 내의 적들에게 0.2초당 12500 대미지\n접근하는 적에게 전체 체력 3%의 고정 대미지와 0.625초 스턴\n대미지 감소(방깎) 유닛이 20 이상에 `출항` 사용 시 바제스 미션 클리어 가능",
+     "stuffs": [
+      {
+       "id": "920h",
+       "count": 1
+      },
+      {
+       "id": "S10h",
+       "count": 1
+      },
+      {
+       "id": "I20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "530h"
+     ],
+     "groupName": "전설 [스턴]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "930h",
+     "name": " 시키 🚁 (1스턴, 암브) - 노업글 / 나초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shikild.webp",
+     "abilities": {
+      "스턴": 1,
+      "아머브레이크": "true",
+      "공중이동": "true"
+     },
+     "desc": "스턴: 1\n공중이동\n아머브레이크",
+     "stuffs": [
+      {
+       "id": "420h",
+       "count": 1
+      },
+      {
+       "id": "320h",
+       "count": 1
+      },
+      {
+       "id": "Z10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "930h"
+     ],
+     "groupName": "전설 [스턴]",
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "히든 [스턴]",
+   "units": [
+    {
+     "id": "740h",
+     "name": "피셔타이거 🚁🚩6 (0.9스턴 공증35)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/tiger.webp",
+     "commands": [
+      "피셔타이거조합",
+      "tiger"
+     ],
+     "abilities": {
+      "스턴": 0.9,
+      "공격력 증가": 35,
+      "보스 잡기": true,
+      "광폭화": true,
+      "공중이동": "true"
+     },
+     "desc": "모든 지형 무시 이동\n현재 체력 2.5%의 추가 고정 대미지 (피해량 감소 무시))",
+     "stuffs": [
+      {
+       "id": "T10h",
+       "count": 1
+      },
+      {
+       "id": "M10h",
+       "count": 1
+      },
+      {
+       "id": "G10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884906256_4990",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "740h"
+     ],
+     "groupName": "히든 [스턴]",
+     "selectWisp": false
+    },
+    {
+     "id": "140h",
+     "name": "아오키지(0.5스턴 이감35 폭뎀증10)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/aokiji.webp",
+     "commands": [
+      "아오키지조합",
+      "aokiji"
+     ],
+     "abilities": {
+      "스턴": 0.5,
+      "이동속도 감소": 35,
+      "폭발형 대미지 증폭": 10
+     },
+     "stuffs": [
+      {
+       "id": "B20h",
+       "count": 1
+      },
+      {
+       "id": "E20h",
+       "count": 1
+      },
+      {
+       "id": "Y10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "140h"
+     ],
+     "groupName": "히든 [스턴]",
+     "desc": "",
+     "selectWisp": false
+    },
+    {
+     "id": "Y30h",
+     "name": "이완코브 (0.5스턴, 깍11, 단일공증45, 단일체젠1)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/ivankov.webp",
+     "commands": [
+      "이완코브조합",
+      "ivankov"
+     ],
+     "abilities": {
+      "스턴": 0.5,
+      "방어력 감소": 11,
+      "공격력 증가": 45,
+      "체력 재생": 1
+     },
+     "desc": "봉쿠레와 깍 중복적용 안 됨\n홀딩시 범위내 가장 먼 유닛에게 버프",
+     "stuffs": [
+      {
+       "id": "A20h",
+       "count": 1
+      },
+      {
+       "id": "H20h",
+       "count": 1
+      },
+      {
+       "id": "510h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Y30h"
+     ],
+     "groupName": "히든 [스턴]",
+     "selectWisp": false
+    },
+    {
+     "id": "O30h",
+     "name": "봉쿠레 (0.3스턴  깍11)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/bonkurei.webp",
+     "commands": [
+      "봉쿠레조합",
+      "bonkurei"
+     ],
+     "abilities": {
+      "스턴": 0.3,
+      "방어력 감소": 11
+     },
+     "desc": "이완코브와 깍 중복적용 안 됨",
+     "stuffs": [
+      {
+       "id": "M10h",
+       "count": 1
+      },
+      {
+       "id": "410h",
+       "count": 1
+      },
+      {
+       "id": "510h",
+       "count": 1
+      },
+      {
+       "id": "X00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "O30h"
+     ],
+     "groupName": "히든 [스턴]",
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "변화된",
+   "units": [
+    {
+     "id": "S50h",
+     "name": "도플라밍고 🚁 (0.5단일) // 도초, 레제",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/joker.webp",
+     "abilities": {
+      "단일": 0.5,
+      "공중이동": "true"
+     },
+     "stuffs": [
+      {
+       "id": "L10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "S50h"
+     ],
+     "groupName": "변화된",
+     "desc": "",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "N70h",
+     "name": "베이비 5 (암브, 단일공속150) // 도초, 프초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/baby5.webp",
+     "abilities": {
+      "아머브레이크": "",
+      "공격속도 증가": ""
+     },
+     "desc": "단일 공격속도 증가(공속): 150% (12초 지속, 쿨타임 50초)\n공격시 10% 확률 450범위 암브1",
+     "stuffs": [
+      {
+       "id": "M20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "N70h"
+     ],
+     "groupName": "변화된",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "W50h",
+     "name": "비비 (이감20, 깍 11) // 크제",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/vivi.webp",
+     "abilities": {
+      "이동속도 감소": 20,
+      "방어력 감소": 11
+     },
+     "stuffs": [
+      {
+       "id": "O10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "W50h"
+     ],
+     "groupName": "변화된",
+     "desc": "",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "KC0h",
+     "name": "카쿠 🚁(단일, 블링크)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kaku.webp",
+     "desc": "1500 범위 블링크\n자신 공격 속도 33% 증가\n라인 몬스터에게 현재 체력 20% 추가 폭발형 대미지",
+     "stuffs": [
+      {
+       "id": "320h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "KC0h"
+     ],
+     "groupName": "변화된",
+     "abilities": {
+      "끝딜": 0.5,
+      "순간이동": "true",
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "[Tip] 스토리 순위",
+   "units": [
+    {
+     "id": "unit_1787238465595_712",
+     "name": "희귀 유닛",
+     "image": "https://media.tmo.gg/production-0eedd9b0-e3c6-4ff8-b3ce-c2f0e637f04c",
+     "desc": "스토리파괴속도 ver 2.305 [ 희귀 ]\n(악몽, 스릴러바크 1분딜 기준)\n1. 거프 31.73%\n2. 모몬가\n3. 죠즈\n4. X-드레이크\n5. 상디\n6. 쵸파 혼포인트\n7. 루피 기어서드\n8. 키자루\n9. 마젤란\n10. 시류\n===========\n11. 바제스 18.90%\n12. 오즈\n13. 사보\n14. 조로\n15. 카쿠\n16. 마르코\n17. 핸콕\n18. 베이비5\n19. 미호크\n20. 로우\n===========\n21. 크로커다일 14.89%\n22. 아카이누\n23. 류마\n24. 샹크스\n25. 제프\n26. 도플라밍고\n27. 킨에몬\n28. 페로나\n29. 벤베크만\n30. 검은수염\n===========\n31. 반더데켄 10.71%\n32. 바질호킨스\n33. 바르톨로메오\n34. 키드\n35. 이완코브\n36. 센토마루\n37. 아오키지\n38. 슈가\n39. 브룩\n40. 우솝\n41. 비비\n42. 와이퍼 7.29%\n\n(원랜디갤 참고)",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "[Tip] 스토리 순위",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1787238506047_1645",
+     "name": "전설 유닛",
+     "image": "https://media.tmo.gg/production-21470ad1-7745-4359-9fff-990519ba0a81",
+     "desc": "스토리파괴속도 ver 2.305\n[ 왜곡 / 전설 / 히든 / 변화 / 특수 ]\n(악몽, 마린포드 1분딜 기준)\n\n===== 1티어 =====\n01. 캐럿 변이 / 약 44초\n02. 바제스 왜곡 / 약 51초\n03. 모건 특수 / 약 53초\n04. 코알라 왜곡\n05. 루피 나이트메어 전설\n06. 피셔타이거 히든\n07. 검은수염 전설\n08. 퀸 왜곡\n09. 조로 전설\n10. 루치 전설\n\n===== 2티어 =====\n11. 레드포스호 / 76.64%\n12. 료쿠규 히든\n13. 라분 전설\n14. 블랙마리아 왜곡\n15. 아카이누 히든\n16. 울티 전설\n17. 징베 전설\n18. 아이스버그 특수\n19. 슈가 전설(장난감 사용)\n20. 카르가라 전설\n\n===== 3티어 =====\n21. 히바리 전설 / 63.20%\n22. 시류 히든\n23. 시노부 전설\n24. 블랙마리아 전설\n25. 페로나 왜곡\n26. 상디 전설\n27. 네코마무시\n28. 킹 전설\n29. 제파 전설\n30. 사보 히든\n\n===== 4티어 =====\n31. 핸콕 전설 / 51.90%\n32. 스모커 전설\n33. 베르고 히든\n34. 샹크스 전설\n35. 모리아 전설\n36. 센고쿠 전설\n37. 마르코 전설\n38. 후지토라 전설\n39. 로우 전설\n40. 에이스 왜곡\n\n===== 5티어 =====\n41. 키쿠 히든 / 42.96%\n42. 베이비5 변화\n43. 바르톨로메오 전설\n44. 반더데켄 히든\n45. 흰수염 전설\n46. 쿠마 전설\n47. 캐럿 히든\n48. 비비 변화\n49. 미호크 히든\n50. 크래커 전설\n\n===== 6티어 =====\n51. 레이쥬 전설 / 34.54%\n52. 코비 전설\n53. 에이스 전설\n54. 카쿠 변화\n55. 도플라밍고 변화\n56. 레일리 전설\n57. 드래곤 전설\n58. 스튜시 히든\n59. 나미 전설\n60. 시키 전설\n\n===== 7티어 =====\n61. 방주맥심 히든 / 28.64%\n62. 류마 히든\n63. 쵸파 유력강화\n64. 아오키지 히든\n65. 토키 전설\n66. 써니호 히든\n67. 시저 전설\n68. 킬러 히든\n69. 페루 특수\n70. 발라티에 히든\n\n===== 8티어 =====\n71. 이완코브 히든 / 10.82%\n72. 블고리 특수\n73. 베티 특수\n74. 봉쿠레 히든\n75. 레베카 히든\n76. 모비딕호 히든 / 4.04%\n\n(원랜디갤 참고)\n",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "[Tip] 스토리 순위",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1787238525269_1513",
+     "name": "상위 유닛",
+     "image": "https://media.tmo.gg/production-71f31043-fdfc-40e2-8e85-67b8867a7170",
+     "desc": "스토리파괴속도 ver 2.305 [ 상위 ]\n(악몽, 와노쿠니 1분딜 기준)\n===== 1티어 =====\n01. 료우기 시키 신비 / 15.87초\n02. 가반 불멸\n03. 부릉냐 신비\n04. 쿠치키 뱌쿠야 신비\n05. 샌즈 신비 (풀강)\n06. 검은수염 초월\n07. 아카이누 초월\n08. 우타 영원\n09. 빅맘 불멸\n10. 상디 초월\n===== 2티어 =====\n11. 니카 영원 / 52.36초\n12. 카벤딧슈 영원\n13. 제파 불멸\n14. 루치 초월 (300클)\n15. 징베 초월\n16. 레드필드 제한\n17. 시키 불멸 (해적선3개)\n18. 에이스 영원\n19. 키자루 초월 (분신3)\n20. 드래곤 불멸\n===== 3티어 =====\n21. 거프 불멸 82.34%\n22. 오뎅 영원 (킨에몬X)\n23. 나미 초월\n24. 루피 초월\n25. 나미카제 미나토 신비\n26. 로우 초월\n27. 타시기 초월\n28. 카이도 불멸\n29. 키드 초월\n30. 쿠죠 죠타로 신비\n===== 4티어 =====\n31. 로져 불멸 (카무사리) / 71.00%\n32. 비비 영원 (강화3)\n33. 에넬 제한\n34. 류마 영원(100스택+슈스이)\n35. 루피 기어포스 초월\n36. 히그마 신비\n37. 야마토 초월\n38. 프랑키 초월 (써니호2)\n39. 샹크스 초월 (카무사리)\n40. 흰수염 불멸\n===== 5티어 =====\n41. 류마 영원(100스택) / 58.17%\n42. 보니 초월\n43. 카타쿠리 제한\n44. 우솝 초월\n45. 조로(염왕) 초월\n46. 센고쿠 불멸\n47. 조로 초월\n48. 사보 초월\n49. 핸콕 영원\n50. 미호크 영원\n===== 6티어 =====\n51. 시노부 제한 / 46.48%\n52. 레일리 불멸\n53. 브룩 초월\n54. 야쿠모 유카리 신비\n55. 콘파쿠 요우무 신비\n56. 마르코 제한 (인간폼)\n57. 불릿 불멸 (풀강)\n58. 킹 제한\n59. 도플라밍고 초월\n60. 고죠 사토루 신비\n===== 7티어 =====\n61. 시라호시 초월 / 34.68%\n62. 버기 영원 (풀업)\n63. 테조로 영원 (10만골)\n64. 코비 초월\n65. 료쿠규 초월 (10스택)\n66. 마르코 제한 (불사조)\n67. 크로커다일 제한\n68. 후지토라 초월\n69. 쵸파 초월\n70. 아인 제한\n===== 8티어 =====\n71. 바질호킨스 초월 / 20.86%\n72. 불릿 불멸 (강화x)\n73. 네즈코 신비\n74. 아냐 포저 신비\n75. 아오키지 초월\n76. 레베카 제한\n77. 타츠마키 신비\n78. 로빈 초월\n79. 알비다 제한\n80. 샌즈 신비(강화x) / 4.62%\n\n== 특강 비교 ==\n*우솝은 해머 안 쓰는 게 스토리 더 쎔\n*시키 특강 안 하면 딜 반토막남 (96→42%)\n*오뎅+킨에몬 (82→136%) \n\n(원랜디갤 참고)",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "[Tip] 스토리 순위",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "전설 [마딜]",
+   "units": [
+    {
+     "id": "780h",
+     "name": "토키 (이감25, 공속20)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/toki.webp",
+     "abilities": {
+      "공격속도 증가": 20,
+      "이동속도 감소": 25
+     },
+     "desc": "9초마다 450 범위의 전설 이상 랜덤 유닛 2기를 6초 동안 공격속도 35% 증가\n이동속도 감소: 25",
+     "stuffs": [
+      {
+       "id": "R10h",
+       "count": 1
+      },
+      {
+       "id": "F20h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884970331_9084",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "780h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "R20h",
+     "name": "로브 루치 🚩10 (단일) - 로빈 / 센불",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/luccild.webp",
+     "abilities": {
+      "단일": 1
+     },
+     "desc": "단일 적 현재 체력 % 대미지\n단일 적 스턴",
+     "stuffs": [
+      {
+       "id": "320h",
+       "count": 1
+      },
+      {
+       "id": "L20h",
+       "count": 1
+      },
+      {
+       "id": "Q10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "R20h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "730h",
+     "name": "슈가 💖🚩19 (광보잡, 체젠 1.2)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sugar.webp",
+     "abilities": {
+      "체력 재생": 1.2,
+      "유닛 삭제": "",
+      "광폭화": "",
+      "보스잡기": ""
+     },
+     "desc": "체력 스킬 발동시 로봇 소환, 라인몹 삭제\n로봇이 광보잡\n보스 광폭화 유닛일 경우 1회 한정 조건 무시 발동\n\n체력 재생: 1.2\n\n",
+     "stuffs": [
+      {
+       "id": "720h",
+       "count": 1
+      },
+      {
+       "id": "C20h",
+       "count": 1
+      },
+      {
+       "id": "U10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "730h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "P20h",
+     "name": "나미  (마뎀증 발동이감42) - 버영 / 나초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/namitr.webp",
+     "abilities": {
+      "마법 대미지 증가": 1,
+      "발동이동속도 감소": 42
+     },
+     "desc": "마법 대미지 증가(마증): 1\n발동이동속도 감소(발동이감): 42\n보물보상 2배\n체력 30 충전 시 크리마 텍트 LV2 스킬 발동\n골드 획득량 증가: 60%",
+     "stuffs": [
+      {
+       "id": "O10h",
+       "count": 1
+      },
+      {
+       "id": "N10h",
+       "count": 1
+      },
+      {
+       "id": "K50h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "P20h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "330h",
+     "name": "레이쥬 🚁 (단일0.5, 이감35) - 가반 / 센불",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/reiju.webp",
+     "abilities": {
+      "단일": 0.5,
+      "이동속도 감소": 35,
+      "공중이동": "true"
+     },
+     "desc": "이동속도 감소(이감): 35\n공중이동\n핑크 호넷 스킬: 단일 일반 몬스터에게 현재 체력 8.5% 폭발형 대미지\n포이즌 핑크: 단일 일반 몬스터에게 현재 체력 11%의 폭발형 대미지\n",
+     "stuffs": [
+      {
+       "id": "Z10h",
+       "count": 1
+      },
+      {
+       "id": "M20h",
+       "count": 1
+      },
+      {
+       "id": "H20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "330h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "C30h",
+     "name": "로우 (단일이감99 , 범퍼) - 카뱅 / 류영",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/law.webp",
+     "abilities": {
+      "범위 현재 체력 퍼센트 대미지": true,
+      "공격속도 증가": 0,
+      "광폭화": true,
+      "순간이동": "true",
+      "보조딜": "true"
+     },
+     "desc": "범위 현재 체력 퍼센트 대미지(범위현퍼)\n(W) 스킬 사용 시 12초 동안 단일 공격속도 150% 증가(쿨타임 50초)\n단일 적에게 2.5초 동안 이동속도 99% 감소\n광폭화 방어력 버프 제거 후 현재 체력 22.5%의 마법 대미지",
+     "stuffs": [
+      {
+       "id": "L20h",
+       "count": 1
+      },
+      {
+       "id": "D20h",
+       "count": 1
+      },
+      {
+       "id": "820h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "C30h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "430h",
+     "name": "상디 🚩26 (단일) - 시불 / 상초, 노업",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sanji2.webp",
+     "abilities": {
+      "단일": 1
+     },
+     "desc": "단일 일반 몬스터에게 현재 체력 19% 추가 폭발형 대미지",
+     "stuffs": [
+      {
+       "id": "I20h",
+       "count": 1
+      },
+      {
+       "id": "A20h",
+       "count": 1
+      },
+      {
+       "id": "U10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "430h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Z90h",
+     "name": "네코 💖🏋🏾🚩27 (공증, 전퍼, 보잡, 이감30)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/nekomamushi.webp",
+     "abilities": {
+      "공격력 증가": 32,
+      "범위 전체 체력 퍼센트 대미지": 0,
+      "이동속도 감소": 30,
+      "바제스": true,
+      "보스 잡기": true,
+      "광폭화": true,
+      "보조딜": "true"
+     },
+     "desc": "공격력 증가(공증): 32\n범위 전체 체력 퍼센트 대미지(범위전퍼)\n이동속도 감소: 30\n스킬 발동 시 대상이 광폭화 유닛이면 전체 체력 9%의 추가 대미지\n보스 잡기에 특화됨\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "D20h",
+       "count": 1
+      },
+      {
+       "id": "420h",
+       "count": 1
+      },
+      {
+       "id": "X90h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Z90h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "X20h",
+     "name": "블랙마리아🚩24 (공폭댐)  - 알비다 / 왜곡",
+     "image": "https://media.tmo.gg/production-d6904b6b-724a-411a-8bf9-b1f5fec4619c",
+     "abilities": {
+      "보조딜": "true",
+      "공격력 폭발형 데미지": true
+     },
+     "desc": "단일스턴\n공격력 폭발형 데미지(공폭댐)",
+     "stuffs": [
+      {
+       "id": "X10h",
+       "count": 1
+      },
+      {
+       "id": "320h",
+       "count": 1
+      },
+      {
+       "id": "X90h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "X20h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Y20h",
+     "name": "루나메 🚁🏋🏾🚩5 (광보잡) - 레불 / 뱀초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/luffynmld.webp",
+     "desc": "단일스턴\n공중이동\n보스, 광폭화에게 전체 체력 0.5%의 추가 고정 대미지\n바제스 클리어 가능",
+     "abilities": {
+      "보스 잡기": true,
+      "바제스": true,
+      "광폭화": true,
+      "공중이동": "true"
+     },
+     "stuffs": [
+      {
+       "id": "020h",
+       "count": 1
+      },
+      {
+       "id": "X10h",
+       "count": 1
+      },
+      {
+       "id": "520h",
+       "count": 1
+      },
+      {
+       "id": "010h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Y20h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "E30h",
+     "name": "코비 💙 (단일/발동 마체젠+공증)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/koby.webp",
+     "abilities": {
+      "단일": 1
+     },
+     "desc": "115번 공격 시 900 범위 유닛에게 5초 동안 용기의 외침 스킬 시전\n용기의 외침: 공격력 20% 증가, 체력 및 마나 회복 1 증가\n단일 일반 라인 몬스터에게 12.5% 확률로 현재 체력의 25% 폭발형 대미지\n보스 및 스토리에게 12.5% 확률로 20만 마법 대미지",
+     "stuffs": [
+      {
+       "id": "620h",
+       "count": 1
+      },
+      {
+       "id": "920h",
+       "count": 1
+      },
+      {
+       "id": "G20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "E30h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "N20h",
+     "name": "모리아 (이감30 공폭뎀 삭제)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/moriald.webp",
+     "abilities": {
+      "이동속도 감소": 30,
+      "유닛삭제": true,
+      "공격력 폭발형 데미지": true
+     },
+     "desc": "이동속도 감소(이감): 30\n공격력 폭발형 데미지(방무댐)\n유닛삭제(삭제 시 장군좀비 생성)",
+     "stuffs": [
+      {
+       "id": "020h",
+       "count": 1
+      },
+      {
+       "id": "520h",
+       "count": 1
+      },
+      {
+       "id": "K50h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "N20h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "S20h",
+     "name": "조로 🏋🏾🚩9 (끝딜, 처형) - 조초, 바초 / 노업",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/zorold.webp",
+     "abilities": {
+      "끝딜": 1,
+      "바제스": true,
+      "보스 잡기": "true"
+     },
+     "desc": "단일 적 전체 체력 5% 대미지(끝딜)\n체력 10%(마뎀증 있으면 12.5%까지)이하 삭제\n\n바제스 클리어 가능\n",
+     "stuffs": [
+      {
+       "id": "F20h",
+       "count": 1
+      },
+      {
+       "id": "K50h",
+       "count": 1
+      },
+      {
+       "id": "H40h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "S20h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "230h",
+     "name": "보아 핸콕 🚩31 (끝딜) - 헨영, 베펑 / 세라핌",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/hancock.webp",
+     "abilities": {
+      "끝딜": 1
+     },
+     "desc": "피스톨 키스 발동 시 매 공격마다 단일 적에게 전체 체력의 7% 폭발형 대미지",
+     "stuffs": [
+      {
+       "id": "M10h",
+       "count": 1
+      },
+      {
+       "id": "I20h",
+       "count": 1
+      },
+      {
+       "id": "H40h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "230h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "240h",
+     "name": "시노부 🚩23 (끝딜 탐색)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shinobu.webp",
+     "abilities": {
+      "보스 잡기": true,
+      "끝딜": 1
+     },
+     "desc": "보물 탐색(R 스킬)",
+     "stuffs": [
+      {
+       "id": "520h",
+       "count": 1
+      },
+      {
+       "id": "120h",
+       "count": 1
+      },
+      {
+       "id": "J20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "240h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "I30h",
+     "name": "제파 🚩29 (광보잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/zephyr.webp",
+     "abilities": {
+      "보스 잡기": true,
+      "광폭화": true
+     },
+     "desc": "광폭화 유닛일 시 전체 체력 12%의 추가 고정 대미지",
+     "stuffs": [
+      {
+       "id": "V10h",
+       "count": 1
+      },
+      {
+       "id": "B20h",
+       "count": 1
+      },
+      {
+       "id": "L50h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "I30h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "U20h",
+     "name": "검은수염 💖🚩7 (마증8+10) - 킹제 / 검수초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/teach.webp",
+     "abilities": {
+      "단일마법 대미지 증가": 8,
+      "모든피해증가": 10,
+      "광폭화": true
+     },
+     "desc": "모든피해증가: 10\n단일마법 대미지 증가(단일마댐증폭): 8\n범위 적 현재 체력 % 대미지(범위현퍼): 1%\n광폭화 방어력 버프 제거 후 400만 마법 대미지",
+     "stuffs": [
+      {
+       "id": "120h",
+       "count": 1
+      },
+      {
+       "id": "620h",
+       "count": 1
+      },
+      {
+       "id": "V10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "U20h"
+     ],
+     "groupName": "전설 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1762914021345_2964",
+     "name": "샬롯 브륄레(전설선택권, 특포1필요)",
+     "image": "https://media.tmo.gg/production-20b96f52-13ef-4ca8-ad45-18fe70ded43e",
+     "desc": "특성 포인트 1을 소모하여 전설위습 교환 가능",
+     "codes": [
+      "S80h"
+     ],
+     "stuffs": [
+      {
+       "id": "O10h",
+       "count": 1
+      },
+      {
+       "id": "C20h",
+       "count": 1
+      },
+      {
+       "id": "010h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884906256_4990",
+       "count": 1
+      }
+     ],
+     "groupName": "전설 [마딜]",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1793522966251_9522",
+     "name": "군코 (끝딜, 마딜보조)",
+     "image": "https://media.tmo.gg/production-build-helper-one-piece-random-defense-de55c89ab98df89f2dac1ebf93c30761e0480483c252b962a7a7128ba15abe66.png",
+     "desc": "쌍극의 눈동자(F)를 사용하여 모드 전환\n\n폭격 모드 : 타수당 5만 + 전체 체력의 0.2% 폭발형 데미지, 10회 타격\n알로에 모드 : 단일 적에게 타수당 마법 데미지 10만, 10회 타격, 라인 몬스터일 경우 잃은 체력의 5% 마법 데미지\n",
+     "codes": [
+      "P40h"
+     ],
+     "stuffs": [
+      {
+       "id": "N10h",
+       "count": 1
+      },
+      {
+       "id": "B20h",
+       "count": 1
+      },
+      {
+       "id": "G20h",
+       "count": 1
+      }
+     ],
+     "groupName": "전설 [마딜]",
+     "abilities": {
+      "끝딜": ""
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "히든 [마딜]",
+   "units": [
+    {
+     "id": "Z30h",
+     "name": "아카이누 🏋🏾🚩15 (광보잡) - 크제 / 아카초, 노업",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/akainu.webp",
+     "commands": [
+      "아카이누조합 / akainu"
+     ],
+     "abilities": {
+      "바제스": true,
+      "보스 잡기": true,
+      "광폭화": true
+     },
+     "desc": "광폭화 추가 대미지\n단일 스턴 2.75초\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "P10h",
+       "count": 1
+      },
+      {
+       "id": "T10h",
+       "count": 1
+      },
+      {
+       "id": "B10h",
+       "count": 1
+      },
+      {
+       "id": "210h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Z30h"
+     ],
+     "groupName": "히든 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "J30h",
+     "name": "시류 💙🏋🏾🚩22 (끝딜) - x / 류영",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shiryu.webp",
+     "commands": [
+      "시류조합",
+      "shiryu"
+     ],
+     "abilities": {
+      "끝딜": 1,
+      "보조딜": "true"
+     },
+     "desc": "마뎀끝딜 8%\n마나스킬 225만 + 전체체력 1.75% 데미지\n\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "620h",
+       "count": 1
+      },
+      {
+       "id": "Z10h",
+       "count": 1
+      },
+      {
+       "id": "S10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "J30h"
+     ],
+     "groupName": "히든 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "640h",
+     "name": "키쿠 💙 (보잡)  // 후초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kiku.png",
+     "abilities": {
+      "보스 잡기": true,
+      "광폭화": "true"
+     },
+     "desc": "20만의 마법 대미지\n단일 적 10만의 추가 마법 대미지\n보스에게 현재 체력 1%의 추가 마법 대미지\n광폭화 유닛에게 전체 체력 5%의 추가 마법 대미지",
+     "commands": [
+      "키쿠조합",
+      "kiku"
+     ],
+     "stuffs": [
+      {
+       "id": "J20h",
+       "count": 1
+      },
+      {
+       "id": "F20h",
+       "count": 1
+      },
+      {
+       "id": "Y00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "640h"
+     ],
+     "groupName": "히든 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "550h",
+     "name": "스튜시 (단일 / 블링크) // 베초, 보초",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/stussy.png",
+     "commands": [
+      "스튜시조합",
+      "stussy"
+     ],
+     "abilities": {
+      "단일": 1,
+      "순간이동": "true"
+     },
+     "desc": "1500 범위까지 순간이동\n단일 적에게 현재 체력 25%의 폭발형 대미지(보스, 스토리는 20만의 마법데미지)",
+     "stuffs": [
+      {
+       "id": "720h",
+       "count": 1
+      },
+      {
+       "id": "820h",
+       "count": 1
+      },
+      {
+       "id": "X90h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "550h"
+     ],
+     "groupName": "히든 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "440h",
+     "name": "류마 (0.5단일) - x / 류영",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/ryuma.webp",
+     "commands": [
+      "류마조합",
+      "ryuma"
+     ],
+     "abilities": {
+      "단일": 0.5
+     },
+     "desc": "일반 몬스터에게 현재 체력 25%의 추가 폭발형 대미지 및 0.4초 스턴\n조로초월 강화 재료",
+     "stuffs": [
+      {
+       "id": "520h",
+       "count": 1
+      },
+      {
+       "id": "F20h",
+       "count": 1
+      },
+      {
+       "id": "D00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "440h"
+     ],
+     "groupName": "히든 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "L70h",
+     "name": "캐럿 (0.5단일, 마뎀증)",
+     "image": "https://media.tmo.gg/production-2d45b42f-58b8-4bae-83e9-a3778738c7d6",
+     "commands": [
+      "캐럿조합",
+      "carrot"
+     ],
+     "abilities": {
+      "마법 대미지 증가": 1,
+      "단일": 0.6
+     },
+     "stuffs": [
+      {
+       "id": "K20h",
+       "count": 1
+      },
+      {
+       "id": "Q00h",
+       "count": 1
+      },
+      {
+       "id": "010h",
+       "count": 2
+      },
+      {
+       "id": "unit_1767884906256_4990",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "L70h"
+     ],
+     "groupName": "히든 [마딜]",
+     "desc": "폼 변환 가능",
+     "selectWisp": false
+    },
+    {
+     "id": "J70h",
+     "name": "캐럿 🚩1 (폭뎀증1)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/carrotcd.webp",
+     "abilities": {
+      "폭발형 대미지 증폭": "true",
+      "공중이동": "true",
+      "보조딜": "true"
+     },
+     "desc": "50% 확률로 일렉트리컬 루나 스킬 발동\n(폭증뎀 기본-10 폭뎀증 45퍼 짜주면 최대 35퍼)\n\n폼 변환 가능",
+     "stuffs": [
+      {
+       "id": "L70h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "J70h"
+     ],
+     "groupName": "히든 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "해적선🚁",
+   "units": [
+    {
+     "id": "U30h",
+     "name": "레드포스호 🚁🚩11 (깍20, 공증35)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/redforce.webp",
+     "abilities": {
+      "방어력 감소": 20,
+      "공격력 증가": 35,
+      "보스 잡기": true,
+      "광폭화": true,
+      "공중이동": "true"
+     },
+     "desc": "방어력 감소(방깎): 20\n공격력 증가(공증): 35\n광폭화 추가 대미지\n4명의 적에게 공격을 동시에 가함\n스토리 공격시 30% 확률로 3배 크리티컬",
+     "commands": [
+      "레드포스호조합",
+      "redforce"
+     ],
+     "stuffs": [
+      {
+       "id": "530h",
+       "count": 1
+      },
+      {
+       "id": "510h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "U30h"
+     ],
+     "groupName": "해적선🚁",
+     "selectWisp": false
+    },
+    {
+     "id": "Q30h",
+     "name": "모비딕호 🚁 (이감40, 체젠1.25)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/mobydick.webp",
+     "commands": [
+      "모비딕호조합",
+      "mobydick"
+     ],
+     "abilities": {
+      "이동속도 감소": 40,
+      "체력 재생": 1.25,
+      "공중이동": "true"
+     },
+     "desc": "이동속도 감소(이감): 40\n체력 재생: 1.25",
+     "stuffs": [
+      {
+       "id": "E20h",
+       "count": 1
+      },
+      {
+       "id": "T00h",
+       "count": 1
+      },
+      {
+       "id": "K00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Q30h"
+     ],
+     "groupName": "해적선🚁",
+     "selectWisp": false
+    },
+    {
+     "id": "R30h",
+     "name": "반 더 데켄 💙🏋🏾🚢 (마딜보조, 1시가능)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/decken.webp",
+     "commands": [
+      "반더데켄조합",
+      "decken"
+     ],
+     "abilities": {
+      "바제스": true,
+      "공중이동": "true"
+     },
+     "desc": "6.25% 확률로 단일 적에게 30만 마법 대미지 또는 단일 적 제외 400범위에 60% 마법 대미지\n보조딜\n노아 스킬(마나 95 소모) 사용 시 800범위 적에게 스턴 3초, 300만 + 잃은 체력의 4% 대미지\n바다이동\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "T10h",
+       "count": 1
+      },
+      {
+       "id": "120h",
+       "count": 1
+      },
+      {
+       "id": "110h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "R30h"
+     ],
+     "groupName": "해적선🚁",
+     "selectWisp": false
+    },
+    {
+     "id": "X30h",
+     "name": "방주맥심 💙(🏋🏾)🚁 (발동이감30 마방깍10)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/maxim.webp",
+     "commands": [
+      "방주맥심조합",
+      "maxim"
+     ],
+     "abilities": {
+      "마법 방어력 감소": true,
+      "폭발형 대미지 증폭": true,
+      "발동이동속도 감소": 30,
+      "바제스": true,
+      "공중이동": "true"
+     },
+     "desc": "마나스킬 마법 방어력 감소(마방깎), \n폭발형 대미지 증폭\n발동이동속도 감소: 30\n뇌영 스킬 사용 시 215만 마법 대미지, 800 범위 스턴 2초, 마법 방어력 3% 감소, 폭발형 대미지 5% 증폭 (마나 150 소모)\n(도킹 1회 또는 마나스킬 2회 시) 바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "420h",
+       "count": 1
+      },
+      {
+       "id": "C20h",
+       "count": 1
+      },
+      {
+       "id": "C10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "X30h"
+     ],
+     "groupName": "해적선🚁",
+     "selectWisp": false
+    },
+    {
+     "id": "L30h",
+     "name": "써니호 💙🚁 (0.7스턴, 광보잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sunny.webp",
+     "abilities": {
+      "스턴": 0.5,
+      "광폭화": true,
+      "공중이동": "true"
+     },
+     "commands": [
+      "써니호조합",
+      "sunny"
+     ],
+     "desc": "보스, 광폭화 유닛 타겟팅 시 첫 회에 어흥포 스킬 시전(광폭화면 전체 체력 45% 추가 마법 대미지)\n어흥포 시전 시 스턴 단일 3초, 600 범위 3초, 저항 70% 무시 (마나 100 소모)",
+     "stuffs": [
+      {
+       "id": "320h",
+       "count": 1
+      },
+      {
+       "id": "D20h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "L30h"
+     ],
+     "groupName": "해적선🚁",
+     "selectWisp": false
+    },
+    {
+     "id": "P30h",
+     "name": "발라티에 🚁(공속22, 단일공속150)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/baratie.webp",
+     "commands": [
+      "발라티에조합",
+      "baratie"
+     ],
+     "abilities": {
+      "공격속도 증가": 22,
+      "공중이동": "true"
+     },
+     "desc": "단일 공격속도 증가(공속): 150",
+     "stuffs": [
+      {
+       "id": "G20h",
+       "count": 1
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "P30h"
+     ],
+     "groupName": "해적선🚁",
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "왜곡됨",
+   "units": [
+    {
+     "id": "V30h",
+     "name": "코알라 💙🚩4 (광보잡, 마젠 3.25)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/koala.webp",
+     "commands": [
+      "혁명군대리사범"
+     ],
+     "abilities": {
+      "마나 재생": 3.25,
+      "보조딜": "true",
+      "보스 잡기": "true",
+      "광폭화": "true"
+     },
+     "desc": "*패치 후 마딜 전용\n마젠(마나회복오라)\n광보잡 성능 뛰어남",
+     "stuffs": [
+      {
+       "id": "G30h",
+       "count": 1
+      },
+      {
+       "id": "O10h",
+       "count": 1
+      },
+      {
+       "id": "O00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "V30h"
+     ],
+     "groupName": "왜곡됨",
+     "selectWisp": false
+    },
+    {
+     "id": "840h",
+     "name": "페로나 💙(🏋🏾)🚁🚩25 (이감45, 삭제)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/perona.webp",
+     "commands": [
+      "고스트프린세스"
+     ],
+     "abilities": {
+      "이동속도 감소": 45,
+      "유닛삭제": true,
+      "바제스": true,
+      "폭발형 대미지 증폭": 10,
+      "공중이동": "true"
+     },
+     "desc": "마나스킬(스턴 1.5)\n공중이동\n조합 시 자신의 모든 유닛 폭발형 데미지 10% 증가\n7.5초마다 폭뎀증2\n\n바제스(스킬 2회 사용시) 클리어 가능\n왜곡됨 유닛 조합시 목재5 추가 필요",
+     "stuffs": [
+      {
+       "id": "N20h",
+       "count": 1
+      },
+      {
+       "id": "H40h",
+       "count": 1
+      },
+      {
+       "id": "010h",
+       "count": 1
+      },
+      {
+       "id": "N00h",
+       "count": 1
+      },
+      {
+       "id": "J00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "840h"
+     ],
+     "groupName": "왜곡됨",
+     "selectWisp": false
+    },
+    {
+     "id": "IC0h",
+     "name": "퀸 💙🚩8 (0.4스턴, 발깍20, 암브, 체마1)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/queen.webp",
+     "commands": [
+      "역재의사이보그"
+     ],
+     "desc": "마나 스킬 사용 시 600 범위 적에게 3의 아머브레이크 (최대 75까지 감소, 광폭화 보스에게는 1회에 한하여 즉시 발동)\n14.25% 확률로 340 범위의 적에게 2초간 방어력 20 감소\n15% 확률로 500 범위 적에게 0.95초 스턴 및 1의 아머브레이크(최대 75까지 감소)\n왜곡됨 유닛 조합시 목재5 추가 필요",
+     "abilities": {
+      "체력 재생": 1,
+      "마나 재생": 1,
+      "발동방어력 감소": 20,
+      "아머브레이크": 1,
+      "스턴": 0.5
+     },
+     "stuffs": [
+      {
+       "id": "HA0h",
+       "count": 1
+      },
+      {
+       "id": "I20h",
+       "count": 1
+      },
+      {
+       "id": "L00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "IC0h"
+     ],
+     "groupName": "왜곡됨",
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779015610844_6407",
+     "name": "바제스 🚢🚩2 (0.3스턴, 단일1.5)",
+     "image": "https://media.tmo.gg/production-f1cbee80-c513-4fe3-a011-23f3625f9177",
+     "desc": "공증 높을수록 단일, 스턴효율증가\n\n수중이동 가능",
+     "codes": [
+      "V90h"
+     ],
+     "stuffs": [
+      {
+       "id": "M30h",
+       "count": 1
+      },
+      {
+       "id": "V10h",
+       "count": 1
+      },
+      {
+       "id": "A00h",
+       "count": 1
+      },
+      {
+       "id": "F00h",
+       "count": 1
+      }
+     ],
+     "groupName": "왜곡됨",
+     "abilities": {
+      "단일": 1,
+      "스턴": 0.3
+     },
+     "commands": [
+      "괴력의챔피언"
+     ],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779015467592_9245",
+     "name": "에이스 (깍40 공증25 이감25)",
+     "image": "https://media.tmo.gg/production-230de2c0-e1ae-4001-aa9d-30fa34615288",
+     "desc": "",
+     "codes": [
+      "V50h"
+     ],
+     "stuffs": [
+      {
+       "id": "O20h",
+       "count": 1
+      },
+      {
+       "id": "Z10h",
+       "count": 1
+      },
+      {
+       "id": "210h",
+       "count": 1
+      }
+     ],
+     "groupName": "왜곡됨",
+     "abilities": {
+      "방어력 감소": 40,
+      "공격력 증가": 25,
+      "이동속도 감소": 25
+     },
+     "commands": [
+      "해적왕의아들"
+     ],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1752903381904_1445",
+     "name": "블랙마리아 (깍15) // + 흰전or샤크랑 같이",
+     "image": "https://media.tmo.gg/production-d6904b6b-724a-411a-8bf9-b1f5fec4619c",
+     "desc": "왜곡됨 유닛 조합시 목재5 추가 필요\n꼼짝: 0.6~0.7스턴\n멈춰: 이감40\n불타: 7초마다 20만 뎀지 + 광보 전퍼3 추뎀",
+     "codes": [
+      "U40h"
+     ],
+     "stuffs": [
+      {
+       "id": "X20h",
+       "count": 1
+      },
+      {
+       "id": "N10h",
+       "count": 1
+      },
+      {
+       "id": "S00h",
+       "count": 1
+      }
+     ],
+     "groupName": "왜곡됨",
+     "abilities": {
+      "방어력 감소": 15,
+      "범위 잃은 체력 퍼센트 대미지": "true",
+      "이동속도 감소": 40
+     },
+     "commands": [
+      "환혹의마리아네트"
+     ],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "세라핌",
+   "units": [
+    {
+     "id": "unit_1779017164417_3162",
+     "name": "S-쿠마베어 💙🚁 (광보잡, 마뎀증3, 마방깍1, 발이감40)",
+     "image": "https://media.tmo.gg/production-a0d4859b-1f49-4d5a-8b1e-cc358a2035be",
+     "desc": "범위의 적을 자석(W, 쿨타임 60초) 스킬로 자신의 바로 앞으로 이동\n\n1시 영혼해방미션 가능\n크립, 종, 폐문, 해왕류 가능",
+     "codes": [
+      "1A0h"
+     ],
+     "stuffs": [
+      {
+       "id": "030h",
+       "count": 1
+      },
+      {
+       "id": "unit_1779016778159_2512",
+       "count": 1
+      }
+     ],
+     "groupName": "세라핌",
+     "abilities": {
+      "공중이동": "true",
+      "순간이동": "true",
+      "마법 방어력 감소": 1,
+      "마법 대미지 증가": 3,
+      "보스 잡기": "true",
+      "광폭화": "true",
+      "발동이동속도 감소": 30
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779016653060_4000",
+     "name": "S-스네이크 🚁(끝딜, 폭뎀증30)",
+     "image": "https://media.tmo.gg/production-5548e9fa-b86c-4666-91dd-c40e175f2522",
+     "desc": "공중이동 가능",
+     "codes": [
+      "Y90h"
+     ],
+     "stuffs": [
+      {
+       "id": "230h",
+       "count": 1
+      },
+      {
+       "id": "unit_1779016778159_2512",
+       "count": 1
+      }
+     ],
+     "groupName": "세라핌",
+     "abilities": {
+      "끝딜": 1,
+      "범위 끝딜": 1,
+      "폭발형 대미지 증폭": 30,
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779016993983_754",
+     "name": "S-샤크 💖🚁 (깍20, 암브, 체젠, 스플)",
+     "image": "https://media.tmo.gg/production-295f5935-2e58-412c-9185-c3aa1280dce5",
+     "desc": "20초마다 3명 투지 부여 (공증 55, 체젠 1.75)",
+     "codes": [
+      "0A0h"
+     ],
+     "stuffs": [
+      {
+       "id": "G30h",
+       "count": 1
+      },
+      {
+       "id": "unit_1779016778159_2512",
+       "count": 1
+      }
+     ],
+     "groupName": "세라핌",
+     "abilities": {
+      "공격력 증가": 55,
+      "아머브레이크": 0.5,
+      "체력 재생": 1.75,
+      "방어력 감소": 20,
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779016886375_9574",
+     "name": "S-호크 🚁 (깍35, 광보잡, 단일암브2)",
+     "image": "https://media.tmo.gg/production-b6d27bfe-88e7-4be8-9d63-8e4ccd357853",
+     "desc": "공중이동",
+     "codes": [
+      "3A0h"
+     ],
+     "stuffs": [
+      {
+       "id": "340h",
+       "count": 1
+      },
+      {
+       "id": "unit_1779016778159_2512",
+       "count": 1
+      }
+     ],
+     "groupName": "세라핌",
+     "abilities": {
+      "공중이동": "true",
+      "방어력 감소": 35,
+      "보스 잡기": "true",
+      "광폭화": "true",
+      "아머브레이크": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "초월 [물딜]",
+   "units": [
+    {
+     "id": "A90H",
+     "name": "(S)징베 💙🚁✚ (공속20 마젠3 암브)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/jinbetr.webp",
+     "commands": [
+      "바다의협객",
+      "jinbe tr"
+     ],
+     "abilities": {
+      "아머브레이크": 0,
+      "발동이동속도 감소": 50,
+      "공격속도 증가": 20,
+      "마나 재생": 3,
+      "바제스": true
+     },
+     "desc": "스플딜러 바다이동\n암브 1당 스킬뎀 1% 증가\n발동이감(불안함)\n\n[추천조합 : 스모커 전설, 퀸, 베르고]",
+     "stuffs": [
+      {
+       "id": "Q20h",
+       "count": 1
+      },
+      {
+       "id": "G30h",
+       "count": 1
+      },
+      {
+       "id": "J10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "A90H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "LB0H",
+     "name": "(S)료쿠규 💙✚ (깍35 발동깍15 발동이감25)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/aramakitr.webp",
+     "commands": [
+      "신해군대장초록소",
+      "ryokugyu tr"
+     ],
+     "abilities": {
+      "방어력 감소": 35,
+      "발동방어력 감소": 15,
+      "발동이동속도 감소": 25,
+      "바제스": true
+     },
+     "desc": "발동이감 믿을 수 있음\n*특성강화 '수목장' 스킬\n특성강화하면 암브(아머브레이크) 유닛과 조합이 좋음",
+     "stuffs": [
+      {
+       "id": "130h",
+       "count": 1
+      },
+      {
+       "id": "N30h",
+       "count": 1
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "LB0H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "890H",
+     "name": "(A)로빈 💖✚ (1.2스턴  깍45 공증)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/robintr.png",
+     "commands": [
+      "악마의자식",
+      "robin tr"
+     ],
+     "abilities": {
+      "스턴": 1.2,
+      "방어력 감소": 45,
+      "공격력 증가": 25,
+      "바제스": true
+     },
+     "desc": "스킬 딜러\n보조딜러 필수(예: 전설 마르코, 흰수염, 센고쿠)\n[추천 조합 : 카타쿠리 제한됨, 모비딕호 히든]",
+     "stuffs": [
+      {
+       "id": "R20h",
+       "count": 1
+      },
+      {
+       "id": "X20h",
+       "count": 1
+      },
+      {
+       "id": "A10h",
+       "count": 1
+      },
+      {
+       "id": "O00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "890H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "DB0H",
+     "name": "(C)야마토 💖✚ (이감-10 깍25)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/yamato.webp",
+     "commands": [
+      "오니히메",
+      "yamato tr"
+     ],
+     "abilities": {
+      "이동속도 감소": -10,
+      "방어력 감소": 25,
+      "바제스": true
+     },
+     "desc": "적 이감+10 / 스플딜러\n이감이 높을 수록 딜 증가\n\n[추천 조합 : 이완 히든, 모비딕호]",
+     "stuffs": [
+      {
+       "id": "S30h",
+       "count": 1
+      },
+      {
+       "id": "780h",
+       "count": 1
+      },
+      {
+       "id": "M10h",
+       "count": 1
+      },
+      {
+       "id": "P00h",
+       "count": 1
+      },
+      {
+       "id": "J10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "DB0H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "490H",
+     "name": "(C)바질호킨스 🤍✚ (깍32 점치기)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/hawkinstr.webp",
+     "commands": [
+      "운명의마술사",
+      "hawkins tr"
+     ],
+     "abilities": {
+      "방어력 감소": 32,
+      "이동속도 감소": 7,
+      "바제스": "ture"
+     },
+     "desc": "점 치기, 스킬딜러\n디버프 개수 비례 딜증가\n방어력감소  : 25\n특성강화 : 방깍7, 이감7",
+     "stuffs": [
+      {
+       "id": "S20h",
+       "count": 1
+      },
+      {
+       "id": "E30h",
+       "count": 1
+      },
+      {
+       "id": "R10h",
+       "count": 1
+      },
+      {
+       "id": "U10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "490H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "B90H",
+     "name": "(S)우솝 💙✚ (깍30 광보잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/usopptr.webp",
+     "commands": [
+      "바다의전사",
+      "usopp tr"
+     ],
+     "abilities": {
+      "방어력 감소": 30,
+      "보스 잡기": true,
+      "바제스": true,
+      "광폭화": true
+     },
+     "desc": "팀원 전체 방어력 8 감소\n스플딜러/보스잡기 전문\n\n특강해서 해바라기로 목재 수급하다가 완두콩으로 교체\n\n특성강화 시 식물 생성\n완두콩 - 스플뎀\n백설콩 - 스턴\n해바라기 - 목재생성\n먹깨비 - 삭제",
+     "stuffs": [
+      {
+       "id": "F30h",
+       "count": 1
+      },
+      {
+       "id": "730h",
+       "count": 1
+      },
+      {
+       "id": "S10h",
+       "count": 1
+      },
+      {
+       "id": "J00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "B90H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "990H",
+     "name": "(D)루피 💙✚ (0.4스턴 발동이감33)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/luffytr.webp",
+     "commands": [
+      "해적왕이될사나이",
+      "luffy tr"
+     ],
+     "abilities": {
+      "스턴": 0.4,
+      "발동이동속도 감소": 33,
+      "아머브레이크": 0,
+      "바제스": true
+     },
+     "desc": "스플딜러\n발동이감(믿음직)\n딜은 쎈데 방깎이 없어서 깍짜기 힘듦\n[추천 조합 : 많은 방깍]",
+     "stuffs": [
+      {
+       "id": "Y20h",
+       "count": 1
+      },
+      {
+       "id": "Z20h",
+       "count": 1
+      },
+      {
+       "id": "420h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "990H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "X80H",
+     "name": "(B)후지토라 💙✚ (1.1스턴 이감55 암브)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/fujitoratr.webp",
+     "commands": [
+      "분노하는맹호",
+      "fujitora tr"
+     ],
+     "abilities": {
+      "스턴": 1.1,
+      "이동속도 감소": 55,
+      "아머브레이크": 0,
+      "바제스": true
+     },
+     "desc": "스플딜러 이감 스턴 암브\n특강하면 암브 유닛 필요함\n[추천조합 : 베르고, 퀸]\n",
+     "stuffs": [
+      {
+       "id": "130h",
+       "count": 1
+      },
+      {
+       "id": "640h",
+       "count": 1
+      },
+      {
+       "id": "Y10h",
+       "count": 1
+      },
+      {
+       "id": "E00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "X80H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "290H",
+     "name": "(B)사보 🤍✚ (0.2스턴 이감35 깍35)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sabotr.webp",
+     "commands": [
+      "혁명군참모총장",
+      "sabo tr"
+     ],
+     "abilities": {
+      "스턴": 0.2,
+      "이동속도 감소": 35,
+      "방어력 감소": 35,
+      "발동이동속도 감소": 30,
+      "바제스": true,
+      "보스 잡기": "true"
+     },
+     "desc": "*해적선 필요\n스플딜러\n버프 개수 비례 딜 증가\n\n[추천 조합 : 버기 영원]",
+     "stuffs": [
+      {
+       "id": "T20h",
+       "count": 1
+      },
+      {
+       "id": "unit_1779015610844_6407",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "290H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "E90H",
+     "name": "(B)도플라밍고 💙🚁✚ (발동이감 발동깍60)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/joker.webp",
+     "commands": [
+      "어둠의조커",
+      "joker tr"
+     ],
+     "abilities": {
+      "발동이동속도 감소": 75,
+      "발동방어력 감소": 60,
+      "바제스": true,
+      "공중이동": "true",
+      "범위 현재 체력 퍼센트 대미지": "true"
+     },
+     "desc": "스플딜러 발동이감\n마나스킬 60깍\n얘 하나로 이감 해결됨\n단, 발동이감이라 변수 있음\n[알비다와 어울리지만 원딜이 더 좋음]",
+     "stuffs": [
+      {
+       "id": "W30h",
+       "count": 1
+      },
+      {
+       "id": "S50h",
+       "count": 1
+      },
+      {
+       "id": "N70h",
+       "count": 1
+      },
+      {
+       "id": "720h",
+       "count": 1
+      },
+      {
+       "id": "N00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "E90H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "190H",
+     "name": "(S)쵸파 💙✚ (깍50 공속30 공증100)",
+     "image": "https://media.tmo.gg/production-17d44f89-7361-407f-85f6-5753fa0c566e",
+     "commands": [
+      "순록의사!",
+      "chopper tr"
+     ],
+     "abilities": {
+      "방어력 감소": 50,
+      "공격속도 증가": 30,
+      "공격력 증가": 100,
+      "바제스": true
+     },
+     "desc": "공증100 공속 버퍼\n특강하면 공증50 없어지고 스플딜러\n\n스플 딜러랑 조합이 좋음\n보잡 능력 없어서 보잡 필수",
+     "stuffs": [
+      {
+       "id": "S30h",
+       "count": 1
+      },
+      {
+       "id": "unit_1752901441310_3608",
+       "count": 1
+      },
+      {
+       "id": "800h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "190H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1747756917990_920",
+     "name": "(S)쵸파 몬스터포인트 (깍50 공속30 공증50)",
+     "image": "https://media.tmo.gg/production-2a862ade-3b78-485e-b1e3-f67617cb990d",
+     "desc": "공증 공속 버퍼 / 스플딜러\n\n스플 딜러랑 조합이 좋음\n보잡 능력 없어서 보잡 필수",
+     "codes": [
+      "190H"
+     ],
+     "stuffs": [
+      {
+       "id": "190H",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "방어력 감소": 50,
+      "공격속도 증가": 30,
+      "공격력 증가": 50
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "F90H",
+     "name": "(A)조로 💙✚ (0.4스턴 이감30 깍30)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/zorotr.webp",
+     "commands": [
+      "최강의검사",
+      "zoro tr"
+     ],
+     "abilities": {
+      "스턴": 0.4,
+      "이동속도 감소": 30,
+      "방어력 감소": 30,
+      "바제스": true
+     },
+     "desc": "스킬딜러 이감 약한스턴\n아이템 '슈스이'로 강화 가능\n[추천 조합 : 크로커 제한, 봉쿠레 히든, 로져]",
+     "stuffs": [
+      {
+       "id": "S20h",
+       "count": 1
+      },
+      {
+       "id": "340h",
+       "count": 1
+      },
+      {
+       "id": "W10h",
+       "count": 1
+      },
+      {
+       "id": "J00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "F90H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767356628978_5789",
+     "name": "(A)조로 염왕💙(0.4스턴 이감42 깍42)",
+     "image": "https://media.tmo.gg/production-5ad24835-9cf3-4547-847d-d51ee37252fd",
+     "desc": "",
+     "codes": [
+      "TB0H"
+     ],
+     "stuffs": [
+      {
+       "id": "F90H",
+       "count": 1
+      },
+      {
+       "id": "unit_1747909742894_8934",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "방어력 감소": 42,
+      "이동속도 감소": 42,
+      "스턴": 0.4,
+      "바제스": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779054071704_519",
+     "name": "(A)베가펑크 💙✚ (공증40 공속40 이감40)",
+     "image": "https://media.tmo.gg/production-0714ae8f-cc7f-495e-9175-8836c7741326",
+     "desc": "*특성포인트 6개 있어야 제값함. 소환딜러\n물딜/마딜 둘 다 가능\n특강 : 요크(스턴)\n물딜 : 릴리스(보잡, 방깎)\n마딜 : 아틀라스(방무뎀)\n14스토리 깨면 그린블러드 획득",
+     "codes": [
+      "AA0H"
+     ],
+     "stuffs": [
+      {
+       "id": "550h",
+       "count": 1
+      },
+      {
+       "id": "R10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      },
+      {
+       "id": "unit_1779016886375_9574",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "공격력 증가": 40,
+      "공격속도 증가": 40,
+      "이동속도 감소": 40
+     },
+     "commands": [
+      "세계최고의과학자"
+     ],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779015720197_7602",
+     "name": "(A)베가펑크 💙✚ (공증40 공속40 이감40)",
+     "image": "https://media.tmo.gg/production-0714ae8f-cc7f-495e-9175-8836c7741326",
+     "desc": "*특성포인트 6개 있어야 제값함. 소환딜러\n물딜/마딜 둘 다 가능\n특강 : 요크(스턴)\n물딜 : 릴리스(보잡, 방깎)\n마딜 : 아틀라스(방무뎀)\n14스토리 깨면 그린블러드 획득",
+     "codes": [
+      "AA0H"
+     ],
+     "stuffs": [
+      {
+       "id": "550h",
+       "count": 1
+      },
+      {
+       "id": "R10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      },
+      {
+       "id": "unit_1779016653060_4000",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "공격력 증가": 40,
+      "공격속도 증가": 40,
+      "이동속도 감소": 40
+     },
+     "commands": [
+      "세계최고의과학자"
+     ],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779054276300_5909",
+     "name": "(A)베가펑크 💙✚ (공증40 공속40 이감40)",
+     "image": "https://media.tmo.gg/production-0714ae8f-cc7f-495e-9175-8836c7741326",
+     "desc": "*특성포인트 6개 있어야 제값함. 소환딜러\n물딜/마딜 둘 다 가능\n특강 : 요크(스턴)\n물딜 : 릴리스(보잡, 방깎)\n마딜 : 아틀라스(방무뎀)\n14스토리 깨면 그린블러드 획득",
+     "codes": [
+      "AA0H"
+     ],
+     "stuffs": [
+      {
+       "id": "550h",
+       "count": 1
+      },
+      {
+       "id": "R10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      },
+      {
+       "id": "unit_1779017164417_3162",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "공격력 증가": 40,
+      "공격속도 증가": 40,
+      "이동속도 감소": 40
+     },
+     "commands": [
+      "세계최고의과학자"
+     ],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779054200606_9136",
+     "name": "(A)베가펑크 💙✚ (공증40 공속40 이감40)",
+     "image": "https://media.tmo.gg/production-0714ae8f-cc7f-495e-9175-8836c7741326",
+     "desc": "*특성포인트 6개 있어야 제값함. 소환딜러\n물딜/마딜 둘 다 가능\n특강 : 요크(스턴)\n물딜 : 릴리스(보잡, 방깎)\n마딜 : 아틀라스(방무뎀)\n14스토리 깨면 그린블러드 획득",
+     "codes": [
+      "AA0H"
+     ],
+     "stuffs": [
+      {
+       "id": "550h",
+       "count": 1
+      },
+      {
+       "id": "R10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      },
+      {
+       "id": "unit_1779016993983_754",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "공격력 증가": 40,
+      "공격속도 증가": 40,
+      "이동속도 감소": 40
+     },
+     "commands": [
+      "세계최고의과학자"
+     ],
+     "selectWisp": false
+    },
+    {
+     "id": "XB0H",
+     "name": "(F)보니 🤍✚ (발동깍40 광잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/bonney.png",
+     "commands": [
+      "일그러진미래",
+      "bonney tr"
+     ],
+     "abilities": {
+      "발동방어력 감소": 40,
+      "바제스": true
+     },
+     "desc": "*뉴비 비추천\n'나이조작' 디버프\n변신했을 때 강함\n\n특강을 하면 마나를 더 많이 쓰고 딜이 쎄짐\n특강 안 하면 변신을 오래해서 특강 안 해도 괜찮음\n\n마딜로 쓰기 더 좋음\n마나스킬 변신하면 단일\n\n[추천조합 : 코알라+키쿠+ 방주맥심, 에넬 제한]\n",
+     "stuffs": [
+      {
+       "id": "550h",
+       "count": 1
+      },
+      {
+       "id": "030h",
+       "count": 1
+      },
+      {
+       "id": "W00h",
+       "count": 1
+      },
+      {
+       "id": "C10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "XB0H"
+     ],
+     "groupName": "초월 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779054466128_8565",
+     "name": "릴리스 💙 (광보잡, 깍40)",
+     "image": "https://media.tmo.gg/production-e34885d8-4f1b-40ae-a53a-eea766e9a03f",
+     "desc": "베가펑크 특포 소환",
+     "codes": [
+      "BA0H"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1779015720197_7602",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "방어력 감소": 40,
+      "보스 잡기": "true",
+      "광폭화": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779054378124_5918",
+     "name": "요크 💙 (1.1스턴)",
+     "image": "https://media.tmo.gg/production-808e1aaa-8fc9-495f-8676-670224c3f198",
+     "desc": "베가펑크 특성강화",
+     "codes": [
+      "MA0H"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1779015720197_7602",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "스턴": 1.1
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1779054533261_4748",
+     "name": "아틀라스 💙 (공폭뎀)",
+     "image": "https://media.tmo.gg/production-8e55c7e1-b603-4d3e-9530-ed0b7ef8611f",
+     "desc": "",
+     "codes": [
+      "EA0H"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1779015720197_7602",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [물딜]",
+     "abilities": {
+      "공격력 폭발형 데미지": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "불멸 [물딜]",
+   "units": [
+    {
+     "id": "A40h",
+     "name": "(B)흰수염 💖✚ (0.6스턴 깍45 발동이감60)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/whitebeardim.webp",
+     "commands": [
+      "대해적흰수염"
+     ],
+     "abilities": {
+      "스턴": 0.5,
+      "방어력 감소": 45,
+      "발동이동속도 감소": 60,
+      "바제스": true
+     },
+     "desc": "스플딜러 약한스턴\n발동이감(못믿음)\n\n[추천조합 : 쵸파 초월, 버기 영원]",
+     "stuffs": [
+      {
+       "id": "B30h",
+       "count": 1
+      },
+      {
+       "id": "Z20h",
+       "count": 1
+      },
+      {
+       "id": "T20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "A40h"
+     ],
+     "groupName": "불멸 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "J40h",
+     "name": "(A)로져 💙✚ (이감50 깍60 공증60 광잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/roger.webp",
+     "commands": [
+      "해적왕골D로져",
+      "roger im"
+     ],
+     "abilities": {
+      "이동속도 감소": 50,
+      "방어력 감소": 60,
+      "공격력 증가": 60,
+      "바제스": true,
+      "광폭화": true
+     },
+     "desc": "이동속도 감소(이감): 50\n방어력 감소(방깎): 60\n공격력 증가(공증): 60\n바제스 가능\n특성강화 시 보스잡기 능력 추가",
+     "stuffs": [
+      {
+       "id": "630h",
+       "count": 1
+      },
+      {
+       "id": "O20h",
+       "count": 1
+      },
+      {
+       "id": "V20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "J40h"
+     ],
+     "groupName": "불멸 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "M70h",
+     "name": "(A)카이도 💖🚁✚ (이감30, 공증-60, 중첩깍) ",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kaido.webp",
+     "commands": [
+      "백수의제왕카이도",
+      "kaido im"
+     ],
+     "abilities": {
+      "이동속도 감소": 60,
+      "중첩방어력 감소": 30,
+      "바제스": "true",
+      "공격력 증가": -75,
+      "공중이동": "true"
+     },
+     "desc": "스플딜러, 중첩방깎\n주변 아군 공격력 감소 30%\n(특강시 60%)\n주변 적 이동속도 감소 60%\n(특강시 30%)\n\n공속이 느려서 공속 챙기면 좋음\n[추천조합 : 쵸파 초월, 알비다 ]",
+     "stuffs": [
+      {
+       "id": "W20h",
+       "count": 1
+      },
+      {
+       "id": "N20h",
+       "count": 1
+      },
+      {
+       "id": "HA0h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "M70h",
+      "DA0h"
+     ],
+     "groupName": "불멸 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "C40h",
+     "name": "(C)거프 💙✚ (1.1스턴 깍-15)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/garpim.webp",
+     "commands": [
+      "해군영웅거프",
+      "garp im"
+     ],
+     "abilities": {
+      "스턴": 1.2,
+      "방어력 감소": -15,
+      "보스 잡기": true,
+      "바제스": "true"
+     },
+     "desc": "마나스킬(범위전퍼 5)\n바제스 클리어 가능\n범위딜러\n버프 개수 비례 딜 증가",
+     "stuffs": [
+      {
+       "id": "V20h",
+       "count": 1
+      },
+      {
+       "id": "E30h",
+       "count": 1
+      },
+      {
+       "id": "W20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "C40h"
+     ],
+     "groupName": "불멸 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761060002112_2027",
+     "name": "(C)불릿 💙 (깍40 이감20 암브)",
+     "image": "https://media.tmo.gg/production-520a7221-0840-45a3-b37e-81dc31f26400",
+     "desc": "흔함 유닛을 써서 강화\n스플딜러\n방어력 감소 강화 우선\n방어력 감소 : 레전더리\n공격력, 공속 : 유니크\n필수\n보스 못 잡으니 보잡 유닛 필요함",
+     "codes": [
+      "180h"
+     ],
+     "stuffs": [
+      {
+       "id": "U20h",
+       "count": 1
+      },
+      {
+       "id": "V20h",
+       "count": 1
+      },
+      {
+       "id": "930h",
+       "count": 1
+      }
+     ],
+     "groupName": "불멸 [물딜]",
+     "abilities": {
+      "아머브레이크": "ture",
+      "이동속도 감소": 20,
+      "방어력 감소": 40
+     },
+     "commands": [
+      "괴물의후계자"
+     ],
+     "selectWisp": false
+    },
+    {
+     "id": "940h",
+     "name": "(D)레일리 💙✚ (깍20 공속45 암브 흡수)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/rayleighim.webp",
+     "commands": [
+      "명왕실버즈레일리",
+      "rayleigh im"
+     ],
+     "abilities": {
+      "방어력 감소": 25,
+      "공격속도 증가": 45,
+      "아머브레이크": "true",
+      "바제스": true,
+      "유닛삭제": "true"
+     },
+     "desc": "*레일리 희귀함 필요*\n스플딜러, 공속버프, 삭제\n\n유닛 흡수해서 생기는 노획물을 판매하면 랜덤 위습이 생김. 유닛을 더 만들 수 있음\n보잡, 이감, 스턴이 없고 깍도 낮아서 뉴비에게 비추천",
+     "stuffs": [
+      {
+       "id": "A30h",
+       "count": 1
+      },
+      {
+       "id": "230h",
+       "count": 1
+      },
+      {
+       "id": "Y20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "940h"
+     ],
+     "groupName": "불멸 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "F40h",
+     "name": "(D)스코퍼가반 💙✚ (단일깍60 광보잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/gaban.webp",
+     "commands": [
+      "역전의강자",
+      "gaban im"
+     ],
+     "abilities": {
+      "단일방어력 감소": 60,
+      "보스 잡기": true,
+      "광폭화": true,
+      "바제스": "true"
+     },
+     "desc": "단일방어력감소: 60(카르가라 중복x)\n단일컨 하는게 강함\n특성강화시 공격력비례 라인딜(공증 매우중요)\n[추천 조합 : 쵸파 초월]\n\n바제스 클리어 가능",
+     "stuffs": [
+      {
+       "id": "330h",
+       "count": 1
+      },
+      {
+       "id": "S20h",
+       "count": 1
+      },
+      {
+       "id": "530h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "F40h"
+     ],
+     "groupName": "불멸 [물딜]",
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "제한됨 [물딜]",
+   "units": [
+    {
+     "id": "I70h",
+     "name": "(A)카타쿠리 💖✚ (깍30 체젠2.85)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/katakuri.webp",
+     "abilities": {
+      "방어력 감소": 30,
+      "체력 재생": 2.85,
+      "보스 잡기": true,
+      "광폭화": true,
+      "바제스": "true"
+     },
+     "desc": "스킬딜러 체젠버프\n스토리좋음 약한보잡\n\n\n[추천조합 : 모비딕호, 샤크 세라핌, 로빈초월]\n",
+     "stuffs": [
+      {
+       "id": "H30h",
+       "count": 1
+      },
+      {
+       "id": "X10h",
+       "count": 1
+      },
+      {
+       "id": "I20h",
+       "count": 1
+      },
+      {
+       "id": "C10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "I70h"
+     ],
+     "groupName": "제한됨 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "Q80h",
+     "name": "(B)알비다 💙 (깍25,암브,넉백,공증)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/alvida.png",
+     "abilities": {
+      "방어력 감소": 25,
+      "아머브레이크": 1,
+      "공격력 증가": 33,
+      "바제스": true,
+      "범위 잃은 체력 퍼센트 대미지": "true"
+     },
+     "desc": "*조합에 특성포인트 4개 필요\n넉백 스킬보조딜러\n풀이감일 때 혼자 스턴 역할 가능(위치 선정 중요)\n[추천 조합 : 징베 초월, 킹 제한, 로져, 도플라밍고 초월 ]\n",
+     "stuffs": [
+      {
+       "id": "X20h",
+       "count": 1
+      },
+      {
+       "id": "H20h",
+       "count": 1
+      },
+      {
+       "id": "H40h",
+       "count": 1
+      },
+      {
+       "id": "510h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Q80h"
+     ],
+     "groupName": "제한됨 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "F50h",
+     "name": "(A)크로커다일 💖✚ (0.5스턴 이감40 깍25)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/crocodileltd.webp",
+     "abilities": {
+      "스턴": 0.5,
+      "이동속도 감소": 40,
+      "방어력 감소": 25,
+      "바제스": true
+     },
+     "desc": "약한스킬딜러\n이감, 스턴, 방깎을 챙겨줘서 물딜에서 두루두루 쓰기 좋음\n",
+     "stuffs": [
+      {
+       "id": "H20h",
+       "count": 1
+      },
+      {
+       "id": "Z30h",
+       "count": 1
+      },
+      {
+       "id": "W50h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "F50h"
+     ],
+     "groupName": "제한됨 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "IA0h",
+     "name": "(D)킹 💙🚁✚ (발동깍35, 암브)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kingltd.webp",
+     "abilities": {
+      "발동방어력 감소": 34,
+      "바제스": true,
+      "아머브레이크": 0.1,
+      "공중이동": "true"
+     },
+     "desc": "스플딜러 발동방깎\n*암브 필수\n아머브레이크가 쌓여야 쎄기 때문에 암브 필수\n뉴비에게 비추천\n[추천조합 : 징베 초월, 베르고, 스모커 전설]",
+     "stuffs": [
+      {
+       "id": "HA0h",
+       "count": 1
+      },
+      {
+       "id": "U20h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884970331_9084",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "IA0h"
+     ],
+     "groupName": "제한됨 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "I50h",
+     "name": "(D)레베카 💖✚ (깍38 발동이감60)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/rebecca.webp",
+     "abilities": {
+      "방어력 감소": 38,
+      "발동이동속도 감소": 60,
+      "바제스": true
+     },
+     "desc": "방어력감소: 38\n발동이감: 60\n바제스 가능",
+     "stuffs": [
+      {
+       "id": "T30h",
+       "count": 1
+      },
+      {
+       "id": "S50h",
+       "count": 1
+      },
+      {
+       "id": "730h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "I50h"
+     ],
+     "groupName": "제한됨 [물딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1745689336668_9114",
+     "name": "(D)마르코 불사조폼 💖🚁✚ (스플딜 이감60+체젠)",
+     "image": "https://media.tmo.gg/production-f2b1a176-7006-4fca-80b2-9cd797f63033",
+     "desc": "*아이템 '불사조의 깃털' 필요\n불사조폼[물딜]\n이감45(특강60)\n체젠오라 스플딜러\n딜은 쎈데 방깎이 없어서 조합 맞추기 힘들기 때문에 뉴비에게 추천 안 함\n\n[추천조합 : 로빈초월, 카타쿠리, 모비딕호]",
+     "codes": [
+      "Q90h"
+     ],
+     "stuffs": [
+      {
+       "id": "T20h",
+       "count": 1
+      },
+      {
+       "id": "Y00I",
+       "count": 1
+      },
+      {
+       "id": "unit_1752901441310_3608",
+       "count": 1
+      }
+     ],
+     "groupName": "제한됨 [물딜]",
+     "abilities": {
+      "이동속도 감소": 60,
+      "체력 재생": 4,
+      "바제스": "true",
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "영원 [물딜]",
+   "units": [
+    {
+     "id": "B50h",
+     "name": "(B)카벤딧슈 💙✚  (1스턴 깍35 스플 암브)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/cavendish.webp",
+     "commands": [
+      "해적왕자",
+      "cavendish et"
+     ],
+     "abilities": {
+      "스턴": 1,
+      "방어력 감소": 35,
+      "아머브레이크": 3,
+      "바제스": "true",
+      "보스 잡기": true
+     },
+     "desc": "스플딜러 단일암브 범위암브3\n보잡능력 있음\n",
+     "stuffs": [
+      {
+       "id": "C30h",
+       "count": 1
+      },
+      {
+       "id": "540h",
+       "count": 1
+      },
+      {
+       "id": "T30h",
+       "count": 1
+      },
+      {
+       "id": "V00h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "B50h"
+     ],
+     "groupName": "영원 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "A50h",
+     "name": "(D)버기 ✚ (0.5스턴 이감25 깍30 공속65 공증75)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/buggyet.webp",
+     "commands": [
+      "천냥광대",
+      "buggy et"
+     ],
+     "abilities": {
+      "스턴": 0.5,
+      "방어력 감소": 41,
+      "공격속도 증가": 65,
+      "공격력 증가": 78,
+      "이동속도 감소": 25,
+      "바제스": true
+     },
+     "desc": "소환딜러 버퍼\n공증, 공속 버프\n스플딜러랑 잘 어울림\n\n특강시 광보잡, 깍5, 스턴, 보조딜 불멸유닛 소환(보스, 광폭화, 스토리에만 사용가능)(지속시간 15초, 쿨타임 30초)\n\n매우 비싸서 만들기 힘들기 때문에 뉴비에게 추천 안 함",
+     "stuffs": [
+      {
+       "id": "P20h",
+       "count": 1
+      },
+      {
+       "id": "Y30h",
+       "count": 1
+      },
+      {
+       "id": "920h",
+       "count": 1
+      },
+      {
+       "id": "Z10h",
+       "count": 1
+      },
+      {
+       "id": "510h",
+       "count": 1
+      },
+      {
+       "id": "410h",
+       "count": 1
+      },
+      {
+       "id": "010h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "A50h"
+     ],
+     "groupName": "영원 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "KB0H",
+     "name": "(B)니카(루초) 🤍🚁 (1스턴 깍35 공속35)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/nika.webp",
+     "commands": [
+      "태양의신",
+      "nika et"
+     ],
+     "abilities": {
+      "스턴": 1,
+      "방어력 감소": 35,
+      "공격속도 증가": 25,
+      "바제스": true,
+      "공중이동": "true"
+     },
+     "desc": "스플딜러 보스잡기\n단일스턴 범위스턴\n매우 강력해서 방깍이 낮아도 가능함\n매우 비쌈\n적 이속이 빠를수록 쎄짐",
+     "stuffs": [
+      {
+       "id": "990H",
+       "count": 1
+      },
+      {
+       "id": "C30h",
+       "count": 1
+      },
+      {
+       "id": "D20h",
+       "count": 1
+      },
+      {
+       "id": "K00h",
+       "count": 1
+      },
+      {
+       "id": "700I",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "KB0H"
+     ],
+     "groupName": "영원 [물딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "KB0H_",
+     "name": "(B)니카(뱀초) 🤍🚁 (1스턴 깍35 공속35)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/nika.webp",
+     "commands": [
+      "태양의신",
+      "nika et"
+     ],
+     "abilities": {
+      "스턴": 1,
+      "방어력 감소": 35,
+      "공격속도 증가": 25,
+      "바제스": true,
+      "공중이동": "true"
+     },
+     "desc": "스플딜러 보스잡기\n단일스턴 범위스턴\n매우 강력해서 방깍이 낮아도 가능함\n매우 비쌈\n적 이속이 빠를수록 쎄짐",
+     "stuffs": [
+      {
+       "id": "2B0H",
+       "count": 1
+      },
+      {
+       "id": "C30h",
+       "count": 1
+      },
+      {
+       "id": "D20h",
+       "count": 1
+      },
+      {
+       "id": "K00h",
+       "count": 1
+      },
+      {
+       "id": "700I",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "KB0H_"
+     ],
+     "groupName": "영원 [물딜]",
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "초월 [마딜]",
+   "units": [
+    {
+     "id": "090H",
+     "name": "(F)검은수염 💖✚ (뎀증35, 범현퍼2.5, 발이감80)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/teachtr.webp",
+     "commands": [
+      "치밀하고비열한어둠 / teach tr"
+     ],
+     "abilities": {
+      "발동이동속도 감소": 75,
+      "모든피해증가": 20,
+      "단일마법 대미지 증가": 15,
+      "바제스": true,
+      "광폭화": true
+     },
+     "desc": "*뉴비 절대 비추천\n모든피해증가: 10\n단일마법 데미지 증가(단일마뎀증폭): 10\n[특강시 모피증20 + 마뎀증15]\n범위 적 현재 체력 데미지(범위현퍼): 2.5%\n한마리씩 끌어당겨서 단일 유닛이랑 같이 공격\n광폭화 버프제거",
+     "stuffs": [
+      {
+       "id": "U20h",
+       "count": 1
+      },
+      {
+       "id": "B30h",
+       "count": 1
+      },
+      {
+       "id": "610h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "090H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "V80H",
+     "name": "(S)나미 ✚ (발동이감45, 라인딜)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/namitr.webp",
+     "commands": [
+      "날씨는맑음",
+      "nami tr"
+     ],
+     "abilities": {
+      "발동이동속도 감소": 45,
+      "범위 전체 체력 퍼센트 대미지": 0,
+      "바제스": "ture"
+     },
+     "desc": "골드획득량 증가\n탐색 보상 증가\n마뎀깡딜러\n발동이감(믿음직)",
+     "stuffs": [
+      {
+       "id": "P20h",
+       "count": 1
+      },
+      {
+       "id": "930h",
+       "count": 1
+      },
+      {
+       "id": "P00h",
+       "count": 1
+      },
+      {
+       "id": "110h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "V80H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "U80H",
+     "name": "(B)시라호시 💙🚁✚ (1.3스턴)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shirahoshi.webp",
+     "commands": [
+      "해왕류를다스리는인어공주",
+      "shirahoshi tr"
+     ],
+     "abilities": {
+      "스턴": 1.3,
+      "바제스": true,
+      "공중이동": "true"
+     },
+     "desc": "스턴 잃퍼뎀\n특강하려면 30라 안으로 빨리 뽑아야함(성장형)\n기록지침 항해목표를 깨면 경험치 얻음(미리 깨도 됨)\n",
+     "stuffs": [
+      {
+       "id": "G30h",
+       "count": 1
+      },
+      {
+       "id": "R30h",
+       "count": 1
+      },
+      {
+       "id": "O10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "U80H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "590H",
+     "name": "(S)아카이누 🤍✚ (발동이감 광보잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/akainutr.webp",
+     "commands": [
+      "해군원수붉은개",
+      "akainu tr"
+     ],
+     "abilities": {
+      "발동이동속도 감소": 12,
+      "보스 잡기": true,
+      "바제스": true,
+      "광폭화": true
+     },
+     "desc": "*뉴비 추천\n라인딜 광보잡",
+     "stuffs": [
+      {
+       "id": "MC0h",
+       "count": 1
+      },
+      {
+       "id": "Z30h",
+       "count": 1
+      },
+      {
+       "id": "J10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "590H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "N50H",
+     "name": "(S)타시기 💙✚ (암브, 물마가능)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/tashigitr.webp",
+     "commands": [
+      "해군의홍일점",
+      "tashigi tr"
+     ],
+     "abilities": {
+      "아머브레이크": 1,
+      "보스 잡기": "true",
+      "바제스": "true"
+     },
+     "desc": "물딜/마딜 가능\n라인딜 보잡\n[추천조합(마딜) : 코알라, 베어 세라핌]\n\n*A급 물딜\n스킬딜러 암브 보잡",
+     "stuffs": [
+      {
+       "id": "E30h",
+       "count": 1
+      },
+      {
+       "id": "830h",
+       "count": 1
+      },
+      {
+       "id": "F10h",
+       "count": 1
+      },
+      {
+       "id": "E00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "N50H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "H90H",
+     "name": "(S)상디 💙🚁✚(단일, 발동이감50)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/sanjitr.webp",
+     "commands": [
+      "지옥에서돌아온자",
+      "sanji tr"
+     ],
+     "abilities": {
+      "단일": 1,
+      "발동이동속도 감소": 50,
+      "바제스": true,
+      "공중이동": "true"
+     },
+     "desc": "단일 라인딜 공중이동\n단일 안 쳐도 라인딜 좋은 편\n특강 해주는 걸 추천\n특강하면 제르마로 변함",
+     "stuffs": [
+      {
+       "id": "430h",
+       "count": 1
+      },
+      {
+       "id": "H30h",
+       "count": 1
+      },
+      {
+       "id": "P00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "H90H",
+      "G90H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767886116631_3690",
+     "name": "(S)상디 제르마(공속15/단일/발동이감50)",
+     "image": "https://media.tmo.gg/production-0e1a8d1c-342c-4133-a3ab-0a9b420da72f",
+     "desc": "단일 라인딜 공중이동\n단일 안 쳐도 라인딜 좋은 편\n특강 해주는 걸 추천\n특강하면 제르마로 변함",
+     "codes": [
+      "G90H"
+     ],
+     "stuffs": [
+      {
+       "id": "H90H",
+       "count": 1
+      }
+     ],
+     "groupName": "초월 [마딜]",
+     "abilities": {
+      "단일": 1,
+      "발동이동속도 감소": 55,
+      "공격속도 증가": 15,
+      "바제스": "ture"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "2B0H",
+     "name": "(A)뱀초 💙🚁✚ (공폭뎀, 광보잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/snakeman.webp",
+     "commands": [
+      "다섯번째황제",
+      "snakeman tr"
+     ],
+     "abilities": {
+      "바제스": true,
+      "보스 잡기": "true",
+      "광폭화": "true",
+      "공중이동": "true",
+      "공격력 폭발형 데미지": 0
+     },
+     "desc": "적 이동속도가 높을 수록 스킬 대미지 증가(이감 있어도 강함)\n광보잡(특성강화)\n\n[추천조합 : 센고쿠 불멸]",
+     "stuffs": [
+      {
+       "id": "Y20h",
+       "count": 1
+      },
+      {
+       "id": "U30h",
+       "count": 1
+      },
+      {
+       "id": "L50h",
+       "count": 1
+      },
+      {
+       "id": "K00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "2B0H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "Y80H",
+     "name": "(B)프랑키 💙✚ (마젠5+써니호)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/frankytr.webp",
+     "commands": [
+      "무적의아이언파이러츠",
+      "franky tr"
+     ],
+     "abilities": {
+      "마나 재생": 5,
+      "바제스": true,
+      "범위 전체 체력 퍼센트 대미지": "true"
+     },
+     "desc": "써니호 마나 조절 필요(써니호 2대가 번갈아가면서 마나 스킬 사용하게 조절)\n마나스킬딜러 마나리젠\n\n[추천조합 : 코알라, 방주맥심, 에넬 제한, 반더데켄, 키쿠, 시류]",
+     "stuffs": [
+      {
+       "id": "030h",
+       "count": 1
+      },
+      {
+       "id": "N70h",
+       "count": 1
+      },
+      {
+       "id": "320h",
+       "count": 1
+      },
+      {
+       "id": "G10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Y80H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "Z80H",
+     "name": "(B)샹크스 💙✚ (2스턴)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shankstr.webp",
+     "commands": [
+      "정상해전종결자",
+      "shanks tr"
+     ],
+     "abilities": {
+      "스턴": 2,
+      "바제스": true
+     },
+     "desc": "라인딜, 우수한 스턴\n특강(보잡)\n단일을 칠 거면 검은수염 전설 필요함\n[추천조합 : 에이스 영원, 빅맘, 에넬 제한]",
+     "stuffs": [
+      {
+       "id": "530h",
+       "count": 1
+      },
+      {
+       "id": "340h",
+       "count": 1
+      },
+      {
+       "id": "D20h",
+       "count": 1
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Z80H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "I90H",
+     "name": "(A)브룩 💙🚁✚ (끝딜, 이감20, 마방깍3)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/brooktr.webp",
+     "commands": [
+      "소울킹",
+      "brook tr"
+     ],
+     "abilities": {
+      "이동속도 감소": 15,
+      "마법 방어력 감소": 3,
+      "끝딜": 1.5,
+      "바제스": true,
+      "공중이동": "true"
+     },
+     "desc": "끝딜 마뎀증\n이감15+맵전체이감5\n특상 시 미니라분 소환\n미니라분 : 공속 이감12",
+     "stuffs": [
+      {
+       "id": "Q20h",
+       "count": 1
+      },
+      {
+       "id": "440h",
+       "count": 1
+      },
+      {
+       "id": "K50h",
+       "count": 1
+      },
+      {
+       "id": "B00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "I90H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "5B0H",
+     "name": "(S)키자루 🚩💙✚ (1스턴 블링크)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kizarutr.webp",
+     "commands": [
+      "해군대장노란원숭이",
+      "kizaru tr"
+     ],
+     "abilities": {
+      "스턴": 1,
+      "바제스": true,
+      "순간이동": "true"
+     },
+     "desc": "*레일리 희귀함 필요\n라인딜 스턴 보잡\n특포를 사용해서 성장함\n[추천조합 : 항법-특성공학]",
+     "stuffs": [
+      {
+       "id": "130h",
+       "count": 1
+      },
+      {
+       "id": "A30h",
+       "count": 1
+      },
+      {
+       "id": "R10h",
+       "count": 1
+      },
+      {
+       "id": "110h",
+       "count": 1
+      },
+      {
+       "id": "610h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "5B0H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "OC0H",
+     "name": "(A)코비 💖🚁✚ (단일)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/koby.webp",
+     "commands": [
+      "해군의미래",
+      "koby tr"
+     ],
+     "abilities": {
+      "공격속도 증가": 10,
+      "단일": 1,
+      "바제스": "true",
+      "공중이동": "true",
+      "순간이동": "true",
+      "공격력 폭발형 데미지": true
+     },
+     "desc": "*성장형이라 일찍 뽑아야함\n라인 폭뎀 10 감소\n라인딜 공폭딜\n버프 개수 비례 딜증가\n[추천조합 : 네코, 드래곤 전설, 피셔, 토키, 모비딕]\n*마나 리젠 버프는 안 받음",
+     "stuffs": [
+      {
+       "id": "MC0h",
+       "count": 1
+      },
+      {
+       "id": "E30h",
+       "count": 1
+      },
+      {
+       "id": "Q10h",
+       "count": 1
+      },
+      {
+       "id": "I10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "OC0H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "4B0H",
+     "name": "(B)키드 💖✚ (0.2스턴, 이감33)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/kidtr.webp",
+     "commands": [
+      "신세대의이단아",
+      "kid tr"
+     ],
+     "abilities": {
+      "이동속도 감소": 33,
+      "바제스": true,
+      "스턴": 0.2
+     },
+     "desc": "라인딜 이감 체력스킬\n체젠 있으면 1스턴됨\n\n[추천조합 : 마르코제한됨, 아냐, 베티, 모비딕호]",
+     "stuffs": [
+      {
+       "id": "Z90h",
+       "count": 1
+      },
+      {
+       "id": "540h",
+       "count": 1
+      },
+      {
+       "id": "L20h",
+       "count": 1
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      },
+      {
+       "id": "Y00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "4B0H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "W80H",
+     "name": "(B)루치 ✚ (단일2, 광잡, 폭뎀증10)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/luccitr.webp",
+     "commands": [
+      "검은정의를좇는하얀새",
+      "lucci tr"
+     ],
+     "abilities": {
+      "단일": 2,
+      "바제스": true,
+      "광폭화": true,
+      "순간이동": "true",
+      "폭발형 대미지 증폭": 10
+     },
+     "desc": "뉴비 단일 연습용으로 좋음\n단일 폭뎀증 순간이동\n*폭발형 데미지(폭뎀 : 대부분의 단일, 끝딜 유닛이 가지고 있음. \n물리 데미지, 마법 데미지, 고정 데미지처럼 데미지의 한 종류. 폭발형 데미지 증가에 영향을 받음)",
+     "stuffs": [
+      {
+       "id": "R20h",
+       "count": 1
+      },
+      {
+       "id": "M30h",
+       "count": 1
+      },
+      {
+       "id": "S00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "W80H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "690H",
+     "name": "(B)로우 🤍✚ (발동이감40, 공폭뎀, 범퍼, 광잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/lawtr.webp",
+     "commands": [
+      "백개의심장을바친자",
+      "law tr"
+     ],
+     "abilities": {
+      "발동이동속도 감소": 40,
+      "범위 현재 체력 퍼센트 대미지": 0,
+      "바제스": true,
+      "광폭화": true,
+      "순간이동": "true",
+      "공격력 폭발형 데미지": 0
+     },
+     "desc": "폭뎀 > 고뎀(특강)\n현재 체력 비례 범위딜\n발동이감(보통)\n\n",
+     "stuffs": [
+      {
+       "id": "C30h",
+       "count": 1
+      },
+      {
+       "id": "830h",
+       "count": 1
+      },
+      {
+       "id": "C00h",
+       "count": 2
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "690H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "790H",
+     "name": "(C)아오키지 💙✚ (1.2스턴, 이감70, 폭뎀증20)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/aokijitr.webp",
+     "commands": [
+      "전해군대장푸른꿩",
+      "aokiji tr"
+     ],
+     "abilities": {
+      "스턴": 1.2,
+      "이동속도 감소": 70,
+      "폭발형 대미지 증폭": 10
+     },
+     "desc": "스턴 이감 폭뎀증\n혼자 스턴 가능\n딜이 약해서 단끝과 조합이 좋음",
+     "stuffs": [
+      {
+       "id": "I30h",
+       "count": 1
+      },
+      {
+       "id": "140h",
+       "count": 1
+      },
+      {
+       "id": "S00h",
+       "count": 1
+      },
+      {
+       "id": "E00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884940750_9880",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "790H",
+      "1B0H"
+     ],
+     "groupName": "초월 [마딜]",
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "불멸 [마딜]",
+   "units": [
+    {
+     "id": "Q40h",
+     "name": "(S)빅맘 💖🚁✚ (이감70->40*특강시)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/bigmam.webp",
+     "commands": [
+      "탐식의강철풍선",
+      "bigmom im"
+     ],
+     "abilities": {
+      "이동속도 감소": 40,
+      "유닛삭제": "true",
+      "공중이동": "true"
+     },
+     "desc": "라인딜러\n이감70 > 40(특강) + 딜증가\n쉽고 쎔\n[추천 조합 : 토키 ]",
+     "stuffs": [
+      {
+       "id": "330h",
+       "count": 1
+      },
+      {
+       "id": "H30h",
+       "count": 1
+      },
+      {
+       "id": "S30h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "Q40h"
+     ],
+     "groupName": "불멸 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "E40h",
+     "name": "(A)센고쿠 💖✚ (1.1스턴,공증,공폭딜, 현퍼)",
+     "image": "https://media.tmo.gg/production-58ad6cc1-b8a6-4988-88d6-a86dcaab3912",
+     "commands": [
+      "부처님센고쿠",
+      "sengoku im"
+     ],
+     "abilities": {
+      "스턴": 1.1,
+      "공격력 증가": 33,
+      "범위 현재 체력 퍼센트 대미지": 0,
+      "공격력 폭발형 데미지": 0
+     },
+     "desc": "현재 체력 비례 범위 퍼센트딜 스턴 공폭뎀\n특성강화(추가 스턴)\n\n[추천 조합 : 상디 초월, 모비딕호 ]",
+     "stuffs": [
+      {
+       "id": "630h",
+       "count": 1
+      },
+      {
+       "id": "330h",
+       "count": 1
+      },
+      {
+       "id": "R20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "E40h"
+     ],
+     "groupName": "불멸 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767886057577_8465",
+     "name": "(A)센고쿠 💖 (1.9스턴, 공증33, 공폭뎀, 범현퍼)",
+     "image": "https://media.tmo.gg/production-d96514fa-5787-448d-8895-5c5ae3a63ae3",
+     "desc": "현재 체력 비례 범위 퍼센트딜 스턴 공폭뎀\n특성강화(추가 스턴)\n\n[추천 조합 : 상디 초월, 모비딕호 ]",
+     "codes": [
+      "MB0h"
+     ],
+     "stuffs": [
+      {
+       "id": "E40h",
+       "count": 1
+      }
+     ],
+     "groupName": "불멸 [마딜]",
+     "abilities": {
+      "스턴": 1.9,
+      "공격력 증가": 33,
+      "범위 현재 체력 퍼센트 대미지": 0,
+      "공격력 폭발형 데미지": 0
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "G40h",
+     "name": "(B)제트 💙✚ (이감35, 광보잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/zephyrim.webp",
+     "commands": [
+      "z im"
+     ],
+     "abilities": {
+      "이동속도 감소": 35,
+      "보스 잡기": true,
+      "바제스": true,
+      "광폭화": true,
+      "순간이동": "true"
+     },
+     "desc": "라인딜 보잡 이감\n특강 시 공속 필요\n\n[추천조합 : 로우 전설+발라티에, 토키]",
+     "stuffs": [
+      {
+       "id": "I30h",
+       "count": 1
+      },
+      {
+       "id": "X20h",
+       "count": 1
+      },
+      {
+       "id": "730h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "G40h"
+     ],
+     "groupName": "불멸 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "D40h",
+     "name": "(C)드래곤 💙✚ (폭뎀증, 1.4스, 공속20, 폭뎀증20)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/dragonim.webp",
+     "commands": [
+      "폭풍을몰아오는바람",
+      "dragon im"
+     ],
+     "abilities": {
+      "스턴": 1.4,
+      "공격속도 증가": 20,
+      "폭발형 대미지 증폭": 20,
+      "보스 잡기": "true",
+      "유닛삭제": "true"
+     },
+     "desc": "스턴 공속버프 끝딜 삭제 폭뎀증(폭발형데미지증가)\n약한라인딜\n단끝 유닛 조합해서 적  한마리씩 잡아야함\n난이도 때문에 C\n[추천조합 : 루치 초월",
+     "stuffs": [
+      {
+       "id": "W20h",
+       "count": 1
+      },
+      {
+       "id": "030h",
+       "count": 1
+      },
+      {
+       "id": "Z90h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "D40h"
+     ],
+     "groupName": "불멸 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "B40h",
+     "name": "(B)시키 💙🚁✚ (1.9스턴, 암브)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shikiim.webp",
+     "commands": [
+      "천신금사자시키",
+      "shiki im"
+     ],
+     "abilities": {
+      "스턴": 1.9,
+      "바제스": true,
+      "공중이동": "true",
+      "아머브레이크": "true"
+     },
+     "desc": "공중이동 스턴\n마나스킬(마뎀증폭15)\n특강(발동이감+라인딜)\n마딜은 특강 안 해도 씀\n\n*물딜로 쓸 때는 특성강화 필수. '해적선'을 소모해 스킬 최대 3회 강화\n+발동이감 35%(믿음직)\n+범위 물딜\n물딜로 사용 시 S급",
+     "stuffs": [
+      {
+       "id": "930h",
+       "count": 1
+      },
+      {
+       "id": "430h",
+       "count": 1
+      },
+      {
+       "id": "F30h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "B40h"
+     ],
+     "groupName": "불멸 [마딜]",
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "제한됨 [마딜]",
+   "units": [
+    {
+     "id": "E50h",
+     "name": "(S)에넬 💙✚ (마방깍, 마젠1.5)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/enelltd.webp",
+     "abilities": {
+      "마나 재생": 1.5,
+      "발동이동속도 감소": 35,
+      "바제스": true,
+      "순간이동": "true",
+      "마법 방어력 감소": 18
+     },
+     "desc": "라인딜 마나리젠 발동이감\n광보잡\n\n[추천조합 : 프랑키 초월, 베가펑크 ]",
+     "stuffs": [
+      {
+       "id": "830h",
+       "count": 1
+      },
+      {
+       "id": "X30h",
+       "count": 1
+      },
+      {
+       "id": "P00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "E50h"
+     ],
+     "groupName": "제한됨 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "O80h",
+     "name": "(C)마르코 인간폼 💖🚁✚ (이감60 체젠 단일)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/marcoltd.png",
+     "abilities": {
+      "단일": 1.5,
+      "이동속도 감소": 60,
+      "체력 재생": 6,
+      "바제스": "true",
+      "공중이동": "true"
+     },
+     "desc": "*아이템 '불사조의 깃털' 필요\n인간폼 : 마딜\n단일 이감45(특강60)\n\n[추천조합 : 키드 초월, 빅맘, 캐럿 변이]",
+     "stuffs": [
+      {
+       "id": "T20h",
+       "count": 1
+      },
+      {
+       "id": "Y00I",
+       "count": 1
+      },
+      {
+       "id": "unit_1752901441310_3608",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "O80h"
+     ],
+     "groupName": "제한됨 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "480h",
+     "name": "(C)시노부 💖✚ (이감30 끝딜 광보잡)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/shinobu.webp",
+     "abilities": {
+      "끝딜": 1.5,
+      "이동속도 감소": 30,
+      "보스 잡기": true,
+      "광폭화": true,
+      "순간이동": "true"
+     },
+     "desc": "끝딜 보잡 이감\n보잡은 괜찮은데 광폭이 약함. 라인딜 부족.\n[추천조합 : 나미전설, 캐럿 ]",
+     "stuffs": [
+      {
+       "id": "240h",
+       "count": 1
+      },
+      {
+       "id": "230h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "480h"
+     ],
+     "groupName": "제한됨 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "040h",
+     "name": "(F)아인 ✚ (광잡, 삭제)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/ain.webp",
+     "abilities": {
+      "광폭화": true,
+      "유닛삭제": "true",
+      "순간이동": "true"
+     },
+     "desc": "*뉴비 비추천\n고유능력(뒤로뒤로)\n블링크 광폭\n\n[추천 조합 : 아인(2~3마리 같이 쓰면 좋음) ] \n",
+     "stuffs": [
+      {
+       "id": "B20h",
+       "count": 1
+      },
+      {
+       "id": "W30h",
+       "count": 1
+      },
+      {
+       "id": "S10h",
+       "count": 1
+      },
+      {
+       "id": "010h",
+       "count": 3
+      }
+     ],
+     "codes": [
+      "040h"
+     ],
+     "groupName": "제한됨 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "G50h",
+     "name": "(D)레드필드 💖🚁✚ (전퍼 끝딜 41라이전조합)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/redfield.webp",
+     "abilities": {
+      "끝딜": 1.5,
+      "범위 전체 체력 퍼센트 대미지": 0,
+      "보스 잡기": true,
+      "바제스": true,
+      "순간이동": "true"
+     },
+     "desc": "*41라운드 이전에만 조합 가능\n범위끝딜 끝딜 특강(잃퍼)",
+     "stuffs": [
+      {
+       "id": "Z20h",
+       "count": 1
+      },
+      {
+       "id": "O30h",
+       "count": 1
+      },
+      {
+       "id": "unit_1752901441310_3608",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "G50h"
+     ],
+     "groupName": "제한됨 [마딜]",
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "영원 [마딜]",
+   "units": [
+    {
+     "id": "850h",
+     "name": "(B)미호크 💙✚(이감45, 공폭뎀, 폭뎀증10)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/mihawket.webp",
+     "commands": [
+      "매의눈미호크",
+      "mihawk et"
+     ],
+     "abilities": {
+      "이동속도 감소": 45,
+      "바제스": true,
+      "공격력 폭발형 데미지": 0
+     },
+     "desc": "*해적선 2척 필요\n공폭딜 단일스턴\n보잡 성능 없어서 보잡 유닛 필요함\n\n[추천조합]\n1. 공폭딜 공증 조합\n네코마, 피셔\n2. 마나리젠 조합\n프랑키 초월, 베가펑크",
+     "stuffs": [
+      {
+       "id": "840h",
+       "count": 1
+      },
+      {
+       "id": "340h",
+       "count": 1
+      },
+      {
+       "id": "620h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 2
+      }
+     ],
+     "codes": [
+      "850h"
+     ],
+     "groupName": "영원 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "950h",
+     "name": "(A)에이스 💙✚ (끝딜, 이감45)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/aceet.webp",
+     "commands": [
+      "화권의에이스",
+      "ace et"
+     ],
+     "abilities": {
+      "이동속도 감소": 45,
+      "바제스": true
+     },
+     "desc": "라인딜 이감\n\n[추천 조합 : 샹크스 초월, 에넬 제함, 시키 불멸 ]\n",
+     "stuffs": [
+      {
+       "id": "unit_1779015467592_9245",
+       "count": 1
+      },
+      {
+       "id": "T20h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "950h"
+     ],
+     "groupName": "영원 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "760h",
+     "name": "(S)우타 🤍✚ (0.4스턴 물마가능 공속15 이감45 공증30 끝딜 마방깍, 폭뎀증 )",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/uta.webp",
+     "commands": [
+      "세계의가희",
+      "u-ta et"
+     ],
+     "abilities": {
+      "끝딜": 0.5,
+      "단일": 0.5,
+      "스턴": 0.4,
+      "바제스": true,
+      "마법 방어력 감소": 10,
+      "폭발형 대미지 증폭": 10,
+      "공격속도 증가": 15,
+      "발동이동속도 감소": 45,
+      "발동공격력 증가": 30
+     },
+     "desc": "*아이템 '우타의 헤드셋'과 레일리 희귀함 필요\n \n체력이 10이하로 감소하면 수면\n수면이 되면 이감 없어짐",
+     "stuffs": [
+      {
+       "id": "530h",
+       "count": 1
+      },
+      {
+       "id": "N20h",
+       "count": 1
+      },
+      {
+       "id": "O30h",
+       "count": 1
+      },
+      {
+       "id": "N10h",
+       "count": 1
+      },
+      {
+       "id": "300h",
+       "count": 1
+      },
+      {
+       "id": "H00I",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884906256_4990",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "760h"
+     ],
+     "groupName": "영원 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "750h",
+     "name": "(C)비비 💙✚ (끝딜, 강화)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/viviet.webp",
+     "commands": [
+      "파이러츠왕녀",
+      "vivi et"
+     ],
+     "abilities": {
+      "끝딜": 0,
+      "바제스": true,
+      "광폭화": true,
+      "순간이동": "true"
+     },
+     "desc": "*쓸 줄 알면 S급, 모르면 D급\n강화 끝딜\n7강까지 권장함\n[추천조합 : 샹크스, 상디, 가반]",
+     "stuffs": [
+      {
+       "id": "F50h",
+       "count": 1
+      },
+      {
+       "id": "W50h",
+       "count": 1
+      },
+      {
+       "id": "S10h",
+       "count": 1
+      },
+      {
+       "id": "X10h",
+       "count": 1
+      },
+      {
+       "id": "S00h",
+       "count": 1
+      },
+      {
+       "id": "G10h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "750h"
+     ],
+     "groupName": "영원 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "C50h",
+     "name": "(A)핸콕 💙✚ (0.9스턴 깍50 발동이감60, 물마가능)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/hancocket.webp",
+     "commands": [
+      "아마존릴리의여제",
+      "hancock et"
+     ],
+     "abilities": {
+      "스턴": 0.9,
+      "방어력 감소": 55,
+      "마법 방어력 감소": 5,
+      "발동이동속도 감소": 60,
+      "바제스": true,
+      "범위 전체 체력 퍼센트 대미지": "true"
+     },
+     "desc": "*레일리 희귀함 필요\n물딜/마딜 가능\n\n스턴(특강해야 혼자 스턴)\n라인딜 끝딜 발동이감 마방깍\n\n[추천조합(마딜) : 코알라+키쿠or베어 세라핌+방맥, 에넬 제한, 빅맘 ]\n\n\nA급 물딜러\n스킬딜러 스턴\n발동이감(못믿음)",
+     "stuffs": [
+      {
+       "id": "230h",
+       "count": 1
+      },
+      {
+       "id": "740h",
+       "count": 1
+      },
+      {
+       "id": "X10h",
+       "count": 1
+      },
+      {
+       "id": "Y10h",
+       "count": 1
+      },
+      {
+       "id": "810h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "C50h"
+     ],
+     "groupName": "영원 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "R80h",
+     "name": "(A)오뎅 💙✚ (마뎀증,공증50)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/oden.webp",
+     "commands": [
+      "참된호걸",
+      "oden et"
+     ],
+     "abilities": {
+      "마법 대미지 증가": 1,
+      "공격력 증가": 50,
+      "바제스": true,
+      "광폭화": "true"
+     },
+     "desc": "라인딜 보잡 광폭(특강)\n\n[추천조합 : 코알라, 방주, 발라티에, 나미 전설]",
+     "stuffs": [
+      {
+       "id": "240h",
+       "count": 1
+      },
+      {
+       "id": "780h",
+       "count": 1
+      },
+      {
+       "id": "640h",
+       "count": 1
+      },
+      {
+       "id": "220h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "R80h"
+     ],
+     "groupName": "영원 [마딜]",
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767356778906_9384",
+     "name": "(C)테조로 💖✚ (1.3스턴, 공속25, 끝딜)",
+     "image": "https://media.tmo.gg/production-ee630747-bb7f-4ebc-ad38-a395c6d54bfc",
+     "desc": "골드량 비례 딜 증가\n폭뎀 스턴 공속\n특강 필수, 빨리 뽑아야 좋음\n[추천조합 : 항법-바운티헌터, 검은수염 전설, 캐럿 변이 ]\n\n만들기 어려워서 c등급",
+     "codes": [
+      "A60h"
+     ],
+     "stuffs": [
+      {
+       "id": "F30h",
+       "count": 1
+      },
+      {
+       "id": "N30h",
+       "count": 1
+      },
+      {
+       "id": "550h",
+       "count": 1
+      }
+     ],
+     "groupName": "영원 [마딜]",
+     "abilities": {
+      "공격속도 증가": 25,
+      "끝딜": 1,
+      "스턴": 1.3
+     },
+     "commands": [
+      "최고의엔터테이너 tesoro et"
+     ],
+     "selectWisp": false
+    },
+    {
+     "id": "JC0h",
+     "name": "(D)류마 💙✚ (단일+끝딜)",
+     "image": "https://raw.githubusercontent.com/tmo-gg/static.tmo.gg/main/ord-helper/images/ryuma.webp",
+     "abilities": {
+      "단일": 1,
+      "끝딜": 1,
+      "범위 잃은 체력 퍼센트 대미지": "true"
+     },
+     "desc": "*성장형 딜러라서 빨리 뽑아야 좋음\n폭뎀 끝딜 보잡\n토키까진 시너지 효율이 좋음\n아이템'슈스이'로 강화가능\n공증이 있어야 오니가르기 조건 충족함\n난이도가 있어서 뉴비에게 비추천\n[[오로성 -새턴일 때 매우 약해짐 ]]",
+     "commands": [
+      "전설의사무라이"
+     ],
+     "stuffs": [
+      {
+       "id": "C30h",
+       "count": 1
+      },
+      {
+       "id": "J30h",
+       "count": 1
+      },
+      {
+       "id": "440h",
+       "count": 1
+      }
+     ],
+     "codes": [
+      "JC0h"
+     ],
+     "groupName": "영원 [마딜]",
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "랜덤유닛",
+   "units": [
+    {
+     "id": "unit_1761061344221_6210",
+     "name": "요츠바 (마나젠2, 위습생성)",
+     "image": "https://media.tmo.gg/production-8a4a5886-5929-469b-ad75-f1712a616274",
+     "desc": "",
+     "codes": [
+      "W60h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "마나 재생": 2
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761060487951_749",
+     "name": "k' (0.5스턴)",
+     "image": "https://media.tmo.gg/production-ec00fe9e-23c2-43df-8793-fd36f796ecea",
+     "desc": "시즌1 토큰업시 0.5스턴 \n-> 시즌2 그냥 0.5스턴",
+     "codes": [
+      "U60h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "스턴": 0.5,
+      "순간이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061031358_4977",
+     "name": "나루토 선인모드(0.7스턴)",
+     "image": "https://media.tmo.gg/production-53ced00d-223c-4837-bbe8-4b2801d0da73",
+     "desc": "",
+     "codes": [
+      "V60h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "스턴": 0.7
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061085749_3333",
+     "name": "메구밍 (전퍼스킬)",
+     "image": "https://media.tmo.gg/production-202bcc4c-d3a3-451f-ab1f-d10907aee2d1",
+     "desc": "",
+     "codes": [
+      "560h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761062152290_509",
+     "name": "하네카와 츠바사(공속20/발이감70)",
+     "image": "https://media.tmo.gg/production-9e281baf-5f29-4600-9456-6fdfdde963c5",
+     "desc": "",
+     "codes": [
+      "270h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "공격속도 증가": 20,
+      "발동이동속도 감소": 70
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061665500_7140",
+     "name": "쿠로사키 이치고(끝딜)",
+     "image": "https://media.tmo.gg/production-a212407b-c5c0-4163-8eba-838d872d488c",
+     "desc": "",
+     "codes": [
+      "170h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "끝딜": 0.5
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061202813_1423",
+     "name": "야가미 라이토 (단일)",
+     "image": "https://media.tmo.gg/production-5d680d1b-f634-45e2-87a5-a6d030843142",
+     "desc": "",
+     "codes": [
+      "370h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "단일": 1
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061415196_6861",
+     "name": "이사야마 요미(깍15)",
+     "image": "https://media.tmo.gg/production-69090e63-2eed-49b3-828f-3cac15cf3749",
+     "desc": "",
+     "codes": [
+      "070h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "방어력 감소": 15
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061480117_7810",
+     "name": "전투펭귄 (단일스턴/이감20)",
+     "image": "https://media.tmo.gg/production-1d3042a0-5d0e-4744-aef8-aff139067082",
+     "desc": "",
+     "codes": [
+      "Z60h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "이동속도 감소": 20,
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061102389_3",
+     "name": "센토 이스즈 (바제스)",
+     "image": "https://media.tmo.gg/production-6f95aaf0-0b69-413a-aecd-3b172fe244d8",
+     "desc": "과거 되던 폐문 2.100버전 기준 안됨거 되던 폐문 2.100버전 기준 안됨",
+     "codes": [
+      "X60h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061550524_6203",
+     "name": "카미조 토우마(단일스턴/코비용기의외침)",
+     "image": "https://media.tmo.gg/production-6aeca916-5b0a-4ced-b857-45c3f7d1751c",
+     "desc": "사용효과 : 50초동안 900범위 아군의 체력, 마나회복력을 0.3씩 증가 및 공격력 40% 증가\n▶ 코비 용기의 외침, 버기의 허세 스킬과 중복 X",
+     "codes": [
+      "Y60h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061963043_3268",
+     "name": "페이몬 (마뎀증)",
+     "image": "https://media.tmo.gg/production-4c25ab95-b226-4048-a09a-a7d31186d3e8",
+     "desc": "",
+     "codes": [
+      "T60h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "마법 대미지 증가": 0,
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061295036_310",
+     "name": "옌",
+     "image": "https://media.tmo.gg/production-4928a0c8-0cb3-4798-a884-7057853b5fc8",
+     "desc": "",
+     "codes": [
+      "K90h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761061454852_6029",
+     "name": "이치의 율자",
+     "image": "https://media.tmo.gg/production-d8b9ab5e-8a17-467a-aa66-082ae2220155",
+     "desc": "",
+     "codes": [
+      "L90h"
+     ],
+     "stuffs": [],
+     "groupName": "랜덤유닛",
+     "abilities": {
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "신비함 [물딜]",
+   "units": [
+    {
+     "id": "unit_1761126198374_11",
+     "name": "타츠마키🤍 (1스턴, 이감50, 암브1, 위습생성)",
+     "image": "https://media.tmo.gg/production-da8eb29a-0cc9-427f-a401-6ba018222866",
+     "desc": "1스턴, 이감50, 암브1, 위습 2개 생성(최대전설위습)",
+     "codes": [
+      "CB0h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061344221_6210",
+       "count": 1
+      },
+      {
+       "id": "HA0h",
+       "count": 1
+      },
+      {
+       "id": "030h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [물딜]",
+     "abilities": {
+      "스턴": 1,
+      "이동속도 감소": 50,
+      "아머브레이크": 1,
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761065051171_5253",
+     "name": "료우기 시키💙 (깍44)",
+     "image": "https://media.tmo.gg/production-c44f3ae9-6e4f-4ce2-b613-b0b6a6196265",
+     "desc": "스킬 발동 시마다 단일 적에게 144(x1~1.44)만의 고정 대미지 + 4초 스턴",
+     "codes": [
+      "2A0h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061415196_6861",
+       "count": 1
+      },
+      {
+       "id": "J30h",
+       "count": 1
+      },
+      {
+       "id": "440h",
+       "count": 1
+      },
+      {
+       "id": "P20h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [물딜]",
+     "abilities": {
+      "방어력 감소": 44,
+      "보스 잡기": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761123532798_5416",
+     "name": "샌즈💙 (깍20, 이감30, 발동깍15)",
+     "image": "https://media.tmo.gg/production-9c35efc3-3ae2-4bb3-8bdd-5f8d7ea7aa40",
+     "desc": "깍20, 이감30\n브룩 '안흔함' 에게 사용 시 뼈 2개 획득\n브룩 '희귀함' 에게 사용 시 뼈 12개 획득\n패널티 샌즈는 업그레이드에 영향을 받지 않습니다.\n가스터 블래스터 :: 강화 =해당 범위 5초간 0.5초당 5만 마법데미지 + 적 방어력 25 감소 ( 도움소 스킬의 독약과 중복되지 않습니다 )",
+     "codes": [
+      "380h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061085749_3333",
+       "count": 1
+      },
+      {
+       "id": "W30h",
+       "count": 1
+      },
+      {
+       "id": "140h",
+       "count": 1
+      },
+      {
+       "id": "KC0h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [물딜]",
+     "abilities": {
+      "이동속도 감소": 30,
+      "방어력 감소": 20,
+      "발동방어력 감소": 15
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761125536417_8071",
+     "name": "죠타로🤍 (깍25, 암브1, 공증20)",
+     "image": "https://media.tmo.gg/production-ed1c29da-e90c-4c09-a259-5ec6e8060c8c",
+     "desc": "체력스킬 = 암브 + 암브중첩당 피해량 증가 물리데미지\n마나스킬 = 암브15 + 925만물리데미지 + 잃은체력 비례 물리데미지",
+     "codes": [
+      "R90h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061550524_6203",
+       "count": 1
+      },
+      {
+       "id": "780h",
+       "count": 1
+      },
+      {
+       "id": "630h",
+       "count": 1
+      },
+      {
+       "id": "U00h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [물딜]",
+     "abilities": {
+      "방어력 감소": 25,
+      "아머브레이크": 1,
+      "공격력 증가": 20
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761125103588_3868",
+     "name": "요우무🤍 (단일깍40/발동이감50)",
+     "image": "https://media.tmo.gg/production-c39adebf-5ec9-4e4c-933b-5d0310231ae0",
+     "desc": "체력스킬 = 분신소환\n마나스킬 = 전체체력 %물리데미지(시전시간동안 순차적으로적용)",
+     "codes": [
+      "CC0h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061295036_310",
+       "count": 1
+      },
+      {
+       "id": "I30h",
+       "count": 1
+      },
+      {
+       "id": "W50h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884840242_5227",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [물딜]",
+     "abilities": {
+      "발동이동속도 감소": 50,
+      "단일방어력 감소": 44
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1791684388321_5070",
+     "name": "유지로 ❤️ (깍50, 이감50, 암브) (신비함 [물딜])",
+     "image": "https://media.tmo.gg/production-build-helper-one-piece-random-defense-355ea23a64dac678481487c0128112eceab8032c61c0a60271eafd199bd26aa2.jpg",
+     "desc": "풀깍 이상으로 깍을 짜줘야 강함\n조건부 암브(방어력 음수)\n방어력 0 미만 시, -1당 모든 스킬데미지 증가\n\n배면귀\n전설, 히든, 왜곡, 변화 등급 유닛에게 사용 시 해당유닛 공격불가\n대신 이감5, 방깍5 증가(최대 10스택)",
+     "codes": [
+      "2C0h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061963043_3268",
+       "count": 1
+      },
+      {
+       "id": "Y20h",
+       "count": 1
+      },
+      {
+       "id": "Y30h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884840242_5227",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [물딜]",
+     "abilities": {
+      "이동속도 감소": "",
+      "아머브레이크": ""
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "신비함 [마딜]",
+   "units": [
+    {
+     "id": "unit_1761126565030_3924",
+     "name": "히그마❤️ (이감30/목재복사)",
+     "image": "https://media.tmo.gg/production-2379bb99-c838-42c9-8a7c-ce3a5df47758",
+     "desc": "체력 스킬 발동시 60%확률로 500~1000골드 / 40% 확률로 1의 목재 획득",
+     "codes": [
+      "CA0h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061102389_3",
+       "count": 1
+      },
+      {
+       "id": "Z90h",
+       "count": 1
+      },
+      {
+       "id": "920h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884840242_5227",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [마딜]",
+     "abilities": {
+      "이동속도 감소": 30
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761124124692_6834",
+     "name": "아냐🤍 (이감40, 체젠2, 마젠1.75, 공속증가30)",
+     "image": "https://media.tmo.gg/production-0d9a5033-37f3-4bb3-9055-1fd4881595d5",
+     "desc": "이감40, 체젠2, 마젠1.75, 공속증가30\n90초마다 스킬사용시 확정 토큰 / 80%2500골드 / 20% 목재1개 획득",
+     "codes": [
+      "M80h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061480117_7810",
+       "count": 1
+      },
+      {
+       "id": "730h",
+       "count": 1
+      },
+      {
+       "id": "550h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [마딜]",
+     "abilities": {
+      "이동속도 감소": 40,
+      "체력 재생": 2,
+      "마나 재생": 1.75,
+      "공격속도 증가": 30,
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761062338921_7460",
+     "name": "고죠사토루💙 (0.6스턴, 이감30)",
+     "image": "https://media.tmo.gg/production-98885fb2-8881-459a-9cb6-94473fed10d7",
+     "desc": "마나스킬 발동시 5초동안 \n0.1초당 20만 마법데미지 + 전체체력 0.6% 마법데미지(= 총합 1000만 마법데미지 + 전체체력 30% 마법데미지)",
+     "codes": [
+      "M90h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761060487951_749",
+       "count": 1
+      },
+      {
+       "id": "V30h",
+       "count": 1
+      },
+      {
+       "id": "Z30h",
+       "count": 1
+      },
+      {
+       "id": "720h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884840242_5227",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884925665_1037",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [마딜]",
+     "abilities": {
+      "이동속도 감소": 30
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761121532012_4070",
+     "name": "네즈코💙 (단일/단일 중첩 폭뎀증)",
+     "image": "https://media.tmo.gg/production-ce0acb76-a95e-4635-9677-861c39290d70",
+     "desc": "마나스킬 전체체력 9% 끝딜로 라인딜 좋음\n기본적으로는 단일",
+     "codes": [
+      "FB0h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761062152290_509",
+       "count": 1
+      },
+      {
+       "id": "R20h",
+       "count": 1
+      },
+      {
+       "id": "T30h",
+       "count": 1
+      },
+      {
+       "id": "N10h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [마딜]",
+     "abilities": {
+      "단일": 1,
+      "폭발형 대미지 증폭": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761062663657_987",
+     "name": "미나토💙 (2.2스턴, 끝딜, 마방깍3)",
+     "image": "https://media.tmo.gg/production-2cc277b2-9c49-4f6a-83d2-ad9f2df0a2d6",
+     "desc": "1시 미션 가능",
+     "codes": [
+      "W90h"
+     ],
+     "stuffs": [
+      {
+       "id": "J70h",
+       "count": 1
+      },
+      {
+       "id": "unit_1761061031358_4977",
+       "count": 1
+      },
+      {
+       "id": "240h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [마딜]",
+     "abilities": {
+      "끝딜": 1,
+      "스턴": 2.2,
+      "순간이동": "true",
+      "마법 방어력 감소": 3
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761124487227_5978",
+     "name": "유카리 💙(이감45 유닛삭제 폭뎀증 블링크)",
+     "image": "https://media.tmo.gg/production-d4517cc7-95c8-4f3f-b292-aeef3653803b",
+     "desc": "공격시 4% 확률로 일반 유닛삭제\n2.110 이동속도 감소 45 추가",
+     "codes": [
+      "6A0h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061202813_1423",
+       "count": 1
+      },
+      {
+       "id": "840h",
+       "count": 1
+      },
+      {
+       "id": "710h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884840242_5227",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [마딜]",
+     "abilities": {
+      "순간이동": "true",
+      "유닛삭제": "true",
+      "이동속도 감소": 45,
+      "폭발형 대미지 증폭": 10
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761123072631_5561",
+     "name": "부릉냐💙(끝딜/발동마젠)",
+     "image": "https://media.tmo.gg/production-2e88cf8f-3ee3-477e-b26d-a22431dafb71",
+     "desc": "스킬발동시 마나5회복",
+     "codes": [
+      "N90h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061454852_6029",
+       "count": 1
+      },
+      {
+       "id": "330h",
+       "count": 1
+      },
+      {
+       "id": "L30h",
+       "count": 1
+      },
+      {
+       "id": "N70h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [마딜]",
+     "abilities": {
+      "끝딜": 1,
+      "마나 재생": 0,
+      "공중이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1761122598665_345",
+     "name": "바쿠야💙 (이감20/라인딜)",
+     "image": "https://media.tmo.gg/production-efdd857f-99a7-4b0e-9547-f780e98be5f6",
+     "desc": "이동속도 감소: 20\n800 범위 순간이동\n",
+     "codes": [
+      "I80h"
+     ],
+     "stuffs": [
+      {
+       "id": "unit_1761061665500_7140",
+       "count": 1
+      },
+      {
+       "id": "H40h",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884840242_5227",
+       "count": 1
+      },
+      {
+       "id": "unit_1767884871133_6843",
+       "count": 1
+      },
+      {
+       "id": "unit_1779015467592_9245",
+       "count": 1
+      }
+     ],
+     "groupName": "신비함 [마딜]",
+     "abilities": {
+      "이동속도 감소": 20,
+      "순간이동": "true"
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  },
+  {
+   "name": "특수함",
+   "units": [
+    {
+     "id": "unit_1791810681282_9312",
+     "name": "가이몬 (탐색)",
+     "image": "https://media.tmo.gg/production-build-helper-one-piece-random-defense-e68d722b2b062c718b0d30e0777ef98773c41b0f5f1d77cd3c46103ddee64a6d.png",
+     "desc": "보물탐색(쿨 300초)\n\n탐색범위 15%증가 및 보물 탑색 성공시 2배의보상\n보물에서 찾은 랜덤위습->선택위습",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884591387_9300",
+     "name": "아이스버그 🚩18 (배 제작)",
+     "image": "https://media.tmo.gg/production-341a6bfd-4451-4998-8a9b-58128692bea9",
+     "desc": "1회 사용가능\n목재를 소비해 아래 대상중 하나를 선택해 제작 가능\n해적선 : 목재 2개\n발라티에 : 목재 10개\n모비딕호 : 목재 10개\n방주맥심 : 목재 15개\n사우전드써니호 : 목재 15개\n레드포스호 : 목재 20개\n\n크립, 종, 폐문, 해왕류 가능",
+     "codes": [
+      "O50h"
+     ],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884457709_1523",
+     "name": "모건 🚩3(광보잡)",
+     "image": "https://media.tmo.gg/production-edc501b0-789c-4d51-bfc7-610e5b3938dd",
+     "desc": "[전설~왜곡]스토리 3위\n\n공격시 대상 타입(라인, 광폭화, 보스)에 따른 추가 데미지\n공격시 단일대상 스턴\n\n크립, 종, 폐문, 해왕류 가능",
+     "codes": [
+      "H50h"
+     ],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {
+      "보스 잡기": "",
+      "광폭화": ""
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884516176_6218",
+     "name": "블고리 (방깍25)",
+     "image": "https://media.tmo.gg/production-d892a204-9b9d-4a69-8431-011f479d419b",
+     "desc": "",
+     "codes": [
+      "Q50h"
+     ],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {
+      "방어력 감소": 25
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884779838_643",
+     "name": "폭시 (이감20)",
+     "image": "https://media.tmo.gg/production-9d92822d-f3f1-4daa-8bff-543762a5f02b",
+     "desc": "특별함 유닛 대상으로 스킬 사용 시 50% 확률로 랜덤한 특수유닛 또는 레일리 획득, 실패 시 해당 특별유닛 삭제\n\n3회 실패 시 일반아이템 발굴 스택 1회 지급\n\n크립, 종, 폐문, 해왕류 가능",
+     "codes": [
+      "T90h"
+     ],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {
+      "이동속도 감소": 20
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884539590_2352",
+     "name": "베티 (공속11, 체마젠1.25)",
+     "image": "https://media.tmo.gg/production-3308d0c4-17de-4df5-9ea8-6b20f821b06f",
+     "desc": "고무(선택한 아군의 체력, 마나를 3초간 90회복)\n쿨타임 100초\n\n크립, 종, 폐문, 해왕류 가능",
+     "codes": [
+      "N80h"
+     ],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {
+      "공격속도 증가": 11,
+      "체력 재생": 2,
+      "마나 재생": 1.25
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884647613_2996",
+     "name": "페루(공증버프)",
+     "image": "https://media.tmo.gg/production-b081f064-0fe2-423f-9802-0375bcb45a9c",
+     "desc": "900범위 공증 40%\n발동공증 60%(도움소 출항, 센고쿠 인의, 크로커다일 지령 스킬과 중복 불가능)\n(쿨타임 40초, 지속시간40초)\n\n크립, 종, 폐문, 해왕류 가능",
+     "codes": [
+      "R50h"
+     ],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {
+      "공격력 증가": 60
+     },
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1767884614234_8036",
+     "name": "오타마(희귀함이하구매)",
+     "image": "https://media.tmo.gg/production-ce80979a-d014-4854-acab-fab7faf392ab",
+     "desc": "자신 또는 다른 유저의 유닛 하나를 영구히 귀속시킴.\n1. 희귀함 이하 유닛만 가능\n2. 유닛을 받는 사람 목재2 획득 / 유닛을 주는 사람 목재 12획득",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {},
+     "commands": [],
+     "selectWisp": false
+    },
+    {
+     "id": "unit_1793522386338_3427",
+     "name": "골드위크 (암브, 폭뎀증25, 마뎀증1)",
+     "image": "https://media.tmo.gg/production-build-helper-one-piece-random-defense-710442c74594f222e1db80b6d2fdaca3f937e325f06bbc30a128fcb35ed59fdc.png",
+     "desc": "아머브레이크 1, 최대 75까지 중첩\n마법 데미지 1% 증폭\n폭발형 데미지 1% 증폭, 최대 25%까지 중첩",
+     "codes": [],
+     "stuffs": [],
+     "groupName": "특수함",
+     "abilities": {
+      "폭발형 대미지 증폭": 25,
+      "마법 대미지 증가": 1,
+      "아머브레이크": 1
+     },
+     "commands": [],
+     "selectWisp": false
+    }
+   ]
+  }
+ ],
+ "supportAuto": true
+}

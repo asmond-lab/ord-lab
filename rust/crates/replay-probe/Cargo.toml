@@ -1,0 +1,8 @@
+[package]
+name = "replay-probe"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+w3grs = { version = "0.2.4", features = ["extended-actions"] }
+serde_json = "1"
