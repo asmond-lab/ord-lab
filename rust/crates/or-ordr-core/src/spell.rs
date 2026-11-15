@@ -181,12 +181,11 @@ impl Caps {
     pub const CP22: Caps = Caps { unit_events: true, user_data: true, unit_position: true, current_order: true, move_speed: true };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::PINNED`] so that the episode's
-/// behaviour is exactly the one the sample pinned; the flip to [`Caps::CP22`] requires refreshing
-/// [`SAMPLED_CLEAN`] first (`cargo test -p or-ordr-core --lib spell_cp22_report -- --ignored
-/// --nocapture`, then paste the handlers that reach 400/400). See
-/// `notes/SPELL_LAYER_20261115.md` checkpoint 22.
-pub const LAYER_CAPS: Caps = Caps::PINNED;
+/// The configuration the layer dispatches with. It is [`Caps::CP22`] as of checkpoint 22, because
+/// `SAMPLED_CLEAN` was measured under it (73 handlers, 19 more than the 54 of checkpoint 16), and the
+/// episode's dispatch must be the one the pin describes. Reverting to [`Caps::PINNED`] restores the
+/// checkpoint-16 behaviour; the sample must be re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP22;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -729,19 +728,26 @@ pub struct WorldUnit {
     pub move_speed: Option<f32>,
 }
 
-/// FOUNDATION checkpoint 16: handlers whose dispatch never reached an unmodelled native over the
-/// pinned sample (`tests::sampled_dispatch_is_clean_for_exactly_these_handlers`: 100 attacks on a
-/// lane row and 100 on the stage, each at initial and at full army mana, timers run 30 s after each). With the 28 statically complete
-/// handlers (all included here) these are the handlers the episode dispatches. A handler outside
-/// the set keeps its fixed `SKILL_ROWS` proc for every attack: falling back only on the attacks
-/// whose path rolled back would make the fallback conditional on the handler's own draws (a proc
-/// branch that rolls back re-rolls the fixed proc, squaring its chance).
-pub const SAMPLED_CLEAN: [&str; 54] = [
-    "H08W", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h025", "h026", "h028", "h02G", "h02H",
-    "h02I", "h02J", "h02K", "h02L", "h02O", "h02R", "h02S", "h033", "h034", "h03H", "h03I", "h03J",
-    "h03K", "h03U", "h044", "h045", "h04H", "h055", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W",
-    "h06N", "h071", "h072", "h073", "h07G", "h07N", "h085", "h086", "h08H", "h09K", "h09L", "h09Z",
-    "h0A7", "h0A9", "h0BA", "h0BJ", "h0CA", "h0CF",
+/// Handlers whose dispatch never reached an unmodelled native over the sample
+/// (`tests::sampled_dispatch_is_clean_for_exactly_these_handlers`: 100 attacks on a lane row and 100
+/// on the stage, each at initial and at full army mana, timers run 30 s after each), measured under
+/// [`LAYER_CAPS`]. With the statically complete handlers these are the handlers the episode
+/// dispatches. A handler outside the set keeps its fixed `SKILL_ROWS` proc for every attack: falling
+/// back only on the attacks whose path rolled back would make the fallback conditional on the
+/// handler's own draws (a proc branch that rolls back re-rolls the fixed proc, squaring its chance).
+///
+/// Checkpoint 16 measured this set under `Caps::PINNED` (54). Checkpoint 22 measured it again under
+/// `Caps::CP22` and found 73: the 19 added by the unit-event and body-state natives are `h01Y`,
+/// `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04I`, `h04U`, `h05D`, `h077`, `h07I`, `h07R`,
+/// `h08I`, `h09X`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`.
+pub const SAMPLED_CLEAN: [&str; 73] = [
+    "H08W", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026", "h028", "h02G",
+    "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02X", "h02Y",
+    "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044", "h045", "h04H",
+    "h04I", "h04U", "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h071",
+    "h072", "h073", "h077", "h07G", "h07I", "h07N", "h07R", "h085", "h086", "h08H", "h08I", "h09K",
+    "h09L", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BI", "h0BJ", "h0BQ", "h0C8", "h0CA", "h0CF",
+    "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -1311,7 +1317,9 @@ impl Host for WorldHost<'_> {
                             }
                         }
                     }
-                    None => return Err(st.rt(format!("{name} of a non-unit"))),
+                    // A null unit is a no-op, the way the pinned `SetUnitUserData` arm treats one:
+                    // the map's `:5201` passes a unit local that a failed creation left null.
+                    None => {}
                 }
                 Value::Null
             }
@@ -1333,7 +1341,8 @@ impl Host for WorldHost<'_> {
                             u.user_data = n(1);
                         }
                     }
-                    None => return Err(st.rt("SetUnitUserData of a non-unit")),
+                    // A null unit is a no-op (the pinned arm below does the same).
+                    None => {}
                 }
                 Value::Null
             }
@@ -1357,7 +1366,8 @@ impl Host for WorldHost<'_> {
                     // there is no port state to answer from.
                     Some((Some(_), _)) => return Err(VmError::Unsupported("GetUnitCurrentOrder of a world body".into())),
                     Some((None, order)) => Value::Int(order),
-                    None => return Err(st.rt("GetUnitCurrentOrder of a non-unit")),
+                    // A null unit has no order.
+                    None => Value::Int(0),
                 }
             }
             "SetUnitUserData" => {
@@ -1942,8 +1952,10 @@ mod tests {
     /// Sample one handler `n` times per target (lane, stage) with fresh `OI` seeds, running the
     /// timers it starts for 30 s of game time after each attack. Returns (clean attacks, rolled
     /// back natives with counts, runtime errors).
+    /// FOUNDATION checkpoint 22: the sample is taken under the configuration the layer dispatches
+    /// with (`SpellLayer::caps`), so `SAMPLED_CLEAN` describes what the episode actually runs.
     pub(super) fn sample_handler(layer: &SpellLayer, unit: &str, n: u32) -> (u32, BTreeMap<String, u32>, Vec<String>) {
-        sample_handler_with(layer, Caps::PINNED, unit, n)
+        sample_handler_with(layer, layer.caps, unit, n)
     }
 
     /// [`sample_handler`] under an explicit [`Caps`] (FOUNDATION checkpoint 22).
@@ -2289,14 +2301,15 @@ mod tests {
         }
     }
 
-    /// FOUNDATION checkpoint 22: `SAMPLED_CLEAN` and the static `ported` set were measured under
-    /// [`Caps::PINNED`], and that is the configuration the layer dispatches with. The extended
-    /// static verdict only adds natives, so a statically complete handler stays complete.
+    /// FOUNDATION checkpoint 22: `SAMPLED_CLEAN` is measured under the configuration the layer
+    /// dispatches with, the extended static set only adds natives, and the pinned configuration still
+    /// exists as the default (so a revert is one line).
     #[test]
-    fn the_pinned_caps_are_the_configuration_the_sample_runs_under() {
+    fn the_layer_dispatches_under_the_caps_the_sample_uses() {
         let layer = layer_for_tests();
-        assert_eq!(layer.caps, Caps::PINNED, "the episode dispatches under the measured caps");
-        assert_eq!(Caps::default(), Caps::PINNED);
+        assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
+        assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
+        assert_eq!(LAYER_CAPS, Caps::CP22);
         let ext = world_natives_cp22();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -2538,32 +2551,28 @@ mod tests {
         }
     }
 
-    /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], i.e.
-    /// what the checkpoint-22 natives unblock. A handler whose `cp22` column is 400 belongs in
-    /// `SAMPLED_CLEAN` once the column has been regenerated and reviewed.
+    /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], which
+    /// is the configuration [`LAYER_CAPS`] now selects, printed per handler next to the pinned
+    /// measurement so a future native's effect on the set is one run away.
     /// `cargo test -p or-ordr-core --lib spell_cp22_report -- --ignored --nocapture`
-    ///
-    /// TEMPORARY PROBE (checkpoint 22): the authoring container has no cargo, so the measurement has
-    /// to come back through a CI failure. This panics with the delta instead of staying ignored.
     #[test]
+    #[ignore]
     fn spell_cp22_report() {
         let layer = layer_for_tests();
-        let mut newly = Vec::new();
-        let mut clean = Vec::new();
         for h in layer.handlers.values() {
+            let (pinned, _, _) = sample_handler_with(layer, Caps::PINNED, &h.unit, 100);
             let (cp22, _, errors) = sample_handler_with(layer, Caps::CP22, &h.unit, 100);
-            if cp22 == 400 {
-                clean.push(h.unit.clone());
-                if !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
-                    newly.push(format!("{}({}:{}){}", h.unit, h.name, h.line, if h.ported_cp22() { "static" } else { "" }));
-                }
-            }
-            if !errors.is_empty() {
-                newly.push(format!("{}({}) ERR {:?}", h.unit, h.name, errors.first()));
-            }
+            println!(
+                "SPELLCP22\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                h.unit,
+                h.name,
+                h.line,
+                pinned,
+                cp22,
+                errors.len(),
+                h.ported_cp22(),
+                h.missing_cp22.join(";")
+            );
         }
-        clean.sort();
-        newly.sort();
-        assert_eq!(clean.len(), SAMPLED_CLEAN.len(), "CP22 clean {} vs pinned {}\nNEWLY {:?}\nALL {:?}", clean.len(), SAMPLED_CLEAN.len(), newly, clean.join(","));
     }
 }
