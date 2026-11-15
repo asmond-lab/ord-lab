@@ -52,6 +52,10 @@ on:
         description: "Step cap per episode"
         type: number
         default: 2500
+      prior_log:
+        description: "Optional: path inside the checkout to a passing evaluation log of the previous stage (required for difficulty above easy)"
+        type: string
+        default: ""
       evaluate:
         description: "Run the holdout evaluation after training"
         type: boolean
@@ -112,31 +116,38 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo run --release --locked -p or-ordr-cli -- train `
-            --difficulty "${{ inputs.difficulty }}" `
-            --algorithm "${{ inputs.algorithm }}" `
-            --seed-start "${{ inputs.seed_start }}" `
-            --episodes "${{ inputs.episodes }}" `
-            --generations "${{ inputs.generations }}" `
-            --passes "${{ inputs.passes }}" `
-            --threads "${{ inputs.threads }}" `
-            --max-steps "${{ inputs.max_steps }}" `
-            --out "$env:CHECKPOINT" 2>&1 | Tee-Object -FilePath "$env:TRAIN_LOG"
+          $trainArgs = @(
+            '--difficulty', "${{ inputs.difficulty }}",
+            '--algorithm', "${{ inputs.algorithm }}",
+            '--seed-start', "${{ inputs.seed_start }}",
+            '--episodes', "${{ inputs.episodes }}",
+            '--generations', "${{ inputs.generations }}",
+            '--passes', "${{ inputs.passes }}",
+            '--threads', "${{ inputs.threads }}",
+            '--max-steps', "${{ inputs.max_steps }}",
+            '--out', "$env:CHECKPOINT"
+          )
+          if ("${{ inputs.prior_log }}" -ne '') { $trainArgs += @('--prior-log', "${{ inputs.prior_log }}") }
+          cargo run --release --locked -p or-ordr-cli -- train @trainArgs 2>&1 | Tee-Object -FilePath "$env:TRAIN_LOG"
           if ($LASTEXITCODE -ne 0) { throw "train exited with $LASTEXITCODE" }
 
       # The measurement that matters: the holdout band 3000..=3019, scored by the policy's argmax
-      # (the behaviour CEM searches on), not by a softmax draw.
+      # (the behaviour CEM searches on), not by a softmax draw. Above `easy` the promotion gate
+      # wants the previous stage's passing eval log, so the same `prior_log` input is passed here.
       - name: Evaluate on the holdout
         if: ${{ inputs.evaluate }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo run --release --locked -p or-ordr-cli -- eval `
-            --difficulty "${{ inputs.difficulty }}" `
-            --policy "$env:CHECKPOINT" `
-            --selection argmax `
-            --threads "${{ inputs.threads }}" `
-            --out "eval-${{ inputs.difficulty }}.jsonl" 2>&1 | Tee-Object -FilePath "eval-${{ inputs.difficulty }}.log"
+          $evalArgs = @(
+            '--difficulty', "${{ inputs.difficulty }}",
+            '--policy', "$env:CHECKPOINT",
+            '--selection', 'argmax',
+            '--threads', "${{ inputs.threads }}",
+            '--out', "eval-${{ inputs.difficulty }}.jsonl"
+          )
+          if ("${{ inputs.prior_log }}" -ne '') { $evalArgs += @('--prior-log', "${{ inputs.prior_log }}") }
+          cargo run --release --locked -p or-ordr-cli -- eval @evalArgs 2>&1 | Tee-Object -FilePath "eval-${{ inputs.difficulty }}.log"
           if ($LASTEXITCODE -ne 0) { throw "eval exited with $LASTEXITCODE" }
 
       - name: Upload the checkpoint and the logs

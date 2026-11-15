@@ -99,7 +99,13 @@ always safe; the next run clones again.
 | `seed_start` | `2000` | training seeds. `3000..=3019` is the holdout and `0..300`, `500..700`, `10000..10300` are refused, so leave this at the default unless you know why you are moving it |
 | `threads` | `16` | rollout threads |
 | `max_steps` | `2500` | step cap per episode |
+| `prior_log` | empty | **required for any difficulty above `easy`**: a repo-relative path to a passing evaluation log of the previous stage. The promotion gate refuses `normal` and up without it (`PriorStageNotPassed`), by design |
 | `evaluate` | `true` | also run the holdout eval with `--selection argmax` |
+
+The promotion gate is not a formality: `easy` trains from nothing, and every stage above it needs
+proof that the stage below cleared its holdout. To train `normal`, first run this workflow on `easy`
+with `evaluate` on, download `eval-easy.jsonl`, commit it (or drop it in the runner's checkout), and
+pass its path as `prior_log`.
 
 When it finishes, the run page's **Artifacts** section holds `ord-lab-train-<run number>` with:
 
