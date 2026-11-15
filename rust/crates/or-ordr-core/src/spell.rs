@@ -649,13 +649,13 @@ impl Caps {
     };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP28`] as of checkpoint 28, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-28 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP29`] as of checkpoint 29, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-29 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`],
+/// describes. Reverting to [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`],
 /// [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier behaviour; the sample
 /// must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP28;
+pub const LAYER_CAPS: Caps = Caps::CP29;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -1449,15 +1449,19 @@ pub struct WorldUnit {
 /// `MathRound of an exact half` in a timer) are the two the `MathRound` tie finishes. Two things
 /// left the census without finishing a handler - the prop window (H090 0 -> 270, h02U 0 -> 310,
 /// h03L 0 -> 360, h0CI 0 -> 284) and the tie itself (h032, h040, h09Y stop on a dummy base they had
-/// never reached) - which is the same *depth* shape the earlier checkpoints recorded. The set is
-/// pinned exactly because that is a measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 84] = [
-    "H05N", "H08W", "H091", "H093", "H0A5", "H0BV", "H0CL", "h00U", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y",
-    "h025", "h026", "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02X",
-    "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044", "h045", "h04H", "h04I", "h04U",
-    "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h071", "h072", "h073", "h077", "h07G", "h07I",
-    "h07N", "h07R", "h085", "h086", "h08H", "h08I", "h08P", "h09K", "h09L", "h09Q", "h09V", "h09X", "h09Z", "h0A7", "h0A9",
-    "h0BA", "h0BI", "h0BJ", "h0BQ", "h0C8", "h0CA", "h0CF", "h0CM", "h0CP",
+/// never reached) - which is the same *depth* shape the earlier checkpoints recorded. Checkpoint 29
+/// answered the default-value pair, the three level-carrying row writes on a body (`A04P`, `A04R`,
+/// `A11S`) and a body's `PauseUnit`/`BlzPauseUnitEx`, and re-measured under `Caps::CP29`, finding
+/// **92**: `h012`, `h058`, `h07Z` (their only stop was a body's pause), `h06T` (`A04R`), `h07L`
+/// (`A04R`), `h07J` and `h08G` (`A11S`), and `h0BF` are the eight. Nothing dropped. The set is pinned exactly because that is a measurement, not an assumption.
+pub const SAMPLED_CLEAN: [&str; 92] = [
+    "H05N", "H08W", "H091", "H093", "H0A5", "H0BV", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01S", "h01T", "h01W",
+    "h01Y", "h025", "h026", "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
+    "h02X", "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044", "h045", "h04H", "h04I",
+    "h04U", "h055", "h058", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h071", "h072", "h073",
+    "h077", "h07G", "h07I", "h07J", "h07L", "h07N", "h07R", "h07Z", "h085", "h086", "h08G", "h08H", "h08I", "h08P", "h09K",
+    "h09L", "h09Q", "h09V", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BF", "h0BI", "h0BJ", "h0BQ", "h0C8", "h0CA", "h0CF",
+    "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -3562,7 +3566,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP28);
+        assert_eq!(LAYER_CAPS, Caps::CP29);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -3612,6 +3616,32 @@ mod tests {
         assert_eq!(cp27, cp26, "checkpoint 27 adds no native name");
         for name in CP27_NATIVES {
             assert!(cp27.contains(name), "{name} is missing from the checkpoint-27 set");
+        }
+        // FOUNDATION checkpoint 28: the prop-window pair, one link further out.
+        let cp28 = world_natives_cp28();
+        let mut cp28_unique = cp28.clone();
+        cp28_unique.sort_unstable();
+        cp28_unique.dedup();
+        assert_eq!(cp28_unique.len(), cp28.len(), "world_natives_cp28 repeats a name");
+        for name in world_natives_cp27() {
+            assert!(cp28.contains(&name), "{name} is missing from the checkpoint-28 set");
+        }
+        for name in CP28_NATIVES {
+            assert!(cp28.contains(name), "{name} is missing from the checkpoint-28 set");
+        }
+        // FOUNDATION checkpoint 29: the default-value pair. Its other two answers (`A04P`/`A04R`/
+        // `A11S` writes and a body's pause) add no name: `UnitAddAbility`/`SetUnitAbilityLevel` are in
+        // `WORLD_NATIVES` and `PauseUnit`/`BlzPauseUnitEx` in `CP23_NATIVES`.
+        let cp29 = world_natives_cp29();
+        let mut cp29_unique = cp29.clone();
+        cp29_unique.sort_unstable();
+        cp29_unique.dedup();
+        assert_eq!(cp29_unique.len(), cp29.len(), "world_natives_cp29 repeats a name");
+        for name in world_natives_cp28() {
+            assert!(cp29.contains(&name), "{name} is missing from the checkpoint-29 set");
+        }
+        for name in CP29_NATIVES {
+            assert!(cp29.contains(name), "{name} is missing from the checkpoint-29 set");
         }
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
@@ -4024,6 +4054,162 @@ mod tests {
         match host.native(&mut ex, &mut vm, "GetUnitPropWindow", &[Value::Handle(lane)]) {
             Err(VmError::Unsupported(name)) => assert_eq!(name, "GetUnitPropWindow"),
             other => panic!("the prop window under the checkpoint-27 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 29: the default-value pair answers the unit **type**'s own row -
+    /// `GetUnitDefaultAcquireRange` the `uacq`/base weapon row `GetUnitAcquireRange` already
+    /// resolves (the port models no `SetUnitAcquireRange`, so the two agree here), and
+    /// `GetUnitDefaultPropWindow` that same `uprw`/`propWin` in **degrees**, the odd unit of the
+    /// prop-window API. The map's two reads (`:36777`, `:74648`) turn the range into a spawn-row
+    /// index, so the number matters.
+    #[test]
+    fn the_default_values_are_the_types_own_row() {
+        let map = MapData::global().expect("map");
+        // `h013` inherits `hrif`'s weapon row (acquisition 600) and its 60° `propWin` base row.
+        assert!(map.field("h013", "uacq").is_none());
+        assert_eq!(map.spell_acquire_range("h013"), Some(600.0));
+        assert_eq!(map.spell_prop_window_degrees("h013"), Some(60.0));
+        // An own `uprw` override wins: `o032` carries 65°.
+        assert_eq!(map.spell_prop_window_degrees("o032"), Some(65.0));
+
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", true);
+        let unit_types = layer.unit_types();
+        let max_level = layer.body_ability_levels.clone();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+        let mut ex = Exec { prog: &layer.prog };
+        let lane_range = units.iter().find(|u| u.body == Body::Lane(0)).and_then(|u| u.acquire_range).expect("lane range");
+        let stage_window = units.iter().find(|u| u.body == Body::Stage).and_then(|u| u.prop_window_default).expect("stage window");
+        assert_eq!(stage_window, 60.0, "the stage's `nfgo` parent row");
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP29);
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "GetUnitDefaultAcquireRange", &[Value::Handle(lane)]).expect("range"),
+            Value::Real(lane_range)
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "GetUnitDefaultPropWindow", &[Value::Handle(stage)]).expect("window"),
+            Value::Real(stage_window)
+        );
+        // Under the checkpoint-28 caps neither is answered.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP28);
+        match host.native(&mut ex, &mut vm, "GetUnitDefaultAcquireRange", &[Value::Handle(lane)]) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "GetUnitDefaultAcquireRange"),
+            other => panic!("the default range under the checkpoint-28 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 29: the three level-carrying rows a handler writes on a world body
+    /// (`A04P`, `A04R`, `A11S`). Each one's script role is its level, so the answer is the level
+    /// itself: `UnitAddAbility` lands level 1 once, `SetUnitAbilityLevel` clamps to the row's `alev`
+    /// and a read answers what was written. The clamp is the map's own (`war3map.w3a`: 41, 26, 46),
+    /// not a number chosen here.
+    #[test]
+    fn a_body_ability_write_is_a_level_the_script_can_read_back() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = layer.body_ability_levels.clone();
+        assert_eq!(max_level.get(&A04P), Some(&41), "A04P `alev`");
+        assert_eq!(max_level.get(&A04R), Some(&26), "A04R `alev`");
+        assert_eq!(max_level.get(&A11S), Some(&46), "A11S `alev`");
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let key = body_key(Body::Army(1));
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP29);
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(army), Value::Int(A04P)]).expect("add"),
+            Value::Bool(true)
+        );
+        assert_eq!(host.effects, [Effect::Level { target: Body::Army(1), key, ability: A04P, level: 1 }]);
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(army), Value::Int(A04P)]).expect("again"),
+            Value::Bool(false),
+            "the engine answers false for an ability the unit already has"
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "SetUnitAbilityLevel", &[Value::Handle(army), Value::Int(A04P), Value::Int(99)]).expect("level"),
+            Value::Int(41),
+            "a level write is clamped to the row's `alev`"
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "GetUnitAbilityLevel", &[Value::Handle(army), Value::Int(A04P)]).expect("read"),
+            Value::Int(41)
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "SetUnitAbilityLevel", &[Value::Handle(army), Value::Int(A04R), Value::Int(3)]).expect("absent"),
+            Value::Int(0),
+            "a body without the ability has no level to write"
+        );
+        // A lane row already carries `A11S` (the round stamp), so adding it answers false and the
+        // level write lands on the level it has.
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(lane), Value::Int(A11S)]).expect("lane add"),
+            Value::Bool(false)
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "SetUnitAbilityLevel", &[Value::Handle(lane), Value::Int(A11S), Value::Int(30)]).expect("lane level"),
+            Value::Int(30)
+        );
+        // Under the checkpoint-28 caps the three rows stay unmodelled, which is what keeps that
+        // checkpoint's sample where it was measured.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP28);
+        match host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(army), Value::Int(A04R)]) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "UnitAddAbility A04R on a world unit"),
+            other => panic!("a checkpoint-29 write under the checkpoint-28 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 29: a world body's `PauseUnit`/`BlzPauseUnitEx` is accepted and claims
+    /// nothing. The map's GX phase machines pause the body a spell's animation machine owns and
+    /// unpause it at phase 4; the port has no per-body activity gate for a pause to switch off (the
+    /// lane damage is not per-attack - the residual checkpoint 28 recorded for the prop window), and
+    /// no script site reads a body's pause state, so nothing is stored and a rolled-back dispatch
+    /// cannot leave a body frozen. `IsUnitPaused` stays unmodelled and `ShowUnit` of a body stays
+    /// refused: hiding one would take a simulated body out of the world.
+    #[test]
+    fn a_bodys_pause_is_accepted_and_claims_nothing() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", true);
+        let unit_types = layer.unit_types();
+        let max_level = layer.body_ability_levels.clone();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP29);
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "PauseUnit", &[Value::Handle(army), Value::Bool(true)]).expect("pause"),
+            Value::Null
+        );
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "BlzPauseUnitEx", &[Value::Handle(stage), Value::Bool(false)]).expect("unpause"),
+            Value::Null
+        );
+        assert!(host.effects.is_empty(), "a pause changes no number the port holds");
+        match host.native(&mut ex, &mut vm, "IsUnitPaused", &[Value::Handle(army)]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("a body's pause state read: {other:?}"),
+        }
+        match host.native(&mut ex, &mut vm, "ShowUnit", &[Value::Handle(army), Value::Bool(false)]) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "ShowUnit of a world unit"),
+            other => panic!("ShowUnit on a body: {other:?}"),
+        }
+        // Under the checkpoint-28 caps a body's pause is still refused.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP28);
+        match host.native(&mut ex, &mut vm, "PauseUnit", &[Value::Handle(army), Value::Bool(true)]) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "PauseUnit of a world unit"),
+            other => panic!("a body's pause under the checkpoint-28 caps: {other:?}"),
         }
     }
 
@@ -4786,11 +4972,15 @@ mod tests {
         print!("{lines}");
     }
 
-    /// FOUNDATION checkpoint 29 measurement probe (temporary: it panics so the CI log carries the
-    /// sample, exactly as checkpoints 25-27 did). Replaced by [`spell_cp29_report`] once the pin is
-    /// written.
+    /// FOUNDATION checkpoint 29 report: the same 400-dispatch sample under [`Caps::CP29`] next to
+    /// [`Caps::CP28`], with the rollbacks that remain.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp29_report -- --ignored --nocapture
+    /// ```
     #[test]
-    fn spell_cp29_probe() {
+    #[ignore]
+    fn spell_cp29_report() {
         let layer = layer_for_tests();
         let mut clean28: Vec<&str> = Vec::new();
         let mut clean29: Vec<&str> = Vec::new();
@@ -4811,7 +5001,7 @@ mod tests {
                 }
                 let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
                 lines.push_str(&format!(
-                    "CP29 {}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                    "SPELLCP29\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
                     h.unit,
                     h.name,
                     h.line,
@@ -4823,17 +5013,16 @@ mod tests {
                 ));
             }
         }
-        clean29.sort_unstable();
-        clean28.sort_unstable();
         let added: Vec<&str> = clean29.iter().copied().filter(|u| !clean28.contains(u)).collect();
         let dropped: Vec<&str> = clean28.iter().copied().filter(|u| !clean29.contains(u)).collect();
         let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
-        panic!(
-            "CP29PROBE clean28={} clean29={} added={added:?} dropped={dropped:?} ALL={clean29:?} census={}\n{lines}",
+        println!(
+            "SPELLCP29 clean28={} clean29={} added={added:?} dropped={dropped:?} census={}",
             clean28.len(),
             clean29.len(),
             census.join(" | ")
         );
+        print!("{lines}");
     }
 
     /// FOUNDATION checkpoint 28 report: the same 400-dispatch sample under [`Caps::CP28`] next to

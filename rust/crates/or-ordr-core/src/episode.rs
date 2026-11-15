@@ -8485,6 +8485,49 @@ mod tests {
         assert_eq!(state.spell_prop_windows.len(), 1);
     }
 
+    /// FOUNDATION checkpoint 29: an ability level a dispatch writes on a world body belongs to the
+    /// body, so the *next* attack's world has to present it. `A11S` is the case that matters: the
+    /// row is stamped with it at round start (`:57269`) and `damage_scale` = `0.79+0.01*level` is
+    /// the damage the row takes, so `qEt`'s stack (`:13056`) is a modelled engine effect, not just a
+    /// counter; `A04P` is a counter the script reads back (`GetUnitAbilityLevel(HXt,$41303450)-1==40`
+    /// in `Fgt` `:12605`) and whose own armour ladder this checkpoint does not apply (a residual).
+    #[test]
+    fn an_ability_level_write_survives_into_the_next_attack() {
+        use crate::spell::{lane_key, type_id, Body, Effect};
+        let mut state = aura_state("h013");
+        lane_at(&mut state, 2176.0);
+        let combat = RoundCombat::new(&mut state);
+        let layer = state.map.spell_layer().expect("layer");
+        let key = lane_key(0, state.line[0].sid);
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+        let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+        assert_eq!(row.abilities.get(&type_id("A11S")), Some(&21), "the round's own stamp");
+        assert!(!row.abilities.contains_key(&type_id("A04P")));
+        let mut lane = BTreeMap::new();
+        combat.spell_apply(
+            &mut state,
+            vec![
+                Effect::Level { target: Body::Lane(0), key, ability: crate::spell::A11S, level: 31 },
+                Effect::Level { target: Body::Lane(0), key, ability: crate::spell::A04P, level: 41 },
+            ],
+            &mut lane,
+            10.0,
+            "test",
+            None,
+        );
+        assert!(lane.is_empty() && state.spell_errors.is_empty());
+        assert_eq!(state.line[0].a11s, 31, "the stack lands on the row the lane model reads");
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 40.0);
+        let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+        assert_eq!(row.abilities.get(&type_id("A11S")), Some(&31), "the next attack reads the new level");
+        assert_eq!(row.abilities.get(&type_id("A04P")), Some(&41));
+        // The body the write did not name keeps its own level.
+        let other = units.iter().find(|u| u.body == Body::Lane(1));
+        if let Some(other) = other {
+            assert_eq!(other.abilities.get(&type_id("A11S")), Some(&21));
+        }
+    }
+
     /// FOUNDATION checkpoint 17: a dummy `firebolt` stun on a lane row stops its walk until it
     /// expires, and `UnitRemoveBuffs(u, false, true)` (the A11Y `N3o` strip, `:21005`) lifts it.
     #[test]
