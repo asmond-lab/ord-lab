@@ -2542,20 +2542,28 @@ mod tests {
     /// what the checkpoint-22 natives unblock. A handler whose `cp22` column is 400 belongs in
     /// `SAMPLED_CLEAN` once the column has been regenerated and reviewed.
     /// `cargo test -p or-ordr-core --lib spell_cp22_report -- --ignored --nocapture`
+    ///
+    /// TEMPORARY PROBE (checkpoint 22): the authoring container has no cargo, so the measurement has
+    /// to come back through a CI failure. This panics with the delta instead of staying ignored.
     #[test]
-    #[ignore]
     fn spell_cp22_report() {
         let layer = layer_for_tests();
         let mut newly = Vec::new();
+        let mut clean = Vec::new();
         for h in layer.handlers.values() {
-            let (pinned, _, _) = sample_handler(layer, &h.unit, 100);
-            let (cp22, rolled, errors) = sample_handler_with(layer, Caps::CP22, &h.unit, 100);
-            if cp22 == 400 && pinned < 400 {
-                newly.push(h.unit.clone());
+            let (cp22, errors, _) = sample_handler_with(layer, Caps::CP22, &h.unit, 100);
+            if cp22 == 400 {
+                clean.push(h.unit.clone());
+                if !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+                    newly.push(format!("{}({}:{}){}", h.unit, h.name, h.line, if h.ported_cp22() { "static" } else { "" }));
+                }
             }
-            println!("SPELLCP22\t{}\t{}\t{}\t{}\t{}\t{}\t{}", h.unit, h.name, pinned, cp22, errors.len(), h.ported_cp22(), h.missing_cp22.join(";"));
-            let _ = rolled;
+            if !errors.is_empty() {
+                newly.push(format!("{}({}) ERR {:?}", h.unit, h.name, errors.first()));
+            }
         }
-        println!("SPELLCP22NEW\t{}", newly.join(","));
+        clean.sort();
+        newly.sort();
+        assert_eq!(clean.len(), SAMPLED_CLEAN.len(), "CP22 clean {} vs pinned {}\nNEWLY {:?}\nALL {:?}", clean.len(), SAMPLED_CLEAN.len(), newly, clean.join(","));
     }
 }
