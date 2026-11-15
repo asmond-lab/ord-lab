@@ -106,16 +106,19 @@ cargo run --release -p or-ordr-cli -- train \
   --difficulty easy --algorithm cem --episodes 20 --generations 30 \
   --out train-easy.json
 
-# 평가 (홀드아웃 시드 3000..3019, argmax 행동으로 측정)
+# 평가 — 모델 선택 밴드(4000..4019)에서 argmax 행동으로 측정
 cargo run --release -p or-ordr-cli -- eval \
-  --difficulty easy --policy train-easy.json --selection argmax --out eval-easy.jsonl
+  --difficulty easy --policy train-easy.json --seed-start 4000 --selection argmax \
+  --out eval-easy.jsonl
 
 # 사람이 직접 플레이하며 정책과 같은 관측을 본다
 cargo run --release -p or-ordr-cli -- play
 ```
 
 `--algorithm reinforce`도 있지만, 0에서 시작하는 REINFORCE는 Easy 전패로 그래디언트가 0이 되므로
-기본값은 `cem`입니다. 자세한 플래그는 `cargo run -p or-ordr-cli -- train --help`를 보세요.
+기본값은 `cem`입니다. 시드는 계약으로 나뉩니다: 학습 `2000..2999`, 모델 선택 `4000..4019`,
+최종 홀드아웃 `3000..3019`(승급 판정 때 한 번만). `0..300`, `500..700`, `10000..10300`은 오염된
+구간이라 거부됩니다. 자세한 플래그는 `cargo run -p or-ordr-cli -- train --help`를 보세요.
 
 ---
 

@@ -100,12 +100,15 @@ always safe; the next run clones again.
 | `threads` | `16` | rollout threads |
 | `max_steps` | `2500` | step cap per episode |
 | `prior_log` | empty | **required for any difficulty above `easy`**: a repo-relative path to a passing evaluation log of the previous stage. The promotion gate refuses `normal` and up without it (`PriorStageNotPassed`), by design |
-| `evaluate` | `true` | also run the holdout eval with `--selection argmax` |
+| `evaluate` | `true` | also run `eval --selection argmax` on the checkpoint |
+| `eval_seed_start` | `4000` | `4000` is the model-selection split (`4000..4019`). `3000` is the **final holdout** (`3000..3019`): the contract reads it once per promotion decision, so pick it only when this run is that decision |
 
 The promotion gate is not a formality: `easy` trains from nothing, and every stage above it needs
 proof that the stage below cleared its holdout. To train `normal`, first run this workflow on `easy`
-with `evaluate` on, download `eval-easy.jsonl`, commit it (or drop it in the runner's checkout), and
-pass its path as `prior_log`.
+with `evaluate` on and `eval_seed_start` at `3000`, download `eval-easy.jsonl`, put it in the
+runner's checkout (or commit it), and pass its path as `prior_log`. Ordinary runs should leave
+`eval_seed_start` at `4000` and read the holdout only when the question really is "does this stage
+promote".
 
 When it finishes, the run page's **Artifacts** section holds `ord-lab-train-<run number>` with:
 

@@ -57,9 +57,13 @@ on:
         type: string
         default: ""
       evaluate:
-        description: "Run the holdout evaluation after training"
+        description: "Evaluate the checkpoint after training (on the model-selection band, not the holdout)"
         type: boolean
         default: true
+      eval_seed_start:
+        description: "First eval seed: 4000 = model-selection split, 3000 = the final holdout (read once per promotion decision)"
+        type: number
+        default: 4000
 
 # Two training runs on the same PC would fight over every core, so a queued run waits instead of
 # cancelling the one already training.
@@ -131,10 +135,13 @@ jobs:
           cargo run --release --locked -p or-ordr-cli -- train @trainArgs 2>&1 | Tee-Object -FilePath "$env:TRAIN_LOG"
           if ($LASTEXITCODE -ne 0) { throw "train exited with $LASTEXITCODE" }
 
-      # The measurement that matters: the holdout band 3000..=3019, scored by the policy's argmax
-      # (the behaviour CEM searches on), not by a softmax draw. Above `easy` the promotion gate
-      # wants the previous stage's passing eval log, so the same `prior_log` input is passed here.
-      - name: Evaluate on the holdout
+      # The measurement that matters, on the band the contract reserves for it: eval seeds
+      # 4000..4019 are the model-selection split, scored by the policy's argmax (the behaviour CEM
+      # searches on) rather than a softmax draw. The final holdout (3000..3019) is read once per
+      # promotion decision, so it is not the default here; pass 3000 for eval_seed_start when this
+      # run *is* that decision. Above `easy` the promotion gate wants the previous stage's passing
+      # eval log, so the same `prior_log` input is passed here.
+      - name: Evaluate
         if: ${{ inputs.evaluate }}
         shell: pwsh
         run: |
@@ -142,6 +149,7 @@ jobs:
           $evalArgs = @(
             '--difficulty', "${{ inputs.difficulty }}",
             '--policy', "$env:CHECKPOINT",
+            '--seed-start', "${{ inputs.eval_seed_start }}",
             '--selection', 'argmax',
             '--threads', "${{ inputs.threads }}",
             '--out', "eval-${{ inputs.difficulty }}.jsonl"
