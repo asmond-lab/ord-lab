@@ -1,0 +1,302 @@
+//! Evaluating an MLP checkpoint.
+//!
+//! The eval log is JSON lines with its own `kind` names (`mlp-episode`, `mlp-summary`), so a file
+//! written here can never be mistaken for a linear-lane log by `or-ordr-cli status`, which reads
+//! `kind: "summary"` and its `feature_schema` provenance. The metrics are the same map facts the
+//! linear lane logs: win, loss, truncated, rounds reached, and the unit-count-0 clear
+//! (`win and len(line) == 0`), which is what the promotion threshold is stated in.
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use or_ordr_core::episode::Difficulty;
+use or_ordr_learn::eval::Selection;
+use or_ordr_learn::DifficultyLabel;
+use or_ordr_learn::{requirement_threshold, Sim};
+
+use crate::net::{CpuPolicy, ParamRow};
+use crate::ppo::run_episode;
+use crate::{Checkpoint, MlpError};
+
+/// What to evaluate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvalSpec {
+    pub difficulty: Difficulty,
+    pub seed_start: u64,
+    pub episodes: usize,
+    pub max_steps: usize,
+    pub selection: Selection,
+}
+
+/// One episode's map outcome.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MlEpisodeReport {
+    pub seed: u64,
+    pub win: bool,
+    pub lost: bool,
+    pub truncated: bool,
+    pub rounds: u32,
+    pub steps: usize,
+    pub line_count: f64,
+    pub reward: f64,
+    /// `win and len(line) == 0`: the linear lane's promotion unit.
+    pub unit_count_zero: bool,
+    /// The actions the run actually took, in order (only written when `--dump-actions` asked).
+    pub actions: Vec<String>,
+}
+
+/// The whole evaluation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EvalReport {
+    pub device: String,
+    pub difficulty: String,
+    pub difficulty_id: u8,
+    pub selection: String,
+    pub seed_start: u64,
+    pub episodes: usize,
+    pub wins: usize,
+    pub losses: usize,
+    pub truncated: usize,
+    pub clears: usize,
+    pub clear_rate: f64,
+    pub win_rate: f64,
+    pub mean_rounds: f64,
+    pub threshold: f64,
+    pub passes_threshold: bool,
+    pub rows: Vec<MlEpisodeReport>,
+}
+
+impl EvalReport {
+    /// JSON lines: one `mlp-episode` row per episode, then one `mlp-summary` row.
+    pub fn to_jsonl(&self) -> Result<String, MlpError> {
+        let mut out = String::new();
+        for row in &self.rows {
+            out.push_str(&serde_json::to_string(&serde_json::json!({
+                "kind": "mlp-episode",
+                "schema": 1,
+                "backend": "ordr",
+                "difficulty": self.difficulty,
+                "difficulty_id": self.difficulty_id,
+                "selection": self.selection,
+                "device": self.device,
+                "seed": row.seed,
+                "win": row.win,
+                "lost": row.lost,
+                "truncated": row.truncated,
+                "rounds": row.rounds,
+                "steps": row.steps,
+                "line_count": row.line_count,
+                "reward": row.reward,
+                "unit_count_zero": row.unit_count_zero,
+                "actions": row.actions,
+            }))?);
+            out.push('\n');
+        }
+        out.push_str(&serde_json::to_string(&serde_json::json!({
+            "kind": "mlp-summary",
+            "schema": 1,
+            "backend": "ordr",
+            "difficulty": self.difficulty,
+            "difficulty_id": self.difficulty_id,
+            "selection": self.selection,
+            "device": self.device,
+            "seed_start": self.seed_start,
+            "episodes": self.episodes,
+            "wins": self.wins,
+            "losses": self.losses,
+            "truncated": self.truncated,
+            "clears": self.clears,
+            "clear_rate": self.clear_rate,
+            "win_rate": self.win_rate,
+            "mean_rounds": self.mean_rounds,
+            "threshold": self.threshold,
+            "passes_threshold": self.passes_threshold,
+        }))?);
+        out.push('\n');
+        Ok(out)
+    }
+}
+
+/// Evaluate a checkpoint on the given seeds, in parallel, and keep the rows in seed order.
+pub fn run_eval<S, F>(
+    checkpoint: &Checkpoint,
+    spec: &EvalSpec,
+    pool: &rayon::ThreadPool,
+    device: &str,
+    keep_actions: bool,
+    make: F,
+) -> Result<EvalReport, MlpError>
+where
+    S: Sim + Send,
+    F: Fn(u64) -> S + Sync,
+{
+    if spec.episodes == 0 {
+        return Err(MlpError::Config("--episodes must be >= 1".to_owned()));
+    }
+    if spec.max_steps == 0 {
+        return Err(MlpError::Config("--max-steps must be >= 1".to_owned()));
+    }
+    checkpoint.validate()?;
+    let params: Vec<ParamRow> = checkpoint.params.clone();
+    let seeds: Vec<u64> = (spec.seed_start..spec.seed_start + spec.episodes as u64).collect();
+    let rows: Vec<MlEpisodeReport> = pool.install(|| {
+        seeds
+            .par_iter()
+            .map(|seed| {
+                let policy = CpuPolicy::from_params(&params)?;
+                let mut sim = make(*seed);
+                let run = run_episode(&mut sim, &policy, *seed, spec.max_steps, spec.selection)?;
+                let actions = if keep_actions {
+                    run.samples
+                        .iter()
+                        .map(|sample| sample.chosen_token.clone())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Ok(MlEpisodeReport {
+                    seed: *seed,
+                    win: run.won,
+                    lost: run.lost,
+                    truncated: run.truncated,
+                    rounds: run.rounds,
+                    steps: run.steps,
+                    line_count: run.line_count,
+                    reward: run.terminal_reward,
+                    unit_count_zero: run.won && run.line_count == 0.0,
+                    actions,
+                })
+            })
+            .collect::<Result<Vec<_>, MlpError>>()
+    })?;
+
+    let episodes = rows.len();
+    let wins = rows.iter().filter(|row| row.win).count();
+    let losses = rows.iter().filter(|row| row.lost).count();
+    let truncated = rows.iter().filter(|row| row.truncated).count();
+    let clears = rows.iter().filter(|row| row.unit_count_zero).count();
+    let mean_rounds = if episodes == 0 {
+        0.0
+    } else {
+        rows.iter().map(|row| f64::from(row.rounds)).sum::<f64>() / episodes as f64
+    };
+    let threshold = requirement_threshold(spec.difficulty as u8);
+    let clear_rate = if episodes == 0 {
+        0.0
+    } else {
+        clears as f64 / episodes as f64
+    };
+    Ok(EvalReport {
+        device: device.to_owned(),
+        difficulty: spec.difficulty.stage_label().to_owned(),
+        difficulty_id: spec.difficulty as u8,
+        selection: match spec.selection {
+            Selection::Argmax => "argmax",
+            Selection::Sample => "sample",
+        }
+        .to_owned(),
+        seed_start: spec.seed_start,
+        episodes,
+        wins,
+        losses,
+        truncated,
+        clears,
+        clear_rate,
+        win_rate: if episodes == 0 {
+            0.0
+        } else {
+            wins as f64 / episodes as f64
+        },
+        mean_rounds,
+        threshold,
+        passes_threshold: clear_rate >= threshold,
+        rows,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use or_ordr_learn::{ActionId, Observation, StepInfo, StepResult};
+
+    struct Clears;
+    impl Sim for Clears {
+        fn observe(&mut self) -> Observation {
+            Observation::default()
+        }
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            vec![ActionId::from("advance")]
+        }
+        fn step(&mut self, _action: ActionId) -> StepResult {
+            StepResult {
+                reward: 1.0,
+                done: true,
+                info: StepInfo {
+                    accepted: true,
+                    won: true,
+                    lost: false,
+                },
+            }
+        }
+        fn reset(&mut self, _seed: u64) {}
+    }
+
+    #[test]
+    fn a_perfect_run_logs_every_seed_and_passes_the_threshold() {
+        let policy = CpuPolicy::fresh().expect("policy");
+        let checkpoint = Checkpoint::new(
+            policy.params(),
+            crate::net::TrainProvenance::now("eval-test"),
+        );
+        let spec = EvalSpec {
+            difficulty: Difficulty::Easy,
+            seed_start: 3000,
+            episodes: 4,
+            max_steps: 8,
+            selection: Selection::Argmax,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("pool");
+        let report = run_eval(&checkpoint, &spec, &pool, "cpu (ndarray)", false, |_seed| {
+            Clears
+        })
+        .expect("eval");
+        assert_eq!(report.episodes, 4);
+        assert_eq!(report.wins, 4);
+        assert_eq!(report.clears, 4);
+        assert!((report.clear_rate - 1.0).abs() < 1e-12);
+        assert!(report.passes_threshold);
+        assert_eq!(report.rows.first().map(|row| row.seed), Some(3000));
+        let jsonl = report.to_jsonl().expect("jsonl");
+        assert_eq!(jsonl.lines().count(), 5);
+        assert!(jsonl.lines().last().unwrap().contains("mlp-summary"));
+        for line in jsonl.lines() {
+            let value: serde_json::Value = serde_json::from_str(line).expect("json");
+            assert!(value["kind"].as_str().unwrap().starts_with("mlp-"));
+        }
+    }
+
+    #[test]
+    fn an_empty_seed_list_is_refused() {
+        let policy = CpuPolicy::fresh().expect("policy");
+        let checkpoint = Checkpoint::new(
+            policy.params(),
+            crate::net::TrainProvenance::now("eval-test"),
+        );
+        let spec = EvalSpec {
+            difficulty: Difficulty::Easy,
+            seed_start: 3000,
+            episodes: 0,
+            max_steps: 8,
+            selection: Selection::Sample,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let error = run_eval(&checkpoint, &spec, &pool, "cpu", false, |_seed| Clears).unwrap_err();
+        assert!(matches!(error, MlpError::Config(_)));
+    }
+}

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/or-ordr-core",
     "crates/or-ordr-learn",
+    "crates/or-ordr-mlp",
     "crates/or-ordr-cli",
     "crates/replay-probe",
 ]
@@ -22,3 +23,4 @@ thiserror = "=2.0.21"
 
 or-ordr-core = { path = "crates/or-ordr-core" }
 or-ordr-learn = { path = "crates/or-ordr-learn" }
+or-ordr-mlp = { path = "crates/or-ordr-mlp" }
