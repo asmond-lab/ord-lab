@@ -4269,7 +4269,15 @@ mod tests {
                     errors.push(e);
                 }
                 let mut tt = now;
-                while tt < now + 30.0 && SpellLayer::pending(&vm) {
+                // FOUNDATION checkpoint 33: the window only runs while the dispatch is still clean.
+                // Once one of its timer bodies has rolled back the answer is already "not clean", and
+                // the machine re-arms the stage that failed, so pumping the rest of the 30 s window
+                // spends it calling the same refusal over and over (the null-location answer of this
+                // checkpoint makes machines run to their own end, which is what made the window cost
+                // minutes per handler). An unclean dispatch's count is therefore one rollback, not one
+                // per re-arm; a clean dispatch still runs the whole window, so the pinned set is the
+                // same set.
+                while ok && tt < now + 30.0 && SpellLayer::pending(&vm) {
                     tt += 0.1;
                     let td = layer.run_timers_with(caps, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
                     for u in td.rolled_back {
@@ -5957,8 +5965,8 @@ mod tests {
         let mut lines = String::new();
         for h in layer.handlers.values() {
             let t0 = std::time::Instant::now();
-            let (cp32, _, _) = sample_handler_with(layer, Caps::CP32, &h.unit, 4);
-            let (cp33, rolled, errors) = sample_handler_with(layer, Caps::CP33, &h.unit, 4);
+            let (cp32, _, _) = sample_handler_with(layer, Caps::CP32, &h.unit, 100);
+            let (cp33, rolled, errors) = sample_handler_with(layer, Caps::CP33, &h.unit, 100);
             if t0.elapsed().as_millis() > 200 {
                 println!("SPELLCP33TIME\t{}\t{}ms", h.unit, t0.elapsed().as_millis());
                 if t0.elapsed().as_millis() > 20_000 {
