@@ -2551,7 +2551,7 @@ mod tests {
         let mut newly = Vec::new();
         let mut clean = Vec::new();
         for h in layer.handlers.values() {
-            let (cp22, errors, _) = sample_handler_with(layer, Caps::CP22, &h.unit, 100);
+            let (cp22, _, errors) = sample_handler_with(layer, Caps::CP22, &h.unit, 100);
             if cp22 == 400 {
                 clean.push(h.unit.clone());
                 if !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
