@@ -958,3 +958,48 @@ refusal when a row would need impact damage, a delay or a weapon-carrying summon
   has none cannot be the target of any cast. Checkpoints 17-29 read the parent word from an inline
   list that omitted `Hvwd` - the hero base of every `H###` body - which is why `lXt`/`Fgt`'s
   `IssueTargetOrder(t,"frostarmor",<attacker>)` answered `target's targeted-as is unknown`.
+
+## Foundation checkpoint 31 (2026-11-16): the berserk fields and the dummy aura rows
+
+### engine-external:ability-data-rows (decision record)
+
+Sources read 2026-11-16:
+
+* The object-editor data sheet at the commit Step43 (story ability base metadata) already cites -
+  https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/AbilityData.slk
+  (fetched 2026-11-16, 828,697 bytes, kept at `scratch/cp31/AbilityData.slk`). Verbatim columns for
+  the two rows this checkpoint reads:
+
+  | alias | code | comments | levels | Area1 | DataA1 | DataB1 | DataC1 | Dur1 | HeroDur1 | BuffID1 | targs1 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | `Absk` | `Absk` | `Beserk` | 1 | - | 0.2 | 0.5 | 0.5 | 12 | 12 | `Bbsk` | `_` |
+  | `AOae` | `AOae` | `Chieftain - Endurance Aura` | 3 | 900 | 0.1 | 0.05 | - | 0 | 0 | `BOae` | `air,ground,friend,self,vuln,invu` |
+
+* The field names, from the vendored 1.31 JASS hints this document already cites for `AEme`
+  (`https://github.com/Leginion/wc3-131-jass-hints-for-lua` `common.lua`, fetched 2026-11-16, kept
+  at `scratch/cp31/common.lua`), verbatim:
+
+  ```text
+  ABILITY_RLF_MOVEMENT_SPEED_INCREASE_BSK1 = ConvertAbilityRealLevelField('bsk1')
+  ABILITY_RLF_ATTACK_SPEED_INCREASE_BSK2 = ConvertAbilityRealLevelField('bsk2')
+  ABILITY_RLF_DAMAGE_TAKEN_INCREASE = ConvertAbilityRealLevelField('bsk3')
+  ```
+
+What this establishes: `Absk`'s `bsk1`/`bsk2`/`bsk3` are movement speed, attack speed and **damage
+taken**, in that order, and the base row's numbers are 0.2 / 0.5 / 0.5 for 12 seconds with the buff
+`Bbsk`; the `DataC1` 0.5 the port already holds as `episode::A11Z_DAMAGE_TAKEN` is therefore the
+damage-taken field, not an unnamed slot. For `AOae`, the pair `DataA1`/`DataB1` is the movement and
+attack-speed delta the wurstlang reference `episode.rs` cites names in that order, `Area1` 900 is the
+base area, and `BuffID1` `BOae` the base buff.
+
+What it does not: `AbilityMetaData.slk`'s per-ability `data` column (`Idef`, `Def*`, `bsk*`) is not
+restated here; the A/B/C order is taken from the JASS hint names (BSK1/BSK2/BSK3) together with the
+stock numbers, which agree row for row. The sheet's version is not labelled by the mirror (the same
+caveat Step43 recorded).
+
+### engine-external:stop-order
+
+No new source: `engine-external:jassdoc-order-ids` already quotes the engine's own wording,
+`Stop current action aka "stop", 851972`. Checkpoint 31's use is that "stop current action" is the
+whole of what the order does - it cancels the unit's order and moves nothing - which is why a body's
+recorded order becomes 0 (`Effect::Order` id 0) and a dummy's `GetUnitCurrentOrder` answers 0.
