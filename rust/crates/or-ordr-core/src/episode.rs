@@ -1712,6 +1712,14 @@ pub struct MapData {
     /// the clamp `SetUnitAbilityLevel` applies, so every host builds its `max_level` from it
     /// ([`Self::body_ability_levels`]).
     body_ability_levels: BTreeMap<i32, i32>,
+    /// FOUNDATION checkpoint 32: dummy types a handler may place even though their kit carries an
+    /// **order-only** active the port does not model (`crate::spell::ORDER_ONLY_BASES`): type -> the
+    /// rows, at level 1 ([`spell_order_only_kits`]).
+    pub order_only_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 32: the order string of each [`crate::spell::ORDER_ONLY_BASES`] row the
+    /// map defines, by ability id ([`spell_order_only_rows`]).
+    pub order_only_rows: BTreeMap<i32, String>,
+
     /// `war3map.w3a` `A11Z` `adur@1` (300): the `B07S` berserk duration. FOUNDATION checkpoint 14-D.
     pub a11z_duration: f64,
     /// `war3map.w3a` `A0VF` `adur@1` (500): the `firebolt` stun on a non-hero body.
@@ -1838,6 +1846,11 @@ impl MapData {
         let forms = spell_morph_forms(&units, &morphs);
         let berserks = spell_berserks(&abilities);
         let dummy_auras = spell_dummy_auras(&abilities);
+        // FOUNDATION checkpoint 32: the order-only kit table needs the parent of each type, which
+        // is the w3u entry's original rawcode (the same lookup `MapData::parent` does).
+        let parent_of = |raw: &str| entry_index.get(raw).and_then(|index| entries.get(*index)).map(|entry| entry.original.clone());
+        let order_only_kits = spell_order_only_kits(&units, &abilities, &casts, &dummy_auras, &parent_of);
+        let order_only_rows = spell_order_only_rows(&abilities);
 
         let mut skills = BTreeMap::new();
         for (unit, row) in SKILL_ROWS {
@@ -1951,6 +1964,8 @@ impl MapData {
             forms,
             berserks,
             dummy_auras,
+            order_only_kits,
+            order_only_rows,
         })
     }
 
@@ -2128,6 +2143,9 @@ impl MapData {
                 body_ability_levels: self.body_ability_levels.clone(),
                 berserks: self.berserks.clone(),
                 auras: self.dummy_auras.clone(),
+                collisions: self.spell_collisions(),
+                order_only_kits: self.order_only_kits.clone(),
+                order_only_rows: self.order_only_rows.clone(),
             },
         )
     }
@@ -2175,7 +2193,6 @@ impl MapData {
     /// `uaen`, or 0) and whose own `uabi` is only `Aloc` (Locust: untargetable) and `Avul`
     /// (Invulnerable). Anything else (an own ability such as `A089`, a weapon, another parent) is
     /// unmodelled and keeps the handler unported.
-    ///
     /// FOUNDATION checkpoint 17: a child of another parent is inert too when its own `uaen` is 0
     /// (attacks off whatever the parent's weapon) — `h0F5`/`h0C5` (`hfoo`, `uaen` 0) — and
     /// `Amrf` (Crow Form, koKR `NeutralAbilityStrings.txt` `[Amrf]` :1472) may sit in `uabi`: it
@@ -2196,6 +2213,39 @@ impl MapData {
                 .split(',')
                 .map(str::trim)
                 .all(|ability| matches!(ability, "" | "Aloc" | "Avul" | "Amrf"))
+    }
+
+    /// FOUNDATION checkpoint 32: every unit type's collision size, in game units - the radius
+    /// `IsUnitInRangeLoc` adds to its distance test.
+    ///
+    /// It is the type's own `war3map.w3u` `ucol` ("Collision Size") when the row writes one, else
+    /// its parent's `UnitBalance.slk` `collision` ([`crate::unit::BASE_COLLISION_ROWS`]); `None` for
+    /// a type the map does not define and whose parent is not one of the 16 bases, so a read of
+    /// such a unit rolls back instead of guessing a radius.
+    ///
+    /// The map writes `ucol` on 1,386 of its 1,408 types, 1,015 of those 0 (every script dummy),
+    /// 15 on its lane and army bodies, 12 on `h026`/`h03J`/`h07M`/`h081`/`h0BW` and 31 on
+    /// `h09S`/`e0K0`. Zero is what makes the two `IsUnitInRangeLoc(u,loc,60.)` sites (`Fht` :12746,
+    /// `Interp` :54049) a pure distance test: the flying dummy they test is `e032`, a `ewsp` child
+    /// whose own `ucol` is 0.
+    pub fn spell_collision(&self, raw: &str) -> Option<f32> {
+        if let Some(value) = self.field(raw, "ucol") {
+            return match value {
+                FieldValue::Int(v) => Some(*v as f32),
+                FieldValue::Float(v) => Some(*v),
+                _ => None,
+            };
+        }
+        self.parent(raw).and_then(crate::unit::base_collision)
+    }
+
+    /// [`Self::spell_collision`] over every type the map defines, by id: the table the spell layer's
+    /// `IsUnitInRangeLoc` reads (a script dummy's type is whatever `CreateUnit*` was given).
+    pub fn spell_collisions(&self) -> BTreeMap<i32, f32> {
+        self.units
+            .keys()
+            .filter_map(|raw| self.spell_collision(raw).map(|radius| (crate::spell::type_id(raw), radius)))
+            .collect()
     }
 
     /// Mana pool of a non-hero unit type: (initial, maximum, regeneration per second) from its own
@@ -3166,6 +3216,86 @@ fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraS
             type_id(id),
             AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff },
         );
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 32: dummy types a handler may place even though their kit carries an
+/// **order-only** active the port does not model (`crate::spell::ORDER_ONLY_BASES`): type -> the
+/// rows, at level 1.
+///
+/// The map's `e01J` is the shape: `war3map.w3u` `uabi` `A0MN,A0TP,Aloc,Avul`, i.e. `A0MN` (an `AHtb`
+/// storm bolt: `Htb1` 0 damage, `adur` 2.0/`ahdu` 1.0 stun) and `A0TP` (an `AUcs` carrion swarm:
+/// `Ucs1` 6000 in `aare` 250, 1,050 long). Eight of the ten on-attack handlers that create it only
+/// put it on the screen (`SetUnitScale`, `SetUnitFlyHeight`, `UnitApplyTimedLife`); `ioF` :55337 and
+/// `fvo` :52165 are the two that order it, and both order `carrionswarm`.
+///
+/// A unit carrying an active does nothing until it is ordered - the shape checkpoint 31's `Amrf`
+/// note already relies on - so the creation of one changes no number, and the *order* is what the
+/// port must answer: every order for one of these rows is refused at the order arm instead of being
+/// answered `false` (a cast the script would then believe had happened). Passive rows, and every
+/// base outside [`crate::spell::ORDER_ONLY_BASES`], stay out of this table: an `AId1` armour bonus,
+/// an `AIsx` attack-speed item or an `AHad` aura changes a number on creation.
+fn spell_order_only_kits(
+    units: &UnitFields,
+    abilities: &AbilTable,
+    casts: &BTreeMap<i32, crate::spell::CastSpec>,
+    auras: &BTreeMap<i32, crate::spell::AuraSpec>,
+    parent_of: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<i32, Vec<i32>> {
+    use crate::spell::{type_id, ORDER_ONLY_BASES};
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
+        let parent = parent_of(raw);
+        let attacks_off = parent.as_deref().is_some_and(|p| match fields.get("uaen") {
+            Some(FieldValue::Int(0)) => true,
+            None => UNARMED_PARENTS.contains(&p),
+            _ => false,
+        });
+        if !attacks_off {
+            continue;
+        }
+        let mut kit = Vec::new();
+        let mut ok = true;
+        let mut order_only = false;
+        for ability in uabi.split(',').map(str::trim) {
+            match ability {
+                "" | "Aloc" | "Avul" | "Amrf" => {}
+                a if casts.contains_key(&type_id(a)) || auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                a if abilities.get(a).is_some_and(|(base, _)| ORDER_ONLY_BASES.iter().any(|pair| pair.0 == base.as_str())) => {
+                    kit.push(type_id(a));
+                    order_only = true;
+                }
+                _ => ok = false,
+            }
+        }
+        if ok && order_only {
+            out.insert(type_id(raw), kit);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 32: the order string of every [`crate::spell::ORDER_ONLY_BASES`] row the
+/// map defines, by ability id.
+///
+/// The row's own `aord` when it writes one, else the base's order (`thunderbolt` for `AHtb`,
+/// `carrionswarm` for `AUcs`, both [`crate::spell::ORDER_ONLY_BASES`]'s second element). Only the
+/// order name is taken: what the cast would do is exactly what the port refuses to model, so a name
+/// this map cannot produce by either route stays out and the order keeps the ordinary `false`.
+fn spell_order_only_rows(abilities: &AbilTable) -> BTreeMap<i32, String> {
+    use crate::spell::{type_id, ORDER_ONLY_BASES};
+    let mut out = BTreeMap::new();
+    for (id, (base, rows)) in abilities {
+        let Some((_, order)) = ORDER_ONLY_BASES.iter().find(|pair| pair.0 == base.as_str()) else { continue };
+        let name = rows
+            .get(&("aord".to_owned(), 0))
+            .map(AbilValue::as_str)
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| (*order).to_owned());
+        out.insert(type_id(id), name);
     }
     out
 }
