@@ -1,0 +1,67 @@
+name: Fast Test (self-hosted)
+
+# Runs fast incremental `cargo test` on the Windows self-hosted runner (`ord-lab-win-01`)
+# for any branch via `workflow_dispatch`.
+#
+# Install on main from an account with `workflows` permission:
+#   git mv docs/ci/github-actions-fast-test.yml .github/workflows/fast-test.yml
+#   git commit -m "Enable fast self-hosted test workflow"
+#   git push
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Crate to test (or workspace)"
+        type: choice
+        default: or-ordr-core
+        options: [or-ordr-core, or-ordr-learn, or-ordr-mlp, workspace]
+      test_filter:
+        description: "Optional cargo test filter (e.g. spell::)"
+        type: string
+        default: ""
+
+concurrency:
+  group: fast-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  fast-test:
+    name: cargo test (${{ inputs.package }})
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Rust toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo --version
+          rustc --version
+
+      - name: Run cargo test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $args = @('test', '--locked', '--no-fail-fast')
+          if ('${{ inputs.package }}' -eq 'workspace') {
+            $args += '--workspace'
+          } else {
+            $args += @('-p', '${{ inputs.package }}')
+          }
+          if ('${{ inputs.test_filter }}' -ne '') {
+            $args += '${{ inputs.test_filter }}'
+          }
+          cargo @args
