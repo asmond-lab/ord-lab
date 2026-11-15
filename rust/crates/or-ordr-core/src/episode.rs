@@ -6266,6 +6266,18 @@ impl RoundCombat {
                 Effect::Aura { unit, source } => {
                     state.spell_auras.insert(unit, source);
                 }
+                // FOUNDATION checkpoint 33: a `SetPlayerState` write to a money counter. The purse
+                // the episode owns is `Player(0)`'s ([`Body::Army`]'s owner), which is what
+                // [`Self::spell_on_attack`] presents into the VM before the dispatch; a write to any
+                // other player is the map's own computer player's purse and no episode number reads
+                // it. Gold is the episode's `gold`; lumber its `lumber`.
+                Effect::PlayerState { player: 0, state: slot, value } => match slot {
+                    crate::spell::PLAYER_STATE_RESOURCE_GOLD => state.gold = value,
+                    crate::spell::PLAYER_STATE_RESOURCE_LUMBER => state.lumber = value,
+                    _ => {}
+                },
+                // Every other player's purse is the map's own.
+                Effect::PlayerState { .. } => {}
                 // FOUNDATION checkpoint 22: `SetUnitUserData` on a world body. The slot changes no
                 // unit number (common.j :19417); the map keeps per-player tallies in `oM[...]`
                 // indexed by it (the 13 damage meters of checkpoint 20).
@@ -6378,6 +6390,12 @@ impl RoundCombat {
         let max_level = layer.body_ability_levels.clone();
         let mut oi = state.shared.state();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
+        // FOUNDATION checkpoint 33: the purse a dispatch reads is the episode's own. The map's player
+        // 0 is the army's owner (`spell_world` presents it that way), so `GetPlayerState(Player(0),…)`
+        // must answer the episode's gold and lumber, and `SetPlayerState`'s write lands back on them
+        // through [`Effect::PlayerState`] in `spell_apply`.
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.on_attack(vm, &units, target, &max_level, &mut oi, now, &mut draw);
@@ -6422,6 +6440,9 @@ impl RoundCombat {
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else { return };
         let vm = std::sync::Arc::make_mut(arc);
+        // FOUNDATION checkpoint 33: the same presentation a dispatch gets (see `spell_on_attack`).
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.run_timers(vm, &units, now, &max_level, &mut oi, &mut draw);

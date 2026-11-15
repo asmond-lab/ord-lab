@@ -101,6 +101,22 @@ pub const WORLD_NATIVES: &[&str] = &[
     "DestroyEffect",
 ];
 
+/// FOUNDATION checkpoint 33: the two `playerstate` counters the port owns, from `common.j`
+/// (`:3366` `PLAYER_STATE_RESOURCE_GOLD = ConvertPlayerState(1)`, `:3371`
+/// `PLAYER_STATE_RESOURCE_LUMBER = ConvertPlayerState(2)`; `ConvertPlayerState` is the identity
+/// `common.j` :13008 declares). They are the two the map's on-attack script reads and writes with
+/// `GetPlayerState`/`SetPlayerState` (`:7212`, `:14264` and 261 more), and the only two the engine
+/// changes from outside the script in a way the port already owns: the map's own `b9o` launch
+/// handler is the one that grants the starting purse (`episode::START_GOLD`).
+///
+/// `PLAYER_STATE_RESOURCE_FOOD_USED` (`:3386`, `ConvertPlayerState(5)`) is *not* modelled: the engine
+/// computes it from the units a player owns, so its value is not a script counter at all - 142 of the
+/// script's 263 `PLAYER_STATE_*` mentions read it, always as a stack depth (`:6248`
+/// `if GetPlayerState(...,FOOD_USED)<4`) whose number a store seeded at 0 would answer wrongly on
+/// every call. See the checkpoint-33 note in `rust/notes/SPELL_LAYER_20261115.md`.
+pub const PLAYER_STATE_RESOURCE_GOLD: i32 = 1;
+pub const PLAYER_STATE_RESOURCE_LUMBER: i32 = 2;
+
 /// `A04M`, the armour-break stack `LEt` (`:5994-:5999`) writes: the only ability a handler may
 /// add to or level on a world unit in batch 1.
 pub const A04M: i32 = 0x4130_344d;
@@ -660,6 +676,18 @@ pub struct Caps {
     /// naming one of those order-only rows is **refused** (rather than answered `false`, which would
     /// tell the script a cast happened). See the `CreateUnit*` and `order` arms.
     pub dummy_order_only: bool,
+    /// FOUNDATION checkpoint 33: `GetPlayerState`/`SetPlayerState` of the two money counters
+    /// ([`PLAYER_STATE_RESOURCE_GOLD`], [`PLAYER_STATE_RESOURCE_LUMBER`]) over the VM's player-state
+    /// store ([`VmState::player_states`]). A write comes back as [`Effect::PlayerState`] so the
+    /// episode can mirror it on the purse it owns (`Player(0)`), and a read answers the episode's own
+    /// number because the episode presents its purse into the store before every dispatch. Every
+    /// other `playerstate` (notably `PLAYER_STATE_RESOURCE_FOOD_USED`) keeps refusing.
+    pub player_state: bool,
+    /// FOUNDATION checkpoint 33: `UnitAddAbility` of an [`ORDER_ONLY_BASES`] row on a script dummy -
+    /// the runtime-added form of checkpoint 32's kit (`jko` :21551 gives the map's per-player helper
+    /// `h068` an `Ainf` row, an `AUfa` row, an `Arej` row and two more). The row stays inert until it
+    /// is ordered, and [`Self::dummy_order_only`] already refuses every order that names one.
+    pub dummy_order_add: bool,
 }
 
 impl Caps {
@@ -694,6 +722,8 @@ impl Caps {
         unit_range: false,
         hero_bonus: false,
         dummy_order_only: false,
+        player_state: false,
+        dummy_order_add: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -725,6 +755,8 @@ impl Caps {
         unit_range: false,
         hero_bonus: false,
         dummy_order_only: false,
+        player_state: false,
+        dummy_order_add: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -756,6 +788,8 @@ impl Caps {
         unit_range: false,
         hero_bonus: false,
         dummy_order_only: false,
+        player_state: false,
+        dummy_order_add: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -789,6 +823,8 @@ impl Caps {
         unit_range: false,
         hero_bonus: false,
         dummy_order_only: false,
+        player_state: false,
+        dummy_order_add: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -853,6 +889,14 @@ impl Caps {
         dummy_order_only: true,
         ..Caps::CP31
     };
+    /// FOUNDATION checkpoint 33: the checkpoint-32 answers, plus the two money counters of the
+    /// player-state store (`Caps::player_state`) and a runtime-added order-only row on a dummy
+    /// (`Caps::dummy_order_add`).
+    pub const CP33: Caps = Caps {
+        player_state: true,
+        dummy_order_add: true,
+        ..Caps::CP32
+    };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -866,6 +910,29 @@ pub const CP31_NATIVES: &[&str] = &[];
 /// `GetHeroInt` with `includeBonuses`, and the `CreateUnit*`/`Issue*Order` pair the order-only kit
 /// reads ([`Caps::unit_range`], [`Caps::hero_bonus`], [`Caps::dummy_order_only`]).
 pub const CP32_NATIVES: &[&str] = &["IsUnitInRangeLoc"];
+
+/// FOUNDATION checkpoint 33: the two native names this checkpoint adds, both over one store.
+///
+/// * `GetPlayerState` (common.j :18665) and `SetPlayerState` (:18679) are the engine's per-player
+///   counters; `ConvertPlayerState` is an identity (:13008), so the constants in common.j are the
+///   integers the script passes.
+///
+/// The checkpoint's other answer adds no native name: a runtime `UnitAddAbility` of an order-only
+/// row ([`Caps::dummy_order_add`]) is a widening of a native [`WORLD_NATIVES`] already lists, the
+/// shape checkpoints 26, 27 and 32 used.
+pub const CP33_NATIVES: &[&str] = &["GetPlayerState", "SetPlayerState"];
+
+/// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
+/// [`CP33_NATIVES`]).
+pub fn world_natives_cp33() -> Vec<&'static str> {
+    let mut out = world_natives_cp32();
+    for name in CP33_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
 
 /// FOUNDATION checkpoint 32: the ability bases whose only effect is an *order*, so a unit carrying
 /// one is inert until it is ordered (`MapData::spell_order_only_kits`).
@@ -882,7 +949,22 @@ pub const CP32_NATIVES: &[&str] = &["IsUnitInRangeLoc"];
 /// `engine-external:order-only-ability`).
 ///
 /// The second element is the base's own order string, used only to *name* the refusal.
-pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[("AHtb", "thunderbolt"), ("AUcs", "carrionswarm")];
+pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
+    ("AHtb", "thunderbolt"),
+    ("AUcs", "carrionswarm"),
+    // FOUNDATION checkpoint 33: the two targeted `buff` actives the map's own helper unit and its
+    // "테소로"/trapper machines carry. `Ainf` is the engine's "Inner Fire" (CASC 3.0.1.24371
+    // `AbilityData.slk` comment column `X3`: "Inner Fire"), a unit-target cast whose payload is the
+    // row's agreement/armour buff for `adur`/`ahdu`; `Arej` is "Rejuvination" (same column), a
+    // unit-target heal over time. Neither is passive or auto-cast (`X11` 1 = "normal" target, and
+    // no auto-cast field), so a unit carrying one does nothing until it is ordered, and the map
+    // does order them: `innerfire` at `:25368`, `:50956`, `:50959`, `:50962`, `:64675` and
+    // `rejuvination` at `:35980`, `:35983`, `:35986`, `:77391`. The port refuses those orders (the
+    // damage/armour terms they would land are not modelled); admitting the row is what lets the
+    // creating and ability-writing handlers run.
+    ("Ainf", "innerfire"),
+    ("Arej", "rejuvination"),
+];
 
 /// The configuration the layer dispatches with. It is [`Caps::CP32`] as of checkpoint 32, because
 /// `SAMPLED_CLEAN` was measured under it (see the checkpoint-32 note in
@@ -891,7 +973,7 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[("AHtb", "thunderbolt"), ("AUcs"
 /// [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
 /// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
 /// changes.
-pub const LAYER_CAPS: Caps = Caps::CP32;
+pub const LAYER_CAPS: Caps = Caps::CP33;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -1466,6 +1548,24 @@ impl Host for InitHost {
                 let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
                 Value::Enum(st.player_controllers.get(&p).copied().unwrap_or(0))
             }
+            // FOUNDATION checkpoint 33: `main` is the only initialisation the port runs, so what it
+            // writes to the player-state store is what a dispatch later reads; a state it does not
+            // write reads 0 (`VmState::player_state`). Only the two money counters are owned by the
+            // store ([`PLAYER_STATE_RESOURCE_GOLD`], `.._LUMBER`); every other state a dispatch keeps
+            // refusing, and during `main` this permissive host leaves it at the layer's own write
+            // like any other native it does not answer.
+            "SetPlayerState" => {
+                if let Some(p) = a.first().and_then(|p| st.player_index(p)) {
+                    if let Some(state) = a.get(1).map(Value::int) {
+                        st.set_player_state(p, state, a.get(2).map(Value::int).unwrap_or(0));
+                    }
+                }
+                Value::Null
+            }
+            "GetPlayerState" => {
+                let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                Value::Int(st.player_state(p, a.get(1).map(Value::int).unwrap_or(0)))
+            }
             // The simulator runs one user, `Player(0)`; computer slots are filled. common.j
             // `PLAYER_SLOT_STATE_EMPTY` = 0, `PLAYER_SLOT_STATE_PLAYING` = 1.
             "GetPlayerSlotState" => {
@@ -1957,6 +2057,12 @@ pub enum Effect {
     /// delta on whatever is inside it while it lasts. `unit` is the dummy's identity (its index in
     /// the VM's append-only unit list), so a later presentation of the same dummy replaces it.
     Aura { unit: u64, source: AuraSource },
+    /// FOUNDATION checkpoint 33: `SetPlayerState(player, state, value)` on one of the two money
+    /// counters. The VM's store already holds the write (`VmState::player_states`), so later reads in
+    /// the same dispatch see it; this carries it to the episode, which mirrors it on the purse it
+    /// owns (`Player(0)`, [`Body::Army`]'s owner) and ignores a write to any other player's purse
+    /// (the map's own computer players, whose gold no episode number reads).
+    PlayerState { player: i32, state: i32, value: i32 },
 }
 
 /// The episode side of the bridge.
@@ -2704,10 +2810,18 @@ impl Host for WorldHost<'_> {
                 ex.group_enum(self, st, &arg(0), cands, &filter)?;
                 Value::Null
             }
-            "GetUnitLoc" => {
-                let (x, y, _) = self.xy(st, &arg(0))?;
-                Value::Handle(st.alloc(HandleObj::Location(x, y)))
-            }
+            // FOUNDATION checkpoint 33: `GetUnitLoc(null)` answers a null location, the engine
+            // behaviour Hive 274152 names ("null ... will be returned by many natives when a
+            // reasonable location is not possible (eg the position of a null unit)"). The map's
+            // machine stores hit it whenever a slot's unit handle was never saved
+            // (`LoadUnitHandle(KR,0,as*500)`), and the location is then read as the origin by
+            // `GetLocationX`/`GetLocationY`. `GetUnitX/Y/Facing` keep refusing a null unit: the
+            // citation covers the location, not the coordinate readers.
+            "GetUnitLoc" => match st.unit(&arg(0)) {
+                Some(u) => Value::Handle(st.alloc(HandleObj::Location(u.x, u.y))),
+                None if matches!(arg(0), Value::Null) => Value::Null,
+                None => return Err(st.rt("unit read of a non-unit")),
+            },
             "GetUnitX" => Value::Real(self.xy(st, &arg(0))?.0),
             "GetUnitY" => Value::Real(self.xy(st, &arg(0))?.1),
             "GetUnitFacing" => Value::Real(self.xy(st, &arg(0))?.2),
@@ -2777,7 +2891,14 @@ impl Host for WorldHost<'_> {
                 // row's own effect is the area [`Self::collect_auras`] turns into an [`Effect::Aura`]
                 // when the dispatch ends, so the level here is just what the dummy holds.
                 let dummy_aura = !host && self.caps.dummy_aura && self.auras.contains_key(&ability);
-                if ability != A04M && !castable && !dummy_aura && !stage_ability && !body_level {
+                // FOUNDATION checkpoint 33: an [`ORDER_ONLY_BASES`] row added at runtime to a script
+                // dummy - `jko` (:21549-:21555) gives the map's per-player helper `h068` an `Ainf`
+                // row and an `Arej` row beside two `AUfa` rows. The row is inert until ordered, and
+                // every order that names one is refused in [`Self::order`], so admitting the write
+                // adds nothing the port would have to simulate; refusing it only left the creating
+                // handler one row short of the ones the port already places.
+                let order_only_add = !host && self.caps.dummy_order_add && self.order_only_rows.contains_key(&ability);
+                if ability != A04M && !castable && !dummy_aura && !stage_ability && !body_level && !order_only_add {
                     let on = if host { "a world unit" } else { "a dummy" };
                     return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
                 }
@@ -2931,10 +3052,14 @@ impl Host for WorldHost<'_> {
                 // range of point function does factor in the passed unit's collision size when
                 // performing the test"; Hive "[Trigger] Range Indicator!" 347895 uses
                 // `IsUnitInRangeLoc(u, p, aoe + source collision)`), and the radius is the type's
-                // `ucol` ([`crate::unit::BASE_COLLISION_ROWS`] for a parent). A location with no
-                // handle (a global the unmodelled init never set) is unmodelled, like every other
-                // location read.
-                let (x, y) = st.location(&arg(1)).ok_or_else(|| VmError::Unsupported("location read of null".into()))?;
+                // `ucol` ([`crate::unit::BASE_COLLISION_ROWS`] for a parent). FOUNDATION checkpoint
+                // 33: a null location is the map origin, like every other location read
+                // (`engine-external:null-location-is-origin`).
+                let (x, y) = match st.location(&arg(1)) {
+                    Some(point) => point,
+                    None if matches!(arg(1), Value::Null) => (0.0, 0.0),
+                    None => return Err(st.rt("IsUnitInRangeLoc of a non-location")),
+                };
                 let distance = r(2);
                 let (ux, uy, radius) = match st.unit(&arg(0)) {
                     Some(u) => {
@@ -3075,7 +3200,10 @@ impl Host for WorldHost<'_> {
                     (r(2), r(3), r(4))
                 } else {
                     // A null location (a global the unmodelled init never set, e.g. `mEF`'s
-                    // `LoadLocationHandle(ZR,..)` `:60497`) has no engine-external semantics here.
+                    // `LoadLocationHandle(ZR,..)` `:60497`) stays refused. FOUNDATION checkpoint 33
+                    // answers a null **read** as the map origin, but the citation is about reads
+                    // ("most natives treat null as a location of (0,0)"), and placing a dummy at
+                    // the origin is a number the port would be guessing at, not reading.
                     let (x, y) = st.location(&arg(2)).ok_or_else(|| VmError::Unsupported("CreateUnitAtLoc of a null location".into()))?;
                     (x, y, r(3))
                 };
@@ -3368,6 +3496,38 @@ impl Host for WorldHost<'_> {
             "GetPlayerController" if self.caps.player_controller => {
                 let p = st.player_index(&arg(0)).unwrap_or(-1);
                 Value::Enum(st.player_controllers.get(&p).copied().unwrap_or(0))
+            }
+            // FOUNDATION checkpoint 33: the player-state store's two money counters, the only
+            // `SetPlayerState`/`GetPlayerState` pair the port owns.
+            //
+            // `p = -1` is not a player (the map passes a player local, `Gso`'s `Lso`, that its own
+            // branch always fills) - refused rather than stored under a key no player has.
+            "GetPlayerState" if self.caps.player_state => {
+                let p = st.player_index(&arg(0));
+                let state = n(1);
+                match (p, state) {
+                    (Some(p), PLAYER_STATE_RESOURCE_GOLD | PLAYER_STATE_RESOURCE_LUMBER) => Value::Int(st.player_state(p, state)),
+                    (Some(_), other) => {
+                        return Err(VmError::Unsupported(format!("GetPlayerState of state {other}")));
+                    }
+                    (None, _) => return Err(VmError::Unsupported("GetPlayerState of a non-player".into())),
+                }
+            }
+            "SetPlayerState" if self.caps.player_state => {
+                let p = st.player_index(&arg(0));
+                let state = n(1);
+                let value = n(2);
+                match (p, state) {
+                    (Some(p), PLAYER_STATE_RESOURCE_GOLD | PLAYER_STATE_RESOURCE_LUMBER) => {
+                        st.set_player_state(p, state, value);
+                        self.effects.push(Effect::PlayerState { player: p, state, value });
+                        Value::Null
+                    }
+                    (Some(_), other) => {
+                        return Err(VmError::Unsupported(format!("SetPlayerState of state {other}")));
+                    }
+                    (None, _) => return Err(VmError::Unsupported("SetPlayerState of a non-player".into())),
+                }
             }
             "KillUnit" | "RemoveUnit" | "PauseUnit" | "BlzPauseUnitEx" | "ShowUnit" if self.caps.dummy_lifecycle => {
                 let target = arg(0);
@@ -4433,7 +4593,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP32);
+        assert_eq!(LAYER_CAPS, Caps::CP33);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -4537,6 +4697,21 @@ mod tests {
             assert!(cp32.contains(name), "{name} is missing from the checkpoint-32 set");
         }
         assert!(!WORLD_NATIVES.contains(&"IsUnitInRangeLoc"), "checkpoint 32 answers it behind its cap, not in the pinned set");
+        // FOUNDATION checkpoint 33: the player-state pair, one link further out. Its other answer
+        // (`UnitAddAbility` of an order-only row on a dummy) widens a native already listed.
+        let cp33 = world_natives_cp33();
+        let mut cp33_unique = cp33.clone();
+        cp33_unique.sort_unstable();
+        cp33_unique.dedup();
+        assert_eq!(cp33_unique.len(), cp33.len(), "world_natives_cp33 repeats a name");
+        for name in world_natives_cp32() {
+            assert!(cp33.contains(&name), "{name} is missing from the checkpoint-33 set");
+        }
+        for name in CP33_NATIVES {
+            assert!(cp33.contains(name), "{name} is missing from the checkpoint-33 set");
+        }
+        assert!(!WORLD_NATIVES.contains(&"GetPlayerState"), "checkpoint 33 answers it behind its cap");
+        assert!(!WORLD_NATIVES.contains(&"SetPlayerState"), "checkpoint 33 answers it behind its cap");
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
         let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
@@ -5765,61 +5940,59 @@ mod tests {
         }
     }
 
-    /// TEMPORARY (checkpoint 33 probe): the JASS line at which each remaining handler's first
-    /// rollback happens, so the brief's three items can be traced to their call sites.
+    /// FOUNDATION checkpoint 33 report: the 400-dispatch sample under [`Caps::CP33`] next to
+    /// [`Caps::CP32`], the census of the rollbacks that remain, and - for each handler still short
+    /// of 400 - the JASS line its first rollback stops at, so a later batch can go straight to the
+    /// call site.
     ///
     /// ```text
-    /// cargo test -p or-ordr-core --lib spell_cp33_probe_lines -- --ignored --nocapture
+    /// cargo test -p or-ordr-core --lib spell_cp33_report -- --ignored --nocapture
     /// ```
     #[test]
-    fn spell_cp33_probe_lines() {
+    fn spell_cp33_report() {
         let layer = layer_for_tests();
-        let max_level = layer.body_ability_levels.clone();
-        let mut seed = 0x2545_f491u64;
-        let mut rng = move || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 11) as f64 / (1u64 << 53) as f64
-        };
+        let mut clean32: Vec<&str> = Vec::new();
+        let mut clean33: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
         for h in layer.handlers.values() {
-            if SAMPLED_CLEAN.contains(&h.unit.as_str()) {
-                continue;
+            let (cp32, _, _) = sample_handler_with(layer, Caps::CP32, &h.unit, 100);
+            let (cp33, rolled, errors) = sample_handler_with(layer, Caps::CP33, &h.unit, 100);
+            if cp32 == 400 {
+                clean32.push(h.unit.as_str());
             }
-            let mut printed = false;
-            for (on_stage, full) in [(false, false), (false, true), (true, false), (true, true)] {
-                if printed {
-                    break;
+            if cp33 == 400 {
+                clean33.push(h.unit.as_str());
+            }
+            if cp33 != 400 {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
                 }
-                let mut units = sample_world(layer, &h.unit, on_stage);
-                if full {
-                    for u in units.iter_mut().filter(|u| matches!(u.body, Body::Army(_))) {
-                        if let Some((_, max)) = u.mana {
-                            u.mana = Some((max, max));
-                        }
-                    }
-                }
-                let target = if on_stage { Body::Stage } else { Body::Lane(0) };
-                let mut vm = (*layer.init).clone();
-                let mut oi = 1;
-                let now = 0.0;
-                let d = layer.on_attack_with(Caps::CP32, &mut vm, &units, target, &max_level, &mut oi, now, &mut rng);
-                if let Some(u) = d.unsupported {
-                    println!("CP33LINE\t{}\t{}\t{}\t{}\tattack", h.unit, h.name, u, vm.line);
-                    printed = true;
-                    continue;
-                }
-                let mut tt = now;
-                while tt < now + 30.0 && SpellLayer::pending(&vm) {
-                    tt += 0.1;
-                    let td = layer.run_timers_with(Caps::CP32, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
-                    if let Some(u) = td.rolled_back.first() {
-                        println!("CP33LINE\t{}\t{}\t{}\t{}\ttimer", h.unit, h.name, u, vm.line);
-                        printed = true;
-                        break;
-                    }
-                }
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                lines.push_str(&format!(
+                    "SPELLCP33\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                    h.unit,
+                    h.name,
+                    h.line,
+                    cp32,
+                    cp33,
+                    errors.len(),
+                    errors.first(),
+                    rolled.join(";")
+                ));
             }
         }
-        panic!("probe printed");
+        let added: Vec<&str> = clean33.iter().copied().filter(|u| !clean32.contains(u)).collect();
+        let dropped: Vec<&str> = clean32.iter().copied().filter(|u| !clean33.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP33ALL clean32={} clean33={} added={added:?} dropped={dropped:?} census={}",
+            clean32.len(),
+            clean33.len(),
+            census.join(" | ")
+        );
+        print!("{lines}");
+        panic!("cp33 report printed");
     }
 
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
@@ -6442,11 +6615,9 @@ mod tests {
             Err(VmError::Unsupported(why)) => assert!(why.contains("no collision size"), "{why}"),
             other => panic!("a type with no radius: {other:?}"),
         }
-        // A null location is unmodelled, like every other location read.
-        match range(&mut host, &mut vm, &mut ex, &wide, &Value::Null) {
-            Err(VmError::Unsupported(why)) => assert!(why.contains("location read of null"), "{why}"),
-            other => panic!("a null location: {other:?}"),
-        }
+        // FOUNDATION checkpoint 33: a null location is the map origin, the same reading every
+        // other location native gives it. The wide body stands at (0,0), so the origin test is true.
+        assert_eq!(range(&mut host, &mut vm, &mut ex, &wide, &Value::Null).expect("the origin"), Value::Bool(true));
         // Under the checkpoint-31 caps the native is not answered at all.
         let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
         match range(&mut host, &mut vm, &mut ex, &wide, &near) {
@@ -6583,6 +6754,154 @@ mod tests {
         match host.native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)]) {
             Err(VmError::Unsupported(why)) => assert!(why.contains("carries abilities"), "{why}"),
             other => panic!("e01J under the checkpoint-31 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 33: `GetPlayerState`/`SetPlayerState` own the two money counters of a
+    /// player's purse, refuse every other `playerstate`, and roll back like any other write.
+    ///
+    /// The store is the VM's (`VmState::player_states`): a counter nothing wrote reads 0, a write is
+    /// what a later read answers, and a rolled-back dispatch leaves the store as it was. The two ids
+    /// are common.j's (`:3366` `PLAYER_STATE_RESOURCE_GOLD = ConvertPlayerState(1)`, `:3371`
+    /// `.._LUMBER = 2`); `PLAYER_STATE_RESOURCE_FOOD_USED` (`:3386`, `ConvertPlayerState(5)`) is the
+    /// engine's own count of a player's units, not a script counter, and keeps refusing.
+    #[test]
+    fn the_player_state_pair_owns_the_two_money_counters() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let player = vm.player(4);
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP33);
+        let read = |host: &mut WorldHost<'_>, vm: &mut VmState, ex: &mut Exec<'_>, state: i32| {
+            host.native(ex, vm, "GetPlayerState", &[vm.player(4), Value::Int(state)])
+        };
+        let write = |host: &mut WorldHost<'_>, vm: &mut VmState, ex: &mut Exec<'_>, state: i32, value: i32| {
+            host.native(ex, vm, "SetPlayerState", &[vm.player(4), Value::Int(state), Value::Int(value)])
+        };
+        assert_eq!(read(&mut host, &mut vm, &mut ex, PLAYER_STATE_RESOURCE_GOLD).expect("unwritten"), Value::Int(0));
+        assert_eq!(write(&mut host, &mut vm, &mut ex, PLAYER_STATE_RESOURCE_GOLD, 500).expect("write"), Value::Null);
+        assert_eq!(read(&mut host, &mut vm, &mut ex, PLAYER_STATE_RESOURCE_GOLD).expect("gold"), Value::Int(500));
+        assert_eq!(write(&mut host, &mut vm, &mut ex, PLAYER_STATE_RESOURCE_LUMBER, 7).expect("write"), Value::Null);
+        assert_eq!(read(&mut host, &mut vm, &mut ex, PLAYER_STATE_RESOURCE_LUMBER).expect("lumber"), Value::Int(7));
+        // The write is carried to the episode, which owns `Player(0)`'s purse.
+        assert!(host.effects.contains(&Effect::PlayerState { player: 4, state: PLAYER_STATE_RESOURCE_GOLD, value: 500 }), "{:?}", host.effects);
+        // Any other state is refused on both sides, with the number in the reason.
+        const FOOD_USED: i32 = 5;
+        match read(&mut host, &mut vm, &mut ex, FOOD_USED) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("state 5"), "{why}"),
+            other => panic!("GetPlayerState of food used: {other:?}"),
+        }
+        match write(&mut host, &mut vm, &mut ex, FOOD_USED, 3) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("state 5"), "{why}"),
+            other => panic!("SetPlayerState of food used: {other:?}"),
+        }
+        // A rolled-back dispatch leaves the purse as it was.
+        vm.begin();
+        assert_eq!(write(&mut host, &mut vm, &mut ex, PLAYER_STATE_RESOURCE_GOLD, 900).expect("write"), Value::Null);
+        vm.rollback();
+        assert_eq!(read(&mut host, &mut vm, &mut ex, PLAYER_STATE_RESOURCE_GOLD).expect("gold"), Value::Int(500));
+        // Under the checkpoint-32 caps neither native is answered.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP32);
+        for name in CP33_NATIVES {
+            match host.native(&mut ex, &mut vm, name, &[player.clone(), Value::Int(PLAYER_STATE_RESOURCE_GOLD)]) {
+                Err(VmError::Unsupported(_)) => {}
+                other => panic!("{name} under the checkpoint-32 caps: {other:?}"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 33: a null location reads as the map origin - `GetLocationX`/
+    /// `GetLocationY` answer 0 - and `GetUnitLoc` of a null unit answers a null location, which is
+    /// what the map's machine stores hold when their slot was never written.
+    #[test]
+    fn a_null_location_reads_as_the_map_origin() {
+        let prog = Program::parse(&[(
+            "t.j",
+            "globals\n    location p = null\nendglobals\nfunction f takes nothing returns real\n    return GetLocationX(p) + GetLocationY(p) * 2.\nendfunction\n",
+        )])
+        .expect("program");
+        let mut vm = VmState::new(&prog);
+        let mut host = InitHost { natives: BTreeMap::new() };
+        let mut ex = Exec { prog: &prog };
+        prog.init_globals(&mut host, &mut vm).expect("globals");
+        let f = prog.func("f").expect("f");
+        assert_eq!(ex.call(&mut host, &mut vm, f, vec![]).expect("null reads"), Value::Real(0.0));
+
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP33);
+        // The position of a null unit is a null location (Hive 274152), not a fault.
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitLoc", &[Value::Null]).expect("null unit"), Value::Null);
+    }
+
+    /// FOUNDATION checkpoint 33: a runtime `UnitAddAbility` of an order-only row on a script dummy
+    /// is admitted (`jko` :21551-:21555, `DJF` :18186-:18188), and every order that names the row is
+    /// still refused rather than answered `false`.
+    #[test]
+    fn a_dummy_takes_an_order_only_row_and_its_order_stays_refused() {
+        let layer = layer_for_tests();
+        assert_eq!(layer.order_only_rows.get(&type_id("A0PW")).map(String::as_str), Some("innerfire"));
+        assert_eq!(layer.order_only_rows.get(&type_id("A0PU")).map(String::as_str), Some("rejuvination"));
+        assert_eq!(layer.order_only_rows.get(&type_id("A0TP")).map(String::as_str), Some("carrionswarm"));
+        // The map defines no `A0ZZ` row at all: it stays out, so its write keeps refusing.
+        assert!(!layer.order_only_rows.contains_key(&type_id("A0ZZ")));
+
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let player = vm.player(4);
+        let handles = SpellLayer::present(&mut vm, &units);
+        let target = Value::Handle(handles[&body_key(Body::Army(1))].handle().expect("army handle"));
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP33);
+        // `jko` :21550 creates the per-player helper `h068` (an `hrif` child, `uaen` 0, `uabi`
+        // `Aloc,Avul`): inert, so the creation is admitted.
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h068")), Value::Real(-9440.0), Value::Real(4488.0), Value::Real(0.0)])
+            .expect("h068 is placed");
+        for row in ["A0PW", "A0PU"] {
+            assert_eq!(
+                host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id(row))]).expect(row),
+                Value::Bool(true),
+                "{row}"
+            );
+            assert_eq!(
+                host.native(&mut ex, &mut vm, "GetUnitAbilityLevel", &[dummy.clone(), Value::Int(type_id(row))]).expect(row),
+                Value::Int(1),
+                "{row} reads back"
+            );
+        }
+        // `A0ZZ` has no row in this map: the write is not admitted.
+        match host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0ZZ"))]) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("A0ZZ on a dummy"), "{why}"),
+            other => panic!("A0ZZ: {other:?}"),
+        }
+        // The order each row exists for is refused, not answered false.
+        for order in ["innerfire", "rejuvination"] {
+            match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from(order)), target.clone()]) {
+                Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{order}: {why}"),
+                other => panic!("{order}: {other:?}"),
+            }
+        }
+        // Under the checkpoint-32 caps the write is refused.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP32);
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h068")), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("h068");
+        match host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy, Value::Int(type_id("A0PW"))]) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("A0PW on a dummy"), "{why}"),
+            other => panic!("A0PW under the checkpoint-32 caps: {other:?}"),
         }
     }
 
