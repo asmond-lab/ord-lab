@@ -1,0 +1,15 @@
+# Line endings in `waves/ordr-2331-rules/unpack` are part of the evidence, not a local preference.
+#
+# `rust/crates/or-ordr-core/tests/fixtures/loader_samples.json` pins the exact byte size, line
+# count, char count and FNV-1a of both text files, and every parser in `or-ordr-core` is oriented
+# on `\n`: `fusion::parse_recipes` looks for `,1,true)\nset Hj=$`, `episode` reads `set mv[` and
+# `set oO[` line by line. A Windows checkout made with `core.autocrlf=true` (the default of Git
+# for Windows, and the state of the self-hosted training runner) rewrites the LF script to CRLF,
+# which turns every one of those lookups into a miss: `map.recipes` reads 0 of 267 and the suite
+# fails with "A00D must be a recipe ability" rather than with a line-ending message.
+#
+# So: the script is declared LF, and the string table is declared not-text so git leaves its CRs
+# exactly as they were unpacked from the map.
+
+waves/ordr-2331-rules/unpack/*.j    text eol=lf
+waves/ordr-2331-rules/unpack/*.wts  -text

@@ -154,6 +154,21 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The script's bytes with every CR that precedes a LF removed — the fold `load_script` applies.
+fn fold_crlf(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
+            index += 1;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    out
+}
+
 #[test]
 fn loaders_match_python_line_for_line() {
     let fixture: LoaderFixture =
@@ -173,7 +188,28 @@ fn loaders_match_python_line_for_line() {
     let script = load_script(&unpack).expect("load script");
     let wts = load_wts(&unpack).expect("load wts");
 
-    assert_matches_python(SCRIPT_FILE, &script_raw, &script, &fixture.script);
+    // `.gitattributes` pins the script to LF, but a Windows working copy made by a
+    // `core.autocrlf=true` checkout keeps the CRLF it already has until git rewrites the file, and
+    // `load_script` folds those CRs back out so the parsers see the corpus. The pins describe that
+    // corpus, so they are checked against the folded bytes; the file on disk may differ only by them.
+    let script_lf = fold_crlf(&script_raw);
+    if script_lf.len() != script_raw.len() {
+        eprintln!(
+            "note: the script on disk has CRLF line endings (a core.autocrlf checkout); \
+             the pins are checked after folding them back to LF"
+        );
+    }
+    assert_matches_python(SCRIPT_FILE, &script_lf, &script, &fixture.script);
+    assert_eq!(
+        script_lf.as_slice(),
+        script.as_bytes(),
+        "the script on disk is the corpus apart from CRLF line endings"
+    );
+    assert_eq!(
+        std::str::from_utf8(&script_raw).is_ok(),
+        fixture.script.valid_utf8,
+        "the script file on disk is valid UTF-8"
+    );
     assert_matches_python(WTS_FILE, &wts_raw, &wts, &fixture.wts);
 
     // The two named cases from the task, spelled out.

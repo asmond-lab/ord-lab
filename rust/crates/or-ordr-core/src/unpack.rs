@@ -15,8 +15,12 @@
 //!   `utf-8` codec keeps the BOM as U+FEFF rather than stripping it, so [`load_wts`] must too; a
 //!   BOM-stripping reader would change every offset and line of the string table.
 //!
-//! Neither loader normalises line endings: the script is LF-only and the string table is CRLF, and
-//! the contract's citations are raw substrings, so `\r` must survive on the wts side.
+//! The script is LF-only and the string table is CRLF, and both facts are load-bearing: every parser
+//! in this crate is oriented on `\n` (`fusion::parse_recipes` looks for `,1,true)\nset Hj=$`), and
+//! the contract's citations are raw substrings, so `\r` must survive on the wts side. The repository
+//! pins those endings in `.gitattributes`, because a Windows checkout made with `core.autocrlf=true`
+//! rewrites the script to CRLF and would otherwise read a different corpus. [`load_wts`] never
+//! normalises, and [`load_script`] only folds a CRLF that such a checkout left behind back to `\n`.
 
 use std::fs;
 use std::io;
@@ -38,9 +42,23 @@ fn load(dir: &Path, file: &str) -> io::Result<String> {
     Ok(decode_lossy(&fs::read(dir.join(file))?))
 }
 
-/// Load `war3map-recovered.j` from an unpack directory, lossy UTF-8, BOM preserved.
+/// Load `war3map-recovered.j` from an unpack directory, lossy UTF-8, BOM preserved, CRLF folded.
+///
+/// The committed script is LF-only (`.gitattributes` pins it), so on a canonical checkout this is
+/// the file byte for byte. A Windows working copy made with `core.autocrlf=true` carries CRLF until
+/// git rewrites the file, and folding it here keeps one commit reading one corpus on every host
+/// rather than silently reading zero recipes. Nothing else is normalised.
 pub fn load_script(unpack: &Path) -> io::Result<String> {
-    load(unpack, SCRIPT_FILE)
+    Ok(fold_crlf(load(unpack, SCRIPT_FILE)?))
+}
+
+/// Fold a `\r` that precedes a `\n` out of the script; a lone `\r` is not a line ending here.
+fn fold_crlf(text: String) -> String {
+    if text.contains("\r\n") {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    }
 }
 
 /// Load `war3map.wts` from an unpack directory, lossy UTF-8, BOM preserved.
@@ -269,5 +287,18 @@ mod tests {
         assert_eq!(decoded, "\u{feff}STRING 0\r\n");
         assert_eq!(decode_lossy(b"a\xffb"), "a\u{fffd}b");
         assert_eq!(decode_lossy(b"a\xff\xfeb"), "a\u{fffd}\u{fffd}b");
+    }
+
+    /// A `core.autocrlf=true` checkout turns the script's `\n` into CRLF, and `parse_recipes`'s
+    /// `,1,true)\nset Hj=$` head then matches nothing: the map reads zero recipes instead of
+    /// failing. The script loader folds it back, so the corpus text does not depend on the host.
+    #[test]
+    fn the_script_loader_folds_a_crlf_checkout_back_to_lf() {
+        let lf = "call SaveBoolean(ok,$68303031,1,true)\nset Hj=$68303031\n";
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(fold_crlf(crlf), lf);
+        assert_eq!(fold_crlf(lf.to_owned()), lf, "an LF script is left alone");
+        // Only a CR that precedes a LF is a line ending; a lone CR survives.
+        assert_eq!(fold_crlf("a\rb\n".to_owned()), "a\rb\n");
     }
 }
