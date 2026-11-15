@@ -1508,8 +1508,8 @@ alone in `war3map.w3a` (`A0GF`, `A0GL`, `A06N`, `A0CH`) and take the base row's 
 [`ENGINE_ORDER_IDS`]. It moves nothing, so the whole effect on a unit the port gives no movement
 order is that its recorded current order is cancelled: a script dummy's `u.order` becomes 0, and a
 world body's recorded order becomes 0 (`Effect::Order` with id 0, the field checkpoint 26
-introduced). The map's use is `Mko` (:20754): a player short of trait points has the unit's order
-cancelled.
+introduced). The map's use is `Mko` (:20748, the order at `:20757`): a player short of trait points has the
+unit's order cancelled.
 
 ### The measurement (probe runs 43736489293 / 43736720801, pin probe 43737053918, crate run 43737214918)
 

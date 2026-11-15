@@ -6063,8 +6063,8 @@ mod tests {
     /// FOUNDATION checkpoint 31: `stop` is the engine's "stop current action"
     /// (`docs/engine-external-evidence.md` `engine-external:jassdoc-order-ids`, `Stop current action
     /// aka "stop", 851972`), so a dummy the port gave no movement order answers it and its recorded
-    /// order is cleared. `Mko` (:20754) is the script's own use: a player short of trait points has
-    /// the unit's order cancelled.
+    /// order is cleared. `Mko` (:20748) is the script's own use, the order at :20757: a player short
+    /// of trait points has the unit's order cancelled.
     #[test]
     fn a_stop_order_cancels_the_order_and_nothing_else() {
         let layer = layer_for_tests();
