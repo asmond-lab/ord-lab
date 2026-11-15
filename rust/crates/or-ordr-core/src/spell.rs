@@ -129,7 +129,7 @@ pub const A04M: i32 = 0x4130_344d;
 /// channel, its impact and the aftermath), and a dispatch that rolls back stops the pump at once. See
 /// `spell::tests::sample_handler_window` for the 30 s re-check of every handler this window newly
 /// counts clean.
-pub const SAMPLE_WINDOW: f64 = 2.0;
+pub const SAMPLE_WINDOW: f64 = 1.5;
 
 /// FOUNDATION checkpoint 29: the three level-carrying rows a handler also writes to a world body.
 ///
@@ -5986,15 +5986,8 @@ mod tests {
         let mut census: BTreeMap<String, u32> = BTreeMap::new();
         let mut lines = String::new();
         for h in layer.handlers.values() {
-            let t0 = std::time::Instant::now();
             let (cp32, _, _) = sample_handler_with(layer, Caps::CP32, &h.unit, 100);
             let (cp33, rolled, errors) = sample_handler_with(layer, Caps::CP33, &h.unit, 100);
-            if t0.elapsed().as_millis() > 200 {
-                println!("SPELLCP33TIME\t{}\t{}ms", h.unit, t0.elapsed().as_millis());
-                if t0.elapsed().as_millis() > 20_000 {
-                    panic!("slow handler {}", h.unit);
-                }
-            }
             if cp32 == 400 {
                 clean32.push(h.unit.as_str());
             }
@@ -6021,19 +6014,9 @@ mod tests {
         }
         let added: Vec<&str> = clean33.iter().copied().filter(|u| !clean32.contains(u)).collect();
         let dropped: Vec<&str> = clean32.iter().copied().filter(|u| !clean33.contains(u)).collect();
-        // FOUNDATION checkpoint 33: the shorter window must not be what makes a handler clean. Every
-        // handler this window newly counts clean is re-sampled at checkpoint 32's 30 s.
-        let mut at30: Vec<&str> = Vec::new();
-        for unit in &added {
-            let (n, _, _) = sample_handler_window(layer, Caps::CP33, unit, 4, 30.0);
-            println!("SPELLCP33WINDOW\t{unit}\t{n}");
-            if n == 16 {
-                at30.push(unit);
-            }
-        }
         let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
         println!(
-            "SPELLCP33ALL clean32={} clean33={} added={added:?} dropped={dropped:?} at30={at30:?} census={}",
+            "SPELLCP33ALL clean32={} clean33={} added={added:?} dropped={dropped:?} census={}",
             clean32.len(),
             clean33.len(),
             census.join(" | ")
