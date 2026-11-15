@@ -1547,15 +1547,16 @@ impl WorldHost<'_> {
             // No unit: the order goes nowhere (and the engine answers false).
             return Ok(Value::Bool(false));
         };
-        // The engine looks the order string up among the unit's abilities; a body that does not
-        // carry the ability cannot perform the cast.
-        let mut held: Option<(i32, i32)> = None;
-        for (id, level) in &w.abilities {
-            if *level >= 1 && self.morphs.contains_key(id) {
-                held = Some((*id, *level));
-                break;
-            }
-        }
+        // The order string is looked up among the unit's abilities, and the caster's type is what it
+        // is *now*: the VM's own unit, so a second cast inside one dispatch - the map's pairs are
+        // symmetric and both forms carry the row - reads the form the first cast produced.
+        let (type_now, abilities_now, held): (i32, BTreeMap<i32, i32>, Option<(i32, i32)>) = {
+            let Some(unit) = st.unit(caster_v) else {
+                return Ok(Value::Bool(false));
+            };
+            let held = unit.abilities.iter().find(|(id, level)| **level >= 1 && self.morphs.contains_key(id)).map(|(id, level)| (*id, *level));
+            (unit.type_id, unit.abilities.clone(), held)
+        };
         let Some((ability, level)) = held else {
             return Ok(Value::Bool(false));
         };
@@ -1569,12 +1570,12 @@ impl WorldHost<'_> {
         if lv.take_off > 0.0 {
             return Err(VmError::Unsupported(format!("metamorphosis with a take-off hold of {}", lv.take_off)));
         }
-        let to = if w.type_id == lv.form_a {
+        let to = if type_now == lv.form_a {
             lv.form_b
-        } else if w.type_id == lv.form_b {
+        } else if type_now == lv.form_b {
             lv.form_a
         } else {
-            return Err(VmError::Unsupported(format!("metamorphosis from {} outside its own pair", rawcode(w.type_id))));
+            return Err(VmError::Unsupported(format!("metamorphosis from {} outside its own pair", rawcode(type_now))));
         };
         if to == 0 {
             return Err(VmError::Unsupported("metamorphosis to a level with no form unit".into()));
@@ -1602,12 +1603,12 @@ impl WorldHost<'_> {
         if let Some(u) = st.unit_mut(caster_v) {
             u.type_id = to;
             let mut abilities = form_abilities;
-            for (id, level) in &w.abilities {
+            for (id, level) in &abilities_now {
                 abilities.insert(*id, *level);
             }
             u.abilities = abilities;
         }
-        self.effects.push(Effect::Morph { target: w.body, key: w.key, from: w.type_id, to, until });
+        self.effects.push(Effect::Morph { target: w.body, key: w.key, from: type_now, to, until });
         Ok(Value::Bool(true))
     }
 
@@ -3408,10 +3409,13 @@ mod tests {
             Err(VmError::Unsupported(_)) => {}
             other => panic!("IssuePointOrderById: {other:?}"),
         }
-        match host.native(&mut ex, &mut vm, "IssueImmediateOrderById", &[Value::Null, Value::Int(851_983)]) {
-            Err(VmError::Unsupported(_)) => {}
-            other => panic!("IssueImmediateOrderById: {other:?}"),
-        }
+        // FOUNDATION checkpoint 27 routes the immediate form as its string counterpart (a world body
+        // answers `metamorphosis` and `holdposition`), so with no caster it answers the way
+        // `IssueImmediateOrder` does: no unit, no order, false.
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssueImmediateOrderById", &[Value::Null, Value::Int(851_983)]).expect("IssueImmediateOrderById"),
+            Value::Bool(false)
+        );
         // The script's own literals decode too, so an `OrderId("frostarmor")` the map passes to the
         // by-id form names the ability the port models (the sample's remaining by-id rollbacks are
         // exactly `frostarmor` and `bloodlust`).
