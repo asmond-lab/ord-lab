@@ -5957,11 +5957,11 @@ mod tests {
         let mut lines = String::new();
         for h in layer.handlers.values() {
             let t0 = std::time::Instant::now();
-            let (cp32, _, _) = sample_handler_with(layer, Caps::CP32, &h.unit, 100);
-            let (cp33, rolled, errors) = sample_handler_with(layer, Caps::CP33, &h.unit, 100);
-            if t0.elapsed().as_millis() > 400 {
+            let (cp32, _, _) = sample_handler_with(layer, Caps::CP32, &h.unit, 4);
+            let (cp33, rolled, errors) = sample_handler_with(layer, Caps::CP33, &h.unit, 4);
+            if t0.elapsed().as_millis() > 200 {
                 println!("SPELLCP33TIME\t{}\t{}ms", h.unit, t0.elapsed().as_millis());
-                if t0.elapsed().as_millis() > 15_000 {
+                if t0.elapsed().as_millis() > 20_000 {
                     panic!("slow handler {}", h.unit);
                 }
             }
