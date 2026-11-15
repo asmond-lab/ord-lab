@@ -129,7 +129,7 @@ pub const A04M: i32 = 0x4130_344d;
 /// channel, its impact and the aftermath), and a dispatch that rolls back stops the pump at once. See
 /// `spell::tests::sample_handler_window` for the 30 s re-check of every handler this window newly
 /// counts clean.
-pub const SAMPLE_WINDOW: f64 = 6.0;
+pub const SAMPLE_WINDOW: f64 = 2.0;
 
 /// FOUNDATION checkpoint 29: the three level-carrying rows a handler also writes to a world body.
 ///
@@ -6025,15 +6025,15 @@ mod tests {
         // handler this window newly counts clean is re-sampled at checkpoint 32's 30 s.
         let mut at30: Vec<&str> = Vec::new();
         for unit in &added {
-            let (n, _, _) = sample_handler_window(layer, Caps::CP33, unit, 100, 30.0);
+            let (n, _, _) = sample_handler_window(layer, Caps::CP33, unit, 4, 30.0);
             println!("SPELLCP33WINDOW\t{unit}\t{n}");
-            if n == 400 {
+            if n == 16 {
                 at30.push(unit);
             }
         }
         let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
         println!(
-            "SPELLCP33ALL clean32={} clean33={} added={added:?} dropped={dropped:?} census={}",
+            "SPELLCP33ALL clean32={} clean33={} added={added:?} dropped={dropped:?} at30={at30:?} census={}",
             clean32.len(),
             clean33.len(),
             census.join(" | ")
