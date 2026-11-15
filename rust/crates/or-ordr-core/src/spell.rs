@@ -240,6 +240,57 @@ pub fn world_natives_cp24() -> Vec<&'static str> {
     out
 }
 
+/// [`world_natives_cp24`] with the checkpoint-25 natives added (reporting only; see
+/// [`CP25_NATIVES`]).
+pub fn world_natives_cp25() -> Vec<&'static str> {
+    let mut out = world_natives_cp24();
+    for name in CP25_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 25: the order-id family (`Caps::order_ids`).
+///
+/// [`order_id`] has answered since checkpoint 21, but only the *initialisation* host did: a
+/// dispatch that reached `OrderId` rolled back as an unmodelled native, because the runtime arm
+/// was missing. That is what these arms close. Sources:
+///
+/// * `OrderId` (common.j :1749): "Returns an internal ID for the unit order string", with the
+///   engine-table example `OrderId("humanbuild") == 851995`. The encoding and its injectivity
+///   argument are [`order_id`]'s (checkpoint 21).
+/// * `String2OrderIdBJ` (`Blizzard.j` :7636-:7653): the order id, else the unit id, else 0
+///   ([`string2_order_id`]).
+/// * `UnitId` (common.j :1777): the FourCC encoding, which `UnitId2String(FourCC("hfoo")) -->
+///   "footman"` documents.
+/// * `OrderId2String` (:1772) and `UnitId2String` (:1790): both carry
+///   `@bug Always returns null after the game is loaded/if the game is a replay`, and
+///   `OrderId2String`'s body adds "Not all order IDs have a corresponding text string. Returns
+///   empty string in this case." The port runs after the map is loaded, so the documented post-load
+///   answer is the empty string, which is also what the map reads if it reads at all (no site
+///   does; they are admitted so an incident closure does not stay blocked on a native that cannot
+///   change a number).
+/// * `IssueImmediateOrderById` (:19053), `IssuePointOrderById` (:19083) and
+///   `IssueTargetOrderById` (:19103): the engine looks the order up by id. The port owns the ids
+///   it hands out, so the only ids it can decode are the ones [`ENGINE_ORDER_IDS`] registers; any
+///   other id (an ability order, or the unit-id form the `IssueImmediateOrderById` doc example uses
+///   with `FourCC("hfoo")`) is unmodelled and rolls back rather than guessing an order name.
+///   `IssueTargetOrderById` then runs the checkpoint-17 target cast path with the decoded string
+///   ([`WorldHost::order`]), and the other two forms stay unmodelled there as their string
+///   counterparts already are.
+pub const CP25_NATIVES: &[&str] = &[
+    "OrderId",
+    "String2OrderIdBJ",
+    "OrderId2String",
+    "UnitId",
+    "UnitId2String",
+    "IssueTargetOrderById",
+    "IssuePointOrderById",
+    "IssueImmediateOrderById",
+];
+
 /// FOUNDATION checkpoint 24: the natives the stage-script batch needs. The batch's other two
 /// halves are not new natives but new *answers* for natives the port already lists: `CreateUnit`
 /// of a stage body (`Caps::stage_script`, see [`SpellLayer::run_stage_spawn`]) and
@@ -294,6 +345,10 @@ pub struct Caps {
     /// `GetPlayerController` (:18690) from the `config` writes; the stage damage meter `b7F`
     /// (:36289) reads it.
     pub player_controller: bool,
+    /// FOUNDATION checkpoint 25: the order-id family ([`CP25_NATIVES`]): `OrderId`,
+    /// `String2OrderIdBJ`, `UnitId`, the two `*2String` string reads, and the three
+    /// `Issue*OrderById` forms (decoded only through [`ENGINE_ORDER_IDS`]).
+    pub order_ids: bool,
 }
 
 impl Caps {
@@ -311,6 +366,7 @@ impl Caps {
         fly_height: false,
         stage_script: false,
         player_controller: false,
+        order_ids: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -325,6 +381,7 @@ impl Caps {
         fly_height: false,
         stage_script: false,
         player_controller: false,
+        order_ids: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -339,6 +396,7 @@ impl Caps {
         fly_height: true,
         stage_script: false,
         player_controller: false,
+        order_ids: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -355,6 +413,12 @@ impl Caps {
         fly_height: true,
         stage_script: true,
         player_controller: true,
+        order_ids: false,
+    };
+    /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
+    pub const CP25: Caps = Caps {
+        order_ids: true,
+        ..Caps::CP24
     };
 }
 
@@ -483,6 +547,8 @@ pub struct OnAttackHandler {
     pub missing_cp23: Vec<String>,
     /// FOUNDATION checkpoint 24: the same reasons against [`world_natives_cp24`]. Reporting only.
     pub missing_cp24: Vec<String>,
+    /// FOUNDATION checkpoint 25: the same reasons against [`world_natives_cp25`]. Reporting only.
+    pub missing_cp25: Vec<String>,
 }
 
 impl OnAttackHandler {
@@ -503,6 +569,11 @@ impl OnAttackHandler {
     /// Statically complete under [`Caps::CP24`] (reporting only; a superset of [`Self::ported_cp23`]).
     pub fn ported_cp24(&self) -> bool {
         self.missing_cp24.is_empty()
+    }
+
+    /// Statically complete under [`Caps::CP25`] (reporting only; a superset of [`Self::ported_cp24`]).
+    pub fn ported_cp25(&self) -> bool {
+        self.missing_cp25.is_empty()
     }
 }
 
@@ -612,6 +683,17 @@ pub fn string2_order_id(raw: &str) -> i32 {
         return id;
     }
     unit_id(raw)
+}
+
+/// The order string an engine order id names, for the ids [`ENGINE_ORDER_IDS`] registers.
+///
+/// FOUNDATION checkpoint 25: the `Issue*OrderById` natives take the id form, and the port is the
+/// thing that produced the id, so this is the inverse of [`order_id`] over the six generic orders
+/// the registered source lists. Every other id - the ~30 ability orders the map names, and the
+/// unit-id form (`IssueImmediateOrderById(barracks, FourCC("hfoo"))`, common.j :19053's own
+/// example) - has no order string here, and the caller rolls back instead of inventing one.
+pub fn order_name(id: i32) -> Option<&'static str> {
+    ENGINE_ORDER_IDS.iter().find(|(_, value)| *value == id).map(|(name, _)| *name)
 }
 
 /// The permissive host `main` runs under: world natives return their declared zero value,
@@ -759,14 +841,19 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
         let cp24 = world_natives_cp24();
         let mut missing_cp24: Vec<String> = world.iter().filter(|n| !cp24.contains(&n.as_str())).cloned().collect();
         missing_cp24.extend(violations.clone());
+        // FOUNDATION checkpoint 25: and with the checkpoint-25 order-id natives on.
+        let cp25 = world_natives_cp25();
+        let mut missing_cp25: Vec<String> = world.iter().filter(|n| !cp25.contains(&n.as_str())).cloned().collect();
+        missing_cp25.extend(violations.clone());
         if funcs.len() != 1 {
             missing.push(format!("{} conditions", funcs.len()));
             missing_cp22.push(format!("{} conditions", funcs.len()));
             missing_cp23.push(format!("{} conditions", funcs.len()));
             missing_cp24.push(format!("{} conditions", funcs.len()));
+            missing_cp25.push(format!("{} conditions", funcs.len()));
         }
         let f = &prog.funcs[func as usize];
-        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world, missing_cp22, missing_cp23, missing_cp24 });
+        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world, missing_cp22, missing_cp23, missing_cp24, missing_cp25 });
     }
     let attack_triggers = [Exec::player_unit_triggers(&st, attacked, 5), Exec::player_unit_triggers(&st, attacked, 6)];
     let mut inert_types = BTreeSet::new();
@@ -1318,10 +1405,10 @@ impl Host for WorldHost<'_> {
                 // script's own spawn function (`Z7F` :34051-:34052) on the stage body it just
                 // created. The body is presented with them already (`spell_world`: `A904` 1,
                 // `A04Q` `story::rv_level`), and the map's `Rv` reads 21 after `main`, so the
-                // script's write lands on the level the body already has and is a no-op. Residual:
-                // the engine would increment `Rv` per spawn (`set rv=rv+1`, the same identifier
-                // case-insensitively) so stage k would carry 21+k; this parser keeps `rv` (:640) and
-                // `Rv` (:641) apart, which is the story track's existing `rv_level` decision.
+                // script's write lands on the level the body already has and is a no-op. (`Rv` is
+                // not the spawn counter: `rv` (:640) and `Rv` (:641) are two globals, because JASS
+                // variable names are case-sensitive - see the checkpoint-25 correction in the
+                // notes and `engine-external:jass-case-sensitive`.)
                 let stage_ability = host
                     && self.caps.stage_script
                     && (ability == A904 || ability == A04Q)
@@ -1650,6 +1737,32 @@ impl Host for WorldHost<'_> {
                 Value::Null
             }
             "GetUnitUserData" => Value::Int(st.unit(&arg(0)).map(|u| u.user_data).unwrap_or(0)),
+            // FOUNDATION checkpoint 25: the order-id family ([`CP25_NATIVES`]). The encoding is
+            // [`order_id`]'s, the same one the initialisation host answers 0 for (common.j :1749:
+            // "Do not use this in a global initialisation (map init) as it returns 0 there").
+            "OrderId" if self.caps.order_ids => Value::Int(order_id(&arg(0).string())),
+            "String2OrderIdBJ" if self.caps.order_ids => Value::Int(string2_order_id(&arg(0).string())),
+            "UnitId" if self.caps.order_ids => Value::Int(unit_id(&arg(0).string())),
+            // common.j :1772 / :1790: both `*2String` natives carry `@bug Always returns null after
+            // the game is loaded`, and `OrderId2String`'s body adds "Returns empty string in this
+            // case" for an id with no text form. A dispatch runs after the map is loaded, so the
+            // empty string is the documented answer.
+            "OrderId2String" | "UnitId2String" if self.caps.order_ids => Value::Str(Arc::from("")),
+            "IssueTargetOrderById" | "IssuePointOrderById" | "IssueImmediateOrderById" if self.caps.order_ids => {
+                let id = n(1);
+                let Some(order) = order_name(id) else {
+                    return Err(VmError::Unsupported(format!("{name} of the id {id}")));
+                };
+                // Only the unit-target form has a modelled cast ([`WorldHost::order`]); the point
+                // and immediate forms are unmodelled there for every order string too, so they
+                // report the same reason their string counterparts do.
+                if name != "IssueTargetOrderById" {
+                    return Err(VmError::Unsupported(format!("{name} {order}")));
+                }
+                let mut by_string = a.to_vec();
+                by_string[1] = Value::Str(Arc::from(order));
+                self.order(st, "IssueTargetOrder", &by_string)?
+            }
             "IssueTargetOrder" | "IssuePointOrder" | "IssuePointOrderLoc" | "IssueImmediateOrder" => self.order(st, name, a)?,
             "UnitRemoveBuffs" => {
                 let (positive, negative) = (a.get(1).is_some_and(|v| matches!(v, Value::Bool(true))), a.get(2).is_some_and(|v| matches!(v, Value::Bool(true))));
@@ -2722,16 +2835,31 @@ mod tests {
         for name in world_natives_cp23() {
             assert!(ext.contains(&name), "{name} is missing from the checkpoint-24 set");
         }
+        // FOUNDATION checkpoint 25: the same for the order-id set, one link further out.
+        let cp25 = world_natives_cp25();
+        let mut cp25_unique = cp25.clone();
+        cp25_unique.sort_unstable();
+        cp25_unique.dedup();
+        assert_eq!(cp25_unique.len(), cp25.len(), "world_natives_cp25 repeats a name");
+        for name in world_natives_cp24() {
+            assert!(cp25.contains(&name), "{name} is missing from the checkpoint-25 set");
+        }
+        for name in CP25_NATIVES {
+            assert!(cp25.contains(name), "{name} is missing from the checkpoint-25 set");
+        }
         for h in layer.handlers.values() {
             assert!(!h.ported() || h.ported_cp22(), "{} {:?}", h.unit, h.missing_cp22);
             assert!(!h.ported_cp22() || h.ported_cp23(), "{} {:?}", h.unit, h.missing_cp23);
             assert!(!h.ported_cp23() || h.ported_cp24(), "{} {:?}", h.unit, h.missing_cp24);
+            assert!(!h.ported_cp24() || h.ported_cp25(), "{} {:?}", h.unit, h.missing_cp25);
         }
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
         let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
         let latest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp24()).map(|h| h.unit.as_str()).collect();
+        let order: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp25()).map(|h| h.unit.as_str()).collect();
         assert!(pinned.is_subset(&extended) && extended.is_subset(&widest) && widest.is_subset(&latest));
+        assert!(latest.is_subset(&order), "the order-id set is the widest of the chain");
     }
 
     /// FOUNDATION checkpoint 22: under the pinned caps every checkpoint-22 answer stays shut, which
@@ -2760,6 +2888,94 @@ mod tests {
                 Err(e) => panic!("{name} faulted under the pinned caps: {e}"),
             }
         }
+    }
+
+    /// FOUNDATION checkpoint 25: the order-id family answers under `Caps::CP25` and stays shut under
+    /// the pinned caps, which is what keeps the 400-dispatch sample where checkpoint 24 measured it.
+    /// The *values* are checkpoint 21's encoding (`order_ids_never_merge_two_different_orders`), so
+    /// this pins the runtime arm: before this batch the natives were in [`WORLD_NATIVES`] with no arm
+    /// and every dispatch that reached one rolled back.
+    #[test]
+    fn the_order_id_natives_answer_only_under_the_checkpoint_25_caps() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let text = |s: &str| Value::Str(Arc::from(s));
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP25);
+        // `OrderId` (common.j :1749): the engine's table where `engine-external:jassdoc-order-ids`
+        // registers the order, and the checkpoint-21 encoding everywhere else.
+        assert_eq!(host.native(&mut ex, &mut vm, "OrderId", &[text("attack")]).expect("OrderId"), Value::Int(851_983));
+        assert_eq!(host.native(&mut ex, &mut vm, "OrderId", &[text("bloodlust")]).expect("OrderId"), Value::Int(order_id("bloodlust")));
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitId", &[text("hfoo")]).expect("UnitId"), Value::Int(type_id("hfoo")));
+        // `String2OrderIdBJ` (Blizzard.j :7636-7653) is the order id first; the checkpoint-21
+        // encoding never answers 0, so the unit-id step stays the documented fallback rather than a
+        // live one (`String2OrderIdBJ("hfoo")` is `OrderId("hfoo")` here, not `UnitId("hfoo")`).
+        assert_eq!(host.native(&mut ex, &mut vm, "String2OrderIdBJ", &[text("stop")]).expect("String2OrderIdBJ"), Value::Int(851_972));
+        assert_eq!(host.native(&mut ex, &mut vm, "String2OrderIdBJ", &[text("hfoo")]).expect("String2OrderIdBJ"), Value::Int(string2_order_id("hfoo")));
+        // common.j :1772 / :1790: after the map is loaded both `*2String` natives are documented to
+        // return null, and `OrderId2String` returns the empty string for an id with no text form.
+        assert_eq!(host.native(&mut ex, &mut vm, "OrderId2String", &[Value::Int(851_983)]).expect("OrderId2String"), text(""));
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitId2String", &[Value::Int(type_id("hfoo"))]).expect("UnitId2String"), text(""));
+        // The by-id forms decode an id the port itself handed out; an ability-order id has no order
+        // string here, so it is unmodelled instead of guessed.
+        match host.native(&mut ex, &mut vm, "IssuePointOrderById", &[Value::Null, Value::Int(851_983)]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("IssuePointOrderById: {other:?}"),
+        }
+        match host.native(&mut ex, &mut vm, "IssueImmediateOrderById", &[Value::Null, Value::Int(851_983)]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("IssueImmediateOrderById: {other:?}"),
+        }
+        match host.native(&mut ex, &mut vm, "IssueTargetOrderById", &[Value::Null, Value::Int(order_id("bloodlust"))]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("IssueTargetOrderById of an unregistered id: {other:?}"),
+        }
+        // A registered id with a null caster answers the way the string form does (no unit, no cast).
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssueTargetOrderById", &[Value::Null, Value::Int(851_983)]).expect("by id"),
+            Value::Bool(false)
+        );
+        let mut pinned = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::PINNED);
+        for name in CP25_NATIVES {
+            match pinned.native(&mut ex, &mut vm, name, &[]) {
+                Err(VmError::Unsupported(reached)) => assert_eq!(reached, *name),
+                other => panic!("{name} under the pinned caps: {other:?}"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 25: JASS variable names are case-sensitive, so the map's `rv` (:640)
+    /// and `Rv` (:641) are two globals and `set rv=rv+1` at the end of each spawn function cannot
+    /// move the `A04Q` level. The parser has always resolved names this way; checkpoint 24 recorded
+    /// the opposite, so this test pins the property the correction rests on.
+    ///
+    /// The reading is not merely legal, it is the only one the map admits: of its 4,032 global
+    /// names, 1,327 collide when case is folded and 630 of those collisions are pairs of different
+    /// types (`a` boolean / `A` hashtable, `p` boolean / `P` integer, `t` hashtable / `T` trigger),
+    /// and one slot cannot hold both. The script's own logic agrees: `rv` is the stage counter the
+    /// round-35 defeat check reads (:62255-:62291 `if rv<=9` ...), which could never hold if `rv`
+    /// started at `Rv`'s 21.
+    #[test]
+    fn globals_that_differ_only_in_case_are_different_globals() {
+        let layer = layer_for_tests();
+        let script = &MapData::global().expect("map").script;
+        assert!(script.contains("integer rv=0"), "the spawn counter declaration");
+        assert!(script.contains("integer Rv=21"), "the A04Q level declaration");
+        let index = |name: &str| *layer.prog.global_index.get(name).expect(name) as usize;
+        let ty = |name: &str| layer.prog.globals[index(name)].ty;
+        for (lower, upper) in [("a", "A"), ("p", "P"), ("t", "T"), ("rv", "Rv")] {
+            assert_eq!(layer.prog.globals[index(lower)].name, lower);
+            assert_eq!(layer.prog.globals[index(upper)].name, upper);
+            assert_ne!(index(lower), index(upper), "{lower} and {upper} share one slot, which is a case-folding lookup");
+        }
+        // The three pairs the count above leans on, by declaration: one slot cannot hold both.
+        assert_ne!(ty("a"), ty("A"), "boolean vs hashtable");
+        assert_ne!(ty("p"), ty("P"), "boolean vs integer");
+        assert_eq!(ty("rv"), ty("Rv"), "both counters are integers; the slot is what differs");
     }
 
     /// FOUNDATION checkpoint 22: a trigger registered on one unit (`TriggerRegisterUnitEvent`, the
@@ -3146,13 +3362,18 @@ mod tests {
             SpellLayer::present(&mut vm, &units).contains_key(&stage_body_key(0)),
             "the body stays presented under the script's own key"
         );
-        // Residual, pinned with numbers: the decompiled script declares both `rv` (:640) and `Rv`
-        // (:641), and JASS identifiers are case-insensitive, so in the engine each spawn's
-        // `set rv=rv+1` increments `Rv` and stage k's body would carry `A04Q` at 21+k. This parser
-        // resolves identifiers case-sensitively, so `Rv` stays 21 and every stage body is presented
-        // (and damaged, `story::stage_damage`) at 21 - the story track's existing `rv_level`
-        // decision, which this batch leaves alone because changing it moves every autonomous story
-        // golden by 1% of magic damage per stage.
+        // Residual, pinned with numbers: `rv` and `Rv` are two globals in the engine too. The map
+        // declares both (:640 `integer rv=0`, :641 `integer Rv=21`), and its own logic needs them
+        // apart: `rv` is the stage counter the round-35 defeat check reads (:62255-:62291
+        // `if rv<=9` / `<=11` / `<=12` / `<=13`), which can never hold if `rv` starts at `Rv`'s 21.
+        // JASS variable names are case-sensitive (warcraft.wiki.gg `JASS`: "unlike that language
+        // [Delphi], it is case sensitive"; `docs/engine-external-evidence.md`
+        // `engine-external:jass-case-sensitive`), which is also the only reading the map's globals
+        // block admits: 630 of its 1,327 case-colliding names are pairs of *different* types (`a`
+        // boolean vs `A` hashtable, `t` hashtable vs `T` trigger), and one slot cannot hold both.
+        // So `Rv` stays 21 and every stage body carries `A04Q` at 21 - the level `story::rv_level`
+        // presents and `story::stage_damage` scales by. Checkpoint 24 recorded the opposite (that
+        // the engine merges the two and stage k would carry 21+k); checkpoint 25 corrected it.
         let mut second = sample_world(layer, "h013", true);
         for u in second.iter_mut().filter(|u| matches!(u.body, Body::Stage)) {
             u.key = stage_body_key(1);
@@ -3372,5 +3593,69 @@ mod tests {
                 rolled.join(";")
             );
         }
+    }
+
+    /// FOUNDATION checkpoint 25 coverage report: the 400-dispatch sample under [`Caps::CP25`]
+    /// against the pinned and checkpoint-24 columns, with every rollback that is still hit.
+    /// `cargo test -p or-ordr-core --lib spell_cp25_report -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn spell_cp25_report() {
+        let layer = layer_for_tests();
+        for h in layer.handlers.values() {
+            let (cp24, _, _) = sample_handler_with(layer, Caps::CP24, &h.unit, 100);
+            let (cp25, rolled, errors) = sample_handler_with(layer, Caps::CP25, &h.unit, 100);
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            println!(
+                "SPELLCP25\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                h.unit,
+                h.name,
+                h.line,
+                cp24,
+                cp25,
+                errors.len(),
+                h.ported_cp25(),
+                h.missing_cp25.join(";"),
+                rolled.join(";")
+            );
+        }
+    }
+
+    /// TEMPORARY PROBE (checkpoint 25): the authoring container has no `cargo`, so the measurement
+    /// comes back through a CI failure. Panics with the full `Caps::CP25` clean list and the delta
+    /// against [`SAMPLED_CLEAN`]; replaced by the refreshed pin in the next commit.
+    #[test]
+    fn spell_cp25_probe() {
+        let layer = layer_for_tests();
+        let mut clean = Vec::new();
+        let mut newly = Vec::new();
+        let mut detail = Vec::new();
+        for h in layer.handlers.values() {
+            let (cp25, rolled, errors) = sample_handler_with(layer, Caps::CP25, &h.unit, 100);
+            if cp25 == 400 {
+                clean.push(h.unit.clone());
+                if !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+                    newly.push(h.unit.clone());
+                }
+            } else if h.ported_cp25() {
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                detail.push(format!("{}({}:{}) {}/400 {:?} {:?}", h.unit, h.name, h.line, cp25, rolled, errors));
+            }
+            if !errors.is_empty() {
+                detail.push(format!("{}({}) ERR {:?}", h.unit, h.name, errors.first()));
+            }
+        }
+        clean.sort();
+        newly.sort();
+        assert_eq!(
+            SAMPLED_CLEAN.len(),
+            clean.len(),
+            "CP25 clean {} vs pinned {}\nNEWLY {:?}\nSTATIC-BUT-NOT-CLEAN {:?}\nALL {}",
+            clean.len(),
+            SAMPLED_CLEAN.len(),
+            newly,
+            detail,
+            clean.join(",")
+        );
     }
 }

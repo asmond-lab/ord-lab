@@ -5671,10 +5671,11 @@ impl RoundCombat {
                 // FOUNDATION checkpoint 24: the stage body's two ability writes are its own spawn
                 // function's (`Z7F` `:34051-:34052`), and the body is already presented with them
                 // (`spell_world`: `A904` 1, `A04Q` `story::rv_level`), so the write is answered and
-                // changes nothing. The level the script would write is not usable: the port does not
-                // run the difficulty setup `A5t` (:4916, reached through the dialog code variable
-                // `Gpt` :80807), so the map's `Rv` reads 0 in its VM and the write clamps to level 1
-                // - a level neither the presentation nor `story::stage_damage` uses.
+                // changes nothing: the map's `Rv` (the `A04Q` level, 21 or 16 on nightmare) is the
+                // level the body already carries. FOUNDATION checkpoint 25 checked the premise: the
+                // map's `rv` (:640) is the spawn counter and a *different* global, so `set
+                // rv=rv+1` at the end of each spawn function does not move `Rv`. See
+                // `engine-external:jass-case-sensitive`.
                 Effect::Level { target: Body::Stage, ability, .. } if ability == crate::spell::A904 || ability == crate::spell::A04Q => {}
                 other => state.spell_errors.push(format!("{label}: unapplied {other:?}")),
             }
