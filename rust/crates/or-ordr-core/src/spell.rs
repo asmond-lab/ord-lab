@@ -149,6 +149,71 @@ pub fn world_natives_cp22() -> Vec<&'static str> {
     out
 }
 
+/// FOUNDATION checkpoint 23: the natives that a dispatch can answer from an object the port already
+/// owns, or that the map cannot read a number back from. Each group is listed with what stands
+/// behind it; the [`Caps`] field that switches it on is named in brackets.
+///
+/// * A **script dummy's lifecycle** (`dummy_lifecycle`): `KillUnit` :16810, `RemoveUnit` :16820,
+///   `ShowUnit` :16825, `PauseUnit` :17887 and `BlzPauseUnitEx` :28729. The port creates those
+///   dummies itself (check point 17), so killing, removing, pausing or hiding one changes nothing an
+///   episode number is read from: a dummy's death is read through `IsUnitType(UNIT_TYPE_DEAD)`
+///   (`Npo` :5220), and the script holds no `IsUnitPaused`/`IsUnitHidden` call at all, so a paused or
+///   hidden dummy has no reader. common.j's two observable consequences of a pause ("Buffs/effects
+///   are suspended", "Orders are stored when paused and fired on unpause" :17879-:17884) have
+///   nothing to act on in the port: a dummy carries no buff or effect state, and its cast is
+///   instantaneous. A **world body** stays refused for all five: killing a lane row or the stage is
+///   the episode's own death path, pausing one is a freeze the port does not model, and hiding one
+///   would take a simulated body out of the world.
+/// * **Ownership** (`ownership`): `IsUnitOwnedByPlayer` :18556 is
+///   `GetOwningPlayer(whichUnit) == whichPlayer`, both of which the port already answers.
+/// * **Camera and queued animation** (`presentation`): `CameraSetTargetNoise` :23900,
+///   `CameraSetSourceNoise` :23914, `CameraSetTargetNoiseEx` :23933, `CameraSetSourceNoiseEx` :23946
+///   and `QueueUnitAnimation` :17237. The camera calls are the client's own view - common.j says the
+///   source noise "will not affect the camera's target coordinates" (:23911) and Blizzard.j wraps
+///   every one of them in `if GetLocalPlayer() == whichPlayer` to keep them off the wire
+///   (`CameraSetSourceNoiseForPlayer` :4045-:4052) - and `QueueUnitAnimation` is the queued form of
+///   the `SetUnitAnimation` already accepted as presentation. No site reads a camera or animation
+///   value back (the script holds no `GetCamera*` and no `GetUnitAnimation*` native).
+/// * **A dummy's fly height** (`fly_height`): `GetUnitFlyHeight` :17084. The port already accepts the
+///   matching `SetUnitFlyHeight` as presentation; carrying the value the script writes lets a
+///   script's `SetUnitFlyHeight(u, GetUnitFlyHeight(u) - k, 0)` arc (`:13743`) read back what it
+///   wrote. A world body keeps refusing the read (its height is the episode's).
+/// * **The trigger object** (`trigger_edit`, a *VM-level* change, so no [`Caps`] field switches it):
+///   `TriggerRemoveAction` :15849, `TriggerRemoveCondition` :15814 and `DestroyTrigger` :13959, with
+///   `TriggerAddAction` returning its `triggeraction` and `TriggerAddCondition` its `triggercondition`
+///   (:15839/:15809; the map stores both: `triggeraction array br` :1515 with
+///   `set br[..]=TriggerAddAction(..)`, and `triggercondition array uP` :1307 with
+///   `set uP[..]=TriggerAddCondition(..)`). The trigger is the VM's own object, so removing an action
+///   or condition is exact. Map sites: :70256 removes a trigger's action, :36622-:36625 adds,
+///   evaluates and removes a one-shot condition, :25155-:25156 removes a dead unit's condition and
+///   destroys its trigger.
+pub const CP23_NATIVES: &[&str] = &[
+    "KillUnit",
+    "RemoveUnit",
+    "PauseUnit",
+    "BlzPauseUnitEx",
+    "ShowUnit",
+    "IsUnitOwnedByPlayer",
+    "CameraSetSourceNoise",
+    "CameraSetTargetNoise",
+    "CameraSetSourceNoiseEx",
+    "CameraSetTargetNoiseEx",
+    "QueueUnitAnimation",
+    "GetUnitFlyHeight",
+];
+
+/// [`world_natives_cp22`] with the checkpoint-23 natives added (reporting only; see
+/// [`CP23_NATIVES`]).
+pub fn world_natives_cp23() -> Vec<&'static str> {
+    let mut out = world_natives_cp22();
+    for name in CP23_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// FOUNDATION checkpoint 22: which of the newer world natives [`WorldHost`] answers.
 ///
 /// The switch exists because of how the layer is gated: which handlers may run is fixed by an
@@ -172,20 +237,61 @@ pub struct Caps {
     pub current_order: bool,
     /// `GetUnitMoveSpeed` on a world body.
     pub move_speed: bool,
+    /// FOUNDATION checkpoint 23: a script dummy's `KillUnit`/`RemoveUnit`/`PauseUnit`/
+    /// `BlzPauseUnitEx`/`ShowUnit` (a world body keeps refusing all five).
+    pub dummy_lifecycle: bool,
+    /// `IsUnitOwnedByPlayer` of any unit.
+    pub ownership: bool,
+    /// The camera-noise natives and `QueueUnitAnimation` (presentation; nothing reads them back).
+    pub presentation: bool,
+    /// `GetUnitFlyHeight` of a script dummy (a world body keeps refusing the read).
+    pub fly_height: bool,
 }
 
 impl Caps {
     /// The configuration [`SAMPLED_CLEAN`] and the static sets were measured under: every
     /// checkpoint-22 native keeps answering `Unsupported`, exactly as before checkpoint 22.
-    pub const PINNED: Caps = Caps { unit_events: false, user_data: false, unit_position: false, current_order: false, move_speed: false };
-    /// Every checkpoint-22 native on.
-    pub const CP22: Caps = Caps { unit_events: true, user_data: true, unit_position: true, current_order: true, move_speed: true };
+    pub const PINNED: Caps = Caps {
+        unit_events: false,
+        user_data: false,
+        unit_position: false,
+        current_order: false,
+        move_speed: false,
+        dummy_lifecycle: false,
+        ownership: false,
+        presentation: false,
+        fly_height: false,
+    };
+    /// Every checkpoint-22 native on, no checkpoint-23 native.
+    pub const CP22: Caps = Caps {
+        unit_events: true,
+        user_data: true,
+        unit_position: true,
+        current_order: true,
+        move_speed: true,
+        dummy_lifecycle: false,
+        ownership: false,
+        presentation: false,
+        fly_height: false,
+    };
+    /// Every checkpoint-22 and checkpoint-23 native on.
+    pub const CP23: Caps = Caps {
+        unit_events: true,
+        user_data: true,
+        unit_position: true,
+        current_order: true,
+        move_speed: true,
+        dummy_lifecycle: true,
+        ownership: true,
+        presentation: true,
+        fly_height: true,
+    };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP22`] as of checkpoint 22, because
-/// `SAMPLED_CLEAN` was measured under it (73 handlers, 19 more than the 54 of checkpoint 16), and the
-/// episode's dispatch must be the one the pin describes. Reverting to [`Caps::PINNED`] restores the
-/// checkpoint-16 behaviour; the sample must be re-measured whenever this changes.
+/// The configuration the layer dispatches with. Checkpoint 23 leaves it at [`Caps::CP22`] until the
+/// extended sample is measured through CI (the checkpoint-22 two-step); the flip to [`Caps::CP23`]
+/// and the refreshed [`SAMPLED_CLEAN`] land in the same commit, and `LAYER_CAPS` must always be the
+/// configuration the pin was measured under.
 pub const LAYER_CAPS: Caps = Caps::CP22;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
@@ -302,6 +408,8 @@ pub struct OnAttackHandler {
     /// handler would need with every checkpoint-22 native on. Reporting only: the dispatch gate
     /// reads `missing` and [`SAMPLED_CLEAN`].
     pub missing_cp22: Vec<String>,
+    /// FOUNDATION checkpoint 23: the same reasons against [`world_natives_cp23`]. Reporting only.
+    pub missing_cp23: Vec<String>,
 }
 
 impl OnAttackHandler {
@@ -312,6 +420,11 @@ impl OnAttackHandler {
     /// Statically complete under [`Caps::CP22`] (reporting only; a superset of [`Self::ported`]).
     pub fn ported_cp22(&self) -> bool {
         self.missing_cp22.is_empty()
+    }
+
+    /// Statically complete under [`Caps::CP23`] (reporting only; a superset of [`Self::ported_cp22`]).
+    pub fn ported_cp23(&self) -> bool {
+        self.missing_cp23.is_empty()
     }
 }
 
@@ -555,13 +668,18 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
         // only). The literal checks are identical, so this set is a subset of `missing`.
         let cp22 = world_natives_cp22();
         let mut missing_cp22: Vec<String> = world.iter().filter(|n| !cp22.contains(&n.as_str())).cloned().collect();
-        missing_cp22.extend(violations);
+        missing_cp22.extend(violations.clone());
+        // FOUNDATION checkpoint 23: the same again with the checkpoint-23 natives on.
+        let cp23 = world_natives_cp23();
+        let mut missing_cp23: Vec<String> = world.iter().filter(|n| !cp23.contains(&n.as_str())).cloned().collect();
+        missing_cp23.extend(violations);
         if funcs.len() != 1 {
             missing.push(format!("{} conditions", funcs.len()));
             missing_cp22.push(format!("{} conditions", funcs.len()));
+            missing_cp23.push(format!("{} conditions", funcs.len()));
         }
         let f = &prog.funcs[func as usize];
-        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world, missing_cp22 });
+        handlers.insert(unit.clone(), OnAttackHandler { unit, func, name: f.name.clone(), line: f.line, missing, world, missing_cp22, missing_cp23 });
     }
     let attack_triggers = [Exec::player_unit_triggers(&st, attacked, 5), Exec::player_unit_triggers(&st, attacked, 6)];
     let mut inert_types = BTreeSet::new();
@@ -1225,6 +1343,9 @@ impl Host for WorldHost<'_> {
                 match (self.world(st, &arg(0)), class) {
                     (Some(w), Some("dead")) => Value::Bool(w.life <= 0.405),
                     (Some(w), Some(c)) => Value::Bool(w.classes.contains(c)),
+                    // FOUNDATION checkpoint 23: a killed script dummy is dead (common.j :16810). Before
+                    // checkpoint 23 no dummy could die, so this arm never answered differently.
+                    (None, Some("dead")) => Value::Bool(st.unit(&arg(0)).is_some_and(|u| u.dead)),
                     (None, Some(_)) => Value::Bool(false),
                     (_, None) => return Err(VmError::Unsupported(format!("IsUnitType {}", n(1)))),
                 }
@@ -1425,6 +1546,71 @@ impl Host for WorldHost<'_> {
                 }
                 Value::Null
             }
+            // FOUNDATION checkpoint 23: the natives a dispatch answers from the port's own objects,
+            // or that nothing in the script reads back. Each arm is gated by `Caps`, so a
+            // configuration without them answers `Unsupported` exactly as before.
+            "IsUnitOwnedByPlayer" if self.caps.ownership => {
+                // common.j :18556: `IsUnitOwnedByPlayer(whichUnit, whichPlayer)` is the owner
+                // comparison; both values are the port's own.
+                match (st.unit(&arg(0)).map(|u| u.owner), st.player_index(&arg(1))) {
+                    (Some(owner), Some(p)) => Value::Bool(owner == p),
+                    // A null unit is owned by nobody, and a non-player cannot be an owner.
+                    _ => Value::Bool(false),
+                }
+            }
+            "KillUnit" | "RemoveUnit" | "PauseUnit" | "BlzPauseUnitEx" | "ShowUnit" if self.caps.dummy_lifecycle => {
+                let target = arg(0);
+                match st.unit(&target).map(|u| u.host_key) {
+                    // A world body's death, freeze or visibility is the episode's (`SetUnitState`
+                    // above already refuses a lane row's life write), so all five stay unmodelled
+                    // on one.
+                    Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
+                    _ => {
+                        if let Some(u) = st.unit_mut(&target) {
+                            match name {
+                                // common.j :16810: the dummy dies and its corpse stays, so
+                                // `removed` is untouched; `IsUnitType(UNIT_TYPE_DEAD)` is the reader.
+                                "KillUnit" => u.dead = true,
+                                // common.j :16820: the dummy leaves the world, so a later order to
+                                // it answers false (`WorldHost::order` reads `removed`).
+                                "RemoveUnit" => u.removed = true,
+                                // :17887 / :28729 / :16825: pause and hide. The port's dummy carries
+                                // no buff, effect or visibility state and the script reads none of
+                                // them back (no `IsUnitPaused`, no `IsUnitHidden`), so the write is
+                                // recorded nowhere. Residual: common.j's "orders are stored when
+                                // paused and fired on unpause" (:17882) has nothing to act on,
+                                // because the port's dummy cast is instantaneous.
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                Value::Null
+            }
+            "GetUnitFlyHeight" if self.caps.fly_height => match st.unit(&arg(0)) {
+                Some(u) if u.host_key.is_some() => return Err(VmError::Unsupported("GetUnitFlyHeight of a world unit".into())),
+                Some(u) => Value::Real(u.fly_height),
+                None => Value::Real(0.0),
+            },
+            "SetUnitFlyHeight" if self.caps.fly_height => {
+                // common.j :17084's setter, which the pinned layer already accepts as presentation.
+                // Carrying the value lets a script's own arc read back what it wrote.
+                let target = arg(0);
+                if st.unit(&target).is_some_and(|u| u.host_key.is_none()) {
+                    let value = r(1);
+                    if let Some(u) = st.unit_mut(&target) {
+                        u.fly_height = value;
+                    }
+                }
+                Value::Null
+            }
+            // The client's own camera view and a queued animation: nothing in the script reads any
+            // of them back (see [`CP23_NATIVES`]).
+            "CameraSetSourceNoise" | "CameraSetTargetNoise" | "CameraSetSourceNoiseEx" | "CameraSetTargetNoiseEx" | "QueueUnitAnimation"
+                if self.caps.presentation =>
+            {
+                Value::Null
+            }
             "AddSpecialEffectTarget" | "AddSpecialEffect" | "AddSpecialEffectLoc" => Value::Handle(st.alloc(HandleObj::Opaque(name.to_owned()))),
             "SetUnitAnimation" | "SetUnitAnimationByIndex" | "SetUnitFlyHeight" | "SetUnitScale" | "SetUnitVertexColor" | "SetUnitTimeScale" | "DestroyEffect" => {
                 Value::Null
@@ -1492,6 +1678,10 @@ impl SpellLayer {
                 // The port issues no order to a world body (`WorldHost::order` refuses one), so a
                 // body's current order stays 0.
                 order: 0,
+                // A body's fly height is the episode's, not the VM's (checkpoint 23 refuses a
+                // `GetUnitFlyHeight` read of one).
+                fly_height: 0.0,
+                dead: false,
             };
             let h = vm.host_unit(u.key, view);
             handles.insert(u.key, h);
@@ -1741,37 +1931,29 @@ mod tests {
     #[test]
     fn tmp_cp23_probe() {
         let layer = layer_for_tests();
-        let caps = layer.caps;
-        let mut blockers: BTreeMap<String, u32> = BTreeMap::new();
+        let mut clean: Vec<&str> = Vec::new();
         let mut rolled: BTreeMap<String, u32> = BTreeMap::new();
+        let mut gains: Vec<String> = Vec::new();
         for h in layer.handlers.values() {
-            for m in &h.missing_cp22 {
-                *blockers.entry(m.clone()).or_default() += 1;
-            }
-            let (clean, roll, errors) = sample_handler(layer, &h.unit, 100);
+            let (ok, roll, errors) = sample_handler_with(layer, Caps::CP23, &h.unit, 100);
+            assert!(errors.is_empty(), "{} {:?}", h.unit, errors.first());
             for k in roll.keys() {
                 *rolled.entry(k.clone()).or_default() += 1;
             }
-            println!(
-                "PROBEH\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                h.unit,
-                h.name,
-                h.line,
-                clean,
-                h.ported_cp22(),
-                h.missing_cp22.join(";"),
-                roll.keys().cloned().collect::<Vec<_>>().join(";")
-            );
-            let _ = errors;
+            if ok == 400 {
+                clean.push(h.unit.as_str());
+                if !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+                    gains.push(h.unit.clone());
+                }
+            }
         }
-        println!("PROBECAPS\t{caps:?}");
-        for (k, v) in &blockers {
-            println!("PROBEBLOCK\t{k}\t{v}");
-        }
+        println!("PROBECLEAN\t{}", clean.join(","));
+        println!("PROBECOUNT\t{} of {}", clean.len(), layer.handlers.len());
+        println!("PROBENEW\t{}", gains.join(","));
         for (k, v) in &rolled {
             println!("PROBEROLL\t{k}\t{v}");
         }
-        panic!("cp23 probe: {} handlers", layer.handlers.len());
+        panic!("cp23 probe: {} clean", clean.len());
     }
 
     /// FOUNDATION checkpoint 18: `GetSoundFileDuration` is answered with 0 because its value
@@ -2593,6 +2775,190 @@ mod tests {
         match host.native(&mut ex, &mut vm, "GetUnitMoveSpeed", &[Value::Handle(army)]) {
             Err(VmError::Unsupported(_)) => {}
             other => panic!("a slowed body: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 23: under the pinned caps every checkpoint-23 answer stays shut, which
+    /// is what keeps the checkpoint-22 sample reproducible for the two-step.
+    #[test]
+    fn the_checkpoint_23_natives_are_unanswered_under_the_pinned_caps() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::PINNED);
+        let mut ex = Exec { prog: &layer.prog };
+        for name in CP23_NATIVES {
+            match host.native(&mut ex, &mut vm, name, &[]) {
+                Err(VmError::Unsupported(reached)) => assert_eq!(reached, *name),
+                other => panic!("{name} answered {other:?} under the pinned caps"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 23: a script dummy is the VM's own unit, so it can die, leave the world
+    /// and carry the fly height the script gives it (common.j :16810, :16820, :17084). A world
+    /// body's death, removal, freeze, visibility and height belong to the episode, so all of them
+    /// stay unmodelled on one.
+    #[test]
+    fn a_dummy_dies_is_removed_and_falls_while_a_body_refuses() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let player = vm.player(0);
+        let dead = layer.init.global(&layer.prog, "UNIT_TYPE_DEAD").map(|v| v.int()).expect("UNIT_TYPE_DEAD");
+        let inert = *layer.inert_types.iter().next().expect("an inert dummy type");
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP23);
+        let mut ex = Exec { prog: &layer.prog };
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(inert), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("dummy");
+        assert_eq!(host.native(&mut ex, &mut vm, "IsUnitType", &[dummy.clone(), Value::Int(dead)]).expect("alive"), Value::Bool(false));
+        host.native(&mut ex, &mut vm, "KillUnit", &[dummy.clone()]).expect("KillUnit");
+        assert_eq!(host.native(&mut ex, &mut vm, "IsUnitType", &[dummy.clone(), Value::Int(dead)]).expect("dead"), Value::Bool(true));
+        // The dummy's fly height is what the script last wrote (`:13743` reads it back to keep the
+        // arc going); it starts at 0.
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitFlyHeight", &[dummy.clone()]).expect("height"), Value::Real(0.0));
+        host.native(&mut ex, &mut vm, "SetUnitFlyHeight", &[dummy.clone(), Value::Real(250.0), Value::Real(0.0)]).expect("SetUnitFlyHeight");
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitFlyHeight", &[dummy.clone()]).expect("height"), Value::Real(250.0));
+        // A pause and a hide are recorded nowhere (nothing in the script reads either back).
+        host.native(&mut ex, &mut vm, "PauseUnit", &[dummy.clone(), Value::Bool(true)]).expect("PauseUnit");
+        host.native(&mut ex, &mut vm, "BlzPauseUnitEx", &[dummy.clone(), Value::Bool(true)]).expect("BlzPauseUnitEx");
+        host.native(&mut ex, &mut vm, "ShowUnit", &[dummy.clone(), Value::Bool(false)]).expect("ShowUnit");
+        host.native(&mut ex, &mut vm, "RemoveUnit", &[dummy.clone()]).expect("RemoveUnit");
+        assert!(vm.unit(&dummy).expect("dummy").removed, "a removed dummy leaves the world");
+        for name in ["KillUnit", "RemoveUnit", "PauseUnit", "BlzPauseUnitEx", "ShowUnit", "GetUnitFlyHeight"] {
+            let args = if name == "GetUnitFlyHeight" { vec![Value::Handle(army)] } else { vec![Value::Handle(army), Value::Bool(true)] };
+            match host.native(&mut ex, &mut vm, name, &args) {
+                Err(VmError::Unsupported(_)) => {}
+                other => panic!("{name} on a world body: {other:?}"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 23: `IsUnitOwnedByPlayer` (common.j :18556) is the owner comparison the
+    /// port already holds; the army is `Player(0)`, the lane `Player(6)` and the stage `Player(5)`.
+    #[test]
+    fn ownership_is_the_owner_comparison() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+        let (p0, p5) = (vm.player(0), vm.player(5));
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP23);
+        let mut ex = Exec { prog: &layer.prog };
+        assert_eq!(host.native(&mut ex, &mut vm, "IsUnitOwnedByPlayer", &[Value::Handle(army), p0.clone()]).expect("owner"), Value::Bool(true));
+        assert_eq!(host.native(&mut ex, &mut vm, "IsUnitOwnedByPlayer", &[Value::Handle(army), p5.clone()]).expect("other"), Value::Bool(false));
+        assert_eq!(host.native(&mut ex, &mut vm, "IsUnitOwnedByPlayer", &[Value::Handle(stage), p5.clone()]).expect("stage"), Value::Bool(true));
+        // A null unit is owned by nobody.
+        assert_eq!(host.native(&mut ex, &mut vm, "IsUnitOwnedByPlayer", &[Value::Null, p0]).expect("null"), Value::Bool(false));
+    }
+
+    /// FOUNDATION checkpoint 23: the camera-noise natives and `QueueUnitAnimation` are the client's
+    /// own view, answered with nothing; under the pinned caps they stay unmodelled.
+    #[test]
+    fn the_camera_and_the_queued_animation_are_presentation() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP23);
+        let mut ex = Exec { prog: &layer.prog };
+        for name in ["CameraSetSourceNoise", "CameraSetTargetNoise"] {
+            assert_eq!(host.native(&mut ex, &mut vm, name, &[Value::Real(3.0), Value::Real(4.0)]).expect(name), Value::Null);
+        }
+        for name in ["CameraSetSourceNoiseEx", "CameraSetTargetNoiseEx"] {
+            assert_eq!(host.native(&mut ex, &mut vm, name, &[Value::Real(3.0), Value::Real(4.0), Value::Bool(true)]).expect(name), Value::Null);
+        }
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "QueueUnitAnimation", &[Value::Handle(army), Value::Str(Arc::from("stand"))]).expect("QueueUnitAnimation"),
+            Value::Null
+        );
+    }
+
+    /// FOUNDATION checkpoint 23: the trigger object is the VM's own, so `TriggerAddAction` and
+    /// `TriggerAddCondition` return the `triggeraction`/`triggercondition` the map stores, and
+    /// `TriggerRemoveAction`/`TriggerRemoveCondition`/`DestroyTrigger` take it away again
+    /// (common.j :15809-:15849, :13959; map sites :70256, :36622-:36625, :25155-:25156).
+    #[test]
+    fn a_trigger_action_and_condition_can_be_removed_and_the_trigger_destroyed() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let prog = Program::parse(&[(
+            "common.j",
+            COMMON_J,
+        ), ("Blizzard.j", BLIZZARD_J), ("t.j", "globals\n    integer hits=0\n    integer gates=0\nendglobals\n\
+             function act takes nothing returns nothing\n    set hits=hits+1\nendfunction\n\
+             function gate takes nothing returns boolean\n    set gates=gates+1\n    return true\nendfunction\n\
+             function run takes nothing returns nothing\n\
+             local trigger t=CreateTrigger()\n\
+             local triggercondition c=TriggerAddCondition(t,Condition(function gate))\n\
+             call TriggerEvaluate(t)\n\
+             call TriggerRemoveCondition(t,c)\n\
+             call TriggerEvaluate(t)\n\
+             local triggeraction a=TriggerAddAction(t,function act)\n\
+             call TriggerExecute(t)\n\
+             call TriggerRemoveAction(t,a)\n\
+             call TriggerExecute(t)\n\
+             call TriggerAddAction(t,function act)\n\
+             call DestroyTrigger(t)\n\
+             call TriggerExecute(t)\n\
+             endfunction\n")])
+        .expect("program");
+        let mut vm = VmState::new(&prog);
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP23);
+        let mut ex = Exec { prog: &prog };
+        let run = prog.func("run").expect("run");
+        ex.call(&mut host, &mut vm, run, Vec::new()).expect("run");
+        let hits = vm.global(&prog, "hits").map(|v| v.int()).expect("hits");
+        let gates = vm.global(&prog, "gates").map(|v| v.int()).expect("gates");
+        // The condition ran once (the second evaluate had it removed); the action ran once (the
+        // second execute had it removed, the third had the trigger destroyed with it).
+        assert_eq!((hits, gates), (1, 1));
+    }
+
+    /// FOUNDATION checkpoint 23 coverage report: the 400-dispatch sample under [`Caps::CP23`] next to
+    /// the checkpoint-22 one, per handler. `cargo test -p or-ordr-core --lib spell_cp23_report --
+    /// --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn spell_cp23_report() {
+        let layer = layer_for_tests();
+        for h in layer.handlers.values() {
+            let (cp22, _, _) = sample_handler_with(layer, Caps::CP22, &h.unit, 100);
+            let (cp23, rolled, errors) = sample_handler_with(layer, Caps::CP23, &h.unit, 100);
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            println!(
+                "SPELLCP23\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                h.unit,
+                h.name,
+                h.line,
+                cp22,
+                cp23,
+                errors.len(),
+                h.ported_cp23(),
+                h.missing_cp23.join(";"),
+                rolled.join(";")
+            );
         }
     }
 

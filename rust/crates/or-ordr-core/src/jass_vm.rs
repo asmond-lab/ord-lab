@@ -849,6 +849,13 @@ pub struct VmUnit {
     /// checkpoint 22). A script dummy carries the order the port issued to it; a world body never
     /// does, because the port issues no order to one (the host answers that read as unmodelled).
     pub order: i32,
+    /// FOUNDATION checkpoint 23: the current fly height a script dummy has been set to
+    /// (`SetUnitFlyHeight`/`GetUnitFlyHeight`, common.j :17084). A world body's height is the
+    /// episode's, so the host refuses to read one.
+    pub fly_height: f32,
+    /// FOUNDATION checkpoint 23: `KillUnit` (:16810) on a script dummy. The only reader is
+    /// `IsUnitType(UNIT_TYPE_DEAD)`; a removed dummy (`removed`) keeps its own reason.
+    pub dead: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1832,17 +1839,72 @@ impl Exec<'_> {
                 None => Value::Null,
             },
             "TriggerAddCondition" => {
-                if let (Some(t), Some(c)) = (h(0), h(1)) {
+                // FOUNDATION checkpoint 23: common.j :15809 returns a `triggercondition`, and the map
+                // stores it (`triggercondition array uP` :1307) to remove the condition later
+                // (:25155, :36625). The value returned is the boolexpr handle itself: the script
+                // adds and removes each condition once, so identity by the added value is exact for
+                // every site (residual: the engine allocates one object per add, so adding the same
+                // boolexpr twice and removing one would still leave one under either model). These
+                // three arms are VM-level, not host natives, so no `Caps` switch reaches them; the
+                // sample was re-measured once for the whole layer instead (`SAMPLED_CLEAN`).
+                match (h(0), h(1)) {
+                    (Some(t), Some(c)) => {
+                        if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
+                            tr.conditions.push(Value::Handle(c));
+                            return Ok(Value::Handle(c));
+                        }
+                        Value::Null
+                    }
+                    _ => Value::Null,
+                }
+            }
+            "TriggerAddAction" => {
+                // FOUNDATION checkpoint 23: common.j :15839 returns a `triggeraction`; the map stores
+                // it (`triggeraction array br` :1515) and removes it at :70256.
+                match (h(0), a.get(1)) {
+                    (Some(t), Some(Value::Code(f))) => {
+                        let f = *f;
+                        if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
+                            tr.actions.push(f);
+                            return Ok(Value::Code(f));
+                        }
+                        Value::Null
+                    }
+                    _ => Value::Null,
+                }
+            }
+            "TriggerRemoveCondition" => {
+                if let (Some(t), Some(c)) = (h(0), a.get(1).cloned()) {
                     if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
-                        tr.conditions.push(Value::Handle(c));
+                        if let Some(i) = tr.conditions.iter().position(|v| *v == c) {
+                            tr.conditions.remove(i);
+                        }
                     }
                 }
                 Value::Null
             }
-            "TriggerAddAction" => {
+            "TriggerRemoveAction" => {
                 if let (Some(t), Some(Value::Code(f))) = (h(0), a.get(1)) {
+                    let f = *f;
                     if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
-                        tr.actions.push(*f);
+                        if let Some(i) = tr.actions.iter().position(|v| *v == f) {
+                            tr.actions.remove(i);
+                        }
+                    }
+                }
+                Value::Null
+            }
+            "DestroyTrigger" => {
+                // common.j :13959: the trigger's events, conditions and actions go with it. The
+                // handle stays allocated (the map nulls its global right after, :25156-:25157) but
+                // every registration that could fire it is gone.
+                if let Some(t) = h(0) {
+                    if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
+                        tr.enabled = false;
+                        tr.conditions.clear();
+                        tr.actions.clear();
+                        tr.player_unit_events.clear();
+                        tr.unit_events.clear();
                     }
                 }
                 Value::Null
@@ -2124,6 +2186,7 @@ pub fn is_core_native(name: &str) -> bool {
         "GetLocationY", "RemoveLocation", "RemoveRect", "Rect", "GetRectCenterX", "GetRectCenterY", "GetRectMinX", "GetRectMinY",
         "GetRectMaxX", "GetRectMaxY", "InitHashtable", "FlushChildHashtable", "FlushParentHashtable", "CreateTrigger", "Condition",
         "Filter", "And", "Or", "Not", "TriggerAddCondition", "TriggerAddAction", "TriggerClearConditions", "TriggerClearActions",
+        "TriggerRemoveCondition", "TriggerRemoveAction", "DestroyTrigger",
         "TriggerRegisterPlayerUnitEvent", "EnableTrigger", "DisableTrigger", "IsTriggerEnabled", "TriggerEvaluate",
         "TriggerExecute", "GetTriggeringTrigger", "ExecuteFunc", "GetTriggerUnit", "GetAttacker", "GetFilterUnit", "GetEnumUnit",
         "GetTriggerEventId", "GetTriggerPlayer", "CreateGroup", "DestroyGroup", "GroupClear", "GroupAddUnit", "GroupRemoveUnit",
