@@ -53,20 +53,76 @@ longer in the repository.
 
 ```
 crates/or-ordr-core/   simulator: JASS semantics, shared-OI stream, citations, map rules, env
-crates/or-ordr-learn/  linear softmax policy, CEM, REINFORCE, six-stage curriculum
-crates/or-ordr-cli/    audit, golden, diff, episode, train, eval, play, status
-crates/replay-probe/   .w3g replay order tallies (w3grs)
+crates/or-ordr-learn/  linear softmax policy, CEM, REINFORCE, BC, six-stage curriculum
+crates/or-ordr-cli/    audit, golden, diff, episode, train, eval, play, status, replay-timeline, train-bc
+crates/replay-probe/   .w3g replay order tallies and timeline extraction (w3grs)
 oracle/                frozen golden fixtures (JSON) and their provenance notes
 notes/                 FOUNDATION, spell-layer, and scope-gap notes
 ```
 
 Nothing outside `rust/` is written by this workspace; `waves/` and `replays/` are read-only inputs.
 
+## Replay behaviour cloning (BC)
+
+`replays/nightmare_isekai_clears/` holds fifteen real Nightmare(이세계) clears. A replay cannot be
+replayed step by step here (the map reads the engine RNG and a `.w3g` carries no seed), but its
+order log is time-stamped, so it can supervise the same linear policy the RL path trains. The
+pipeline is three commands:
+
+```sh
+# 1. what the corpus actually ordered, bucketed on the map's own round clock
+cargo run -p or-ordr-cli -- replay-timeline \
+  --replays ../replays/nightmare_isekai_clears --out logs/bc_timeline.json
+
+# 2. behaviour-clone from zero: softmax cross-entropy on those round buckets
+cargo run --release -p or-ordr-cli -- train-bc \
+  --replays ../replays/nightmare_isekai_clears --epochs 8 --out logs/bc_easy.json
+
+# 3. score the clone on the holdout exactly as any other policy is scored
+cargo run --release -p or-ordr-cli -- eval --difficulty easy \
+  --seed-start 3000 --episodes 20 --policy logs/bc_easy.json
+
+# optional: continue the clone with REINFORCE on the train seeds
+cargo run --release -p or-ordr-cli -- train-bc-ft \
+  --checkpoint logs/bc_easy.json --passes 3 --out logs/bc_easy_ft.json
+```
+
+How the label is formed, and why this is not a shaped reward:
+
+- **Round bucket.** `episode.rs::round_seconds` is the map's clock (35 s per round, 60 s on the boss
+  rounds that are multiples of ten), so a command time maps to the round the clearer was playing.
+  Each round's orders are counted and ranked, and its first-appearance order is kept as the round's
+  priority sequence.
+- **Label.** At a simulator decision the observation gives the round; the corpus gives that round's
+  ranked orders; the orders are mapped to action tokens (`OrderMap`, §`or-ordr-learn/src/bc.rs`) and
+  the highest-ranked token that is legal *right now* is the label. A round the corpus never reached
+  falls back to the nearest recorded round inside `--bucket-window`, then to the corpus-wide bucket.
+- **Update.** `dL/dw = sum_i (p_i - y_i) * phi_i` for the legal rows, applied as a gradient-descent
+  step. The supervision is a recorded order, not a hand-written preference and not a reward term:
+  the return is never read.
+- **What is untouched.** `train` still starts from the zero policy, CEM still refuses an initial
+  mean, and the training reward is still the map's win/loss only (`tests/learning_contract.rs`).
+  `train` has no flag that loads a BC checkpoint; the BC entry points are separate subcommands, and
+  a BC checkpoint is a plain policy JSON so `eval --policy` scores it without a second loader.
+
+`--order-map path.json` (an object of `{"rawcode": "action token"}`) extends the order table, which
+is how an unmapped rawcode gets covered without a rebuild: `train-bc` and `replay-timeline` print the
+unmapped orders with their corpus counts. On the committed corpus 97.9 % of orders (9,895 of 10,111)
+already map to an action; the rest are `H0AO`..`H0AU`, items the port has no handler for. See
+`notes/REPLAY_BC_20261115.md` for the measured table and for the single gate that still stops a BC
+run from producing a clear rate: `audit::require_eval_ready` refuses `easy` (3 families not full),
+exactly as it refuses `train`.
+
 ## Dependency policy
 
 No async runtime, no `rand`, no `ndarray`. The RNG is the map's own LCG, hand-written, because a
 differently-seeded stream anywhere breaks parity with the frozen fixtures. Allowed crates are
 `serde` + `serde_json`, `clap`, and `thiserror`, pinned exactly.
+
+`w3grs` is the one exception, and it stays inside `crates/replay-probe/`: that crate reads a `.w3g`
+replay and nothing else does. The learner takes extracted orders (`ReplayOrder`) and never a parser
+dependency, and `or-ordr-cli` depends on `replay-probe`'s library for `replay-timeline`/`train-bc`,
+so the parser cannot leak into `or-ordr-core` or `or-ordr-learn`.
 
 ## Fidelity notes
 

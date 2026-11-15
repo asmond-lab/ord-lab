@@ -2366,6 +2366,7 @@ dependencies = [
  "or-ordr-core",
  "or-ordr-learn",
  "rayon",
+ "replay-probe",
  "serde_json",
 ]
 
