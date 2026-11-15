@@ -1177,3 +1177,12 @@ are both auto-castable in the engine, and the port has never modelled auto-cast 
 (`Awfb`/`AUfa`/`Ablo`/`Aslo` are answered only as ordered casts, checkpoint 17). A dummy that stands
 for a second holding one could in principle fire it on its own; the port drops that, as it always
 has.
+
+> Windows workspace note (checkpoint 33): the Fast Test (self-hosted) runner cannot build the
+> workspace (`cargo test --workspace`) today - `wgpu-hal` 29.0.4 fails to compile against the
+> windows crate versions `gpu-allocator` 0.28 resolves on that host (`dx12/suballocation.rs:83`,
+> `ID3D12Device`/`ID3D12Heap` trait bounds), an upstream dependency conflict of the
+> `or-ordr-mlp` lane, not of this checkpoint. The checkpoint's own measurement is `or-ordr-core`
+> (56 passed / 0 failed / 12 ignored under `spell::`, plus the rest of the crate through the CI
+> workflow's full run). The final gate is the Ubuntu `CI` workflow, which builds the whole
+> workspace on the pinned 1.93.1 toolchain.

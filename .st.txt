@@ -1,0 +1,827 @@
+cargo test (workspace)	Set up job	﻿2026-11-15T19:30:25.1659711Z Current runner version: '2.338.2'
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1666367Z Runner name: 'ord-lab-win-01'
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1666771Z Runner group name: 'Default'
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1667254Z Machine name: 'DESKTOP-SR3Q9NW'
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1668915Z ##[group]GITHUB_TOKEN Permissions
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1670724Z Contents: read
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1670972Z Metadata: read
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1671220Z ##[endgroup]
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1672509Z Secret source: Actions
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1672915Z Cache mode: write
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1673239Z Prepare workflow directory
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1960023Z Prepare all required actions
+cargo test (workspace)	Set up job	2026-11-15T19:30:25.1994059Z Getting action download info
+cargo test (workspace)	Set up job	2026-11-15T19:30:26.0248786Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+cargo test (workspace)	Set up job	2026-11-15T19:30:26.4649435Z Complete job name: cargo test (workspace)
+cargo test (workspace)	Run actions/checkout@v4	﻿2026-11-15T19:30:26.5442921Z ##[group]Run actions/checkout@v4
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5443476Z with:
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5443711Z   repository: asmond-lab/ord-lab
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5445559Z   token: ***
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5445790Z   ssh-strict: true
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5446065Z   ssh-user: git
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5446358Z   persist-credentials: true
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5446662Z   clean: true
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5446917Z   sparse-checkout-cone-mode: true
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5447279Z   fetch-depth: 1
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5447706Z   fetch-tags: false
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5447961Z   show-progress: true
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5448249Z   lfs: false
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5448558Z   submodules: false
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5448847Z   set-safe-directory: true
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5449177Z   allow-unsafe-pr-checkout: false
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5449522Z env:
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5449738Z   CARGO_TERM_COLOR: always
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5449991Z   RUST_BACKTRACE: 1
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.5450221Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6058995Z Syncing repository: asmond-lab/ord-lab
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6060192Z ##[group]Getting Git version info
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6060615Z Working directory is 'C:\actions-runner\_work\ord-lab\ord-lab'
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6337764Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" version
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6652260Z git version 2.53.0.windows.1
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6673390Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6679323Z Copying 'C:\Users\123\.gitconfig' to 'C:\actions-runner\_work\_temp\e3312612-982d-4c58-b4ef-35494a090978\.gitconfig'
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6691179Z Temporarily overriding HOME='C:\actions-runner\_work\_temp\e3312612-982d-4c58-b4ef-35494a090978' before making global git config changes
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6691974Z Adding repository directory to the temporary git global config as a safe directory
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6696134Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --global --add safe.directory C:\actions-runner\_work\ord-lab\ord-lab
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.6931743Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --get remote.origin.url
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.7130215Z https://github.com/asmond-lab/ord-lab
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.7161048Z ##[group]Removing previously created refs, to avoid conflicts
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.7167402Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" rev-parse --symbolic-full-name --verify --quiet HEAD
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.7381619Z refs/heads/feat/spell-layer-cp33
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.7407274Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" checkout --detach
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.7650840Z HEAD is now at 4ee2297 cp33 wip: the buff pin gains h0AC's bloodlust
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.8161543Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:26.8166350Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" submodule status
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.3820535Z ##[group]Cleaning the repository
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.3824858Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" clean -ffdx
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8094733Z Removing rust/target/
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8124622Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" reset --hard HEAD
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8476263Z HEAD is now at 4ee2297 cp33 wip: the buff pin gains h0AC's bloodlust
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8500436Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8503060Z ##[group]Disabling automatic garbage collection
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8508369Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local gc.auto 0
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8744026Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8745051Z ##[group]Setting up auth
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8750597Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:27.8982625Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:28.4220546Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:28.4444515Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:28.9351393Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:28.9627995Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:29.5484172Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ***"
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:29.5710357Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:29.5710804Z ##[group]Fetching the repository
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:29.5716923Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +4ee2297128e8569a9ad2b386a4a5bccfeb044d7d:refs/remotes/origin/feat/spell-layer-cp33
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.1510005Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.1510370Z ##[group]Determining the checkout info
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.1510702Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.1516749Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" sparse-checkout disable
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.1777788Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --unset-all extensions.worktreeConfig
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.2007499Z ##[group]Checking out the ref
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.2013258Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" checkout --progress --force -B feat/spell-layer-cp33 refs/remotes/origin/feat/spell-layer-cp33
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.2344866Z Switched to and reset branch 'feat/spell-layer-cp33'
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.2359735Z branch 'feat/spell-layer-cp33' set up to track 'origin/feat/spell-layer-cp33'.
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.2360097Z Your branch is up to date with 'origin/feat/spell-layer-cp33'.
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.2381539Z ##[endgroup]
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.2622000Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" log -1 --format=%H
+cargo test (workspace)	Run actions/checkout@v4	2026-11-15T19:30:30.2820651Z 4ee2297128e8569a9ad2b386a4a5bccfeb044d7d
+cargo test (workspace)	Check Rust toolchain	﻿2026-11-15T19:30:30.3111392Z ##[group]Run $ErrorActionPreference = 'Stop'
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.3111686Z ^[[36;1m$ErrorActionPreference = 'Stop'^[[0m
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.3111886Z ^[[36;1mcargo --version^[[0m
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.3112080Z ^[[36;1mrustc --version^[[0m
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.3116871Z shell: C:\Users\123\AppData\Local\Microsoft\WindowsApps\pwsh.EXE -command ". '{0}'"
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.3117096Z env:
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.3117223Z   CARGO_TERM_COLOR: always
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.3117357Z   RUST_BACKTRACE: 1
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.3117501Z ##[endgroup]
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.6110621Z cargo 1.93.1 (083ac5135 2025-12-15)
+cargo test (workspace)	Check Rust toolchain	2026-11-15T19:30:30.6649685Z rustc 1.93.1 (01f6ddf75 2026-02-11)
+cargo test (workspace)	Run cargo test	﻿2026-11-15T19:30:30.7266039Z ##[group]Run $ErrorActionPreference = 'Stop'
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7266332Z ^[[36;1m$ErrorActionPreference = 'Stop'^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7266532Z ^[[36;1m$cargoArgs = @('test', '--locked', '--no-fail-fast')^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7267247Z ^[[36;1mif ('workspace' -eq 'workspace') {^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7267408Z ^[[36;1m  $cargoArgs += '--workspace'^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7267605Z ^[[36;1m} else {^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7267746Z ^[[36;1m  $cargoArgs += @('-p', 'workspace')^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7267885Z ^[[36;1m}^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7268016Z ^[[36;1mif ('' -ne '') {^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7268150Z ^[[36;1m  $cargoArgs += ''^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7268291Z ^[[36;1m}^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7268411Z ^[[36;1mcargo @cargoArgs^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7270655Z shell: C:\Users\123\AppData\Local\Microsoft\WindowsApps\pwsh.EXE -command ". '{0}'"
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7270883Z env:
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7271025Z   CARGO_TERM_COLOR: always
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7271150Z   RUST_BACKTRACE: 1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:30.7271348Z ##[endgroup]
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6025193Z ^[[1m^[[92m   Compiling^[[0m proc-macro2 v1.0.107
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6025708Z ^[[1m^[[92m   Compiling^[[0m quote v1.0.47
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6026166Z ^[[1m^[[92m   Compiling^[[0m unicode-ident v1.0.27
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6026566Z ^[[1m^[[92m   Compiling^[[0m serde_core v1.0.229
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6027155Z ^[[1m^[[92m   Compiling^[[0m serde v1.0.229
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6028154Z ^[[1m^[[92m   Compiling^[[0m memchr v2.8.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6029569Z ^[[1m^[[92m   Compiling^[[0m thiserror v2.0.21
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6030590Z ^[[1m^[[92m   Compiling^[[0m zmij v1.0.23
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6031871Z ^[[1m^[[92m   Compiling^[[0m serde_json v1.0.154
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6032335Z ^[[1m^[[92m   Compiling^[[0m itoa v1.0.19
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6033596Z ^[[1m^[[92m   Compiling^[[0m crossbeam-utils v0.8.23
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6033919Z ^[[1m^[[92m   Compiling^[[0m cfg-if v1.0.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6035401Z ^[[1m^[[92m   Compiling^[[0m cfg_aliases v0.2.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6036222Z ^[[1m^[[92m   Compiling^[[0m windows-link v0.2.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6036725Z ^[[1m^[[92m   Compiling^[[0m autocfg v1.5.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6037186Z ^[[1m^[[92m   Compiling^[[0m libm v0.2.16
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6038507Z ^[[1m^[[92m   Compiling^[[0m zerocopy v0.8.63
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6038994Z ^[[1m^[[92m   Compiling^[[0m version_check v0.9.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6039782Z ^[[1m^[[92m   Compiling^[[0m crossbeam-epoch v0.9.21
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6040072Z ^[[1m^[[92m   Compiling^[[0m crossbeam-deque v0.8.8
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6040350Z ^[[1m^[[92m   Compiling^[[0m rayon-core v1.13.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6041097Z ^[[1m^[[92m   Compiling^[[0m windows_x86_64_msvc v0.52.6
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6041355Z ^[[1m^[[92m   Compiling^[[0m log v0.4.35
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6042641Z ^[[1m^[[92m   Compiling^[[0m scopeguard v1.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6042931Z ^[[1m^[[92m   Compiling^[[0m ident_case v1.0.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6043758Z ^[[1m^[[92m   Compiling^[[0m either v1.19.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6044008Z ^[[1m^[[92m   Compiling^[[0m once_cell v1.21.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6044728Z ^[[1m^[[92m   Compiling^[[0m parking_lot_core v0.9.12
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6045652Z ^[[1m^[[92m   Compiling^[[0m equivalent v1.0.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6047296Z ^[[1m^[[92m   Compiling^[[0m unicode-segmentation v1.13.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6047620Z ^[[1m^[[92m   Compiling^[[0m allocator-api2 v0.2.21
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.6988442Z ^[[1m^[[92m   Compiling^[[0m windows-sys v0.61.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.7044334Z ^[[1m^[[92m   Compiling^[[0m foldhash v0.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.7079427Z ^[[1m^[[92m   Compiling^[[0m strsim v0.11.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.7142976Z ^[[1m^[[92m   Compiling^[[0m khronos_api v3.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.7477315Z ^[[1m^[[92m   Compiling^[[0m lock_api v0.4.14
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.7570693Z ^[[1m^[[92m   Compiling^[[0m pin-project-lite v0.2.17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.7704042Z ^[[1m^[[92m   Compiling^[[0m xml-rs v0.8.29
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.7705927Z ^[[1m^[[92m   Compiling^[[0m fnv v1.0.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.8364461Z ^[[1m^[[92m   Compiling^[[0m rand_core v0.10.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.8563280Z ^[[1m^[[92m   Compiling^[[0m arrayvec v0.7.8
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.8607839Z ^[[1m^[[92m   Compiling^[[0m raw-window-handle v0.6.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.8616008Z ^[[1m^[[92m   Compiling^[[0m cpufeatures v0.3.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.8865095Z ^[[1m^[[92m   Compiling^[[0m bytes v1.12.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.9180455Z ^[[1m^[[92m   Compiling^[[0m libloading v0.8.9
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.9182629Z ^[[1m^[[92m   Compiling^[[0m unicode-xid v0.2.6
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.9648954Z ^[[1m^[[92m   Compiling^[[0m chacha20 v0.10.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.9652357Z ^[[1m^[[92m   Compiling^[[0m windows-strings v0.5.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.9740672Z ^[[1m^[[92m   Compiling^[[0m windows-result v0.4.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:31.9789480Z ^[[1m^[[92m   Compiling^[[0m ahash v0.8.12
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.0023538Z ^[[1m^[[92m   Compiling^[[0m parking v2.2.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.0106927Z ^[[1m^[[92m   Compiling^[[0m paste v1.0.15
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.0368489Z ^[[1m^[[92m   Compiling^[[0m convert_case v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.0440292Z ^[[1m^[[92m   Compiling^[[0m num-traits v0.2.19
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.0643561Z ^[[1m^[[92m   Compiling^[[0m getrandom v0.4.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1030192Z ^[[1m^[[92m   Compiling^[[0m web-time v1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1248472Z ^[[1m^[[92m   Compiling^[[0m aho-corasick v1.1.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1458341Z ^[[1m^[[92m   Compiling^[[0m regex-syntax v0.8.11
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1514212Z ^[[1m^[[92m   Compiling^[[0m portable-atomic v1.15.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1569089Z ^[[1m^[[92m   Compiling^[[0m naga v29.0.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1615065Z ^[[1m^[[92m   Compiling^[[0m futures-core v0.3.34
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1623101Z ^[[1m^[[92m   Compiling^[[0m embassy-futures v0.1.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1898459Z ^[[1m^[[92m   Compiling^[[0m libc v0.2.191
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1909268Z ^[[1m^[[92m   Compiling^[[0m winnow v1.0.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.1951848Z ^[[1m^[[92m   Compiling^[[0m unicode-width v0.1.14
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.2315022Z ^[[1m^[[92m   Compiling^[[0m option-ext v0.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.2333343Z ^[[1m^[[92m   Compiling^[[0m hashbrown v0.17.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.2442930Z ^[[1m^[[92m   Compiling^[[0m bit-vec v0.9.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.2444099Z ^[[1m^[[92m   Compiling^[[0m ash v0.38.0+1.3.281
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.2656563Z ^[[1m^[[92m   Compiling^[[0m nom v8.0.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.2727936Z ^[[1m^[[92m   Compiling^[[0m cubecl-common v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.3233658Z ^[[1m^[[92m   Compiling^[[0m gl_generator v0.14.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.3430279Z ^[[1m^[[92m   Compiling^[[0m windows-targets v0.52.6
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.3459117Z ^[[1m^[[92m   Compiling^[[0m windows-threading v0.2.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.3604629Z ^[[1m^[[92m   Compiling^[[0m fastrand v2.5.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.3660648Z ^[[1m^[[92m   Compiling^[[0m toml_writer v1.2.0+spec-1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.4179873Z ^[[1m^[[92m   Compiling^[[0m windows-result v0.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.4243409Z ^[[1m^[[92m   Compiling^[[0m codespan-reporting v0.13.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.4589505Z ^[[1m^[[92m   Compiling^[[0m bit-set v0.9.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.4695643Z ^[[1m^[[92m   Compiling^[[0m rand v0.10.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.4753144Z ^[[1m^[[92m   Compiling^[[0m futures-io v0.3.34
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5228203Z ^[[1m^[[92m   Compiling^[[0m rustc-hash v1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5263388Z ^[[1m^[[92m   Compiling^[[0m khronos-egl v6.0.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5282331Z ^[[1m^[[92m   Compiling^[[0m rustc-demangle v0.1.28
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5497371Z ^[[1m^[[92m   Compiling^[[0m toml_parser v1.1.5+spec-1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5728379Z ^[[1m^[[92m   Compiling^[[0m prettyplease v0.2.37
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5829116Z ^[[1m^[[92m   Compiling^[[0m windows-strings v0.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5898419Z ^[[1m^[[92m   Compiling^[[0m foldhash v0.1.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5963743Z ^[[1m^[[92m   Compiling^[[0m hexf-parse v0.2.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.5968384Z ^[[1m^[[92m   Compiling^[[0m futures-lite v2.6.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.6030630Z ^[[1m^[[92m   Compiling^[[0m event-listener v5.4.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.6511706Z ^[[1m^[[92m   Compiling^[[0m wgpu-hal v29.0.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.6849759Z ^[[1m^[[92m   Compiling^[[0m hashbrown v0.15.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.7356914Z ^[[1m^[[92m   Compiling^[[0m backtrace v0.3.77
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.7570641Z ^[[1m^[[92m   Compiling^[[0m xxhash-rust v0.8.19
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.7676428Z ^[[1m^[[92m   Compiling^[[0m indexmap v2.14.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.7822965Z ^[[1m^[[92m   Compiling^[[0m static_assertions v1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.8139700Z ^[[1m^[[92m   Compiling^[[0m syn v3.0.10
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.8140710Z ^[[1m^[[92m   Compiling^[[0m syn v2.0.119
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.8403443Z ^[[1m^[[92m   Compiling^[[0m glutin_wgl_sys v0.6.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.8523797Z ^[[1m^[[92m   Compiling^[[0m presser v0.3.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.8599031Z ^[[1m^[[92m   Compiling^[[0m float4 v0.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.8657486Z ^[[1m^[[92m   Compiling^[[0m oneshot v0.2.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.8998142Z ^[[1m^[[92m   Compiling^[[0m event-listener-strategy v0.5.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.9298248Z ^[[1m^[[92m   Compiling^[[0m concurrent-queue v2.5.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:32.9990010Z ^[[1m^[[92m   Compiling^[[0m hashbrown v0.16.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.0028433Z ^[[1m^[[92m   Compiling^[[0m spin v0.10.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.0203119Z ^[[1m^[[92m   Compiling^[[0m cubecl-runtime v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.0479660Z ^[[1m^[[92m   Compiling^[[0m litrs v1.0.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.0682776Z ^[[1m^[[92m   Compiling^[[0m glow v0.17.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.0792259Z ^[[1m^[[92m   Compiling^[[0m profiling v1.0.18
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.1251501Z ^[[1m^[[92m   Compiling^[[0m renderdoc-sys v1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.1706130Z ^[[1m^[[92m   Compiling^[[0m float-ord v0.3.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.1756565Z ^[[1m^[[92m   Compiling^[[0m range-alloc v0.1.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.2156793Z ^[[1m^[[92m   Compiling^[[0m cubecl-macros v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.2274428Z ^[[1m^[[92m   Compiling^[[0m async-channel v2.5.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.2279382Z ^[[1m^[[92m   Compiling^[[0m wgpu-core v29.0.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.2556936Z ^[[1m^[[92m   Compiling^[[0m inflections v1.1.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.2696184Z ^[[1m^[[92m   Compiling^[[0m md5 v0.8.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.2956545Z ^[[1m^[[92m   Compiling^[[0m wgpu v29.0.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.2995429Z ^[[1m^[[92m   Compiling^[[0m cubecl-wgpu v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.3051712Z ^[[1m^[[92m   Compiling^[[0m cubecl v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.3364434Z ^[[1m^[[92m   Compiling^[[0m simd-adler32 v0.3.10
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.3615741Z ^[[1m^[[92m   Compiling^[[0m crc32fast v1.5.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.3999641Z ^[[1m^[[92m   Compiling^[[0m adler2 v2.0.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.4055941Z ^[[1m^[[92m   Compiling^[[0m stable_deref_trait v1.2.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.4089799Z ^[[1m^[[92m   Compiling^[[0m zlib-rs v0.6.8
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.4206055Z ^[[1m^[[92m   Compiling^[[0m generic-array v0.14.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.4645881Z ^[[1m^[[92m   Compiling^[[0m typenum v1.20.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.4652617Z ^[[1m^[[92m   Compiling^[[0m writeable v0.6.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.4733025Z ^[[1m^[[92m   Compiling^[[0m utf_types v1.0.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.5326002Z ^[[1m^[[92m   Compiling^[[0m rayon v1.12.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.5355803Z ^[[1m^[[92m   Compiling^[[0m dirs-sys v0.5.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.5440866Z ^[[1m^[[92m   Compiling^[[0m document-features v0.2.12
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.5566174Z ^[[1m^[[92m   Compiling^[[0m miniz_oxide v0.9.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.5566672Z ^[[1m^[[92m   Compiling^[[0m litemap v0.8.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.5997030Z ^[[1m^[[92m   Compiling^[[0m crunchy v0.2.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.6205809Z ^[[1m^[[92m   Compiling^[[0m dirs v6.0.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.6342972Z ^[[1m^[[92m   Compiling^[[0m icu_properties_data v2.4.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.6546661Z ^[[1m^[[92m   Compiling^[[0m anyhow v1.0.104
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.7098038Z ^[[1m^[[92m   Compiling^[[0m utf8_iter v1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.7098793Z ^[[1m^[[92m   Compiling^[[0m tiny-keccak v2.0.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.7115520Z ^[[1m^[[92m   Compiling^[[0m semver v1.0.28
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.7138775Z ^[[1m^[[92m   Compiling^[[0m icu_normalizer_data v2.4.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.7281930Z ^[[1m^[[92m   Compiling^[[0m colored v3.1.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.7646956Z ^[[1m^[[92m   Compiling^[[0m ordered-float v5.5.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.8101147Z ^[[1m^[[92m   Compiling^[[0m rand_distr v0.6.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.8301822Z ^[[1m^[[92m   Compiling^[[0m rmp v0.8.15
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.8399739Z ^[[1m^[[92m   Compiling^[[0m matrixmultiply v0.3.11
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.8457577Z ^[[1m^[[92m   Compiling^[[0m unty v0.0.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.9010252Z ^[[1m^[[92m   Compiling^[[0m regex-automata v0.4.18
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.9397159Z ^[[1m^[[92m   Compiling^[[0m rustc_version v0.4.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.9579680Z ^[[1m^[[92m   Compiling^[[0m windows-sys v0.52.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:33.9692041Z ^[[1m^[[92m   Compiling^[[0m getrandom v0.2.17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.0674648Z ^[[1m^[[92m   Compiling^[[0m uuid v1.29.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.0759195Z ^[[1m^[[92m   Compiling^[[0m itertools v0.15.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.0916542Z ^[[1m^[[92m   Compiling^[[0m data-encoding v2.11.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.0965306Z ^[[1m^[[92m   Compiling^[[0m accesskit v0.16.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.1210171Z ^[[1m^[[92m   Compiling^[[0m ttf-parser v0.25.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.1309562Z ^[[1m^[[92m   Compiling^[[0m bitflags v2.13.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.1698212Z ^[[1m^[[92m   Compiling^[[0m serde_spanned v1.1.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.1806013Z ^[[1m^[[92m   Compiling^[[0m toml_datetime v1.1.3+spec-1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.1954570Z ^[[1m^[[92m   Compiling^[[0m serde_bytes v0.11.19
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.2139162Z ^[[1m^[[92m   Compiling^[[0m macerator v0.3.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.2373802Z ^[[1m^[[92m   Compiling^[[0m rawpointer v0.2.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.2546275Z ^[[1m^[[92m   Compiling^[[0m const-random-macro v0.1.16
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.3049883Z ^[[1m^[[92m   Compiling^[[0m spirv v0.4.0+sdk-1.4.341.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.3081655Z ^[[1m^[[92m   Compiling^[[0m gpu-descriptor-types v0.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.3290589Z ^[[1m^[[92m   Compiling^[[0m num-complex v0.4.6
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.4224562Z ^[[1m^[[92m   Compiling^[[0m toml v1.2.1+spec-1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.4379927Z ^[[1m^[[92m   Compiling^[[0m num-integer v0.1.47
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.4811269Z ^[[1m^[[92m   Compiling^[[0m gpu-descriptor v0.3.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.4963159Z ^[[1m^[[92m   Compiling^[[0m winit v0.30.13
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.5664843Z ^[[1m^[[92m   Compiling^[[0m ab_glyph_rasterizer v0.1.10
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.5666832Z ^[[1m^[[92m   Compiling^[[0m moddef v0.3.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.6084226Z ^[[1m^[[92m   Compiling^[[0m cpufeatures v0.2.17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.6378957Z ^[[1m^[[92m   Compiling^[[0m tynm v0.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.6433454Z ^[[1m^[[92m   Compiling^[[0m burn-ndarray v0.21.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.6535312Z ^[[1m^[[92m   Compiling^[[0m tracing-core v0.1.36
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.6692489Z ^[[1m^[[92m   Compiling^[[0m crypto-common v0.1.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.6701613Z ^[[1m^[[92m   Compiling^[[0m block-buffer v0.10.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.6723182Z ^[[1m^[[92m   Compiling^[[0m const-random v0.1.18
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.7007375Z ^[[1m^[[92m   Compiling^[[0m ndarray v0.17.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.7106974Z ^[[1m^[[92m   Compiling^[[0m glutin_egl_sys v0.7.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.7147967Z ^[[1m^[[92m   Compiling^[[0m immutable-chunkmap v2.1.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.7275650Z ^[[1m^[[92m   Compiling^[[0m atomic_float v1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.7299742Z ^[[1m^[[92m   Compiling^[[0m smol_str v0.2.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.7798966Z ^[[1m^[[92m   Compiling^[[0m digest v0.10.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.7938259Z ^[[1m^[[92m   Compiling^[[0m percent-encoding v2.3.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.8015812Z ^[[1m^[[92m   Compiling^[[0m dpi v0.1.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.8074736Z ^[[1m^[[92m   Compiling^[[0m nohash-hasher v0.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.8140492Z ^[[1m^[[92m   Compiling^[[0m rustc-hash v2.1.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.8508265Z ^[[1m^[[92m   Compiling^[[0m cursor-icon v1.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.9387343Z ^[[1m^[[92m   Compiling^[[0m tracing v0.1.44
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.9424334Z ^[[1m^[[92m   Compiling^[[0m sha2 v0.10.9
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.9509260Z ^[[1m^[[92m   Compiling^[[0m epaint_default_fonts v0.29.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.9576428Z ^[[1m^[[92m   Compiling^[[0m form_urlencoded v1.2.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.9598206Z ^[[1m^[[92m   Compiling^[[0m memoffset v0.9.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.9760006Z ^[[1m^[[92m   Compiling^[[0m glutin v0.32.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.9785652Z ^[[1m^[[92m   Compiling^[[0m anstyle v1.0.14
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:34.9786200Z ^[[1m^[[92m   Compiling^[[0m utf8parse v0.2.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.0302348Z ^[[1m^[[92m   Compiling^[[0m error-code v3.4.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.0303079Z ^[[1m^[[92m   Compiling^[[0m once_cell_polyfill v1.70.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.0540740Z ^[[1m^[[92m   Compiling^[[0m anstyle-query v1.1.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.1238671Z ^[[1m^[[92m   Compiling^[[0m accesskit_consumer v0.24.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.1240245Z ^[[1m^[[92m   Compiling^[[0m clipboard-win v5.4.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.1389342Z ^[[1m^[[92m   Compiling^[[0m anstyle-wincon v3.0.11
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.1475718Z ^[[1m^[[92m   Compiling^[[0m anstyle-parse v1.0.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.1537275Z ^[[1m^[[92m   Compiling^[[0m miniz_oxide v0.8.9
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.1691658Z ^[[1m^[[92m   Compiling^[[0m fdeflate v0.3.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.1735564Z ^[[1m^[[92m   Compiling^[[0m glutin-winit v0.5.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.1979313Z ^[[1m^[[92m   Compiling^[[0m colorchoice v1.0.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.2013869Z ^[[1m^[[92m   Compiling^[[0m is_terminal_polyfill v1.70.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.2250671Z ^[[1m^[[92m   Compiling^[[0m winapi v0.3.9
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.2548511Z ^[[1m^[[92m   Compiling^[[0m pxfm v0.1.30
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.2549142Z ^[[1m^[[92m   Compiling^[[0m glow v0.14.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.2620433Z ^[[1m^[[92m   Compiling^[[0m anstream v1.0.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.2787526Z ^[[1m^[[92m   Compiling^[[0m clap_lex v1.1.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.2936739Z ^[[1m^[[92m   Compiling^[[0m heck v0.5.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.3316276Z ^[[1m^[[92m   Compiling^[[0m arboard v3.7.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.4433776Z ^[[1m^[[92m   Compiling^[[0m byteorder-lite v0.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.5063824Z ^[[1m^[[92m   Compiling^[[0m clap_builder v4.6.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.6893030Z ^[[1m^[[92m   Compiling^[[0m regex v1.13.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.7521613Z ^[[1m^[[92m   Compiling^[[0m synstructure v0.14.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.8457419Z ^[[1m^[[92m   Compiling^[[0m flate2 v1.1.11
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.8523477Z ^[[1m^[[92m   Compiling^[[0m darling_core v0.23.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.8524010Z ^[[1m^[[92m   Compiling^[[0m darling_core v0.21.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:35.8524993Z ^[[1m^[[92m   Compiling^[[0m darling_core v0.20.11
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.0125696Z ^[[1m^[[92m   Compiling^[[0m sanitize-filename v0.6.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.0348401Z ^[[1m^[[92m   Compiling^[[0m owned_ttf_parser v0.25.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.1436829Z ^[[1m^[[92m   Compiling^[[0m ab_glyph v0.2.32
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.1824110Z ^[[1m^[[92m   Compiling^[[0m png v0.18.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.2110564Z ^[[1m^[[92m   Compiling^[[0m serde_derive v1.0.229
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.2661576Z ^[[1m^[[92m   Compiling^[[0m thiserror-impl v2.0.21
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.2735261Z ^[[1m^[[92m   Compiling^[[0m bytemuck_derive v1.12.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.2858294Z ^[[1m^[[92m   Compiling^[[0m zerofrom-derive v0.1.8
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.2931239Z ^[[1m^[[92m   Compiling^[[0m yoke-derive v0.8.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.3058299Z ^[[1m^[[92m   Compiling^[[0m zerovec-derive v0.11.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.3071080Z ^[[1m^[[92m   Compiling^[[0m displaydoc v0.2.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.3301916Z ^[[1m^[[92m   Compiling^[[0m clap_derive v4.6.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4510719Z ^[[1m^[[92m   Compiling^[[0m zerocopy-derive v0.8.63
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4511404Z ^[[1m^[[92m   Compiling^[[0m windows-interface v0.58.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4511803Z ^[[1m^[[92m   Compiling^[[0m windows-implement v0.58.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4512206Z ^[[1m^[[92m   Compiling^[[0m windows-implement v0.60.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4512549Z ^[[1m^[[92m   Compiling^[[0m derive-new v0.7.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4513424Z ^[[1m^[[92m   Compiling^[[0m windows-interface v0.59.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4515760Z ^[[1m^[[92m   Compiling^[[0m derive_more-impl v2.1.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4579681Z ^[[1m^[[92m   Compiling^[[0m variadics_please v1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.4619641Z ^[[1m^[[92m   Compiling^[[0m prost-derive v0.14.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:36.9061921Z ^[[1m^[[92m   Compiling^[[0m burn-derive v0.21.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.0942352Z ^[[1m^[[92m   Compiling^[[0m windows-core v0.58.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.1301655Z ^[[1m^[[92m   Compiling^[[0m zerofrom v0.1.8
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.1532873Z ^[[1m^[[92m   Compiling^[[0m windows-core v0.62.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.2115754Z ^[[1m^[[92m   Compiling^[[0m bytemuck v1.25.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.2364728Z ^[[1m^[[92m   Compiling^[[0m yoke v0.8.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.3698929Z ^[[1m^[[92m   Compiling^[[0m zerovec v0.11.9
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.3755718Z ^[[1m^[[92m   Compiling^[[0m zerotrie v0.2.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.3971727Z ^[[1m^[[92m   Compiling^[[0m darling_macro v0.20.11
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.4047230Z ^[[1m^[[92m   Compiling^[[0m moxcms v0.8.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.4105850Z ^[[1m^[[92m   Compiling^[[0m wgpu-types v29.0.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.4118526Z ^[[1m^[[92m   Compiling^[[0m emath v0.29.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.4679704Z ^[[1m^[[92m   Compiling^[[0m windows v0.58.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.4754014Z ^[[1m^[[92m   Compiling^[[0m windows-future v0.3.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.5023185Z ^[[1m^[[92m   Compiling^[[0m windows-collections v0.3.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.5414632Z ^[[1m^[[92m   Compiling^[[0m darling_macro v0.23.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.5504290Z ^[[1m^[[92m   Compiling^[[0m windows-numerics v0.3.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.7082878Z ^[[1m^[[92m   Compiling^[[0m ecolor v0.29.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.7469601Z ^[[1m^[[92m   Compiling^[[0m prost v0.14.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.7583501Z ^[[1m^[[92m   Compiling^[[0m windows v0.62.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.8237444Z ^[[1m^[[92m   Compiling^[[0m darling_macro v0.21.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.8509681Z ^[[1m^[[92m   Compiling^[[0m clap v4.6.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.8732005Z ^[[1m^[[92m   Compiling^[[0m darling v0.20.11
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.9133706Z ^[[1m^[[92m   Compiling^[[0m tinystr v0.8.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.9374943Z ^[[1m^[[92m   Compiling^[[0m potential_utf v0.1.6
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.9547118Z ^[[1m^[[92m   Compiling^[[0m macerator-macros v0.2.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:37.9857025Z ^[[1m^[[92m   Compiling^[[0m darling v0.23.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.0417054Z ^[[1m^[[92m   Compiling^[[0m icu_collections v2.4.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.0734702Z ^[[1m^[[92m   Compiling^[[0m icu_locale_core v2.4.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.0884770Z ^[[1m^[[92m   Compiling^[[0m cubecl-macros-internal v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.2078430Z ^[[1m^[[92m   Compiling^[[0m darling v0.21.3
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.2673066Z ^[[1m^[[92m   Compiling^[[0m enumset_derive v0.15.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.4842963Z ^[[1m^[[92m   Compiling^[[0m derive_more v2.1.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.6426222Z ^[[1m^[[92m   Compiling^[[0m icu_provider v2.4.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.6519339Z ^[[1m^[[92m   Compiling^[[0m or-ordr-core v0.1.0 (C:\actions-runner\_work\ord-lab\ord-lab\rust\crates\or-ordr-core)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.6519724Z ^[[1m^[[92m   Compiling^[[0m smallvec v1.16.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.6519988Z ^[[1m^[[92m   Compiling^[[0m bincode v2.0.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.6521492Z ^[[1m^[[92m   Compiling^[[0m rmp-serde v1.3.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.6521983Z ^[[1m^[[92m   Compiling^[[0m w3grs v0.2.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.7811798Z ^[[1m^[[92m   Compiling^[[0m cubecl-zspace v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.7969473Z ^[[1m^[[92m   Compiling^[[0m icu_normalizer v2.4.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.7969990Z ^[[1m^[[92m   Compiling^[[0m icu_properties v2.4.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.8944600Z ^[[1m^[[92m   Compiling^[[0m parking_lot v0.12.5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:38.9589370Z ^[[1m^[[92m   Compiling^[[0m enumset v1.1.15
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:39.5217038Z ^[[1m^[[92m   Compiling^[[0m idna_adapter v1.2.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:39.5803254Z ^[[1m^[[92m   Compiling^[[0m idna v1.1.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:39.5919466Z ^[[1m^[[92m   Compiling^[[0m image v0.25.10
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:39.7527817Z ^[[1m^[[92m   Compiling^[[0m url v2.5.8
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:40.0681269Z ^[[1m^[[92m   Compiling^[[0m webbrowser v1.2.7
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:40.2047979Z ^[[1m^[[92m   Compiling^[[0m half v2.7.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:40.2585037Z ^[[1m^[[92m   Compiling^[[0m replay-probe v0.1.0 (C:\actions-runner\_work\ord-lab\ord-lab\rust\crates\replay-probe)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:40.3081564Z ^[[1m^[[92m   Compiling^[[0m hashbrown v0.13.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:40.3083068Z ^[[1m^[[92m   Compiling^[[0m epaint v0.29.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:40.4514098Z ^[[1m^[[92m   Compiling^[[0m float8 v0.7.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:40.6026547Z ^[[1m^[[92m   Compiling^[[0m text_placeholder v0.5.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:40.8547725Z ^[[1m^[[92m   Compiling^[[0m egui v0.29.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:41.1683917Z ^[[1m^[[92m   Compiling^[[0m cubecl-ir v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.6786408Z ^[[1m^[[92m   Compiling^[[0m egui_glow v0.29.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9288175Z ^[[1m^[[93mwarning^[[0m^[[1m^[[97m: unused variable: `units`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9289808Z     ^[[1m^[[96m--> ^[[0mcrates\or-ordr-core\src\spell.rs:5915:13
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9290463Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9291065Z ^[[1m^[[96m5915^[[0m ^[[1m^[[96m|^[[0m         let units = sample_world(layer, "h013", true);
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9292806Z      ^[[1m^[[96m|^[[0m             ^[[1m^[[93m^^^^^^[[0m ^[[1m^[[93mhelp: if this is intentional, prefix it with an underscore: `_units`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9293601Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9294696Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9295271Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:42.9962491Z ^[[1m^[[92m   Compiling^[[0m or-ordr-learn v0.1.0 (C:\actions-runner\_work\ord-lab\ord-lab\rust\crates\or-ordr-learn)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:43.9933226Z ^[[1m^[[92m   Compiling^[[0m cubecl-core v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:44.9715604Z ^[[1m^[[92m   Compiling^[[0m gpu-allocator v0.28.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:44.9716145Z ^[[1m^[[92m   Compiling^[[0m accesskit_windows v0.23.2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:45.2638014Z ^[[1m^[[92m   Compiling^[[0m accesskit_winit v0.22.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:45.3347434Z ^[[1m^[[92m   Compiling^[[0m egui-winit v0.29.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:45.4839753Z ^[[1m^[[92m   Compiling^[[0m wgpu-naga-bridge v29.0.4
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:45.6037484Z ^[[1m^[[92m   Compiling^[[0m eframe v0.29.1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:45.8840640Z ^[[1m^[[92m   Compiling^[[0m cubecl-std v0.10.0
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:46.3226401Z ^[[1m^[[93mwarning^[[0m^[[1m^[[97m: unused variable: `map`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:46.3229353Z   ^[[1m^[[96m--> ^[[0mcrates\or-ordr-core\tests\diag_uptime.rs:22:9
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:46.3229719Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:46.3234702Z ^[[1m^[[96m22^[[0m ^[[1m^[[96m|^[[0m     let map = MapData::load(Path::new(&unpack)).expect("unpack");
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:46.3235346Z    ^[[1m^[[96m|^[[0m         ^[[1m^[[93m^^^^[[0m ^[[1m^[[93mhelp: if this is intentional, prefix it with an underscore: `_map`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:46.3235809Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:46.3236187Z    ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:46.3236445Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.1887768Z ^[[1m^[[91merror[E0308]^[[0m^[[1m^[[97m: mismatched types^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.1888902Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:83:71
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.1937615Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.1954470Z   ^[[1m^[[96m83^[[0m ^[[1m^[[96m|^[[0m             device: gpu_allocator::d3d12::ID3D12DeviceVersion::Device(raw.clone()),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2006667Z      ^[[1m^[[96m|^[[0m                     ^[[1m^[[96m-------------------------------------------------^[[0m ^[[1m^[[91m^^^^^^^^^^^^[[0m ^[[1m^[[91mexpected `ID3D12Device`, found `Direct3D12::ID3D12Device`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2007396Z      ^[[1m^[[96m|^[[0m                     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2055228Z      ^[[1m^[[96m|^[[0m                     ^[[1m^[[96marguments to this enum variant are incorrect^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2056297Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2058942Z ^[[1m^[[92mnote^[[0m: there are multiple different versions of crate `windows` in the dependency graph
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2060148Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.58.0\src\Windows\Win32\Graphics\Direct3D12\mod.rs:655:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2061428Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2094196Z  ^[[1m^[[96m655^[[0m ^[[1m^[[96m|^[[0m windows_core::imp::define_interface!(ID3D12Device, ID3D12Device_Vtbl, 0x189819f1_1db6_4b57_be54_1821339b85f7);
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2096101Z      ^[[1m^[[96m|^[[0m ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mthis is the expected type^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2100096Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2100968Z     ^[[1m^[[96m::: ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Graphics\Direct3D12\mod.rs:9314:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2101699Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2102589Z ^[[1m^[[96m9314^[[0m ^[[1m^[[96m|^[[0m windows_core::imp::define_interface!(ID3D12Device, ID3D12Device_Vtbl, 0x189819f1_1db6_4b57_be54_1821339b85f7);
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2103484Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m-------------------------------------------------------------------------------------------------------------^[[0m ^[[1m^[[96mthis is the found type^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2105392Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: you can use `cargo tree` to explore your dependency tree
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2112722Z ^[[1m^[[92mnote^[[0m: tuple variant defined here
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2113299Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpu-allocator-0.28.0\src\d3d12\mod.rs:142:5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2113807Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2114107Z  ^[[1m^[[96m142^[[0m ^[[1m^[[96m|^[[0m     Device(ID3D12Device),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2114449Z      ^[[1m^[[96m|^[[0m     ^[[1m^[[92m^^^^^^^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2115595Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: this error originates in the macro `windows_core::imp::define_interface` (in Nightly builds, run with -Z macro-backtrace for more info)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2116079Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2116528Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `ResourceCategory: From<&D3D12_RESOURCE_DESC>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2117233Z    ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:299:32
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2117946Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2120705Z ^[[1m^[[96m299^[[0m ^[[1m^[[96m|^[[0m             resource_category: gpu_allocator::d3d12::ResourceCategory::from(&raw_desc),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2124340Z     ^[[1m^[[96m|^[[0m                                ^[[1m^[[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `From<&D3D12_RESOURCE_DESC>` is not implemented for `ResourceCategory`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2125103Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2131355Z ^[[1m^[[96mhelp^[[0m: the trait `From<&^[[1m^[[35mD3D12_RESOURCE_DESC^[[0m>` ^[[1m^[[35mis not^[[0m implemented for `ResourceCategory`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2135428Z       but trait `From<&^[[1m^[[35mwindows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC^[[0m>` ^[[1m^[[35mis^[[0m implemented for it
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2141954Z    ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpu-allocator-0.28.0\src\d3d12\mod.rs:79:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2143341Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2143722Z  ^[[1m^[[96m79^[[0m ^[[1m^[[96m|^[[0m impl From<&D3D12_RESOURCE_DESC> for ResourceCategory {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2144115Z     ^[[1m^[[96m|^[[0m ^[[1m^[[96m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2145624Z     ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: for that trait implementation, expected `^[[1m^[[35mwindows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC^[[0m`, found `^[[1m^[[35mD3D12_RESOURCE_DESC^[[0m`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2146909Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2151625Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `&windows::Win32::Graphics::Direct3D12::ID3D12Heap: Param<ID3D12Heap, InterfaceType>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2153069Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:306:17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2153681Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2154043Z  ^[[1m^[[96m305^[[0m ^[[1m^[[96m|^[[0m             self.raw.CreatePlacedResource(
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2154740Z      ^[[1m^[[96m|^[[0m                      ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound introduced by this call^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2155255Z  ^[[1m^[[96m306^[[0m ^[[1m^[[96m|^[[0m                 allocation.heap(),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2155986Z      ^[[1m^[[96m|^[[0m                 ^[[1m^[[91m^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `Interface` is not implemented for `windows::Win32::Graphics::Direct3D12::ID3D12Heap`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2156495Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2156916Z ^[[1m^[[92mnote^[[0m: there are multiple different versions of crate `windows_core` in the dependency graph
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2157597Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.62.2\src\interface.rs:14:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2158049Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2164384Z   ^[[1m^[[96m14^[[0m ^[[1m^[[96m|^[[0m pub unsafe trait Interface: Sized + Clone {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2166439Z      ^[[1m^[[96m|^[[0m ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mthis is the expected trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2171084Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2171656Z     ^[[1m^[[96m::: ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.58.0\src\interface.rs:14:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2172641Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2173334Z   ^[[1m^[[96m14^[[0m ^[[1m^[[96m|^[[0m pub unsafe trait Interface: Sized + Clone {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2173955Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m-----------------------------------------^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2174654Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: you can use `cargo tree` to explore your dependency tree
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2175797Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: the following other types implement trait `Interface`:
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2176436Z                Direct3D12::ID3D12DescriptorHeap
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2176768Z                Direct3D12::ID3D12Device
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2177264Z                Direct3D12::ID3D12Device2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2177667Z                Direct3D12::ID3D12PipelineState
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2178005Z                Direct3D12::ID3D12RootSignature
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2178283Z                ICounterItem
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2178526Z                ICounterItem2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2178854Z                ID3D12CommandAllocator
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2179121Z              and 242 others
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2179678Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: required for `&windows::Win32::Graphics::Direct3D12::ID3D12Heap` to implement `Param<ID3D12Heap, InterfaceType>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2180456Z ^[[1m^[[92mnote^[[0m: required by a bound in `Direct3D12::ID3D12Device::CreatePlacedResource`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2181111Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Graphics\Direct3D12\mod.rs:9456:13
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2181940Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2182662Z ^[[1m^[[96m9454^[[0m ^[[1m^[[96m|^[[0m     pub unsafe fn CreatePlacedResource<P0, T>(&self, pheap: P0, heapoffset: u64, pdesc: *const D3D12_RESOURCE_DESC, initialstate: D3D12_R^[[1m^[[96m...^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2184454Z      ^[[1m^[[96m|^[[0m                   ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound in this associated function^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2185286Z ^[[1m^[[96m9455^[[0m ^[[1m^[[96m|^[[0m     where
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2185855Z ^[[1m^[[96m9456^[[0m ^[[1m^[[96m|^[[0m         P0: windows_core::Param<ID3D12Heap>,
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2186424Z      ^[[1m^[[96m|^[[0m             ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mrequired by this bound in `ID3D12Device::CreatePlacedResource`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2186737Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2232253Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `&windows::Win32::Graphics::Direct3D12::ID3D12Heap: Param<ID3D12Heap, InterfaceType>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2233480Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:306:17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2235558Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2235983Z  ^[[1m^[[96m305^[[0m ^[[1m^[[96m|^[[0m             self.raw.CreatePlacedResource(
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2242832Z      ^[[1m^[[96m|^[[0m                      ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound introduced by this call^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2243584Z  ^[[1m^[[96m306^[[0m ^[[1m^[[96m|^[[0m                 allocation.heap(),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2328603Z      ^[[1m^[[96m|^[[0m                 ^[[1m^[[91m^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `CanInto<ID3D12Heap>` is not implemented for `windows::Win32::Graphics::Direct3D12::ID3D12Heap`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2329593Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2332180Z ^[[1m^[[92mnote^[[0m: there are multiple different versions of crate `windows_core` in the dependency graph
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2341027Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.62.2\src\imp\can_into.rs:1:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2343123Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2343435Z    ^[[1m^[[96m1^[[0m ^[[1m^[[96m|^[[0m pub trait CanInto<T>: Sized {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2343872Z      ^[[1m^[[96m|^[[0m ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mthis is the expected trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2344262Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2344862Z     ^[[1m^[[96m::: ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.58.0\src\imp\can_into.rs:1:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2345365Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2345660Z    ^[[1m^[[96m1^[[0m ^[[1m^[[96m|^[[0m pub trait CanInto<T>: Sized {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2346002Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m---------------------------^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2346368Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2346663Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2347026Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2347377Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2347716Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2348148Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2348598Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: you can use `cargo tree` to explore your dependency tree
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2349126Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: the following other types implement trait `CanInto<T>`:
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2351904Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12DeviceChild>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2352546Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12Object>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2353173Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12Pageable>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2353709Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<IUnknown>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2354180Z                `Direct3D12::ID3D12Device` implements `CanInto<ID3D12Object>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2354695Z                `Direct3D12::ID3D12Device` implements `CanInto<IUnknown>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2355139Z                `Direct3D12::ID3D12Device2` implements `CanInto<Direct3D12::ID3D12Device>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2356013Z                `Direct3D12::ID3D12Device2` implements `CanInto<ID3D12Device1>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2356878Z              and 769 others
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2357519Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: required for `&windows::Win32::Graphics::Direct3D12::ID3D12Heap` to implement `Param<ID3D12Heap, InterfaceType>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2358234Z ^[[1m^[[92mnote^[[0m: required by a bound in `Direct3D12::ID3D12Device::CreatePlacedResource`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2358940Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Graphics\Direct3D12\mod.rs:9456:13
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2359503Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2360208Z ^[[1m^[[96m9454^[[0m ^[[1m^[[96m|^[[0m     pub unsafe fn CreatePlacedResource<P0, T>(&self, pheap: P0, heapoffset: u64, pdesc: *const D3D12_RESOURCE_DESC, initialstate: D3D12_R^[[1m^[[96m...^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2361020Z      ^[[1m^[[96m|^[[0m                   ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound in this associated function^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2361485Z ^[[1m^[[96m9455^[[0m ^[[1m^[[96m|^[[0m     where
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2361926Z ^[[1m^[[96m9456^[[0m ^[[1m^[[96m|^[[0m         P0: windows_core::Param<ID3D12Heap>,
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2362542Z      ^[[1m^[[96m|^[[0m             ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mrequired by this bound in `ID3D12Device::CreatePlacedResource`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2362837Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2363174Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `ResourceCategory: From<&D3D12_RESOURCE_DESC>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2365065Z    ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:338:32
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2365599Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2367001Z ^[[1m^[[96m338^[[0m ^[[1m^[[96m|^[[0m             resource_category: gpu_allocator::d3d12::ResourceCategory::from(&raw_desc),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2367854Z     ^[[1m^[[96m|^[[0m                                ^[[1m^[[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `From<&D3D12_RESOURCE_DESC>` is not implemented for `ResourceCategory`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2368351Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2368814Z ^[[1m^[[96mhelp^[[0m: the trait `From<&^[[1m^[[35mD3D12_RESOURCE_DESC^[[0m>` ^[[1m^[[35mis not^[[0m implemented for `ResourceCategory`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2369551Z       but trait `From<&^[[1m^[[35mwindows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC^[[0m>` ^[[1m^[[35mis^[[0m implemented for it
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2370248Z    ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpu-allocator-0.28.0\src\d3d12\mod.rs:79:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2370726Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2371037Z  ^[[1m^[[96m79^[[0m ^[[1m^[[96m|^[[0m impl From<&D3D12_RESOURCE_DESC> for ResourceCategory {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2371432Z     ^[[1m^[[96m|^[[0m ^[[1m^[[96m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2372146Z     ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: for that trait implementation, expected `^[[1m^[[35mwindows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC^[[0m`, found `^[[1m^[[35mD3D12_RESOURCE_DESC^[[0m`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2372616Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2373035Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `&windows::Win32::Graphics::Direct3D12::ID3D12Heap: Param<ID3D12Heap, InterfaceType>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2373834Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:345:17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2374381Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2374723Z  ^[[1m^[[96m344^[[0m ^[[1m^[[96m|^[[0m             self.raw.CreatePlacedResource(
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2375275Z      ^[[1m^[[96m|^[[0m                      ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound introduced by this call^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2375738Z  ^[[1m^[[96m345^[[0m ^[[1m^[[96m|^[[0m                 allocation.heap(),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2376403Z      ^[[1m^[[96m|^[[0m                 ^[[1m^[[91m^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `Interface` is not implemented for `windows::Win32::Graphics::Direct3D12::ID3D12Heap`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2376891Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2377292Z ^[[1m^[[92mnote^[[0m: there are multiple different versions of crate `windows_core` in the dependency graph
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2377974Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.62.2\src\interface.rs:14:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2378438Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2378762Z   ^[[1m^[[96m14^[[0m ^[[1m^[[96m|^[[0m pub unsafe trait Interface: Sized + Clone {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2379228Z      ^[[1m^[[96m|^[[0m ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mthis is the expected trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2379573Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2380121Z     ^[[1m^[[96m::: ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.58.0\src\interface.rs:14:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2380605Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2380941Z   ^[[1m^[[96m14^[[0m ^[[1m^[[96m|^[[0m pub unsafe trait Interface: Sized + Clone {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2381442Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m-----------------------------------------^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2381932Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: you can use `cargo tree` to explore your dependency tree
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2382415Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: the following other types implement trait `Interface`:
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2382815Z                Direct3D12::ID3D12DescriptorHeap
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2385481Z                Direct3D12::ID3D12Device
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2385824Z                Direct3D12::ID3D12Device2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2386187Z                Direct3D12::ID3D12PipelineState
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2387149Z                Direct3D12::ID3D12RootSignature
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2387429Z                ICounterItem
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2387707Z                ICounterItem2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2387980Z                ID3D12CommandAllocator
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2388280Z              and 242 others
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2388872Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: required for `&windows::Win32::Graphics::Direct3D12::ID3D12Heap` to implement `Param<ID3D12Heap, InterfaceType>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2389568Z ^[[1m^[[92mnote^[[0m: required by a bound in `Direct3D12::ID3D12Device::CreatePlacedResource`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2390280Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Graphics\Direct3D12\mod.rs:9456:13
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2390818Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2391435Z ^[[1m^[[96m9454^[[0m ^[[1m^[[96m|^[[0m     pub unsafe fn CreatePlacedResource<P0, T>(&self, pheap: P0, heapoffset: u64, pdesc: *const D3D12_RESOURCE_DESC, initialstate: D3D12_R^[[1m^[[96m...^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2392147Z      ^[[1m^[[96m|^[[0m                   ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound in this associated function^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2392581Z ^[[1m^[[96m9455^[[0m ^[[1m^[[96m|^[[0m     where
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2392941Z ^[[1m^[[96m9456^[[0m ^[[1m^[[96m|^[[0m         P0: windows_core::Param<ID3D12Heap>,
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2393523Z      ^[[1m^[[96m|^[[0m             ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mrequired by this bound in `ID3D12Device::CreatePlacedResource`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2393815Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2394317Z ^[[1m^[[93mwarning^[[0m: `or-ordr-core` (test "diag_uptime") generated 1 warning (run `cargo fix --test "diag_uptime" -p or-ordr-core` to apply 1 suggestion)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2480463Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `&windows::Win32::Graphics::Direct3D12::ID3D12Heap: Param<ID3D12Heap, InterfaceType>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2482889Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:345:17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2483594Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2483989Z  ^[[1m^[[96m344^[[0m ^[[1m^[[96m|^[[0m             self.raw.CreatePlacedResource(
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2486149Z      ^[[1m^[[96m|^[[0m                      ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound introduced by this call^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2487090Z  ^[[1m^[[96m345^[[0m ^[[1m^[[96m|^[[0m                 allocation.heap(),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2489101Z      ^[[1m^[[96m|^[[0m                 ^[[1m^[[91m^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `CanInto<ID3D12Heap>` is not implemented for `windows::Win32::Graphics::Direct3D12::ID3D12Heap`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2490455Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2493356Z ^[[1m^[[92mnote^[[0m: there are multiple different versions of crate `windows_core` in the dependency graph
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2494950Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.62.2\src\imp\can_into.rs:1:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2495865Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2496386Z    ^[[1m^[[96m1^[[0m ^[[1m^[[96m|^[[0m pub trait CanInto<T>: Sized {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2497076Z      ^[[1m^[[96m|^[[0m ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mthis is the expected trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2497993Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2499470Z     ^[[1m^[[96m::: ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.58.0\src\imp\can_into.rs:1:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2502261Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2504473Z    ^[[1m^[[96m1^[[0m ^[[1m^[[96m|^[[0m pub trait CanInto<T>: Sized {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2505296Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m---------------------------^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2506741Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2507646Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2509738Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2560335Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2560867Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2563235Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2567708Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: you can use `cargo tree` to explore your dependency tree
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2568479Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: the following other types implement trait `CanInto<T>`:
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2570129Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12DeviceChild>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2570969Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12Object>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2571510Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12Pageable>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2572075Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<IUnknown>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2572626Z                `Direct3D12::ID3D12Device` implements `CanInto<ID3D12Object>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2573199Z                `Direct3D12::ID3D12Device` implements `CanInto<IUnknown>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2573778Z                `Direct3D12::ID3D12Device2` implements `CanInto<Direct3D12::ID3D12Device>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2574334Z                `Direct3D12::ID3D12Device2` implements `CanInto<ID3D12Device1>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2574692Z              and 769 others
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2575378Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: required for `&windows::Win32::Graphics::Direct3D12::ID3D12Heap` to implement `Param<ID3D12Heap, InterfaceType>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2576154Z ^[[1m^[[92mnote^[[0m: required by a bound in `Direct3D12::ID3D12Device::CreatePlacedResource`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2576860Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Graphics\Direct3D12\mod.rs:9456:13
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2577620Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2580702Z ^[[1m^[[96m9454^[[0m ^[[1m^[[96m|^[[0m     pub unsafe fn CreatePlacedResource<P0, T>(&self, pheap: P0, heapoffset: u64, pdesc: *const D3D12_RESOURCE_DESC, initialstate: D3D12_R^[[1m^[[96m...^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2582613Z      ^[[1m^[[96m|^[[0m                   ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound in this associated function^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2583774Z ^[[1m^[[96m9455^[[0m ^[[1m^[[96m|^[[0m     where
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2584289Z ^[[1m^[[96m9456^[[0m ^[[1m^[[96m|^[[0m         P0: windows_core::Param<ID3D12Heap>,
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2584974Z      ^[[1m^[[96m|^[[0m             ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mrequired by this bound in `ID3D12Device::CreatePlacedResource`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2585340Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2585715Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `ResourceCategory: From<&D3D12_RESOURCE_DESC>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2586503Z    ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:377:32
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2587047Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2587552Z ^[[1m^[[96m377^[[0m ^[[1m^[[96m|^[[0m             resource_category: gpu_allocator::d3d12::ResourceCategory::from(&raw_desc),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2588403Z     ^[[1m^[[96m|^[[0m                                ^[[1m^[[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `From<&D3D12_RESOURCE_DESC>` is not implemented for `ResourceCategory`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2588939Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2589496Z ^[[1m^[[96mhelp^[[0m: the trait `From<&^[[1m^[[35mD3D12_RESOURCE_DESC^[[0m>` ^[[1m^[[35mis not^[[0m implemented for `ResourceCategory`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2591832Z       but trait `From<&^[[1m^[[35mwindows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC^[[0m>` ^[[1m^[[35mis^[[0m implemented for it
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2594000Z    ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpu-allocator-0.28.0\src\d3d12\mod.rs:79:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2595447Z     ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2595833Z  ^[[1m^[[96m79^[[0m ^[[1m^[[96m|^[[0m impl From<&D3D12_RESOURCE_DESC> for ResourceCategory {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2596289Z     ^[[1m^[[96m|^[[0m ^[[1m^[[96m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2597162Z     ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: for that trait implementation, expected `^[[1m^[[35mwindows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC^[[0m`, found `^[[1m^[[35mD3D12_RESOURCE_DESC^[[0m`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2597671Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2598247Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `&windows::Win32::Graphics::Direct3D12::ID3D12Heap: Param<ID3D12Heap, InterfaceType>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2599127Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:384:17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2599681Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2600397Z  ^[[1m^[[96m383^[[0m ^[[1m^[[96m|^[[0m             self.raw.CreatePlacedResource(
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2601041Z      ^[[1m^[[96m|^[[0m                      ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound introduced by this call^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2601812Z  ^[[1m^[[96m384^[[0m ^[[1m^[[96m|^[[0m                 allocation.heap(),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2602489Z      ^[[1m^[[96m|^[[0m                 ^[[1m^[[91m^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `Interface` is not implemented for `windows::Win32::Graphics::Direct3D12::ID3D12Heap`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2602988Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2603476Z ^[[1m^[[92mnote^[[0m: there are multiple different versions of crate `windows_core` in the dependency graph
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2604168Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.62.2\src\interface.rs:14:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2604646Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2605009Z   ^[[1m^[[96m14^[[0m ^[[1m^[[96m|^[[0m pub unsafe trait Interface: Sized + Clone {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2605487Z      ^[[1m^[[96m|^[[0m ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mthis is the expected trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2605844Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2606403Z     ^[[1m^[[96m::: ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.58.0\src\interface.rs:14:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2606848Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2607165Z   ^[[1m^[[96m14^[[0m ^[[1m^[[96m|^[[0m pub unsafe trait Interface: Sized + Clone {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2607623Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m-----------------------------------------^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2608165Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: you can use `cargo tree` to explore your dependency tree
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2608737Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: the following other types implement trait `Interface`:
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2609177Z                Direct3D12::ID3D12DescriptorHeap
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2609514Z                Direct3D12::ID3D12Device
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2610020Z                Direct3D12::ID3D12Device2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2610367Z                Direct3D12::ID3D12PipelineState
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2610774Z                Direct3D12::ID3D12RootSignature
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2611113Z                ICounterItem
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2611486Z                ICounterItem2
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2611787Z                ID3D12CommandAllocator
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2612079Z              and 242 others
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2612681Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: required for `&windows::Win32::Graphics::Direct3D12::ID3D12Heap` to implement `Param<ID3D12Heap, InterfaceType>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2613308Z ^[[1m^[[92mnote^[[0m: required by a bound in `Direct3D12::ID3D12Device::CreatePlacedResource`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2614070Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Graphics\Direct3D12\mod.rs:9456:13
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2616104Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2616846Z ^[[1m^[[96m9454^[[0m ^[[1m^[[96m|^[[0m     pub unsafe fn CreatePlacedResource<P0, T>(&self, pheap: P0, heapoffset: u64, pdesc: *const D3D12_RESOURCE_DESC, initialstate: D3D12_R^[[1m^[[96m...^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2618684Z      ^[[1m^[[96m|^[[0m                   ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound in this associated function^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2619269Z ^[[1m^[[96m9455^[[0m ^[[1m^[[96m|^[[0m     where
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2619715Z ^[[1m^[[96m9456^[[0m ^[[1m^[[96m|^[[0m         P0: windows_core::Param<ID3D12Heap>,
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2620406Z      ^[[1m^[[96m|^[[0m             ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mrequired by this bound in `ID3D12Device::CreatePlacedResource`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2620729Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2674162Z ^[[1m^[[91merror[E0277]^[[0m^[[1m^[[97m: the trait bound `&windows::Win32::Graphics::Direct3D12::ID3D12Heap: Param<ID3D12Heap, InterfaceType>` is not satisfied^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2677527Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\wgpu-hal-29.0.4\src\dx12\suballocation.rs:384:17
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2678280Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2678791Z  ^[[1m^[[96m383^[[0m ^[[1m^[[96m|^[[0m             self.raw.CreatePlacedResource(
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2681634Z      ^[[1m^[[96m|^[[0m                      ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound introduced by this call^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2688155Z  ^[[1m^[[96m384^[[0m ^[[1m^[[96m|^[[0m                 allocation.heap(),
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2689155Z      ^[[1m^[[96m|^[[0m                 ^[[1m^[[91m^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[91mthe trait `CanInto<ID3D12Heap>` is not implemented for `windows::Win32::Graphics::Direct3D12::ID3D12Heap`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2691370Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2691872Z ^[[1m^[[92mnote^[[0m: there are multiple different versions of crate `windows_core` in the dependency graph
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2693095Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.62.2\src\imp\can_into.rs:1:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2693648Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2694063Z    ^[[1m^[[96m1^[[0m ^[[1m^[[96m|^[[0m pub trait CanInto<T>: Sized {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2694485Z      ^[[1m^[[96m|^[[0m ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mthis is the expected trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2694919Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2696502Z     ^[[1m^[[96m::: ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.58.0\src\imp\can_into.rs:1:1
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2697272Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2697583Z    ^[[1m^[[96m1^[[0m ^[[1m^[[96m|^[[0m pub trait CanInto<T>: Sized {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2698025Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m---------------------------^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2698380Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2698742Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2699079Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2699579Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2700028Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2700406Z      ^[[1m^[[96m|^[[0m ^[[1m^[[96mthis is the found trait^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2700874Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: you can use `cargo tree` to explore your dependency tree
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2702507Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mhelp^[[0m: the following other types implement trait `CanInto<T>`:
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2704924Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12DeviceChild>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2706825Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12Object>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2707637Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<ID3D12Pageable>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2729660Z                `Direct3D12::ID3D12DescriptorHeap` implements `CanInto<IUnknown>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2730336Z                `Direct3D12::ID3D12Device` implements `CanInto<ID3D12Object>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2737060Z                `Direct3D12::ID3D12Device` implements `CanInto<IUnknown>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2737689Z                `Direct3D12::ID3D12Device2` implements `CanInto<Direct3D12::ID3D12Device>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2738423Z                `Direct3D12::ID3D12Device2` implements `CanInto<ID3D12Device1>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2738826Z              and 769 others
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2739497Z      ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: required for `&windows::Win32::Graphics::Direct3D12::ID3D12Heap` to implement `Param<ID3D12Heap, InterfaceType>`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2740288Z ^[[1m^[[92mnote^[[0m: required by a bound in `Direct3D12::ID3D12Device::CreatePlacedResource`
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2741013Z     ^[[1m^[[96m--> ^[[0mC:\Users\123\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Graphics\Direct3D12\mod.rs:9456:13
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2741646Z      ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2742305Z ^[[1m^[[96m9454^[[0m ^[[1m^[[96m|^[[0m     pub unsafe fn CreatePlacedResource<P0, T>(&self, pheap: P0, heapoffset: u64, pdesc: *const D3D12_RESOURCE_DESC, initialstate: D3D12_R^[[1m^[[96m...^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2743083Z      ^[[1m^[[96m|^[[0m                   ^[[1m^[[96m--------------------^[[0m ^[[1m^[[96mrequired by a bound in this associated function^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2743897Z ^[[1m^[[96m9455^[[0m ^[[1m^[[96m|^[[0m     where
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2744354Z ^[[1m^[[96m9456^[[0m ^[[1m^[[96m|^[[0m         P0: windows_core::Param<ID3D12Heap>,
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2745001Z      ^[[1m^[[96m|^[[0m             ^[[1m^[[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[[0m ^[[1m^[[92mrequired by this bound in `ID3D12Device::CreatePlacedResource`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.2745356Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.3268911Z ^[[1m^[[93mwarning^[[0m^[[1m^[[97m: unused variable: `map`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.3269592Z   ^[[1m^[[96m--> ^[[0mcrates\or-ordr-core\tests\diag_state50.rs:23:9
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.3302654Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.3304628Z ^[[1m^[[96m23^[[0m ^[[1m^[[96m|^[[0m     let map = MapData::load(Path::new(&unpack)).expect("unpack");
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.3305894Z    ^[[1m^[[96m|^[[0m         ^[[1m^[[93m^^^^[[0m ^[[1m^[[93mhelp: if this is intentional, prefix it with an underscore: `_map`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.3307421Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.3308057Z    ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.3425603Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6081439Z ^[[1m^[[93mwarning^[[0m^[[1m^[[97m: variable does not need to be mutable^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6085194Z   ^[[1m^[[96m--> ^[[0mcrates\or-ordr-core\tests\diag_gold.rs:31:9
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6086644Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6087192Z ^[[1m^[[96m31^[[0m ^[[1m^[[96m|^[[0m     let mut report = |label: &str, cost: f64, raws: &[String]| {
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6087704Z    ^[[1m^[[96m|^[[0m         ^[[1m^[[96m----^[[0m^[[1m^[[93m^^^^^^^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6088061Z    ^[[1m^[[96m|^[[0m         ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6088436Z    ^[[1m^[[96m|^[[0m         ^[[1m^[[96mhelp: remove this `mut`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6088788Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6089176Z    ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:47.6089541Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3429403Z ^[[1m^[[93mwarning^[[0m^[[1m^[[97m: unused import: `std::cell::RefCell`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3430150Z   ^[[1m^[[96m--> ^[[0mcrates\or-ordr-learn\tests\diag_wisp_pending.rs:13:5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3430669Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3431038Z ^[[1m^[[96m13^[[0m ^[[1m^[[96m|^[[0m use std::cell::RefCell;
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3471751Z    ^[[1m^[[96m|^[[0m     ^[[1m^[[93m^^^^^^^^^^^^^^^^^^^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3474097Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3794286Z    ^[[1m^[[96m= ^[[0m^[[1m^[[97mnote^[[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3856817Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3857427Z ^[[1m^[[93mwarning^[[0m^[[1m^[[97m: unused import: `std::rc::Rc`^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3857759Z   ^[[1m^[[96m--> ^[[0mcrates\or-ordr-learn\tests\diag_wisp_pending.rs:15:5
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3863559Z    ^[[1m^[[96m|^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3863910Z ^[[1m^[[96m15^[[0m ^[[1m^[[96m|^[[0m use std::rc::Rc;
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3864134Z    ^[[1m^[[96m|^[[0m     ^[[1m^[[93m^^^^^^^^^^^^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.3864254Z 
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.4857436Z ^[[1m^[[93mwarning^[[0m: `or-ordr-core` (test "diag_gold") generated 1 warning (run `cargo fix --test "diag_gold" -p or-ordr-core` to apply 1 suggestion)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:49.5785703Z ^[[1m^[[93mwarning^[[0m: `or-ordr-core` (test "diag_state50") generated 1 warning (run `cargo fix --test "diag_state50" -p or-ordr-core` to apply 1 suggestion)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:50.8571703Z ^[[1m^[[93mwarning^[[0m: `or-ordr-learn` (test "diag_wisp_pending") generated 2 warnings (run `cargo fix --test "diag_wisp_pending" -p or-ordr-learn` to apply 2 suggestions)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:51.3237177Z ^[[1m^[[97mSome errors have detailed explanations: E0277, E0308.^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:51.3238885Z ^[[1m^[[97mFor more information about an error, try `rustc --explain E0277`.^[[0m
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:51.3622223Z ^[[1m^[[91merror^[[0m: could not compile `wgpu-hal` (lib) due to 10 previous errors
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:51.3623647Z ^[[1m^[[93mwarning^[[0m: build failed, waiting for other jobs to finish...
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:53.8464432Z ^[[1m^[[93mwarning^[[0m: `or-ordr-core` (lib test) generated 1 warning (run `cargo fix --lib -p or-ordr-core --tests` to apply 1 suggestion)
+cargo test (workspace)	Run cargo test	2026-11-15T19:30:55.4142799Z ##[error]Process completed with exit code 1.
+cargo test (workspace)	Post Run actions/checkout@v4	﻿2026-11-15T19:30:55.4325261Z Post job cleanup.
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:55.5191527Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" version
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:55.5410982Z git version 2.53.0.windows.1
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:55.5441257Z Copying 'C:\Users\123\.gitconfig' to 'C:\actions-runner\_work\_temp\465b6c7b-347b-44a9-b832-9fc75dfa649d\.gitconfig'
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:55.5457643Z Temporarily overriding HOME='C:\actions-runner\_work\_temp\465b6c7b-347b-44a9-b832-9fc75dfa649d' before making global git config changes
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:55.5458019Z Adding repository directory to the temporary git global config as a safe directory
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:55.5463879Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --global --add safe.directory C:\actions-runner\_work\ord-lab\ord-lab
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:55.6046185Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:55.6290560Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:56.2087585Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:56.2295668Z http.https://github.com/.extraheader
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:56.2319447Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --unset-all http.https://github.com/.extraheader
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:56.2548431Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:56.7133876Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+cargo test (workspace)	Post Run actions/checkout@v4	2026-11-15T19:30:56.7350103Z [command]"C:\Program Files\Git\mingw64\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+cargo test (workspace)	Complete job	﻿2026-11-15T19:30:57.2405069Z Cleaning up orphan processes
+cargo test (workspace)	Complete job	2026-11-15T19:30:57.2646858Z Terminate orphan process: pid (138356) (vctip)
+cargo test (workspace)	Complete job	2026-11-15T19:30:57.2695680Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
