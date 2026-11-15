@@ -1116,10 +1116,12 @@ impl VmState {
                         None => self.tables.remove(&k),
                     };
                 }
-                Undo::PlayerState(k, v) => match v {
-                    Some(v) => self.player_states.insert(k, v),
-                    None => self.player_states.remove(&k),
-                },
+                Undo::PlayerState(k, v) => {
+                    match v {
+                        Some(v) => self.player_states.insert(k, v),
+                        None => self.player_states.remove(&k),
+                    };
+                }
                 Undo::HostUnit(k) => {
                     self.host_units.remove(&k);
                 }
