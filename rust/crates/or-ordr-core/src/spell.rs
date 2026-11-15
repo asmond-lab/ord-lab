@@ -6482,7 +6482,7 @@ mod tests {
         let player = vm.player(4);
         let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP32);
         let dummy = host
-            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(100.0), Value::Real(50.0), Value::Real(0.0)])
+            .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e01J")), Value::Real(100.0), Value::Real(50.0), Value::Real(0.0)])
             .expect("the carrier is placed");
         let point = Value::Handle(vm.alloc(HandleObj::Location(100.0, 50.0)));
         match host.native(&mut ex, &mut vm, "IssuePointOrder", &[dummy.clone(), Value::Str(Arc::from("carrionswarm")), point.clone()]) {
