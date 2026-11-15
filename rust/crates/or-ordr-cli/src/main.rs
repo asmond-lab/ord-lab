@@ -323,6 +323,13 @@ enum Command {
         /// `ordr` (the real map simulator) or `bandit` (a three-action test fixture; not ORDR).
         #[arg(long, default_value = "ordr")]
         backend: String,
+        /// Diagnostic only: run although the map's fidelity families are not all full. The replay
+        /// orders are then supervised against an incomplete simulator, so the numbers describe the
+        /// pipeline and not the map, and the checkpoint is not promotion evidence. Every run that
+        /// uses it says so, and its summary carries `diagnostic_only: true`. Without this flag a
+        /// family gap stays a hard refusal.
+        #[arg(long)]
+        allow_open_gates: bool,
         /// Where to write the cloned policy checkpoint.
         #[arg(long)]
         out: PathBuf,
@@ -675,6 +682,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             bucket_window,
             weight_decay,
             backend,
+            allow_open_gates,
             out,
             report,
         } => run_train_bc(BcRequest {
@@ -692,6 +700,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             bucket_window,
             weight_decay,
             backend: &backend,
+            allow_open_gates,
             out: &out,
             report: report.as_deref(),
         }),
@@ -3624,6 +3633,7 @@ struct BcRequest<'a> {
     bucket_window: u32,
     weight_decay: f64,
     backend: &'a str,
+    allow_open_gates: bool,
     out: &'a Path,
     report: Option<&'a Path>,
 }
@@ -3644,6 +3654,7 @@ fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>> {
         bucket_window,
         weight_decay,
         backend,
+        allow_open_gates,
         out,
         report,
     } = request;
@@ -3673,7 +3684,28 @@ fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>> {
         Some(&or_ordr_learn::curriculum::TRAIN_SPLIT),
     )
     .map_err(|error| format!("BC seeds rejected: {error}"))?;
-    require_family_gaps(difficulty)?;
+    // The fidelity gate is unconditional for training and promotion. `train-bc` may also run as a
+    // labelled diagnostic with `--allow-open-gates`: the supervision is then the replay orders read
+    // through an incomplete simulator, so the numbers describe the pipeline and not the map, and
+    // every artefact of the run says so. Without the flag a family gap stays a hard refusal.
+    let open_gaps: Vec<&'static str> = if allow_open_gates {
+        let gaps =
+            or_ordr_core::audit::family_gaps_for(difficulty, or_ordr_core::audit::Mode::Off);
+        if !gaps.is_empty() {
+            eprintln!(
+                "warning: DIAGNOSTIC ONLY -- running with {} open fidelity family(ies) ({}): the \
+                 replay orders are supervised against an incomplete simulator, so every number \
+                 below describes the pipeline and not the map, and the checkpoint is not \
+                 promotion evidence",
+                gaps.len(),
+                gaps.join(", ")
+            );
+        }
+        gaps
+    } else {
+        require_family_gaps(difficulty)?;
+        Vec::new()
+    };
     let corpus = load_replay_corpus(replays)?;
     for (file, error) in &corpus.failures {
         eprintln!("skip {file}: {error}");
@@ -3770,6 +3802,8 @@ fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>> {
             "epochs": epochs,
             "seeds": seeds.len(),
             "labelled": bc_report.labelled(),
+            "diagnostic_only": !open_gaps.is_empty(),
+            "open_gates": open_gaps,
             "note": "behaviour cloning is not promotion evidence: score the checkpoint on the holdout",
         })
     );
@@ -4399,6 +4433,25 @@ mod compat_guard_tests {
         assert!(replay.oracle_compat);
         assert_eq!(replay.round_seconds(1), 32);
     }
+
+    /// `train-bc --allow-open-gates` is the single diagnostic exception to the no-bypass rule: the
+    /// gate itself is untouched, and the exception is only meaningful while a gap is actually open.
+    #[test]
+    fn the_diagnostic_gate_exception_is_scoped_to_open_gaps() {
+        let gaps =
+            or_ordr_core::audit::family_gaps_for(Difficulty::Easy, or_ordr_core::audit::Mode::Off);
+        // While the catalog is whole the flag is inert and the run is not diagnostic; while a gap
+        // is open the refusal names exactly the families the diagnostic warning names.
+        match super::require_family_gaps(Difficulty::Easy) {
+            Ok(()) => assert!(gaps.is_empty()),
+            Err(error) => {
+                assert!(!gaps.is_empty());
+                for family in &gaps {
+                    assert!(error.to_string().contains(*family));
+                }
+            }
+        }
+    }
 }
 
 /// FOUNDATION 2026-11-15 learning contract, CLI surface: the removed flags do not parse.
@@ -4419,6 +4472,32 @@ mod learning_contract_cli_tests {
         ] {
             let args: Vec<&str> = base.iter().copied().chain(extra.iter().copied()).collect();
             assert!(Cli::try_parse_from(&args).is_err(), "train must refuse {extra:?}");
+        }
+    }
+
+    /// The diagnostic bypass exists on `train-bc` only, defaults to off, and stays off unless it is
+    /// spelled out: a default run must never silently train against an incomplete simulator.
+    #[test]
+    fn train_bc_defaults_to_the_hard_gate_and_the_bypass_is_opt_in() {
+        assert!(Cli::try_parse_from(["ordr", "train", "--allow-open-gates", "--out", "x.json"])
+            .is_err(),
+            "train has no gate bypass at all");
+        let cli = Cli::try_parse_from(["ordr", "train-bc", "--out", "bc.json"]).expect("train-bc parses");
+        match cli.command {
+            super::Command::TrainBc { allow_open_gates, .. } => {
+                assert!(!allow_open_gates, "the diagnostic bypass must default to off");
+            }
+            other => panic!("expected TrainBc, got {other:?}"),
+        }
+        let cli = Cli::try_parse_from([
+            "ordr", "train-bc", "--allow-open-gates", "--out", "bc.json",
+        ])
+        .expect("train-bc parses with the opt-in bypass");
+        match cli.command {
+            super::Command::TrainBc { allow_open_gates, .. } => {
+                assert!(allow_open_gates);
+            }
+            other => panic!("expected TrainBc, got {other:?}"),
         }
     }
 

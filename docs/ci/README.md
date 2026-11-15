@@ -97,6 +97,7 @@ always safe; the next run clones again.
 | `replays` | `../replays/nightmare_isekai_clears` | *train-bc only*: the `.w3g` corpus, as a path inside the checkout |
 | `mode` | `isekai` | *train-bc only*: the episode mode the corpus was recorded in. Keep it equal to the mode the clone will be measured in |
 | `bc_epochs` | `4` | *train-bc only*: passes over the replay corpus |
+| `allow_open_gates` | `false` | *train-bc only*: run as a **diagnostic** although the fidelity families are not all full (`--allow-open-gates`). The run then warns loudly, its summary carries `diagnostic_only: true`, and the checkpoint is not promotion evidence. Leave it off unless you know you want a diagnostic |
 | `episodes` | `20` | episodes per pass |
 | `generations` | `30` | CEM generations (`reinforce` ignores it) |
 | `passes` | `3` | passes over the episode set |

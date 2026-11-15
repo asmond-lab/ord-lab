@@ -46,6 +46,10 @@ on:
         description: "train-bc only: passes over the replay corpus"
         type: number
         default: 4
+      allow_open_gates:
+        description: "train-bc only: diagnostic run although fidelity families are open (not promotion evidence)"
+        type: boolean
+        default: false
       episodes:
         description: "Episodes per pass"
         type: number
@@ -165,6 +169,7 @@ jobs:
               '--out', "$out",
               '--report', "train-bc-${{ inputs.difficulty }}-report.json"
             )
+            if ('${{ inputs.allow_open_gates }}' -eq 'true') { $bcArgs += '--allow-open-gates' }
             cargo run --release --locked -p or-ordr-cli -- train-bc @bcArgs 2>&1 | Tee-Object -FilePath "train-bc-${{ inputs.difficulty }}.log"
             if ($LASTEXITCODE -ne 0) { throw "train-bc exited with $LASTEXITCODE" }
           } else {
