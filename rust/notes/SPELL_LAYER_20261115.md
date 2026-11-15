@@ -269,15 +269,17 @@ this batch too, so the batch is built so that the *measured configuration* is un
 * `on_attack_with(caps, ..)`, `run_timers_with(caps, ..)` and `on_unit_event(caps, ..)` are the
   explicit-caps entry points the new tests use.
 
-The flip is one line (`LAYER_CAPS`) and needs a re-measured sample first:
+The flip is one line (`LAYER_CAPS`), and it has been done: the sample was re-measured through CI (see
+"The measurement, and the flip" below), `SAMPLED_CLEAN` now holds the 73 handlers measured under
+`Caps::CP22`, and `LAYER_CAPS` selects `Caps::CP22`. To re-measure later, `spell_cp22_report` (ignored)
+prints both caps side by side per handler:
 
 ```
 cargo test -p or-ordr-core --lib spell_cp22_report -- --ignored --nocapture
 ```
 
-That prints, per handler, `SPELLCP22 <unit> <func> <pinned 400> <cp22 400> <errors> <ported_cp22> <missing_cp22>`
-plus a `SPELLCP22NEW` line with the handlers that reach 400/400 only under `Caps::CP22`. Those are the
-candidates for `SAMPLED_CLEAN`; paste them, review the residuals below, then flip `LAYER_CAPS`.
+Reverting to `Caps::PINNED` restores the checkpoint-16 behaviour (54 handlers), and the pin test will
+say so because it samples under the layer's own caps.
 
 ### What was implemented
 
@@ -328,15 +330,40 @@ candidates for `SAMPLED_CLEAN`; paste them, review the residuals below, then fli
      a body carrying a `Slow` buff.
    * `spell_cp22_report` (ignored) - the measurement command above.
 
-### Not compiled here
+### The measurement, and the flip
 
-The authoring container has no Rust toolchain (`cargo`/`rustc` absent) and no way to link one, so this
-batch was **not** compiled or run here. What was checked: every edited file parses as Rust
-(`tree-sitter-rust`, zero `ERROR`/missing nodes), bracket balance is unchanged from the last green
-commit, and each new call site was read against the type it calls. The first real compile is the `CI`
-workflow (`docs/ci/github-actions-ci.yml`) or `cargo test --workspace` on the user's PC. If the pin
-test fails before `LAYER_CAPS` is flipped, that is a defect in this batch, not a re-pin: the pinned
-configuration is supposed to be untouched.
+The authoring container has no Rust toolchain and no way to link one, but the repository's `CI`
+workflow does run the suite, and a push to the branch makes it run there. So the sample was measured
+through CI:
+
+1. The first run compiled the library and failed only in the new test target (unit handles passed
+   where jass values were expected) - fixed.
+2. The second run was green except a test of this batch (a `SetUnitUserData` write on a world body is
+   *allowed* under `Caps::CP22`) and the pre-existing `order_ids_never_merge_two_different_orders`
+   failure that the first CI run ever surfaced (see the checkpoint-21 correction below).
+3. A probe run measured the 400-dispatch sample under `Caps::CP22`: **73 handlers reach 400/400**,
+   19 more than checkpoint 16's 54 - `h01Y`, `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04I`,
+   `h04U`, `h05D`, `h077`, `h07I`, `h07R`, `h08I`, `h09X`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`. The probe
+   also exposed two handlers (`h067`, `h0AF`) faulting on `SetUnitX of a non-unit`: the map passes a
+   unit local that a failed creation left null (`:5201`).
+4. `SAMPLED_CLEAN` is that set, `LAYER_CAPS` is `Caps::CP22`, `sample_handler` samples under
+   `SpellLayer::caps` (so the pin describes what the episode runs), and null-unit writes are no-ops.
+5. Dispatching 19 more handlers moved two episode pins, which were updated from the observed values:
+   the lane-tick timer list (16 of the new handlers run a timer there) and the lane buffs (`h07I`
+   `B05S` bloodlust, `h08I` `B06O` frost armor with `Ufa2` 0).
+6. `h08I`'s timer then hit `GetRandomInt with OI==0`, which turned out **not** to be an unmodelled
+   corner: `Mto`/`yto` (`:4115`, `:4474`) seed `OI` with `GetRandomInt(1,1000000)` when it is 0, and
+   the map's LCG (`OI = ModuloInteger(0x10dcd*OI+1, 0x7fffffff)`) has exactly one zero preimage, so a
+   draw can land on 0. The host now draws `GetRandomInt` from the episode's engine rng - the same
+   engine-approx `GetRandomReal` carries (residual: the stream identity is unverified) - and only the
+   map's seed moves; every later draw is the map's own arithmetic.
+7. Final state of `or-ordr-core`: **304 passed, 0 failed, 3 ignored** (run 43695079973), including
+   `sampled_dispatch_is_clean_for_exactly_these_handlers` against the refreshed 73-name set.
+
+The rest of the workspace is still red in `crates/or-ordr-core/tests/citation_parity.rs`
+(`war3map.wts: raw size`, 1757911 vs 1830662) and the `or-ordr-learn` `eval_contract` batch ("the
+summary's content hashes are missing or malformed"); both are **pre-existing on `main`** (main's run
+43691101354 fails the same tests) and are not from this batch.
 
 ### Deliberately not done, and why
 
@@ -383,13 +410,16 @@ configuration is supposed to be untouched.
   events, so the port does not claim an answer.
 * Enumeration order for a multi-target base is still documented-not-modelled (checkpoint 16).
 * `GetUnitCurrentOrder` of a dummy is left at the order it accepted; the engine clears it when the cast
-  finishes.
+  finishes. Its world-body refusal is unchanged.
 * `SetUnitX`/`SetUnitY` move a dummy without the engine's "does not cancel orders" nuance being
-  observable (the port has no walking model for a dummy).
-* `GetUnitMoveSpeed` does not apply the engine's clamp or any aura/item term.
-* The `oM[...]` damage meters write no unit number (checkpoint 20), so even when they are dispatched
-  under `Caps::CP22` they cannot change a simulation result; their value is the `SetUnitUserData`
-  plumbing being pinned.
+  observable (the port has no walking model for a dummy); a null unit is a no-op.
+* `GetUnitMoveSpeed` does not apply the engine's clamp or any aura/item term, and refuses a slowed
+  body.
+* `GetRandomInt` reseeds `OI` from the episode's engine rng (engine-approx: stream identity
+  unverified). It fires only when the map's LCG lands exactly on 0, but if the engine's seed differed
+  the whole subsequent `OI` stream would differ - the same exposure `GetRandomReal` already carries.
+* The `oM[...]` damage meters write no unit number (checkpoint 20), so dispatching them cannot change
+  a simulation result; their value is the `SetUnitUserData` plumbing being pinned.
 
 ### Correction to checkpoint 21 (found by the first CI run, checkpoint 22)
 
