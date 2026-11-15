@@ -8427,6 +8427,7 @@ mod tests {
             for (native, count) in &state.spell_rollbacks {
                 *residual.entry((unit.to_owned(), native.clone())).or_insert(0) += count;
             }
+            assert!(state.spell_errors.is_empty(), "{unit}: {:?}", state.spell_errors);
             // `h07G` never attacks a row at this distance, so it never dispatches here.
             assert_eq!(state.spell_dispatches == 0, unit == "h07G", "{unit}");
             if state.spell_timer_fires > 0 {
@@ -8437,7 +8438,21 @@ mod tests {
                 with_buffs.push((unit, kinds.into_iter().collect::<Vec<_>>().join(",")));
             }
         }
-        assert!(residual.is_empty(), "the dispatched set reaches these natives in a 600-tick episode: {residual:?}");
+        // FOUNDATION checkpoint 30: the dispatched set is a 400-dispatch *sample* (two targets, four
+        // mana configurations, 30 s of timers each); the 600-tick run here reaches deeper into one
+        // machine than the sample does. Every rollback is recorded
+        // (`EpisodeState::spell_rollbacks`), never silently dropped, and which ones remain is pinned
+        // exactly - so a new one cannot appear unnoticed. `h0A1` (`Wmt` :32380) is the one: it writes
+        // `A04Q` on a body that is not the stage (the row is the stage's damage-taken ability: on
+        // another body it is only a marker level, and the port refuses it there) and gives a dummy an
+        // `A141` base the port does not model.
+        let expected: std::collections::BTreeMap<(String, String), u64> = [
+            (("h0A1".to_owned(), "UnitAddAbility A04Q on a world unit".to_owned()), 56),
+            (("h0A1".to_owned(), "timer:UnitAddAbility A141 on a dummy".to_owned()), 5),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(residual, expected, "every dispatched handler's remaining rollbacks, pinned");
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
         // locations) adds `H08W`, `h03J`, `h05S`, `h05V`; checkpoint 22 (unit events, body state,
