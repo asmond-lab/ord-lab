@@ -1056,14 +1056,14 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("Arej", "rejuvination"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP32`] as of checkpoint 32, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-32 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP34`] as of checkpoint 34, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-34 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
 /// describes. Reverting to [`Caps::CP31`], [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`],
 /// [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
 /// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
 /// changes.
-pub const LAYER_CAPS: Caps = Caps::CP33;
+pub const LAYER_CAPS: Caps = Caps::CP34;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -2111,14 +2111,14 @@ pub struct WorldUnit {
 /// `H0B2`/`H0B3` (`UxF` :30838, `cxF` :38588) at a `GetUnitMoveSpeed` of a type with no `umvs`,
 /// `h04B` (`FFF` :11827) at `SetUnitMoveSpeed` and the `h0BH` dummy, and `h06A` (`typF` :78547) at the
 /// `e0MB` dummy its timer creates.
-pub const SAMPLED_CLEAN: [&str; 168] = [
-    "H05N", "H08E", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H",
-    "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0BD", "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL",
+pub const SAMPLED_CLEAN: [&str; 177] = [
+    "H05N", "H08E", "H08J", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H",
+    "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BL", "H0BK", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL",
     "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A",
     "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
     "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L",
-    "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E",
-    "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S",
+    "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E", "h04F",
+    "h04G", "h04H", "h04I", "h04U", "h04Q", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S",
     "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L",
     "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K",
     "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0B7",
@@ -4781,7 +4781,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP33);
+        assert_eq!(LAYER_CAPS, Caps::CP34);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -4900,6 +4900,23 @@ mod tests {
         }
         assert!(!WORLD_NATIVES.contains(&"GetPlayerState"), "checkpoint 33 answers it behind its cap");
         assert!(!WORLD_NATIVES.contains(&"SetPlayerState"), "checkpoint 33 answers it behind its cap");
+        // FOUNDATION checkpoint 34: the item-charges pair and the dummy speed write, one link
+        // further out. Its other two answers widen natives already listed (`GetUnitMoveSpeed`,
+        // `CreateUnit*`).
+        let cp34 = world_natives_cp34();
+        let mut cp34_unique = cp34.clone();
+        cp34_unique.sort_unstable();
+        cp34_unique.dedup();
+        assert_eq!(cp34_unique.len(), cp34.len(), "world_natives_cp34 repeats a name");
+        for name in world_natives_cp33() {
+            assert!(cp34.contains(&name), "{name} is missing from the checkpoint-34 set");
+        }
+        for name in CP34_NATIVES {
+            assert!(cp34.contains(name), "{name} is missing from the checkpoint-34 set");
+        }
+        assert!(!WORLD_NATIVES.contains(&"GetItemCharges"), "checkpoint 34 answers it behind its cap");
+        assert!(!WORLD_NATIVES.contains(&"SetItemCharges"), "checkpoint 34 answers it behind its cap");
+        assert!(!WORLD_NATIVES.contains(&"SetUnitMoveSpeed"), "checkpoint 34 answers it behind its cap");
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
         let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
@@ -6303,8 +6320,8 @@ mod tests {
     /// ```text
     /// cargo test -p or-ordr-core --lib spell_cp34_report -- --ignored --nocapture
     /// ```
-    // wip: run the probe in the normal fast-test pass; `#[ignore]` goes back on before the pin.
     #[test]
+    #[ignore]
     fn spell_cp34_report() {
         let layer = layer_for_tests();
         let mut clean33: Vec<&str> = Vec::new();
@@ -6348,8 +6365,6 @@ mod tests {
             census.join(" | ")
         );
         print!("{lines}");
-        // wip: fail on purpose so cargo prints the captured probe output in the run log.
-        panic!("cp34 probe dump");
     }
 
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
