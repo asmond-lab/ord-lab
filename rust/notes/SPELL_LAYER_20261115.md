@@ -441,3 +441,78 @@ The critical pin - `sampled_dispatch_is_clean_for_exactly_these_handlers` - pass
 configuration really is untouched. `loaders_match_python_line_for_line` and the `or-ordr-learn`
 `eval_contract` failures are pre-existing on `main` (same failures in main's run 43691101354) and are
 not from this batch.
+
+## Checkpoint 23 (2026-11-15): the trigger object, ownership, and what a body refuses
+
+### What was implemented
+
+Checkpoint 22 ended with a list of things it deliberately did not do. This batch takes the parts of
+that list that could be finished from evidence already in the repository, and measures the rest
+instead of guessing. Four groups, each behind its own [`Caps`] field, plus one VM-level correction:
+
+1. **The trigger object** (`jass_vm.rs`, no `Caps` switch — it is the VM's own object, not a world
+   native). `TriggerAddAction` returned nothing, so the `triggeraction` the map stores (`triggeraction
+   array br` :1515) was null and `TriggerRemoveAction(lr[f6F],br[f6F])` (:70256) could never have
+   worked. `TriggerAddCondition` had the same gap (`triggercondition array uP` :1307). Both now
+   return the handle common.j declares (:15839/:15809), and `TriggerRemoveAction` :15849,
+   `TriggerRemoveCondition` :15814 and `DestroyTrigger` :13959 act on the trigger's own lists.
+   Identity is the value added (the code, or the boolexpr handle); the script adds and removes each
+   value once, so no site can tell it from a per-add object.
+2. **A script dummy's lifecycle** (`dummy_lifecycle`): `KillUnit` :16810, `RemoveUnit` :16820,
+   `ShowUnit` :16825, `PauseUnit` :17887, `BlzPauseUnitEx` :28729. `KillUnit` sets a new `VmUnit.dead`
+   (read by `IsUnitType(UNIT_TYPE_DEAD)`), `RemoveUnit` sets the existing `removed` flag (so a later
+   order answers false), and a pause or a hide is recorded nowhere because the port's dummy carries no
+   buff, effect or visibility state and the script reads none of them back.
+3. **Ownership** (`ownership`): `IsUnitOwnedByPlayer` :18556 is `GetOwningPlayer(u) == p`.
+4. **Camera noise and queued animation** (`presentation`): `CameraSetSourceNoise` :23914,
+   `CameraSetTargetNoise` :23900, `CameraSetSourceNoiseEx` :23946, `CameraSetTargetNoiseEx` :23933,
+   `QueueUnitAnimation` :17237. The camera calls are the client's own view (common.j :23911: "This will
+   not affect the camera's target coordinates"; Blizzard.j wraps every one in `if GetLocalPlayer() ==
+   whichPlayer`, :4045-:4052) and nothing in the script reads a camera or animation value back.
+5. **A dummy's fly height** (`fly_height`): `GetUnitFlyHeight` :17084, with `SetUnitFlyHeight` (already
+   accepted as presentation) now writing a `VmUnit.fly_height` the script can read back: the map's
+   `:13743` arc is `SetUnitFlyHeight(u, GetUnitFlyHeight(u) - k, 0)`.
+
+### The measurement, and the flip
+
+Same two-step as checkpoint 22, and the same tool: the authoring container has no `cargo`, so a
+temporary in-suite probe printed the 400-dispatch sample under `Caps::CP23` through CI (run
+43699164095), and the pin was written from that output:
+
+* **78 handlers reach 400/400** under `Caps::CP23`, 5 more than checkpoint 22's 73: `H093`
+  (`TriggerRemoveAction`), `h08P`, `h09Q`, `h0CM` (the same, and `h09Q`'s `TriggerRemoveCondition`)
+  and `H0BV` (`IsUnitOwnedByPlayer`).
+* `SAMPLED_CLEAN` is that set and `LAYER_CAPS` is now `Caps::CP23`.
+* One episode pin moved with the five: the lane-tick timer list gained `H0BV`, `h09Q`, `h0CM`
+  (`episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`). The lane-buff pin
+  did not move.
+
+### What the probe measured about the rest, and why nothing more was claimed
+
+The same run printed every rollback the sample still hits. These are the honest reasons the batch
+stops where it does - each number is a count of handlers, not of call sites:
+
+| blocker | handlers | why it stays open |
+|---|---|---|
+| `GetUnitCurrentOrder` of a world body | 38 | The map's two body reads (`:11075`, `:19436`) pass the result straight into `fPt` (:5224), which then issues `holdposition`/`attack` **to that body**. An order to a body is unmodelled, so answering the read would only move the rollback one native later. Modelling it means modelling a body's order, i.e. the lane/army movement model. |
+| `PauseUnit` of a world body | 3 | The three handlers pause a **body**, not a dummy: the batch answers only the dummy case by design. |
+| `UnitAddAbility`/`SetUnitAbilityLevel` on a world unit (`A11S`, `A04R`, `A04P`, `A04Q`) | 12 | These are not inert rows: `A04P` is `Idef` 0..-31 over 32 levels, `A04R` is `isr2` 0..-0.25 over 26, `A11S` is an `AId1`/`Idef` ladder with `alev` 46. Admitting them means modelling armour and attack-speed terms on a body, which is a bigger claim than this batch can pin. |
+| `MathRound` of an exact half | 11 | No registered source states the tie rule (checkpoint 22 left it for the same reason). |
+| `GetUnitPropWindow` | 6 | Still needs the CASC `UnitData.slk` `ucpt` row and its unit. |
+| `dummy <type> carries abilities` | ~40 types | The dominant cluster, and it is the damage-bearing base family: these dummies carry exactly one non-standard ability (`e04G` `A136`, `e023` `A054` = `AOcl`, `e00K` `A089`, `e03Y` `A045`, ...) on top of `Aloc`/`Avul`. Checkpoint 22 already measured the six bases (`AUcs`, `AOcl`, `ACfl`, `A11...`); what is missing is area/chain target selection over the port's bodies, which changes episode numbers, so it needs a batch that can run the whole suite. |
+| `GetHeroStr/Agi/Int with bonuses` | 11 | Attribute-bonus sources (items, auras) are not modelled. |
+
+### Residuals recorded
+
+* A `triggeraction`/`triggercondition` is identified by the value added, not by a per-add object
+  (common.j allows the same function twice on one trigger; this script does not).
+* `DestroyTrigger` clears the registrations, conditions and actions and disables the trigger; the
+  handle stays allocated, and the map nulls its global right after (:25156-:25157).
+* A paused dummy's "orders are stored when paused and fired on unpause" (common.j :17882) has
+  nothing to act on: the port's dummy cast is instantaneous.
+* A killed dummy answers `IsUnitType(UNIT_TYPE_DEAD)` true; `GetWidgetLife` of a dummy is still the
+  pre-checkpoint-23 answer (0.0), so the map's `Npo`-style alive test reads a dummy as not alive
+  whichever side of the kill it is on. That gap predates this batch and is not widened by it.
+* A dummy's fly height starts at 0; the type's own `umvh`/movement height is not read (the map's
+  dummies carry `umvh` 30..150 and `umvt` `fly`).
+* Camera noise is not applied to any per-player state (there is one local client, `Player(0)`).
