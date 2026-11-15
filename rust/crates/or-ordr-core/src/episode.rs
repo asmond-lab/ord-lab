@@ -8613,15 +8613,15 @@ mod tests {
         // `A04Q` on a body that is not the stage (the row is the stage's damage-taken ability: on
         // another body it is only a marker level, and the port refuses it there) and gives a dummy an
         // `A141` base the port does not model.
+        // FOUNDATION checkpoint 31: `A141` is an `AOae` row, so a dummy may now carry it and
+        // `h0A1`'s timer no longer rolls back there; the write it still cannot make is `A04Q` on a
+        // body that is not the stage (a row whose `Def5` this batch did not take up), 44 of the
+        // 600 ticks instead of 56.
         let expected: std::collections::BTreeMap<(String, String), u64> = [
-            (("h0A1".to_owned(), "UnitAddAbility A04Q on a world unit".to_owned()), 56),
-            (("h0A1".to_owned(), "timer:UnitAddAbility A141 on a dummy".to_owned()), 5),
+            (("h0A1".to_owned(), "UnitAddAbility A04Q on a world unit".to_owned()), 44),
         ]
         .into_iter()
         .collect();
-        println!("CP31PIN residual={residual:?}");
-        println!("CP31PIN timers={with_timers:?}");
-        println!("CP31PIN buffs={with_buffs:?}");
         assert_eq!(residual, expected, "every dispatched handler's remaining rollbacks, pinned");
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
@@ -8634,16 +8634,18 @@ mod tests {
         // start their own timers. Checkpoint 29 adds `h012`, `h058`, `h07Z` (their only stop was a
         // body's `BlzPauseUnitEx`, now accepted), `h07J` (an `A11S` level write) and `h0BF`.
         // 78 of the 148 dispatch and start a timer on this lane (FOUNDATION checkpoint 30: the
-        // inferno and level-row handlers are most of the 41 new ones).
+        // inferno and level-row handlers are most of the 41 new ones); checkpoint 31 adds the five
+        // it finishes - `h02E` (the `stop` order), `h03B` and `h09M`/`h0CE` (an `AOae` aura row) and
+        // `h03Z` - of which four start a timer here, for 82 of the 153.
         assert_eq!(
             with_timers,
             [
                 "H05N", "H08E", "H08W", "H08Y", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD", "H0BE", "H0BK",
-                "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z",
-                "h032", "h033", "h03J", "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F",
-                "h05S", "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K",
-                "h09L", "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0B7", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CF",
-                "h0CK", "h0CM", "h0CP",
+                "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y",
+                "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04G", "h04U", "h058", "h059",
+                "h05C", "h05F", "h05S", "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I",
+                "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0B7", "h0BF", "h0BI", "h0BM", "h0BQ",
+                "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM", "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -8658,7 +8660,10 @@ mod tests {
         // only decode once the script's own literals are in the table. `H0CL`'s row carries
         // `Blo1` 0 (a bloodlust whose only content is the buff) and `h00U`'s 3.6. Checkpoint 28 adds
         // `H05N`/`H0A5` (`lWF` :58764), the two the `MathRound` tie finishes: they reach an `Awfb`
-        // row with no `abuf`, i.e. the unnamed stun the port already models.
+        // row with no `abuf`, i.e. the unnamed stun the port already models. Checkpoint 31 adds the
+        // five it finishes: `h02E` (`Mjo` :20743) reaches an unnamed stun, `h03Z` (`tht` :70912) the
+        // same, `h03B` (`CBt` :7739) a `Bslo` slow beside its `A06N` aura, and `h09M` (`t1o`
+        // :70129) / `h0CE` (`F1o` :11114) a `B07E` frost armour beside `A109`, for 60 of the 153.
         assert_eq!(
             with_buffs,
             [
@@ -8685,6 +8690,7 @@ mod tests {
                 ("h02A", stun.clone()),
                 ("h02B", stun.clone()),
                 ("h02C", stun.clone()),
+                ("h02E", stun.clone()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h02O", stun.clone()),
                 ("h02S", stun.clone()),
@@ -8693,9 +8699,11 @@ mod tests {
                 ("h030", stun.clone()),
                 ("h032", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
                 ("h035", stun.clone()),
+                ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
                 ("h03L", stun.clone()),
                 ("h03O", stun.clone()),
                 ("h03V", stun.clone()),
+                ("h03Z", stun.clone()),
                 ("h041", stun.clone()),
                 ("h047", stun.clone()),
                 ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
@@ -8710,6 +8718,7 @@ mod tests {
                 ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h09M", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h09U", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h09Y", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
                 ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
@@ -8717,6 +8726,7 @@ mod tests {
                 ("h0BB", stun.clone()),
                 ("h0BM", stun.clone()),
                 ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+                ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
             ]
         );
     }
