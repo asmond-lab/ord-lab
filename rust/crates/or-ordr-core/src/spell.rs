@@ -1016,11 +1016,22 @@ impl Host for WorldHost<'_> {
         let r = |i: usize| a.get(i).map(Value::real).unwrap_or(0.0);
         let arg = |i: usize| a.get(i).cloned().unwrap_or(Value::Null);
         Ok(match name {
-            // Only reached when the shared `OI` is 0 (`Mto`/`yto` `:4114`); the bridge never
-            // dispatches with OI == 0, so reaching it is a modelling error.
-            "GetRandomInt" => return Err(VmError::Unsupported("GetRandomInt with OI==0".into())),
-            // common.j `GetRandomReal`: the engine's random generator, not the map's `OI` stream
-            // (`Mto`/`yto` only call `GetRandomInt` to seed `OI` when it is 0, :4114/:4473).
+            // `Mto`/`yto` (`:4115`, `:4474`) seed the map's `OI` with `GetRandomInt(1,1000000)` when it
+            // is 0. That is a live path, not a modelling error: the map's LCG
+            // (`OI = ModuloInteger(0x10dcd*OI+1, 0x7fffffff)`) has exactly one zero preimage, so a
+            // draw can land on OI == 0 and the next draw reseeds from the engine. The integer stream
+            // is drawn from the episode's engine rng, the same engine-approx `GetRandomReal` below
+            // carries (the identity of the stream is not verified). Only the map's seed moves; every
+            // later draw is the map's own arithmetic on `OI`.
+            "GetRandomInt" => {
+                let (lo, hi) = (n(0), n(1));
+                if hi < lo {
+                    return Err(VmError::Unsupported(format!("GetRandomInt({lo},{hi})")));
+                }
+                let span = f64::from(hi - lo) + 1.0;
+                Value::Int(lo.saturating_add(((self.rng)() * span) as i32))
+            }
+            // common.j `GetRandomReal`: the engine's random generator, not the map's `OI` stream.
             "GetRandomReal" => {
                 let (lo, hi) = (r(0), r(1));
                 Value::Real(lo + (hi - lo) * (self.rng)() as f32)

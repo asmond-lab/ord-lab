@@ -5713,13 +5713,6 @@ impl RoundCombat {
         let now = self.round_game_t0 + t;
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
-        // FOUNDATION checkpoint 22: `Mto` (`:4114`) draws the engine's `GetRandomInt` when `OI` is 0,
-        // which is not modelled. The attack path refuses that dispatch for the same reason
-        // (`spell_on_attack` returns early on `shared.state() == 0`), so a callback that would need it
-        // waits for a tick where `OI` is usable instead of rolling back on every tick.
-        if state.shared.state() == 0 {
-            return;
-        }
         let units = self.spell_world(state, None, layer, now);
         let max_level = BTreeMap::from([(crate::spell::A04M, self.map.a04m_idef.len().max(1) as i32)]);
         let mut oi = state.shared.state();
