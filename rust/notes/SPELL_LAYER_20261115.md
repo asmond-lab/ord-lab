@@ -858,3 +858,112 @@ first one, `holdposition`. The port follows the engine's answer, not the author'
   `SetUnitAcquireRange` (none in this script) are unmodelled.
 * A script dummy's acquisition range stays unmodelled (`ewsp` carries no `acquire`), so the one path
   that calls `fPt` with a *dummy* as `VPt` (`:33144`) still rolls back there.
+
+## Checkpoint 27 (2026-11-15): the metamorphosis cast
+
+### The lever this batch was aimed at
+
+Checkpoint 26 closed with the next item named: "That cast is a unit *replacement* - the unit's
+type, stats and therefore its handler change - and it is the next checkpoint's item, not a native."
+The 400-dispatch sample named it eight times: `IssueImmediateOrder metamorphosis` once (`Lbt`
+:19433, `H091`) and `IssueImmediateOrderById metamorphosis` seven times (`Qat` `H09E`, `UxF`
+`H0B2`, `g6o` `H0BL`, and the four `xPF` :76810 bodies `H0BD`/`H0BE`/`H0BZ`/`H0C0`).
+
+### What the engine answers (`engine-external:metamorphosis-forms`)
+
+* An `AEme` row names **two units**: `Eme1` its normal form and `Emeu` its alternate form
+  (`Leginion/wc3-131-jass-hints-for-lua` `common.lua`: `ABILITY_SLF_NORMAL_FORM_UNIT_EME1` /
+  `ABILITY_ILF_ALTERNATE_FORM_UNIT_EMEU`; Tasyen's `AbilityMetaData.slk` test table agrees). The
+  row's `Eme2`/`Eme3`/`Eme4`/`Eme5` are the morph flags, altitude-adjustment duration, landing
+  delay and the alternate form's hit-point bonus.
+* The cast **swaps the unit's type**: from the normal form it becomes the alternate form, and from
+  the alternate form it is the revert. The map's own pair table is symmetric (`Zco` :13080-:13106,
+  `Co` :85544-:85550), so which side the engine calls the target does not reach the port: a cast
+  goes to the side the caster is not, and a caster that is neither is unmodelled.
+* `ahdu` (\"Duration - Hero\") is how long the other form lasts, and **0 means until the ability is
+  used again**; `adur` (\"Duration - Normal\") is the **take-off hold** - how long the unit stands
+  before the swap - not the morph's length (194259, 178232, 285589 quoting the Weird Ability Guide;
+  37025/45306/192263 for the zero case; 213249 that the two are independent). Every one of the
+  map's 15 rows sets `adur` to 0, i.e. instant.
+* `amcs` is the cast's mana cost (`A15F` 130; the rest 0).
+* The order returns false when it cannot be issued (common.j :19025-:19052: "true if basic
+  requirements were met and the order was issued, false if order was not issued"), so a body
+  without the ability - or short of the mana - answers false and nothing happens.
+
+### What the map actually does (`war3map-recovered.j`)
+
+* Ten cast sites, all `IssueImmediateOrder(u,"metamorphosis")` or the by-id form, and every one
+  followed by `fPt` (:5224) restoring the previous order: :11084 (`F0t`), :19439 (`Lbt`), :25195
+  (`Qat`), :30869 (`UxF`), :52436 (`g6o`), :76829 (`xPF`), plus :5288, :25371, :64678 and :70151 on
+  bodies the sampled handlers do not own.
+* The counters that drive them are the map's own: `F0t` adds 1 mana per attack and casts at
+  `GetUnitState(lft,MANA) == 150`, `Lbt` the same, `g6o` casts at `>= 130` (its row's cost) and
+  otherwise adds 1, and `xPF` casts when `GetUnitState(BcF,LIFE) >= 95`, writing life back to 1.
+* Six of the eight sampled caster types are the `Eme1` (normal) side of their row and morph into
+  their alternate form; `H0BE` and `H0C0` are the `Emeu` side and morph back. Both sides of a pair
+  carry the row, which is exactly Remixer's rule ("the Alternate Form Unit must have the ability",
+  Hive 351077) and why one symmetric swap covers both directions.
+
+### What was implemented
+
+| piece | answer | why it is not invention |
+|---|---|---|
+| `IssueImmediateOrder(body,"metamorphosis")` and `IssueImmediateOrderById(...,OrderId("metamorphosis"))` under `Caps::body_metamorphosis` | a body carrying an `AEme` row swaps to the other side of that row's pair; a body without one answers `false`; a caster whose type is neither side of its row, a row with a nonzero `adur`, or a non-hero caster is unmodelled | the order's own return is the cited engine behaviour, and every branch the port does not hold is refused instead of guessed. The by-id form now routes as its string counterpart (checkpoint 25 decoded the id; checkpoint 27 is the first order a body answers through it) |
+| the duration | `until = now + ahdu@level`, or `None` (until used again) when `ahdu` is 0 | the cited duration rule; `adur` is read but only checked to be 0, because it is the take-off hold |
+| the mana cost | `amcs` paid through the `SetUnitState` channel ([`Effect::Mana`]); a body short of it answers `false` | `g6o` (:52419) gates its cast on `GetUnitState(...MANA) >= 130`, which is the row's own cost, so the payment is what the script's counter is counting down |
+| what a form brings | the form's own `uabi` at level 1, then the unit's own ability levels on top | a `CreateUnit` of a type starts with its `uabi` at level 1 (the dummy rule of checkpoint 17), and a hero keeps the abilities it already had |
+| what the episode presents while the form is live | `EpisodeState::spell_morphs` per world key: the type id, and through `spell_morph_raw` the form's abilities, `utyp`/`utar` classes, pools, `umvs`, `uacq` and the on-attack handler the map's `tLt` lookup (:70779) answers | the type swap is the engine's, and every one of those reads is the map's own read of a body (`.w3u` fields already in the port); the script reads the type back itself (`xPF` :76821 `GetUnitTypeId(BcF)`) |
+| `PauseUnit`/`BlzPauseUnitEx` of a body | still unmodelled | checked, not deferred: the pause and its unpause sit in different phases of one instance machine (`GX[as]==1` :6209 pauses, `GX[as]==4` :6238 unpauses, two `NdF`-scheduled phases apart) and a phase in between can roll back, which would leave the body frozen for the rest of the episode. 27 handlers stop on exactly that timer native. See `engine-external:metamorphosis-forms` |
+
+### The measurement (probe runs 43715181023 / 43715266707, spell tests 43716341802)
+
+* The 400-dispatch sample goes **81 -> 82**, `added=["H091"]`, `dropped=[]`.
+* The census no longer names the metamorphosis order at all: the pair is closed for every handler
+  that named it, and what is left is *depth*.
+
+  | handler | function | line | CP26 | CP27 | next blocker |
+  |---|---|---|---|---|---|
+  | H091 | `Lbt` | :19433 | 200 | **400** | - (clean) |
+  | H09E | `Qat` | :25178 | 140 | **280** | `GetHeroStr with bonuses`, `UnitAddAbility A0CH on a dummy` |
+  | H0B2 | `UxF` | :30838 | 176 | **193** | `timer:GetUnitMoveSpeed` of a type with no `umvs`, `timer:location read of null` |
+  | H0BL | `g6o` | :52419 | 160 | 160 | its cast branch now runs; it stops on `GetItemCharges` and `UnitAddAbility A14Z on a dummy` |
+  | H0BD/H0BE/H0BZ/H0C0 | `xPF` | :76810 | 0 | 0 | the post-cast `TriggerExecute` machine: `timer:BlzPauseUnitEx of a world unit`, `UnitAddAbility A16L on a dummy` |
+
+* So the honest reading is the checkpoint-26 result one step further: **eight handlers named the
+  cast, one is finished by it, and the rest now stop on the machine that follows the cast** - a
+  trigger chain (`LJ`/`mJ`) whose phases pause the body, hand it dummies and read its attributes.
+* Episode pins did not move: no handler that newly dispatches fires in the story or lane path the
+  suite walks, and the full `or-ordr-core` suite is green (613 passed, 0 failed, 39 ignored).
+
+### Inside an episode
+
+* The sample presents one fixed world for all 400 dispatches, so a morph it makes cannot be read
+  back by the next dispatch; the cross-dispatch behaviour is pinned by its own tests instead: the
+  layer test (`a_body_swaps_to_the_other_form_of_its_metamorphosis_row`) for the swap, the cost
+  (`a_metamorphosis_cast_pays_the_rows_mana_cost`) and the refusals
+  (`a_metamorphosis_cast_claims_nothing_it_cannot_read`), and the episode test
+  (`a_morph_presents_its_form_to_the_spell_layer`) for what `spell_world` shows and when the form
+  expires.
+* No army body the episode fields carries an `AEme` row today - the shop/UV/wisp lists are the
+  lowercase `h0xx` families, and all eight `AEme` handlers are uppercase hero bodies - so no episode
+  number moves.
+
+### Residuals recorded
+
+* `RoundCombat`'s own damage and armour terms still read the purchased type: a morphed body's
+  attack damage in the lane model does not follow its form. No port army type reaches an `AEme`
+  handler, so no number moves today; if one ever does, those terms are the next thing to price.
+* A form's mana and life pools are read from the form's `.w3u` row while the current value is the
+  one the counter wrote: a form with a smaller maximum clamps the counter. The engine's carry-over
+  of a pool across a morph is not cited.
+* Ability levels across a morph: the port adds the form's `uabi` at level 1 and keeps the unit's
+  own levels; whether the engine carries a hero's learned levels onto the new form is not cited.
+  (`xPF` :76821 reads `A12A`'s level after the cast, and both `H0BD`/`H0BE` carry it, so the port's
+  answer there does not depend on this.)
+* A morph is instantaneous: no cast animation, no turn time, no cost to the order itself.
+* The cast does not become the body's recorded order: an instant cast has finished by the time
+  `fPt` reads it, which is what the recorded `holdposition` already says.
+* `IssuePointOrderById` stays refused (checkpoint 25's shape), and the immediate form's other order
+  strings stay unmodelled.
+* The non-hero side of the duration rule is refused: `ahdu` is the morph's length only for a
+  hero-type caster in both cited readings, so a non-hero caster rolls back.

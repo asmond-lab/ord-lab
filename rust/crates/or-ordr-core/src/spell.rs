@@ -586,7 +586,7 @@ pub struct CastSpec {
 /// FOUNDATION checkpoint 27: the base whose `metamorphosis` order swaps a unit's type.
 pub const MORPH_BASE: &str = "AEme";
 
-/// The order string an `AEme` row answers. The map overrides `aord` on none of its 16 rows, and
+/// The order string an `AEme` row answers. The map overrides `aord` on none of its 15 rows, and
 /// `metamorphosis` is the order `OrderId("metamorphosis")`/`IssueImmediateOrder(u,"metamorphosis")`
 /// name at all 10 of the script's cast sites (`:5288`, `:11084`, `:19439`, `:25195`, `:25371`,
 /// `:30869`, `:52436`, `:64678`, `:70151`, `:76829`).
@@ -614,7 +614,7 @@ pub struct MorphLevel {
     /// (`engine-external:metamorphosis-forms`).
     pub duration: f32,
     /// `adur`@level: the take-off hold - how long the unit stands before the swap takes effect. The
-    /// map's 16 rows all set it to 0 (instant).
+    /// map's 15 rows all set it to 0 (instant).
     pub take_off: f32,
     /// `amcs`@level: mana the cast costs.
     pub cost: f32,
@@ -1535,7 +1535,7 @@ impl WorldHost<'_> {
     ///   side, i.e. the normal form morphing into its alternate form.
     /// * The other form lasts `ahdu@level` seconds; **0 means until the ability is used again**
     ///   (`engine-external:metamorphosis-forms`). `adur` is the take-off hold - how long the unit
-    ///   stands before the swap, not the morph's length; every one of the map's 16 rows sets it to
+    ///   stands before the swap, not the morph's length; every one of the map's 15 rows sets it to
     ///   0, so a nonzero one is unmodelled instead of being treated as a duration. A caster that is
     ///   not a hero-type is unmodelled too: `ahdu` is the field both readings of the row give the
     ///   morph's length only for a hero (`engine-external:hive-hero-rawcode-case` is the port's rule
