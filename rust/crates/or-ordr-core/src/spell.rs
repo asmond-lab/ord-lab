@@ -1331,16 +1331,20 @@ pub struct WorldUnit {
 /// :52419) now runs its cast branch and stops on `GetItemCharges`, and the four `xPF` :76810 bodies
 /// (`H0BD`/`H0BE`/`H0BZ`/`H0C0`) reach their post-cast `TriggerExecute` machine, whose timers hit
 /// `BlzPauseUnitEx of a world unit` and `UnitAddAbility A16L on a dummy`. The census no longer
-/// names the metamorphosis order at all. The set is pinned exactly because that is a measurement, not
-/// an assumption.
-pub const SAMPLED_CLEAN: [&str; 82] = [
-    "H08W", "H091", "H093", "H0BV", "H0CL", "h00U", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
-    "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
-    "h02X", "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044",
-    "h045", "h04H", "h04I", "h04U", "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W",
-    "h06N", "h071", "h072", "h073", "h077", "h07G", "h07I", "h07N", "h07R", "h085", "h086", "h08H",
-    "h08I", "h08P", "h09K", "h09L", "h09Q", "h09V", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BI", "h0BJ",
-    "h0BQ", "h0C8", "h0CA", "h0CF", "h0CM", "h0CP",
+/// names the metamorphosis order at all. Checkpoint 28 answered two natives and re-measured under
+/// `Caps::CP28`, finding **84**: `H05N` and `H0A5` (one `lWF` :58764 body, whose only rollback was
+/// `MathRound of an exact half` in a timer) are the two the `MathRound` tie finishes. Two things
+/// left the census without finishing a handler - the prop window (H090 0 -> 270, h02U 0 -> 310,
+/// h03L 0 -> 360, h0CI 0 -> 284) and the tie itself (h032, h040, h09Y stop on a dummy base they had
+/// never reached) - which is the same *depth* shape the earlier checkpoints recorded. The set is
+/// pinned exactly because that is a measurement, not an assumption.
+pub const SAMPLED_CLEAN: [&str; 84] = [
+    "H05N", "H08W", "H091", "H093", "H0A5", "H0BV", "H0CL", "h00U", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y",
+    "h025", "h026", "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02X",
+    "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044", "h045", "h04H", "h04I", "h04U",
+    "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h071", "h072", "h073", "h077", "h07G", "h07I",
+    "h07N", "h07R", "h085", "h086", "h08H", "h08I", "h08P", "h09K", "h09L", "h09Q", "h09V", "h09X", "h09Z", "h0A7", "h0A9",
+    "h0BA", "h0BI", "h0BJ", "h0BQ", "h0C8", "h0CA", "h0CF", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -4598,43 +4602,6 @@ mod tests {
             census.join(" | ")
         );
         print!("{lines}");
-    }
-
-    /// TEMPORARY measurement probe: prints the same 400-dispatch sample and fails, so cargo shows
-    /// the captured output. Not part of the checkpoint; it is removed before the pull request.
-    #[test]
-    fn spell_cp28_probe() {
-        let layer = layer_for_tests();
-        let mut clean27: Vec<&str> = Vec::new();
-        let mut clean28: Vec<&str> = Vec::new();
-        let mut census: BTreeMap<String, u32> = BTreeMap::new();
-        for h in layer.handlers.values() {
-            let (cp27, _, _) = sample_handler_with(layer, Caps::CP27, &h.unit, 100);
-            let (cp28, rolled, errors) = sample_handler_with(layer, Caps::CP28, &h.unit, 100);
-            if cp27 == 400 {
-                clean27.push(h.unit.as_str());
-            }
-            if cp28 == 400 {
-                clean28.push(h.unit.as_str());
-            }
-            if cp28 != 400 {
-                for key in rolled.keys() {
-                    *census.entry(key.clone()).or_insert(0) += 1;
-                }
-                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
-                println!(
-                    "SPELLCP28\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}",
-                    h.unit, h.name, h.line, cp27, cp28, errors.len(), errors.first(), rolled.join(";")
-                );
-            }
-        }
-        let added: Vec<&str> = clean28.iter().copied().filter(|u| !clean27.contains(u)).collect();
-        let dropped: Vec<&str> = clean27.iter().copied().filter(|u| !clean28.contains(u)).collect();
-        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
-        println!("SPELLCP28SUM\tclean27={}\tclean28={}\tadded={added:?}\tdropped={dropped:?}", clean27.len(), clean28.len());
-        println!("SPELLCP28SUM\tcensus={}", census.join(" | "));
-        println!("SPELLCP28SUM\tclean28_list={:?}", clean28);
-        panic!("probe");
     }
 
     /// FOUNDATION checkpoint 28 report: the same 400-dispatch sample under [`Caps::CP28`] next to
