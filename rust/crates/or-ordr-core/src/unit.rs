@@ -431,6 +431,52 @@ pub fn base_prop_window(parent: &str) -> Option<f32> {
         .map(|(_, degrees)| *degrees)
 }
 
+/// Base `targType` ("Combat - Targeted As") for every `w3u` parent, in words (FOUNDATION
+/// checkpoint 30).
+///
+/// `targType` is the `UnitData.slk` column the object editor's `war3map.w3u` override `utar`
+/// ("Combat - Targeted As") writes back as a comma-separated word list; a row that leaves it alone
+/// stands in its parent's single word. Read from the same two sources [`BASE_PROP_WINDOW_ROWS`]
+/// cross-checks: the installed Warcraft III 3.0.1.24371 CASC `Units/UnitData.slk`
+/// (`scratch/unitdata.slk`, column `targType`) and the public mirror
+/// `theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/UnitData.slk` (same column). Over that
+/// table's 836 rows the column holds eight words (`ground` 543, `structure` 149, `air` 79, ...),
+/// and this map's 16 parents split into `ground` for the twelve ground bodies and `structure` for
+/// the four buildings - `hbla`, `hhou`, `hvlt`, `ncp2`.
+///
+/// Why it is load-bearing: `UnitAddAbility`'s categorised targets-allowed check
+/// ([`crate::spell::targets_allow`], Hive thread 370653) reads the target's targ words, so a body
+/// whose type has no targ word cannot be the target of a cast at all. Checkpoints 17-29 read the
+/// parent word from an inline list that named eleven `ground` parents and left `Hvwd` - this map's
+/// **hero** base, the parent of every `H###` body - out, which is why `H0BX`'s and `H0BY`'s
+/// `IssueTargetOrder(t,"frostarmor",<attacker>)` stopped on `target's targeted-as is unknown`.
+pub const BASE_TARGETED_AS_ROWS: &[(&str, &str)] = &[
+    ("Hvwd", "ground"),
+    ("ewsp", "ground"),
+    ("hbla", "structure"),
+    ("hfoo", "ground"),
+    ("hhou", "structure"),
+    ("hpea", "ground"),
+    ("hrif", "ground"),
+    ("hvlt", "structure"),
+    ("ncp2", "structure"),
+    ("ndog", "ground"),
+    ("nfgo", "ground"),
+    ("nfro", "ground"),
+    ("nrac", "ground"),
+    ("ogru", "ground"),
+    ("otbk", "ground"),
+    ("ushd", "ground"),
+];
+
+/// The parent's base `targType` from [`BASE_TARGETED_AS_ROWS`], or `None` for an unknown parent.
+pub fn base_targeted_as(parent: &str) -> Option<&'static str> {
+    BASE_TARGETED_AS_ROWS
+        .iter()
+        .find(|(raw, _)| *raw == parent)
+        .map(|(_, word)| *word)
+}
+
 /// The parent's base `atkType1` from [`BASE_ATTACK_TYPE_ROWS`], or `None` for an unknown parent.
 pub fn base_attack_type(parent: &str) -> Option<&'static str> {
     BASE_ATTACK_TYPE_ROWS

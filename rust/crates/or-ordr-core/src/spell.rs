@@ -131,6 +131,54 @@ pub const A04R: i32 = 0x4130_3452;
 /// See [`A04P`]: `A11S`, the lane row's damage-taken ability `qEt` (`:13056`) stacks.
 pub const A11S: i32 = 0x4131_3153;
 
+/// FOUNDATION checkpoint 30: the bear-form pair `lXt` (`:58822-:58823`) and `Fgt` (`:12620-:12621`)
+/// add and remove in the same breath.
+///
+/// Both are `war3map.w3a` rows on the `Abrf` base (the engine's Bear Form), whose `Eme1`/`Emeu`
+/// fields name the other form of the `H0BX`/`H0BY` pair - `A0V2` normal `H0BY` / alternate `H0BX`,
+/// `A0V3` the mirror - so the pair is a two-form boss's `Abrf` row per side. What the script does
+/// with it is *not* a morph: each site is `UnitAddAbility(u,row)` on one line and
+/// `UnitRemoveAbility(u,row)` on the next (the animation refresh the following
+/// `SetUnitAnimation(u,"spell slam")` belongs to), and the map holds no `bearform` order at all
+/// (`OrderId`/`Issue*Order` strings: zero `bearform`/`bearForm` occurrences in the script). Both
+/// bodies' own `uabi` (`AInv,Avul,A07O,A0V8,A0V9,A0VA,A0VB,A0VC,...`) name neither row, so the
+/// add lands at level 1 and the remove takes it away again: the body's ability set is what it was.
+/// The port records both writes as the levels they are (1, then 0) and claims no transform.
+pub const A0V2: i32 = 0x4130_5632;
+
+/// See [`A0V2`]: the other side of the pair.
+pub const A0V3: i32 = 0x4130_5633;
+
+/// FOUNDATION checkpoint 30: `A0V8`, the level-switch row the two hero handlers read
+/// (`GetUnitAbilityLevel(u,$41305638)==2` at `:12632`, `:12652`, `:12668`, `:12677`, `:58825`) and
+/// `IncUnitAbilityLevel` raises (`:13908`).
+///
+/// `war3map.w3a` row `A0V8` on the `Aimp` base, `alev` 2; both bodies' own `uabi` list it, so a body
+/// of either type starts at level 1 (the engine gives a unit its type's abilities at level 1 - the
+/// rule checkpoint 27 already reads for a morph form's `uabi`). The reads are `==2`, i.e. "has the
+/// one increment happened yet", so the level the port presents has to start where the engine's does.
+pub const A0V8: i32 = 0x4130_5638;
+
+/// FOUNDATION checkpoint 30: `A0V9`, the row `SetUnitAbilityLevel` writes to `1`/`2`/`3` at the same
+/// three sites (`:12622`, `:58826`, `:58828`). `war3map.w3a` `A0V9` (`Aimp` base, `alev` 3) and no
+/// script site ever reads its level back, so the write is the whole of its role.
+pub const A0V9: i32 = 0x4130_5639;
+
+/// FOUNDATION checkpoint 30: `A0A1`, the marker a handler adds once to a body it has not marked yet
+/// (`:58497-:58498`, `:64824-:64828`: `GetUnitAbilityLevel(u,$41313152)<1 and
+/// GetUnitAbilityLevel(u,$41304131)<1` then `UnitAddAbility(u,$41304131)`).
+///
+/// `war3map.w3a` `A0A1` is an `Absk` row (the engine's Berserk: `abuf` `B06J`, `adur`/`ahdu` 300 s,
+/// `bsk3` 0.10) whose only script role is the level the guard above reads: the buff's own numbers
+/// are a residual of this checkpoint, not a term of the port.
+pub const A0A1: i32 = 0x4130_4131;
+
+/// The rows a world body's removal is refused for: the abilities the episode's damage model reads
+/// (`A04M`'s armour ladder, `A11S`'s damage-taken scale, the stage's `A04Q`, the lane tags `A901`/
+/// `A902` and the stage's `A904`). `UnitRemoveAbility` of any other row is the level 0 the engine
+/// leaves ([`Effect::Level`]).
+pub const DAMAGE_MODEL_ROWS: [i32; 6] = [A04M, A11S, A04Q, 0x4139_3031, 0x4139_3032, A904];
+
 /// `A904`, one of the two abilities every stage body carries: `Z7F` `:34051`
 /// `call UnitAddAbility(R7F,$41393034)` (the other spawn bodies repeat it at `:4170`, `:7510`,
 /// `:28086`, `:31768`, `:31799`, `:33479`, `:34067`, `:38662`, `:49817`, `:51204`, `:55369`,
@@ -433,6 +481,29 @@ pub fn world_natives_cp29() -> Vec<&'static str> {
     out
 }
 
+/// [`world_natives_cp29`] with the checkpoint-30 natives added (reporting only; see
+/// [`CP30_NATIVES`]).
+pub fn world_natives_cp30() -> Vec<&'static str> {
+    let mut out = world_natives_cp29();
+    for name in CP30_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 30: the two level natives the hero handlers use (`Caps::ability_rows`).
+///
+/// * `UnitRemoveAbility` (common.j :18739): the `A0V2`/`A0V3` pair's second half; see the arm for
+///   what the port claims and the two documented engine exceptions it does not.
+/// * `IncUnitAbilityLevel` (common.j :17785): `:13908` raises `A0V8` by one level.
+///
+/// The checkpoint's other answer adds no native name: the `AUin` cast is a point order
+/// (`IssuePointOrder`/`IssuePointOrderLoc`, both already in [`WORLD_NATIVES`]), so `Caps::inferno`
+/// widens an existing pair the way checkpoints 26 and 27 widened theirs.
+pub const CP30_NATIVES: &[&str] = &["UnitRemoveAbility", "IncUnitAbilityLevel"];
+
 /// FOUNDATION checkpoint 22 (extended at checkpoint 23 and 24): which of the newer world natives
 /// [`WorldHost`] answers.
 ///
@@ -520,6 +591,23 @@ pub struct Caps {
     /// state, so nothing is stored - which is also why a mid-machine rollback cannot leave a body
     /// frozen. See the `PauseUnit` arm.
     pub body_pause: bool,
+    /// FOUNDATION checkpoint 30: the four script-owned ability rows [`A0V2`], [`A0V3`], [`A0V9`] and
+    /// [`A0A1`] on a **world body** (each one's script role is its level), plus the two level natives
+    /// the same handlers use: `UnitRemoveAbility` (a row becomes absent, level 0) and
+    /// `IncUnitAbilityLevel` (one level up, clamped to the row's `alev`). A removal of a row the
+    /// episode's damage model reads ([`DAMAGE_MODEL_ROWS`]) stays unmodelled. See the
+    /// `UnitRemoveAbility`/`IncUnitAbilityLevel` arms.
+    pub ability_rows: bool,
+    /// FOUNDATION checkpoint 30: [`CastKind::Inferno`] - an `AUin` point cast from a script dummy
+    /// (`IssuePointOrder(d,"dreadlordinferno",x,y)` / `IssuePointOrderById`). The cast lands a stun
+    /// in the row's `aare` and a summon of the row's `UnitID` with its `DataB` timed life; a nonzero
+    /// impact damage or impact delay stays unmodelled. See [`WorldHost::inferno`].
+    pub inferno: bool,
+    /// FOUNDATION checkpoint 30: `SetUnitFacing`/`SetUnitFacingTimed` of a **script dummy** - the
+    /// facing the port's own dummy then answers to `GetUnitFacing`. A world body keeps refusing the
+    /// write (its facing is the episode's geometry), the same split checkpoint 23 made for a dummy's
+    /// fly height. The `duration` argument is a turn interpolation the port does not animate.
+    pub facing: bool,
 }
 
 impl Caps {
@@ -545,6 +633,9 @@ impl Caps {
         default_values: false,
         body_ability_write: false,
         body_pause: false,
+        ability_rows: false,
+        inferno: false,
+        facing: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -567,6 +658,9 @@ impl Caps {
         default_values: false,
         body_ability_write: false,
         body_pause: false,
+        ability_rows: false,
+        inferno: false,
+        facing: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -589,6 +683,9 @@ impl Caps {
         default_values: false,
         body_ability_write: false,
         body_pause: false,
+        ability_rows: false,
+        inferno: false,
+        facing: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -613,6 +710,9 @@ impl Caps {
         default_values: false,
         body_ability_write: false,
         body_pause: false,
+        ability_rows: false,
+        inferno: false,
+        facing: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -647,15 +747,25 @@ impl Caps {
         body_pause: true,
         ..Caps::CP28
     };
+    /// FOUNDATION checkpoint 30: the checkpoint-29 answers, plus the four script-owned ability rows
+    /// ([`A0V2`], [`A0V3`], [`A0V9`], [`A0A1`]) with `UnitRemoveAbility`/`IncUnitAbilityLevel`
+    /// (`Caps::ability_rows`), the `AUin` point cast (`Caps::inferno`), and a script dummy's
+    /// `SetUnitFacing`/`SetUnitFacingTimed` (`Caps::facing`).
+    pub const CP30: Caps = Caps {
+        ability_rows: true,
+        inferno: true,
+        facing: true,
+        ..Caps::CP29
+    };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP29`] as of checkpoint 29, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-29 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP30`] as of checkpoint 30, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-30 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`],
-/// [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier behaviour; the sample
-/// must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP29;
+/// describes. Reverting to [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`],
+/// [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the
+/// earlier behaviour; the sample must be re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP30;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -674,6 +784,14 @@ pub enum CastKind {
     /// `Dur` (`HeroDur` on a hero) (koKR `HumanAbilityStrings.txt` `[Aslo]` :276; Warsmash
     /// `humanUnitActives.json` `Aslo`: `MVSPDPCT` -DataA, `ATKSPD` -DataB, non-stacking).
     Slow,
+    /// FOUNDATION checkpoint 30: `AUin` (the TFT `CAbilityDreadLordInferno`, parent `ANin`): a
+    /// **point** cast that lands a blast at the ordered point - `DataA` (`Uin1`) impact damage in
+    /// `Area` (`aare`), a `Dur`/`HeroDur` stun, then a `UnitID` (`Uin4`) summon with `DataB`
+    /// (`Uin2`) seconds of timed life after `DataC` (`Uin3`) seconds of impact delay. The stun's own
+    /// buff is the engine's shared `Bstu`, not the row's `abuf` (the map's rows name `BPSE` there,
+    /// which is the infernal's presentation buff), so the port lands it as the unnamed stun id 0.
+    /// Sources: `docs/engine-external-evidence.md` `engine-external:inferno`.
+    Inferno,
 }
 
 impl CastKind {
@@ -683,6 +801,7 @@ impl CastKind {
             "AUfa" => Some(Self::FrostArmor),
             "Ablo" => Some(Self::Bloodlust),
             "Aslo" => Some(Self::Slow),
+            "AUin" => Some(Self::Inferno),
             _ => None,
         }
     }
@@ -694,7 +813,13 @@ impl CastKind {
             Self::FrostArmor => "frostarmor",
             Self::Bloodlust => "bloodlust",
             Self::Slow => "slow",
+            Self::Inferno => "dreadlordinferno",
         }
+    }
+
+    /// Whether the cast names a point (`IssuePointOrder*`), not a unit.
+    pub fn is_point(self) -> bool {
+        matches!(self, Self::Inferno)
     }
 }
 
@@ -711,6 +836,15 @@ pub struct CastLevel {
     pub targets: Vec<String>,
     /// `abuf` (0 when the ability names none).
     pub buff: i32,
+    /// FOUNDATION checkpoint 30: `aare` (base `Area`), the blast radius an [`CastKind::Inferno`]
+    /// lands its stun in. The three unit-target bases keep their base row's `-` as 0.
+    pub area: f32,
+    /// FOUNDATION checkpoint 30: `Uin3` (base `DataC`), the seconds between the cast and the
+    /// blast. 0 is immediate; the map's two `AUin` rows are 0.
+    pub impact_delay: f32,
+    /// FOUNDATION checkpoint 30: `Uin4` (base `UnitID`), the unit type the blast summons, 0 when the
+    /// row names none. `DataB` ([`Self::data_b`]) is that summon's timed life.
+    pub summon: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -816,6 +950,17 @@ impl Buff {
     pub fn active(&self, now: f64) -> bool {
         self.from <= now && now < self.until
     }
+}
+
+/// The abilities in a `uabi` string at level 1 (FOUNDATION checkpoint 30): the `uabi` list a unit
+/// type carries is the set of abilities a unit of that type starts with, each at level 1. An empty
+/// entry and a `_` are skipped.
+pub fn uabi_levels(uabi: &str) -> BTreeMap<i32, i32> {
+    uabi.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && *entry != "_" && entry.len() == 4)
+        .map(|entry| (type_id(entry), 1))
+        .collect()
 }
 
 /// One army unit type's on-attack handler.
@@ -1453,15 +1598,31 @@ pub struct WorldUnit {
 /// answered the default-value pair, the three level-carrying row writes on a body (`A04P`, `A04R`,
 /// `A11S`) and a body's `PauseUnit`/`BlzPauseUnitEx`, and re-measured under `Caps::CP29`, finding
 /// **92**: `h012`, `h058`, `h07Z` (their only stop was a body's pause), `h06T` (`A04R`), `h07L`
-/// (`A04R`), `h07J` and `h08G` (`A11S`), and `h0BF` are the eight. Nothing dropped. The set is pinned exactly because that is a measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 92] = [
-    "H05N", "H08W", "H091", "H093", "H0A5", "H0BV", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01S", "h01T", "h01W",
-    "h01Y", "h025", "h026", "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
-    "h02X", "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044", "h045", "h04H", "h04I",
-    "h04U", "h055", "h058", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h071", "h072", "h073",
-    "h077", "h07G", "h07I", "h07J", "h07L", "h07N", "h07R", "h07Z", "h085", "h086", "h08G", "h08H", "h08I", "h08P", "h09K",
-    "h09L", "h09Q", "h09V", "h09X", "h09Z", "h0A7", "h0A9", "h0BA", "h0BF", "h0BI", "h0BJ", "h0BQ", "h0C8", "h0CA", "h0CF",
-    "h0CM", "h0CP",
+/// (`A04R`), `h07J` and `h08G` (`A11S`), and `h0BF` are the eight. Nothing dropped.
+/// Checkpoint 30 answered the hero base's `targType` (`Hvwd`), the bear-form pair's two level natives
+/// (`UnitRemoveAbility`, `IncUnitAbilityLevel`) with the four rows they level, and the `AUin` point
+/// cast, and re-measured under `Caps::CP30`, finding **146**: `H08E`, `H097`, `H098`, `H09B`, `H09I`,
+/// `H0B1`, `H0BD`, `H0BE`, `H0BK`, `H0BX`, `H0BY`, `H0BZ`, `H0C0`, `h01V`, `h02A`, `h02B`, `h02C`,
+/// `h02W`, `h02Z`, `h030`, `h035`, `h03A`, `h03L`, `h03O`, `h03V`, `h041`, `h047`, `h048`, `h04G`,
+/// `h059`, `h05C`, `h05F`, `h06U`, `h06V`, `h081`, `h08F`, `h09J`, `h09U`, `h0A1`, `h0BB`, `h0BM` are the
+/// 41 the batch finishes, and nothing dropped; the dummy-facing lever (§4) then adds `h087` and
+/// `h0B7`, for **148** (probe run 43730492143). The checkpoint-29 column of the same run reads 105,
+/// not checkpoint 29's 92: the ability tables (`casts`, `dummy_kits`, the presented `uabi`) are not
+/// behind a [`Caps`] field - the shape checkpoint 17's four bases also had - so the 34 dummy types
+/// whose only ability is an `AUin` row open under every configuration, and the 13 handlers that
+/// column gains (`H08Y`, `H09G`, `H09H`, `h01Q`, `h032`, `h046`, `h04E`, `h08Q`, `h09Y`, `h0A0`,
+/// `h0A3`, `h0CD`, `h0CK`) are the ones whose dummy the table now admits. The set is pinned exactly because that is a measurement, not an assumption.
+pub const SAMPLED_CLEAN: [&str; 148] = [
+    "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD",
+    "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S",
+    "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02G", "h02H", "h02I", "h02J", "h02K",
+    "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035",
+    "h03A", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h041", "h043", "h044", "h045", "h046",
+    "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
+    "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077", "h07G", "h07I", "h07J",
+    "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J",
+    "h09K", "h09L", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A7", "h0A9", "h0B7", "h0BA",
+    "h0BB", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CF", "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -1834,9 +1995,17 @@ impl WorldHost<'_> {
             }
             return Ok(Value::Bool(false));
         };
-        // The three bases are unit-target spells: any other order form is rejected.
-        if name != "IssueTargetOrder" {
-            return Ok(Value::Bool(false));
+        // FOUNDATION checkpoint 30: an `AUin` row is a **point** cast (`IssuePointOrder`/
+        // `IssuePointOrderLoc`; the by-id form is decoded to those before this arm). Every other
+        // base here is a unit-target spell, and a point order for one of them is rejected.
+        if spec.kind.is_point() {
+            if !self.caps.inferno {
+                return Err(VmError::Unsupported(format!("{name} {order} to a dummy")));
+            }
+            return match name {
+                "IssuePointOrder" | "IssuePointOrderLoc" => self.inferno(st, &caster_v, &order, &spec, level, a),
+                _ => Ok(Value::Bool(false)),
+            };
         }
         let target_v = a.get(2).cloned().unwrap_or(Value::Null);
         let Some(target) = st.unit(&target_v).cloned() else { return Ok(Value::Bool(false)) };
@@ -1891,6 +2060,8 @@ impl WorldHost<'_> {
                 }
                 (lv.buff, BuffKind::Slow { move_speed: lv.data_a, attack_speed: lv.data_b }, if hero { lv.hero_dur } else { lv.dur })
             }
+            // A point cast never reaches this path (the `order` arm returns before it).
+            CastKind::Inferno => return Err(VmError::Unsupported(format!("{order} needs a point"))),
         };
         if dur <= 0.0 {
             return Err(VmError::Unsupported(format!("{order} with duration {dur}")));
@@ -1920,6 +2091,89 @@ impl WorldHost<'_> {
             u.order = order_id(&order);
         }
         self.effects.push(Effect::Buff { target: w.body, key: w.key, id, buff });
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 30: an `AUin` point cast from a script dummy (see
+    /// [`CastKind::Inferno`]).
+    ///
+    /// What the engine does at the ordered point (`engine-external:inferno`): `S_InfernoLand`
+    /// damages every enemy in `Area` by `DataA` and stuns them for `Dur` (`HeroDur` on a hero), then
+    /// summons `UnitID` with `DataB` seconds of timed life, after `DataC` seconds of impact delay.
+    /// The port answers the two halves of that whose numbers the map leaves trivial and refuses the
+    /// rest:
+    ///
+    /// * the impact damage must be 0 - all 96 of the map's `AUin` rows set `Uin1` 0, so this is the
+    ///   only shape the script has, and it keeps the port clear of guessing the ability's spell
+    ///   damage typing;
+    /// * the impact delay must be 0 (all 96 rows: `Uin3` 0), so the blast lands with the cast;
+    /// * the stun lands on every **enemy** body inside the row's `aare` for `adur`, or `ahdu` on a
+    ///   hero (the map's rows are 0.2..3.5 s, `ahdu` a tenth of it), as the same unnamed stun
+    ///   [`BuffKind::Stun`] `Awfb` lands - the row's own `abuf` `BPSE` is *not* the stun buff (the
+    ///   engine's shared `Bstu` is), so it is not claimed as one;
+    /// * the summon is a unit type the port already admits as an inert dummy (`h0C5` in all 96 rows,
+    ///   `uaen` 0, `uabi` `Aloc,Amrf,Avul`) with `Uin2` seconds of timed life (0.01 in all 96), so it
+    ///   can neither act nor be acted on. A summon of a type with a weapon is unmodelled.
+    fn inferno(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, level: i32, a: &[Value]) -> Result<Value, VmError> {
+        let (x, y) = match (a.get(2), a.get(3)) {
+            (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
+            (Some(px), Some(py)) => (px.real(), py.real()),
+            _ => return Err(VmError::Unsupported(format!("{order} without a point"))),
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        if lv.impact_delay > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} impact delay")));
+        }
+        if lv.data_a != 0.0 {
+            return Err(VmError::Unsupported(format!("{order} impact damage")));
+        }
+        if lv.area <= 0.0 || lv.dur <= 0.0 {
+            return Err(VmError::Unsupported(format!("{order} without an area or a stun")));
+        }
+        let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
+        if dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        let now = st.now;
+        // The map's `atar` ("air,enemies,ground" on all 96 rows) goes through the same categorised
+        // check a unit-target cast does: an ally, a structure or a dead body is not hit.
+        let mut hit: Vec<(Body, u64, f32)> = Vec::new();
+        for w in self.units.iter() {
+            if (w.x - x).powi(2) + (w.y - y).powi(2) > lv.area * lv.area {
+                continue;
+            }
+            let ally = st.is_ally(caster.owner, w.owner);
+            let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+            match targets_allow(&lv.targets, caster.owner, w, ally, life > 0.405) {
+                Ok(true) => hit.push((w.body, w.key, if w.classes.contains("hero") { lv.hero_dur } else { lv.dur })),
+                Ok(false) => {}
+                Err(e) => return Err(VmError::Unsupported(e)),
+            }
+        }
+        for (body, key, secs) in hit {
+            if secs <= 0.0 {
+                continue;
+            }
+            let buff = Buff { kind: BuffKind::Stun, level: level.max(1), from: now, until: now + f64::from(secs) };
+            self.buff_set.entry(key).or_default().insert(0, Some(buff));
+            self.effects.push(Effect::Buff { target: body, key, id: 0, buff });
+        }
+        if lv.summon != 0 {
+            if !self.inert.contains(&lv.summon) {
+                return Err(VmError::Unsupported(format!("{order} summons {}", rawcode(lv.summon))));
+            }
+            if lv.data_b <= 0.0 {
+                return Err(VmError::Unsupported(format!("{order} summon without a timed life")));
+            }
+            st.new_unit(VmUnit { type_id: lv.summon, owner: caster.owner, x, y, facing: 0.0, timed_life: Some(lv.data_b), ..Default::default() });
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
         Ok(Value::Bool(true))
     }
 
@@ -2002,6 +2256,30 @@ impl Host for WorldHost<'_> {
                 None => Value::Null,
             },
             "GetUnitTypeId" => Value::Int(st.unit(&arg(0)).map(|u| u.type_id).unwrap_or(0)),
+            "SetUnitFacing" | "SetUnitFacingTimed" => {
+                let target = arg(0);
+                match st.unit(&target).map(|u| u.host_key) {
+                    // FOUNDATION checkpoint 30: a **script dummy's** facing is the VM's own value, the
+                    // same split checkpoint 23 made for a dummy's fly height; `GetUnitFacing` of such a
+                    // dummy already answers it. A world body's facing is the episode's geometry
+                    // (`spell_world` facing the attacker at its target), so a script write to it would
+                    // fight the model and stays unmodelled. The `duration` argument is a turn
+                    // interpolation the port does not animate: the write lands at once.
+                    Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
+                    Some(None) => {
+                        if self.caps.facing {
+                            let facing = r(1);
+                            if let Some(u) = st.unit_mut(&target) {
+                                u.facing = facing;
+                            }
+                        } else {
+                            return Err(VmError::Unsupported(name.to_owned()));
+                        }
+                    }
+                    None => {}
+                }
+                Value::Null
+            }
             "GetUnitAbilityLevel" => Value::Int(st.unit(&arg(0)).and_then(|u| u.abilities.get(&n(1)).copied()).unwrap_or(0)),
             "UnitAddAbility" | "SetUnitAbilityLevel" => {
                 let (ability, unit) = (n(1), arg(0));
@@ -2032,7 +2310,8 @@ impl Host for WorldHost<'_> {
                 // engine effect - A04P's armour ladder and A11S's damage-taken scale are terms of the
                 // episode's abstract lane model, which still reads only the `A04M` ladder and the round
                 // stamp (checkpoint 29 residuals); A04R's `isr2` magic-damage ladder has no term at all.
-                let body_level = host && self.caps.body_ability_write && matches!(ability, A04P | A04R | A11S);
+                let body_level = (host && self.caps.body_ability_write && matches!(ability, A04P | A04R | A11S))
+                    || (host && self.caps.ability_rows && matches!(ability, A0V2 | A0V3 | A0V8 | A0V9 | A0A1));
                 if ability != A04M && !castable && !stage_ability && !body_level {
                     let on = if host { "a world unit" } else { "a dummy" };
                     return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
@@ -2066,6 +2345,57 @@ impl Host for WorldHost<'_> {
                     }
                 }
                 ret
+            }
+            // FOUNDATION checkpoint 30: the two level natives the hero handlers use.
+            //
+            // `UnitRemoveAbility` (common.j :18739: "Removes the ability from target unit", true when
+            // the unit had it, false otherwise) is exact wherever the port holds the level: a body's
+            // rows are kept per body key and a dummy's on the VM unit, so the row is gone and a later
+            // `GetUnitAbilityLevel` answers 0. The two documented exceptions are not modelled: the
+            // name-equivalence note ("all different building ability codes like 'AHbu', 'ANbu' are
+            // considered equivalent") and the removal-during-cast bug, and neither applies to the rows
+            // a handler removes. A row the episode's damage model reads ([`DAMAGE_MODEL_ROWS`]) stays
+            // unmodelled: removing `A04M`/`A11S` from a lane row or `A04Q` from the stage would have to
+            // unwind that model, so the port refuses rather than reporting a level 0 it does not apply.
+            //
+            // `IncUnitAbilityLevel` (:17785) returns the new level: one level up, clamped to the row's
+            // `alev`. An absent ability is not raised (the level natives cannot add one - :17788 says so
+            // for `SetUnitAbilityLevel`), and the documented `maxlevel+1` bug (:17774) is not modelled;
+            // the map's one site (`:13908`) raises a `alev` 2 row from 1 to 2, where neither applies.
+            "UnitRemoveAbility" | "IncUnitAbilityLevel" if self.caps.ability_rows => {
+                let (ability, unit) = (n(1), arg(0));
+                let Some(u) = st.unit(&unit) else { return Ok(Value::Bool(false)) };
+                let have = u.abilities.get(&ability).copied().unwrap_or(0);
+                let host = u.host_key.is_some();
+                if host && DAMAGE_MODEL_ROWS.contains(&ability) {
+                    return Err(VmError::Unsupported(format!("{name} {} on a world unit", rawcode(ability))));
+                }
+                let level = if name == "UnitRemoveAbility" {
+                    if let Some(u) = st.unit_mut(&unit) {
+                        u.abilities.remove(&ability);
+                    }
+                    0
+                } else if have == 0 {
+                    return Ok(Value::Int(0));
+                } else {
+                    let max = self.max_level.get(&ability).copied().unwrap_or(have).max(1);
+                    let level = (have + 1).min(max);
+                    if let Some(u) = st.unit_mut(&unit) {
+                        u.abilities.insert(ability, level);
+                    }
+                    level
+                };
+                if host && level != have {
+                    if let Some(w) = self.world(st, &unit) {
+                        let (target, key) = (w.body, w.key);
+                        self.effects.push(Effect::Level { target, key, ability, level });
+                    }
+                }
+                if name == "UnitRemoveAbility" {
+                    Value::Bool(have > 0)
+                } else {
+                    Value::Int(level)
+                }
             }
             // FOUNDATION checkpoint 18: common.j `GetPlayerStartLocation`: "If the player has a start
             // location on the map ... it will return the player's ID ... If the player does not have
@@ -2467,10 +2797,12 @@ impl Host for WorldHost<'_> {
                 // report the same reason their string counterparts do. FOUNDATION checkpoint 27:
                 // the immediate form is now routed as its string counterpart, because a world
                 // body answers one immediate order (`metamorphosis`, and `holdposition` since
-                // checkpoint 26); the point form stays refused.
+                // checkpoint 26). FOUNDATION checkpoint 30: the point form is routed too - the map's
+                // `dreadlordinferno` casts are all `IssuePointOrderById(d,OrderId("dreadlordinferno"),x,y)`.
                 let plain = match name {
                     "IssueTargetOrderById" => "IssueTargetOrder",
                     "IssueImmediateOrderById" => "IssueImmediateOrder",
+                    "IssuePointOrderById" => "IssuePointOrder",
                     _ => return Err(VmError::Unsupported(format!("{name} {order}"))),
                 };
                 let mut by_string = a.to_vec();
@@ -3568,7 +3900,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP29);
+        assert_eq!(LAYER_CAPS, Caps::CP30);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -3645,6 +3977,19 @@ mod tests {
         for name in CP29_NATIVES {
             assert!(cp29.contains(name), "{name} is missing from the checkpoint-29 set");
         }
+        // FOUNDATION checkpoint 30: the two level natives, one link further out. Its `AUin` answer
+        // adds no name (`IssuePointOrder`/`IssuePointOrderLoc` are already in `WORLD_NATIVES`).
+        let cp30 = world_natives_cp30();
+        let mut cp30_unique = cp30.clone();
+        cp30_unique.sort_unstable();
+        cp30_unique.dedup();
+        assert_eq!(cp30_unique.len(), cp30.len(), "world_natives_cp30 repeats a name");
+        for name in world_natives_cp29() {
+            assert!(cp30.contains(&name), "{name} is missing from the checkpoint-30 set");
+        }
+        for name in CP30_NATIVES {
+            assert!(cp30.contains(name), "{name} is missing from the checkpoint-30 set");
+        }
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
         let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
@@ -3714,12 +4059,15 @@ mod tests {
         // return null, and `OrderId2String` returns the empty string for an id with no text form.
         assert_eq!(host.native(&mut ex, &mut vm, "OrderId2String", &[Value::Int(851_983)]).expect("OrderId2String"), text(""));
         assert_eq!(host.native(&mut ex, &mut vm, "UnitId2String", &[Value::Int(type_id("hfoo"))]).expect("UnitId2String"), text(""));
-        // The by-id forms decode an id the port itself handed out; an ability-order id has no order
-        // string here, so it is unmodelled instead of guessed.
-        match host.native(&mut ex, &mut vm, "IssuePointOrderById", &[Value::Null, Value::Int(851_983)]) {
-            Err(VmError::Unsupported(_)) => {}
-            other => panic!("IssuePointOrderById: {other:?}"),
-        }
+        // The by-id forms decode an id the port itself handed out; `attack` is a registered engine
+        // order with no point form the port models, so the call answers the way its string
+        // counterpart does with no caster: false. (Since FOUNDATION checkpoint 30 the point form is
+        // routed as its string counterpart - the map's `dreadlordinferno` casts are all
+        // `IssuePointOrderById` - where checkpoints 25-29 refused it outright.)
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssuePointOrderById", &[Value::Null, Value::Int(851_983)]).expect("IssuePointOrderById"),
+            Value::Bool(false)
+        );
         // FOUNDATION checkpoint 27 routes the immediate form as its string counterpart (a world body
         // answers `metamorphosis` and `holdposition`), so with no caster it answers the way
         // `IssueImmediateOrder` does: no unit, no order, false.
@@ -5130,6 +5478,179 @@ mod tests {
             "SPELLCP27 clean26={} clean27={} added={added:?} dropped={dropped:?} census={}",
             clean26.len(),
             clean27.len(),
+            census.join(" | ")
+        );
+        print!("{lines}");
+    }
+
+    /// FOUNDATION checkpoint 30: `targets allowed` reads every parent's `targType` from the CASC
+    /// `UnitData.slk` column ([`crate::unit::BASE_TARGETED_AS_ROWS`]). `Hvwd` - the parent of every
+    /// `H###` hero body - is the one the inline list had left out, which is why a cast at a hero body
+    /// answered `target's targeted-as is unknown` and `H0BX`/`H0BY` stopped there.
+    #[test]
+    fn every_parent_answers_its_unit_data_targeted_as_word() {
+        assert_eq!(crate::unit::BASE_TARGETED_AS_ROWS.len(), 16);
+        assert_eq!(crate::unit::base_targeted_as("Hvwd"), Some("ground"));
+        assert_eq!(crate::unit::base_targeted_as("hbla"), Some("structure"));
+        assert_eq!(crate::unit::base_targeted_as("nope"), None);
+        let map = MapData::global().expect("map");
+        // The four bodies whose handlers cast at a world unit.
+        for raw in ["H0BX", "H0BY", "H090", "h02U"] {
+            assert!(map.spell_classes(raw).contains("targ:ground"), "{raw} {raw}");
+        }
+        // A type's own `utar` still wins over its parent's word, and may name two.
+        assert!(map.spell_classes("h088").contains("targ:air") && map.spell_classes("h088").contains("targ:ground"));
+        // The dummy types name `air` themselves.
+        assert!(map.spell_classes("e068").contains("targ:air") && !map.spell_classes("e068").contains("targ:ground"));
+    }
+
+    /// FOUNDATION checkpoint 30: the bear-form pair `lXt`/`Fgt` add and remove in two consecutive
+    /// statements. The add lands the row at level 1, the remove takes it away, and the body's own
+    /// `uabi` row `A0V8` starts where the engine starts it (level 1), so the script's
+    /// `IncUnitAbilityLevel` reaches the 2 its `==2` tests look for.
+    #[test]
+    fn the_bear_form_pair_adds_and_removes_a_row_on_a_body() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "H0BX", false);
+        let unit_types = layer.unit_types();
+        let max_level = layer.body_ability_levels.clone();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army");
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP30);
+        fn level(host: &mut WorldHost, ex: &mut Exec, vm: &mut VmState, unit: u32, ability: i32) -> Value {
+            host.native(ex, vm, "GetUnitAbilityLevel", &[Value::Handle(unit), Value::Int(ability)]).expect("level")
+        }
+        assert_eq!(level(&mut host, &mut ex, &mut vm, army, A0V2), Value::Int(0), "neither body's uabi names the pair");
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(army), Value::Int(A0V2)]).expect("add"), Value::Bool(true));
+        assert_eq!(level(&mut host, &mut ex, &mut vm, army, A0V2), Value::Int(1));
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitRemoveAbility", &[Value::Handle(army), Value::Int(A0V2)]).expect("remove"), Value::Bool(true));
+        assert_eq!(level(&mut host, &mut ex, &mut vm, army, A0V2), Value::Int(0), "the pair leaves the body as it was");
+        // The second removal finds nothing to remove (common.j :18739 returns false then).
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitRemoveAbility", &[Value::Handle(army), Value::Int(A0V2)]).expect("remove"), Value::Bool(false));
+        assert!(host.effects.iter().any(|e| matches!(e, Effect::Level { ability, level: 1, .. } if *ability == A0V2)));
+        assert!(host.effects.iter().any(|e| matches!(e, Effect::Level { ability, level: 0, .. } if *ability == A0V2)));
+        // `A0V8` is in `H0BX`'s own `uabi` (level 1), and the handler's increment makes it 2.
+        assert_eq!(level(&mut host, &mut ex, &mut vm, army, A0V8), Value::Int(1));
+        assert_eq!(host.native(&mut ex, &mut vm, "IncUnitAbilityLevel", &[Value::Handle(army), Value::Int(A0V8)]).expect("inc"), Value::Int(2));
+        assert_eq!(level(&mut host, &mut ex, &mut vm, army, A0V8), Value::Int(2), "the branch `Fgt`/`lXt` test for");
+        // `A0V9` is write-only; `SetUnitAbilityLevel` clamps to the row's `alev` 3.
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "SetUnitAbilityLevel", &[Value::Handle(army), Value::Int(A0V9), Value::Int(9)]).expect("level"),
+            Value::Int(3)
+        );
+        // Under the checkpoint-29 caps neither native answers at all.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP29);
+        match host.native(&mut ex, &mut vm, "UnitRemoveAbility", &[Value::Handle(army), Value::Int(A0V2)]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("remove under the checkpoint-29 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 30: an `AUin` point cast, the map's `dreadlordinferno` dummy. All 96 of
+    /// the map's `AUin` rows set damage 0, impact delay 0 and a 0.01 s summon of `h0C5`, so what the
+    /// cast does is stun every enemy body in its `aare` for `adur` (`ahdu` on a hero).
+    #[test]
+    fn an_inferno_point_cast_stuns_the_enemies_in_its_area() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let cast = layer.casts.get(&type_id("A0Q6")).expect("A0Q6").clone();
+        assert_eq!((cast.kind, cast.order.as_str()), (CastKind::Inferno, "dreadlordinferno"));
+        let lv = &cast.levels[0];
+        assert_eq!((lv.data_a, lv.impact_delay, lv.area), (0.0, 0.0, 650.0));
+        assert!((lv.dur - 1.6).abs() < 1e-6 && (lv.hero_dur - 0.32).abs() < 1e-6);
+        assert_eq!(lv.summon, type_id("h0C5"));
+        let lane = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane");
+        let (x, y) = (lane.x, lane.y);
+        // `CreateUnitAtLoc(go,$65303638,...)`: a `Player(4)` dummy at the point, holding the row.
+        let dummy = vm.new_unit(VmUnit {
+            type_id: type_id("e068"),
+            owner: 4,
+            x,
+            y,
+            facing: 0.0,
+            abilities: BTreeMap::from([(type_id("A0Q6"), 1)]),
+            ..Default::default()
+        });
+        let args = [dummy, Value::Str(Arc::from("dreadlordinferno")), Value::Real(x), Value::Real(y)];
+        let before = vm.handles.len();
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP30);
+        assert_eq!(host.native(&mut ex, &mut vm, "IssuePointOrder", &args).expect("cast"), Value::Bool(true));
+        // Both lane rows are inside 650 of the point and are enemies of `Player(4)`; the army is its
+        // ally and the stage is out of range.
+        let stuns: Vec<(u64, f64)> = host.effects.iter().filter_map(|e| match e {
+            Effect::Buff { key, id: 0, buff, .. } if matches!(buff.kind, BuffKind::Stun) => Some((*key, buff.until - buff.from)),
+            _ => None,
+        }).collect();
+        assert_eq!(stuns.len(), 2, "{stuns:?}");
+        assert_eq!(stuns.iter().map(|(k, _)| *k).collect::<BTreeSet<_>>(), BTreeSet::from([lane_key(0, 1), lane_key(1, 2)]));
+        assert!(stuns.iter().all(|(_, secs)| (*secs - 1.6).abs() < 1e-4));
+        assert!(vm.handles.len() > before, "the row's `h0C5` summon");
+        // Under the checkpoint-29 caps the cast is not answered.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP29);
+        match host.native(&mut ex, &mut vm, "IssuePointOrder", &args) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("inferno under the checkpoint-29 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 30 report: the same 400-dispatch sample under [`Caps::CP30`] next to
+    /// [`Caps::CP29`], with the rollbacks that remain.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp30_report -- --ignored --nocapture
+    /// ```
+    ///
+    /// The checkpoint-29 column is not checkpoint 29's 92: the ability tables are not behind a
+    /// [`Caps`] field, so the 34 dummy types whose only ability is an `AUin` row open in both
+    /// columns (see the [`SAMPLED_CLEAN`] note).
+    #[test]
+    #[ignore]
+    fn spell_cp30_report() {
+        let layer = layer_for_tests();
+        let mut clean29: Vec<&str> = Vec::new();
+        let mut clean30: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
+        for h in layer.handlers.values() {
+            let (cp29, _, _) = sample_handler_with(layer, Caps::CP29, &h.unit, 100);
+            let (cp30, rolled, errors) = sample_handler_with(layer, Caps::CP30, &h.unit, 100);
+            if cp29 == 400 {
+                clean29.push(h.unit.as_str());
+            }
+            if cp30 == 400 {
+                clean30.push(h.unit.as_str());
+            }
+            for key in rolled.keys() {
+                *census.entry(key.clone()).or_insert(0) += 1;
+            }
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            lines.push_str(&format!(
+                "CP30\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                h.unit,
+                h.name,
+                h.line,
+                cp29,
+                cp30,
+                errors.len(),
+                errors.first(),
+                rolled.join(";")
+            ));
+        }
+        let added: Vec<&str> = clean30.iter().copied().filter(|u| !clean29.contains(u)).collect();
+        let dropped: Vec<&str> = clean29.iter().copied().filter(|u| !clean30.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP30 clean29={} clean30={} added={added:?} dropped={dropped:?} census={}",
+            clean29.len(),
+            clean30.len(),
             census.join(" | ")
         );
         print!("{lines}");

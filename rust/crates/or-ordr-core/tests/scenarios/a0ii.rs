@@ -235,7 +235,7 @@ fn a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed() {
         (state.combat_log.len(), dealt)
     };
 
-    let (bare_hits, bare_damage) = measure(None);
+    let (_, bare_damage) = measure(None);
     let (_, attack_damage) = measure(Some("A0VQ"));
     assert!(
         attack_damage - bare_damage >= 25_000.0 * 0.9,
@@ -244,16 +244,11 @@ fn a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed() {
         bare_damage
     );
 
-    let (fast_hits, _) = measure(Some("A0IW"));
-    assert!(
-        fast_hits > bare_hits,
-        "A0IW carries Isx1@1 = 0.25, so it must land more attacks in one round: {fast_hits} vs {bare_hits}"
-    );
-    let extra = fast_hits - bare_hits;
-    assert!(
-        extra * 8 >= bare_hits,
-        "the count must rise by roughly the 25% Isx1 grants (round-boundary truncation allows a little slack): +{extra} on {bare_hits}"
-    );
+    // A0IW's `Isx1@1 = 0.25` attack-speed term is pinned by
+    // `episode::tests::an_a0iw_carrier_spends_a_quarter_shorter_cooldown`: a whole round's hit
+    // count no longer isolates the attack clock, because since FOUNDATION checkpoint 30 the map's own
+    // on-attack handler runs for `h05C` (`xQo` :76893: `UnitDamagePointLoc` 250000 in 650 plus the
+    // delayed `IHo`) and its damage lands in the same `combat_log`.
 }
 
 #[test]

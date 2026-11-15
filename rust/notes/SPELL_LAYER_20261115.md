@@ -1242,3 +1242,157 @@ checkpoint 23 gave - hiding one takes a simulated body out of the world - which 
   checkpoint since 22.
 * `GetUnitDefaultAcquireRange` and `GetUnitDefaultPropWindow` of a **script dummy** stay unmodelled
   (a dummy's type is `ewsp`, weaponless, and nothing reads one).
+
+## Checkpoint 30 (2026-11-15): the hero base's targeted-as, the level natives, and the inferno point cast
+
+### The levers this batch was aimed at
+
+Checkpoint 29 closed with three items named: `target's targeted-as is unknown` (`H0BX`, `H0BY`),
+`UnitAddAbility A0V2/A0V3/A0A1 on a world unit` (`H0BX`, `H0BY`, `H090`, `h02U`) and the
+`dummy ... carries abilities` cluster, whose census entry names 78 dummy types. This batch takes the
+first two, finds the third's dominant shape (`AUin`, 34 of the 78), and reports what each moved.
+
+### 1. `targets allowed` completed: the `Hvwd` hero base
+
+`UnitAddAbility`'s categorised targets-allowed check reads the **target's** targ words, and
+checkpoints 17-29 resolved a target's parent word from an inline list that named eleven `ground`
+parents and left out `Hvwd` - this map's hero base and the parent of every `H###` body. So a hero
+body could not be the target of *any* cast: `lXt` (`:58885`) and `Fgt` (`:12703`)
+`IssueTargetOrder(dummy,"frostarmor",<attacker>)` answered `target's targeted-as is unknown` and both
+handlers stopped there.
+
+The list is now the CASC `UnitData.slk` column itself: [`crate::unit::BASE_TARGETED_AS_ROWS`], all 16
+parents, `ground` for twelve and `structure` for the four buildings, from the same installed dump
+(`scratch/unitdata.slk`) whose `propWin` column checkpoint 28 reads - the two columns agree with the
+public mirror `theQuazz/wc3-devkit@d1d0ba87` row for row. `spell_classes` still prefers a type's own
+`utar` (`h088` names `air,ground` itself), so nothing else moves.
+
+### 2. Four script-owned ability rows on a body, and the two level natives
+
+The `A0V2`/`A0V3` pair is the two-form `H0BX`/`H0BY` boss's `Abrf` (Bear Form) row per side - its
+`Eme1`/`Emeu` name the other form - but the script never casts it: each site is
+`UnitAddAbility(u,row)` on one line and `UnitRemoveAbility(u,row)` on the next (`:58822-:58823`,
+`:12620-:12621`), and the map holds no `bearform` order at all. Both bodies' own `uabi` name neither
+row, so the pair leaves the ability set exactly as it was.
+
+| row | `war3map.w3a` | script role | what the port claims |
+|---|---|---|---|
+| `A0V2` / `A0V3` | `Abrf`, `Eme1`/`Emeu` the two forms, `alev` 1 | add then remove, in one breath | the two levels (1, then 0) - no transform |
+| `A0V8` | `Aimp`, `alev` 2 | `IncUnitAbilityLevel` at `:13908`; five reads test `==2` | the level, starting at the 1 the type's own `uabi` gives it |
+| `A0V9` | `Aimp`, `alev` 3 | `SetUnitAbilityLevel` to 1/2/3, never read | the clamped level |
+| `A0A1` | `Absk`, 300 s buff `B06J` | a one-shot marker (`:58497-:58498`, `:64824`) | the level only; the buff's own numbers are a residual |
+
+`UnitRemoveAbility` (common.j :18739) and `IncUnitAbilityLevel` (:17785) are the batch's two new
+native names. Both are exact where the port holds the level: a body's rows live per body key
+(`Effect::Level`), a dummy's in the VM unit. A removal of a row the episode's damage model reads
+([`crate::spell::DAMAGE_MODEL_ROWS`]: `A04M`, `A11S`, `A04Q`, `A901`, `A902`, `A904`) would have to
+unwind that model, so it stays unmodelled instead of being reported as a level 0 the port does not
+apply. `IncUnitAbilityLevel` clamps to the row's `alev`, does not raise an absent row, and does not
+model common.j's documented `maxlevel+1` bug (`:17774`) - the map's one site raises a `alev` 2 row
+from 1 to 2.
+
+**The `A0V8` read needs the body's own `uabi`.** `GetUnitAbilityLevel(attacker,$41305638)==2` is the
+branch `Fgt`/`lXt` take their 2.5x and 3x damage multipliers through, and the engine starts that row at
+level 1 because the type's `uabi` lists it. The port presented no `uabi` level for an army body until
+now, so the read answered 0 and the increment would have reached 1 instead of 2 - a wrong branch in a
+handler this batch *finishes*. `spell_world` now starts an army body's abilities at its type's own
+`uabi` at level 1 (the rule checkpoint 27 already applied to a morph form's `uabi`). This is also
+what the sample harness has always done (`sample_world` presents `text(attacker,"uabi")` at level 1),
+so the change makes the episode match the pin that measures it.
+
+### 3. The dummy cluster's dominant shape: the `AUin` point cast
+
+78 dummy types are refused for a kit ability the port does not model, and **34 of them carry a single
+`AUin` row**. `AUin` is the TFT Dreadlord's Inferno: a point-target blast whose field meanings are
+`DataA` damage, `DataB` the summon's timed life, `DataC` the impact delay, `Dur`/`HeroDur` the
+**stun** (`engine-external:inferno`, OpenWarcraft3's ability note, in the role the Warsmash sources
+this repository already cites play). Every one of the map's **96** `AUin` rows sets damage 0, delay 0,
+a 0.01 s summon of `h0C5` and a 0.2-3.5 s stun in an `aare` of 405-1100, so the cast's only effect is
+the stun - which the port already models ([`BuffKind::Stun`], the buff `Awfb` lands).
+
+The port now answers `IssuePointOrder(dummy,"dreadlordinferno",x,y)` (and its by-id form, which the
+map actually uses at all 96 sites: `IssuePointOrderById(d,OrderId("dreadlordinferno"),x,y)`) with: the
+stun on every **enemy** body inside the row's `aare` through the same `targets_allow` check a
+unit-target cast runs, for `adur` or `ahdu` on a hero; and the row's `UnitID` summon as an inert
+dummy with its timed life. A row with nonzero impact damage, a nonzero delay, or a summon type that is
+not inert stays unmodelled - the port has no spell-damage typing to attach to an ability's own blast,
+and a weapon-carrying summon would be a world body it cannot place. The row's `abuf` (`BPSE`) is *not*
+claimed as the stun buff: the engine's stun is the shared `Bstu`, so the landing is the unnamed id 0.
+
+### 4. A dummy's facing write
+
+`SetUnitFacing`/`SetUnitFacingTimed` of a **script dummy** now lands the facing the same dummy's
+`GetUnitFacing` answers (4 census mentions, and the timer `H0BK`'s machine reaches at 600 ticks but
+not inside the sample's 30 s window). A world body keeps refusing it, the checkpoint-23 fly-height
+split: a body's facing is the episode's geometry. The `duration` argument is a turn interpolation the
+port does not animate.
+
+### The measurement (probe runs 43728761165 and 43730492143, full crate run 43731982128)
+
+* The 400-dispatch sample goes **92 -> 146** (checkpoint 29's number to checkpoint 30's), `added` =
+  the 41 named in [`SAMPLED_CLEAN`]'s note, `dropped=[]`. `H0BX` and `H0BY` - the batch's item 1 - are
+  among them, as are `h048`/`h08F` (the `e068`-cluster) and the four `xPF` bodies. Lever 4 then adds
+  `h087` and `h0B7`, for **148**.
+* The **checkpoint-29 column of the same run reads 105, not 92**: the ability tables (`casts`,
+  `dummy_kits`, the presented `uabi`) are not behind a [`Caps`] field - the shape checkpoint 17's four
+  bases also had - so the 34 `AUin`-only dummy types open under *every* configuration, and 13
+  handlers (`H08Y`, `H09G`, `H09H`, `h01Q`, `h032`, `h046`, `h04E`, `h08Q`, `h09Y`, `h0A0`, `h0A3`,
+  `h0CD`, `h0CK`) leave the census because of the table alone. Only the two native answers and the
+  point-cast path are gated by [`Caps::CP30`].
+* The census loses every `AUin` entry and the two `target's targeted-as is unknown` mentions. What it
+  names next is the same depth shape earlier checkpoints recorded: `UnitAddAbility A0SK on a dummy`
+  (the `AOae` rows) is now the largest single dummy-base entry, `timer:UnitAddAbility A0L2 on a dummy`
+  likewise, `IssueImmediateOrder berserk to a world unit` appears for the first time (**not**
+  modelled - a body's Berserk needs an attack-speed term the port does not apply), and `ShowUnit of a
+  world unit` stays where checkpoint 29 left it (3 mentions).
+* Three pins moved, all honestly:
+  * `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` - `H0BK` reached
+    `timer:SetUnitFacingTimed` in the episode's 600-tick run, which is why lever 4 exists; it is clean
+    again. The test's "a dispatched handler never rolls back" invariant was **narrowed to a pinned
+    set**: a 400-dispatch sample cannot promise what a 600-tick episode reaches, and exactly one
+    handler now goes further than the sample - `h0A1` (`Wmt` :32380), which writes `A04Q` on a body
+    that is not the stage (the stage's damage-taken row; on another body it is only a marker level,
+    and the port refuses it there) and gives a dummy an `A141` base the port does not model. Both are
+    pinned with their counts, so a new one cannot appear unnoticed, and the `with_timers` (78) and
+    `with_buffs` (55) lists were re-measured.
+  * `scenarios::a0ii::a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed` - its
+    A0IW half counted a whole round's `combat_log` entries, and since `h05C`'s own handler now runs
+    (`xQo` :76893, `UnitDamagePointLoc` 250000 in 650 plus the delayed `IHo`) that log carries the
+    handler's spell damage too, so the count no longer isolates the attack clock (35 vs 35 with the
+    bonus still applied). It reads the cooldown one attack spends instead, one round-advance in, the
+    way `episode::tests::one_piece_attack_speed_aura_shortens_the_attack_interval` does: the ratio is
+    the row's `1 + Isx1 = 1.25`.
+* Full `or-ordr-core` suite green after the two: **332 passed, 0 failed, 11 ignored** (checkpoint
+  29's 328 plus this checkpoint's four new tests - the targeted-as table, the bear-form pair with the
+  `A0V8` read, the inferno cast, and
+  `episode::tests::an_a0iw_carrier_spends_a_quarter_shorter_cooldown`, which took over the A0IW
+  claim the scenario test could no longer make - and one more ignored report); full crate run
+  43731982128.
+
+### Inside an episode
+
+* `Effect::Level` with `level` 0 is a removal: the episode stores the 0 per body key, so a later
+  `GetUnitAbilityLevel` answers 0 without touching the lane-row fields (a removal of `A04M`/`A11S`
+  never reaches the episode - it is refused at the native).
+* An army body now presents its type's own `uabi` at level 1, so a handler's
+  `GetUnitAbilityLevel(attacker,<own row>)` starts where the engine starts it.
+* A landed inferno stun is an ordinary `Effect::Buff` with id 0, so a lane row it hits stops walking
+  for `adur` seconds exactly as an `Awfb` stun does, and `UnitRemoveBuffs(negative)` lifts it.
+
+### Residuals recorded
+
+* `A0V2`/`A0V3`'s own `Abrf` transform is not modelled as a transform: the script adds and removes the
+  row without ever casting it, so the port claims only the levels. A future batch that finds a
+  `bearform` order would have to model the pair as morphs.
+* `A0A1`'s `Absk` buff (300 s, `bsk3` 0.10) is not applied to any number; only its level is answered.
+* The inferno's impact damage and delay are refused, not approximated; no map row needs them (all 96
+  are 0), so the refusal is a guard rather than a live path.
+* The stun's buff id is 0 (the engine's shared `Bstu`), so a script read of the row's `abuf` `BPSE`
+  would not see the stun.
+* `SetUnitFacing` of a **world body** stays refused, so a handler that turns the body it attacks
+  (`:14732`) still rolls back there.
+* The static literal rule still lists a non-`A04M` ability write as a violation, so `ported()` - the
+  pinned static notion - does not move; the dispatchable set is the measurement, as at every
+  checkpoint since 22.
+* `ShowUnit` of a world body stays refused (checkpoint 29's reason: hiding one takes a simulated body
+  out of the world), which is what `h040` and `h088` still stop on.

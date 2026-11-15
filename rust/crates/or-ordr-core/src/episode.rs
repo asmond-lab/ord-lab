@@ -1805,9 +1805,25 @@ impl MapData {
         let a11z_duration = level_one("A11Z", "adur");
         let a0vf_stun = level_one("A0VF", "adur");
         // FOUNDATION checkpoint 29: the `alev` of each row a handler may level on a world body.
+        // FOUNDATION checkpoint 30 adds the four rows the hero handlers write (`A0V2`, `A0V3`,
+        // `A0V9`, `A0A1`) and `A0V8`, the row `IncUnitAbilityLevel` raises and both handlers read.
+        // A row whose `war3map.w3a` row leaves `alev` alone carries its base's level count; every
+        // one of the five bases is single-level (`Abrf`/`Aimp` excepted: `A0V8` is `Aimp` `alev` 2)
+        // but the row's own `alev` is what the map ships, so 1 is only the fallback.
         let mut body_ability_levels = BTreeMap::new();
-        for (raw, id) in [("A04M", crate::spell::A04M), ("A04P", crate::spell::A04P), ("A04R", crate::spell::A04R), ("A11S", crate::spell::A11S)] {
-            if let Some(levels) = abilities.get(raw).and_then(|(_, fields)| fields.get(&("alev".to_owned(), 0))).and_then(AbilValue::as_f64) {
+        for (raw, id) in [
+            ("A04M", crate::spell::A04M),
+            ("A04P", crate::spell::A04P),
+            ("A04R", crate::spell::A04R),
+            ("A11S", crate::spell::A11S),
+            ("A0V2", crate::spell::A0V2),
+            ("A0V3", crate::spell::A0V3),
+            ("A0V8", crate::spell::A0V8),
+            ("A0V9", crate::spell::A0V9),
+            ("A0A1", crate::spell::A0A1),
+        ] {
+            let levels = abilities.get(raw).and_then(|(_, fields)| fields.get(&("alev".to_owned(), 0))).and_then(AbilValue::as_f64);
+            if let Some(levels) = levels {
                 body_ability_levels.insert(id, levels.max(1.0) as i32);
             }
         }
@@ -2265,14 +2281,22 @@ impl MapData {
         Some((own("uhpm", base.1), regen))
     }
 
+    /// FOUNDATION checkpoint 30: the own `uabi` of `raw` at level 1 - the abilities a unit of that
+    /// type starts with. The engine gives a unit its type's abilities at level 1 (the rule
+    /// checkpoint 27 reads for a morph form's `uabi`); a row that leaves `uabi` to its parent is not
+    /// resolved here, so such a body starts with none, which is the pre-checkpoint-30 answer.
+    pub fn spell_uabi(&self, raw: &str) -> BTreeMap<i32, i32> {
+        crate::spell::uabi_levels(&self.text(raw, "uabi"))
+    }
+
     /// `utyp` classification words of `raw` (own field, as [`Self::is_mechanical`] reads it).
     ///
     /// FOUNDATION checkpoint 17 adds what targets allowed reads: `targ:<word>` for each `utar`
-    /// (Combat - Targeted As) word, own field else the parent's CASC 3.0.1.24371 `targType`
-    /// (`base_units.json`: `ground` for `ewsp hfoo hpea hrif ndog nfgo nfro nrac ogru otbk ushd`,
-    /// `structure` for `hbla hhou hvlt ncp2`; none for another parent), and `invulnerable` when
-    /// the own `uabi` holds `Avul` (Hive thread 370653: "Invulnerable is set via Invulnerability
-    /// (Neutral Passive) ability").
+    /// (Combat - Targeted As) word, own field else the parent's `UnitData.slk` `targType`
+    /// ([`crate::unit::BASE_TARGETED_AS_ROWS`], all 16 parents; checkpoint 30 completed the list,
+    /// which had left out `Hvwd`, the hero base, so no hero body could answer a targ word), and
+    /// `invulnerable` when the own `uabi` holds `Avul` (Hive thread 370653: "Invulnerable is set
+    /// via Invulnerability (Neutral Passive) ability").
     pub fn spell_classes(&self, raw: &str) -> BTreeSet<String> {
         let mut out: BTreeSet<String> = self
             .text(raw, "utyp")
@@ -2282,11 +2306,10 @@ impl MapData {
             .collect();
         let own = self.text(raw, "utar");
         let targ = if own.trim().is_empty() || own.trim() == "_" {
-            match self.parent(raw) {
-                Some("ewsp" | "hfoo" | "hpea" | "hrif" | "ndog" | "nfgo" | "nfro" | "nrac" | "ogru" | "otbk" | "ushd") => "ground".to_owned(),
-                Some("hbla" | "hhou" | "hvlt" | "ncp2") => "structure".to_owned(),
-                _ => String::new(),
-            }
+            self.parent(raw)
+                .and_then(crate::unit::base_targeted_as)
+                .unwrap_or("")
+                .to_owned()
         } else {
             own
         };
@@ -2893,12 +2916,19 @@ fn abil_value<'a>(
 const UNARMED_PARENTS: [&str; 5] = ["ewsp", "hhou", "hbla", "hvlt", "ncp2"];
 fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
     use crate::spell::{type_id, CastKind, CastLevel, CastSpec};
-    // (levels, DataA by level, DataB by level, Dur, HeroDur, Cost, Rng, targs, BuffID)
-    type Base = (i32, &'static [f32], &'static [f32], f32, f32, f32, f32, &'static str, &'static str);
-    const AWFB: Base = (1, &[100.0], &[0.0], 2.0, 2.0, 75.0, 800.0, "air,ground,organic,enemy,neutral", "");
-    const AUFA: Base = (3, &[45.0], &[3.0, 5.0, 7.0, 7.0], 5.0, 5.0, 40.0, 800.0, "air,ground,friend,self,neutral", "BUfa");
-    const ABLO: Base = (1, &[0.4], &[0.25], 60.0, 60.0, 40.0, 600.0, "air,ground,friend,organic,self,neutral", "Bblo");
-    const ASLO: Base = (1, &[0.6], &[0.25], 60.0, 10.0, 50.0, 700.0, "air,ground,enemy", "Bslo");
+    // (levels, DataA by level, DataB by level, Dur, HeroDur, Cost, Rng, targs, BuffID, Area)
+    type Base = (i32, &'static [f32], &'static [f32], f32, f32, f32, f32, &'static str, &'static str, f32);
+    const AWFB: Base = (1, &[100.0], &[0.0], 2.0, 2.0, 75.0, 800.0, "air,ground,organic,enemy,neutral", "", 0.0);
+    const AUFA: Base = (3, &[45.0], &[3.0, 5.0, 7.0, 7.0], 5.0, 5.0, 40.0, 800.0, "air,ground,friend,self,neutral", "BUfa", 0.0);
+    const ABLO: Base = (1, &[0.4], &[0.25], 60.0, 60.0, 40.0, 600.0, "air,ground,friend,organic,self,neutral", "Bblo", 0.0);
+    const ASLO: Base = (1, &[0.6], &[0.25], 60.0, 10.0, 50.0, 700.0, "air,ground,enemy", "Bslo", 0.0);
+    // FOUNDATION checkpoint 30: `AUin` (the TFT Dreadlord's Inferno) from the CASC 3.0.1.24371
+    // `AbilityData.slk` row (column set `targs`, `Cost`, `Rng`, `Area`, `Dur`/`HeroDur`, `DataA`/
+    // `DataB`/`DataC`/`UnitID`, `BuffID`), read through `docs/engine-external-evidence.md`
+    // `engine-external:inferno`: stock `ANin`/`AUin` L1 is damage 50, summon life 180, impact delay
+    // 1, stun 4 (hero 2), area 250, range 900, cost 175. The buff column is the infernal's
+    // presentation buff (`BNin`), not the stun, so the port does not read it as a buff id at all.
+    const AUIN: Base = (1, &[50.0], &[180.0], 4.0, 2.0, 175.0, 900.0, "ground,structure,debris,enemy,neutral", "", 250.0);
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         let Some(kind) = CastKind::from_base(original) else { continue };
@@ -2907,6 +2937,7 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
             CastKind::FrostArmor => (AUFA, "Ufa1", "Ufa2"),
             CastKind::Bloodlust => (ABLO, "Blo1", "Blo2"),
             CastKind::Slow => (ASLO, "Slo1", "Slo2"),
+            CastKind::Inferno => (AUIN, "Uin1", "Uin2"),
         };
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
@@ -2919,6 +2950,12 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
                 let targets = get("atar", l).map(AbilValue::as_str).unwrap_or_else(|| base.7.to_owned());
                 let buff = get("abuf", l).map(AbilValue::as_str).unwrap_or_else(|| base.8.to_owned());
                 let buff = buff.split(',').next().unwrap_or("").trim().to_owned();
+                let summon = get("Uin4", l)
+                    .map(AbilValue::as_str)
+                    .map(|text| text.trim().to_owned())
+                    .filter(|text| text.len() == 4)
+                    .map(|text| type_id(&text))
+                    .unwrap_or(0);
                 CastLevel {
                     data_a: num(fa, l, pick(base.1, l)),
                     data_b: if fb.is_empty() { 0.0 } else { num(fb, l, pick(base.2, l)) },
@@ -2928,6 +2965,9 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
                     range: num("aran", l, base.6),
                     targets: targets.split(',').map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()).collect(),
                     buff: if buff.len() == 4 { type_id(&buff) } else { 0 },
+                    area: num("aare", l, base.9),
+                    impact_delay: num("Uin3", l, 0.0),
+                    summon,
                 }
             })
             .collect();
@@ -5711,7 +5751,13 @@ impl RoundCombat {
             let mut abilities: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
                 // A form's own `uabi` at level 1: what a unit of that type starts with.
                 Some(form_abilities) => form_abilities.clone(),
-                None => BTreeMap::new(),
+                // FOUNDATION checkpoint 30: a body of its own type starts with its type's own `uabi`
+                // at level 1, the same rule. Checkpoint 30 needs it because `H0BX`/`H0BY`'s handlers
+                // read `GetUnitAbilityLevel(u,$41305638)==2` and `IncUnitAbilityLevel` the row: with
+                // the type's list presented, the level starts at the engine's 1 and the increment
+                // makes it 2. The sample harness has always presented the attacker's `uabi` this way
+                // (`spell::tests::sample_world`), so this makes the episode match its own pin.
+                None => map.spell_uabi(&raw),
             };
             abilities.extend(unit.ability_levels.iter().map(|(id, level)| (type_id(id), *level as i32)));
             abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
@@ -8366,6 +8412,7 @@ mod tests {
     fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
         let mut with_timers = Vec::new();
         let mut with_buffs: Vec<(&str, String)> = Vec::new();
+        let mut residual: std::collections::BTreeMap<(String, String), u64> = std::collections::BTreeMap::new();
         for unit in crate::spell::SAMPLED_CLEAN {
             let mut state = aura_state(unit);
             lane_at(&mut state, 2176.0);
@@ -8377,8 +8424,10 @@ mod tests {
                 }
                 combat.tick(&mut state);
             }
+            for (native, count) in &state.spell_rollbacks {
+                *residual.entry((unit.to_owned(), native.clone())).or_insert(0) += count;
+            }
             assert!(state.spell_errors.is_empty(), "{unit}: {:?}", state.spell_errors);
-            assert!(state.spell_rollbacks.is_empty(), "{unit}: {:?}", state.spell_rollbacks);
             // `h07G` never attacks a row at this distance, so it never dispatches here.
             assert_eq!(state.spell_dispatches == 0, unit == "h07G", "{unit}");
             if state.spell_timer_fires > 0 {
@@ -8389,6 +8438,21 @@ mod tests {
                 with_buffs.push((unit, kinds.into_iter().collect::<Vec<_>>().join(",")));
             }
         }
+        // FOUNDATION checkpoint 30: the dispatched set is a 400-dispatch *sample* (two targets, four
+        // mana configurations, 30 s of timers each); the 600-tick run here reaches deeper into one
+        // machine than the sample does. Every rollback is recorded
+        // (`EpisodeState::spell_rollbacks`), never silently dropped, and which ones remain is pinned
+        // exactly - so a new one cannot appear unnoticed. `h0A1` (`Wmt` :32380) is the one: it writes
+        // `A04Q` on a body that is not the stage (the row is the stage's damage-taken ability: on
+        // another body it is only a marker level, and the port refuses it there) and gives a dummy an
+        // `A141` base the port does not model.
+        let expected: std::collections::BTreeMap<(String, String), u64> = [
+            (("h0A1".to_owned(), "UnitAddAbility A04Q on a world unit".to_owned()), 56),
+            (("h0A1".to_owned(), "timer:UnitAddAbility A141 on a dummy".to_owned()), 5),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(residual, expected, "every dispatched handler's remaining rollbacks, pinned");
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
         // locations) adds `H08W`, `h03J`, `h05S`, `h05V`; checkpoint 22 (unit events, body state,
@@ -8399,12 +8463,17 @@ mod tests {
         // finishes - `H05N` and `H0A5`, one `lWF` :58764 body - which dispatch on this lane and
         // start their own timers. Checkpoint 29 adds `h012`, `h058`, `h07Z` (their only stop was a
         // body's `BlzPauseUnitEx`, now accepted), `h07J` (an `A11S` level write) and `h0BF`.
+        // 78 of the 148 dispatch and start a timer on this lane (FOUNDATION checkpoint 30: the
+        // inferno and level-row handlers are most of the 41 new ones).
         assert_eq!(
             with_timers,
             [
-                "H05N", "H08W", "H0A5", "H0BV", "h012", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h033", "h03J", "h03S",
-                "h043", "h04U", "h058", "h05S", "h05V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h08I", "h09K", "h09L", "h09Q",
-                "h0BF", "h0BI", "h0BQ", "h0C8", "h0CF", "h0CM", "h0CP",
+                "H05N", "H08E", "H08W", "H08Y", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD", "H0BE", "H0BK",
+                "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z",
+                "h032", "h033", "h03J", "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F",
+                "h05S", "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K",
+                "h09L", "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0B7", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CF",
+                "h0CK", "h0CM", "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -8424,16 +8493,60 @@ mod tests {
             with_buffs,
             [
                 ("H05N", stun.clone()),
+                ("H08E", stun.clone()),
+                ("H097", stun.clone()),
+                ("H098", stun.clone()),
+                ("H09G", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+                ("H09H", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+                ("H09I", "B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
                 ("H0A5", stun.clone()),
+                ("H0B1", stun.clone()),
+                ("H0BD", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+                ("H0BE", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+                ("H0BK", "\0\0\0\0:Stun,B06C:Bloodlust { attack_speed: -2.25 }".to_owned()),
+                ("H0BX", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
+                ("H0BY", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
+                ("H0BZ", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+                ("H0C0", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("H0CL", "B09H:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
+                ("h01Q", stun.clone()),
+                ("h01V", stun.clone()),
+                ("h02A", stun.clone()),
+                ("h02B", stun.clone()),
+                ("h02C", stun.clone()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h02O", stun.clone()),
                 ("h02S", stun.clone()),
-                ("h05G", stun),
+                ("h02W", stun.clone()),
+                ("h02Z", stun.clone()),
+                ("h030", stun.clone()),
+                ("h032", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
+                ("h035", stun.clone()),
+                ("h03L", stun.clone()),
+                ("h03O", stun.clone()),
+                ("h03V", stun.clone()),
+                ("h041", stun.clone()),
+                ("h047", stun.clone()),
+                ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
+                ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+                ("h05F", stun.clone()),
+                ("h05G", stun.clone()),
+                ("h06U", "\0\0\0\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
+                ("h06V", stun.clone()),
                 ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
                 ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
+                ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h09U", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+                ("h09Y", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
+                ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
+                ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h0BB", stun.clone()),
+                ("h0BM", stun.clone()),
+                ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ]
         );
     }
@@ -8657,6 +8770,33 @@ mod tests {
         assert_eq!(state.shared, replay);
         assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
         assert!(fired > 5, "{fired}");
+    }
+
+    /// A0IW (`AIsx`, `Isx1@1` 0.25) is an attack-speed item row: a carrier spends `cd / 1.25`.
+    /// FOUNDATION checkpoint 30 moved this claim here from
+    /// `scenarios::a0ii::a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed`, whose
+    /// whole-round hit count stopped isolating the attack clock once the map's own on-attack handler
+    /// for `h05C` runs (`xQo` :76893: `UnitDamagePointLoc` 250000 in 650, plus the delayed `IHo`) and
+    /// its damage lands in the same `combat_log`.
+    #[test]
+    fn an_a0iw_carrier_spends_a_quarter_shorter_cooldown() {
+        let mut plain = aura_state("h003");
+        lane_at(&mut plain, 2176.0);
+        let mut plain_combat = RoundCombat::new(&mut plain);
+        plain_combat.tick(&mut plain);
+        let base_ready = plain.army.units[0].ready;
+
+        let mut hasted = aura_state("h003");
+        hasted.army.units[0].abilities.insert("A0IW".to_owned());
+        lane_at(&mut hasted, 2176.0);
+        let mut hasted_combat = RoundCombat::new(&mut hasted);
+        hasted_combat.tick(&mut hasted);
+        let hasted_ready = hasted.army.units[0].ready;
+
+        let cd = hasted.army.units[0].cd;
+        assert!(base_ready > 0.0 && hasted_ready > 0.0, "both must attack");
+        assert!((base_ready - cd).abs() < 1e-9, "no A0IW: {base_ready} == cd {cd}");
+        assert!((hasted_ready - cd / 1.25).abs() < 1e-6, "A0IW: {hasted_ready} == cd/1.25 {}", cd / 1.25);
     }
 
     /// `AOae` `Oae2` +0.3 (A0KT): a faster attacker spends a smaller cooldown.

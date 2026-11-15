@@ -892,3 +892,69 @@ refuses:
   engine effects - `A04P`'s armour ladder, `A04R`'s `isr2` magic-damage ladder, and `A11S`'s Idef at
   levels 2..46 - are **not** applied, because a second armour term needs an established stacking
   rule the port has not registered and `A11S`'s upper levels are not in the map's data at all.
+## Step CP30 (2026-11-15 KST): the targeted-as column, the inferno point cast, and the level natives
+
+### engine-external:inferno — what an `AUin` cast does, field by field
+
+Source: OpenWarcraft3's ability notes, `corepunch.github.io/open-realm` `games/warcraft-3/inferno/`
+(fetched 2026-11-15, HTTP 200). It is a reimplementation note in the same role as the Warsmash
+`CAbility*` sources this repository already cites, and it documents the retail data as authoritative
+where the two disagree.
+
+- Contract: TFT `AUin` is `CAbilityDreadLordInferno` (parent `ANin`, ROC), a **point-target** simple
+  spell with no channel, whose blast is owned by a delayed impact thinker.
+- Field meaning (the table the note gives, in `war3map.w3a` ids):
+  - `Uin1` / `DataA` - impact damage;
+  - `Uin2` / `DataB` - the summoned Infernal's timed life (**not** `Dur`);
+  - `Uin3` / `DataC` - seconds of impact delay before the blast and the summon (0 = immediate, "no
+    thinker");
+  - `Dur` / `HeroDur` - the **stun** lengths, applied as the shared `Bstu` buff ("Storm Bolt /
+    Volcano"), not as summon life;
+  - `Area` - blast radius; `UnitID` - the summoned unit; `BuffID` (`BNin`) - the infernal's
+    presentation buff and explicitly **not** the stun buff.
+- Data flow: `S_InfernoLand` -> `S_SpellDamage(DataA) + Bstu(Dur/HeroDur) in Area` -> `S_SummonAt(
+  UnitID, DataB) + BTLF`. "Missing UnitID logs and skips the summon; damage/stun still apply."
+- Stock `ANin` L1: `DataA` 50, `DataB` 360, `DataC` 1, `Dur` 4, `HeroDur` 2, `Area` 250, cost 175,
+  range 900. The CASC `AbilityData.slk` row (`AUin`: `Area1` 250, `Rng1` 900, `Dur1` 4, `HeroDur1` 2,
+  `Cost1` 175, `DataA1` 50, `DataB1` 180, `DataC1` 1, `UnitID1` `ninf`, `BuffID1` `BNin`) agrees with
+  it on every field the port reads.
+
+Map half (`war3map.w3a`, `war3map-recovered.j` - **not** engine-external): all **96** `AUin` rows this
+map ships set `Uin1` 0 (no damage), `Uin3` 0 (immediate), `Uin4` `h0C5` and `Uin2` 0.01 (a 0.01 s
+summon), with `aare` 405..1100 and `adur` 0.2..3.5 (`ahdu` a tenth of it), and `abuf` `BPSE`. The
+script's cast sites are all one shape: a `Player(4)` dummy created at the target point and ordered
+`IssuePointOrderById(d,OrderId("dreadlordinferno"),x,y)` (`:7121`, `:9782`, `:9845`, ...). So the map
+uses the ability as an area stun with no damage and no lasting summon, which is exactly the shape the
+port models: the stun in `aare` for `adur`/`ahdu`, the inert `h0C5` summon with its timed life, and a
+refusal when a row would need impact damage, a delay or a weapon-carrying summon.
+
+### engine-external:ability-level-natives — `UnitRemoveAbility`, `IncUnitAbilityLevel`
+
+- `common.j` :18739 `native UnitRemoveAbility takes unit whichUnit, integer abilityId returns
+  boolean` - "true if the removal was successful (hero did have this ability before), false
+  otherwise"; documented exceptions: building ability codes are treated as equivalent (`AHbu`/`ANbu`),
+  and removing a non-interrupt ability while it is being cast can leave the caster unresponsive.
+  Neither applies to the rows a handler removes here.
+- `common.j` :17785 `native IncUnitAbilityLevel takes unit whichUnit, integer abilcode returns
+  integer`, with `@bug IncUnitAbilityLevel can increase an abilities level to maxlevel+1` (:17774) and
+  the level natives' own note that they "cannot be used to add/learn or remove/unlearn an ability"
+  (:17788, on `SetUnitAbilityLevel`).
+- The map's uses: `lXt` `:58822-:58823` / `Fgt` `:12620-:12621` add and immediately remove the
+  `Abrf`-based pair `A0V2`/`A0V3` (the two forms of the `H0BX`/`H0BY` boss; **no** `bearform` order
+  exists anywhere in the script), `IncUnitAbilityLevel(u,$41305638)` at `:13908` raises the `Aimp`
+  row `A0V8` (`alev` 2) that five reads test with `==2`, and `SetUnitAbilityLevel` writes the
+  write-only `A0V9` (`alev` 3) at `:12622`, `:58826`, `:58828`.
+
+### The targeted-as column: `UnitData.slk` `targType`
+
+- The row is the object editor's "Combat - Targeted As" (`war3map.w3u` `utar`), one of eight words
+  over the table's 836 rows. Read from the installed CASC 3.0.1.24371 `Units/UnitData.slk`
+  (`scratch/unitdata.slk`, column `targType`) and cross-checked against the public mirror
+  `theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/UnitData.slk`: `ground` for `Hvwd` `ewsp`
+  `hfoo` `hpea` `hrif` `ndog` `nfgo` `nfro` `nrac` `ogru` `otbk` `ushd`, `structure` for `hbla` `hhou`
+  `hvlt` `ncp2` - the same dump whose `propWin` column checkpoint 28 already reads (and agrees with on
+  all 16 parents).
+- Why it matters: `targets_allow` (Hive 370653) reads the target's targ words, so a body whose type
+  has none cannot be the target of any cast. Checkpoints 17-29 read the parent word from an inline
+  list that omitted `Hvwd` - the hero base of every `H###` body - which is why `lXt`/`Fgt`'s
+  `IssueTargetOrder(t,"frostarmor",<attacker>)` answered `target's targeted-as is unknown`.
