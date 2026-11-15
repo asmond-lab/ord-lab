@@ -235,7 +235,7 @@ fn a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed() {
         (state.combat_log.len(), dealt)
     };
 
-    let (bare_hits, bare_damage) = measure(None);
+    let (_, bare_damage) = measure(None);
     let (_, attack_damage) = measure(Some("A0VQ"));
     assert!(
         attack_damage - bare_damage >= 25_000.0 * 0.9,
@@ -244,15 +244,36 @@ fn a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed() {
         bare_damage
     );
 
-    let (fast_hits, _) = measure(Some("A0IW"));
+    // The attack clock is `episode::attack_interval`; a whole round's hit count no longer isolates
+    // it, because since FOUNDATION checkpoint 30 the map's own on-attack handler runs for `h05C`
+    // (`xQo` :76893, `UnitDamagePointLoc` 250000 in 650 around the row plus the delayed `IHo`), and
+    // its damage lands in the same `combat_log`. Compare the cooldown one attack spends instead, the
+    // way `episode::tests::one_piece_attack_speed_aura_shortens_the_attack_interval` reads it.
+    let spent = |ability: Option<&str>| -> f64 {
+        let mut state = state_with("autonomous", 705);
+        state.army.units.clear();
+        let mut unit = state.make_unit("h05C");
+        if let Some(raw) = ability {
+            unit.abilities.insert(raw.to_owned());
+        }
+        state.army.add(unit).expect("army slot");
+        seed_lane(&mut state, 1, 1.0e12);
+        state.army.units[0].ready = 0.0;
+        let mut combat = RoundCombat::new(&mut state);
+        combat.advance_to(&mut state, 0.5);
+        state.army.units[0].ready
+    };
+    let bare_ready = spent(None);
+    assert!(bare_ready > 0.0, "the unit must attack and spend a cooldown");
+    let fast_ready = spent(Some("A0IW"));
     assert!(
-        fast_hits > bare_hits,
-        "A0IW carries Isx1@1 = 0.25, so it must land more attacks in one round: {fast_hits} vs {bare_hits}"
+        fast_ready < bare_ready,
+        "A0IW carries Isx1@1 = 0.25, so the cooldown it spends must be shorter: {fast_ready} vs {bare_ready}"
     );
-    let extra = fast_hits - bare_hits;
+    let ratio = bare_ready / fast_ready;
     assert!(
-        extra * 8 >= bare_hits,
-        "the count must rise by roughly the 25% Isx1 grants (round-boundary truncation allows a little slack): +{extra} on {bare_hits}"
+        (ratio - 1.25).abs() < 0.02,
+        "the cooldown must shrink by the 25% Isx1 grants: {bare_ready} / {fast_ready} = {ratio}"
     );
 }
 

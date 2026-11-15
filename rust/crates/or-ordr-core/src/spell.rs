@@ -603,6 +603,11 @@ pub struct Caps {
     /// in the row's `aare` and a summon of the row's `UnitID` with its `DataB` timed life; a nonzero
     /// impact damage or impact delay stays unmodelled. See [`WorldHost::inferno`].
     pub inferno: bool,
+    /// FOUNDATION checkpoint 30: `SetUnitFacing`/`SetUnitFacingTimed` of a **script dummy** - the
+    /// facing the port's own dummy then answers to `GetUnitFacing`. A world body keeps refusing the
+    /// write (its facing is the episode's geometry), the same split checkpoint 23 made for a dummy's
+    /// fly height. The `duration` argument is a turn interpolation the port does not animate.
+    pub facing: bool,
 }
 
 impl Caps {
@@ -630,6 +635,7 @@ impl Caps {
         body_pause: false,
         ability_rows: false,
         inferno: false,
+        facing: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -654,6 +660,7 @@ impl Caps {
         body_pause: false,
         ability_rows: false,
         inferno: false,
+        facing: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -678,6 +685,7 @@ impl Caps {
         body_pause: false,
         ability_rows: false,
         inferno: false,
+        facing: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -704,6 +712,7 @@ impl Caps {
         body_pause: false,
         ability_rows: false,
         inferno: false,
+        facing: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -744,6 +753,7 @@ impl Caps {
     pub const CP30: Caps = Caps {
         ability_rows: true,
         inferno: true,
+        facing: true,
         ..Caps::CP29
     };
 }
@@ -2244,6 +2254,30 @@ impl Host for WorldHost<'_> {
                 None => Value::Null,
             },
             "GetUnitTypeId" => Value::Int(st.unit(&arg(0)).map(|u| u.type_id).unwrap_or(0)),
+            "SetUnitFacing" | "SetUnitFacingTimed" => {
+                let target = arg(0);
+                match st.unit(&target).map(|u| u.host_key) {
+                    // FOUNDATION checkpoint 30: a **script dummy's** facing is the VM's own value, the
+                    // same split checkpoint 23 made for a dummy's fly height; `GetUnitFacing` of such a
+                    // dummy already answers it. A world body's facing is the episode's geometry
+                    // (`spell_world` facing the attacker at its target), so a script write to it would
+                    // fight the model and stays unmodelled. The `duration` argument is a turn
+                    // interpolation the port does not animate: the write lands at once.
+                    Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
+                    Some(None) => {
+                        if self.caps.facing {
+                            let facing = r(1);
+                            if let Some(u) = st.unit_mut(&target) {
+                                u.facing = facing;
+                            }
+                        } else {
+                            return Err(VmError::Unsupported(name.to_owned()));
+                        }
+                    }
+                    None => {}
+                }
+                Value::Null
+            }
             "GetUnitAbilityLevel" => Value::Int(st.unit(&arg(0)).and_then(|u| u.abilities.get(&n(1)).copied()).unwrap_or(0)),
             "UnitAddAbility" | "SetUnitAbilityLevel" => {
                 let (ability, unit) = (n(1), arg(0));
@@ -4023,12 +4057,15 @@ mod tests {
         // return null, and `OrderId2String` returns the empty string for an id with no text form.
         assert_eq!(host.native(&mut ex, &mut vm, "OrderId2String", &[Value::Int(851_983)]).expect("OrderId2String"), text(""));
         assert_eq!(host.native(&mut ex, &mut vm, "UnitId2String", &[Value::Int(type_id("hfoo"))]).expect("UnitId2String"), text(""));
-        // The by-id forms decode an id the port itself handed out; an ability-order id has no order
-        // string here, so it is unmodelled instead of guessed.
-        match host.native(&mut ex, &mut vm, "IssuePointOrderById", &[Value::Null, Value::Int(851_983)]) {
-            Err(VmError::Unsupported(_)) => {}
-            other => panic!("IssuePointOrderById: {other:?}"),
-        }
+        // The by-id forms decode an id the port itself handed out; `attack` is a registered engine
+        // order with no point form the port models, so the call answers the way its string
+        // counterpart does with no caster: false. (Since FOUNDATION checkpoint 30 the point form is
+        // routed as its string counterpart - the map's `dreadlordinferno` casts are all
+        // `IssuePointOrderById` - where checkpoints 25-29 refused it outright.)
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssuePointOrderById", &[Value::Null, Value::Int(851_983)]).expect("IssuePointOrderById"),
+            Value::Bool(false)
+        );
         // FOUNDATION checkpoint 27 routes the immediate form as its string counterpart (a world body
         // answers `metamorphosis` and `holdposition`), so with no caster it answers the way
         // `IssueImmediateOrder` does: no unit, no order, false.
