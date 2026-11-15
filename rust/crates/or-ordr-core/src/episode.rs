@@ -8923,12 +8923,16 @@ mod tests {
         // bodies 0.5, `vat`/`Qat` 2.5), `H095` an unnamed stun, `h03Y`/`h076` an unnamed stun,
         // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166. Checkpoint 33 adds
         // `H08Z`, whose dummy's `A0UE` `AHtb` row is ordered at a body for an unnamed stun, for 70
-        // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust.
+        // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust. Checkpoint 34 adds
+        // nine: `H08J`/`H0B3`/`H0B4`/`H0B5` reach an unnamed stun, `H0B2` the same beside a `B08I`
+        // frost armour, `H0BL`/`H0BO` a `Bslo` slow (0.25), `h04F` the unnamed stun beside a `B08G`
+        // frost armour, and `h04Q` a `B05Y` bloodlust (1.75) - for 80 of the 177.
         assert_eq!(
             with_buffs,
             [
                 ("H05N", stun.clone()),
                 ("H08E", stun.clone()),
+                ("H08J", stun.clone()),
                 ("H08Z", stun.clone()),
                 ("H095", stun.clone()),
                 ("H097", stun.clone()),
@@ -8942,9 +8946,15 @@ mod tests {
                 ("H0A5", stun.clone()),
                 ("H0AY", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("H0B1", stun.clone()),
+                ("H0B2", "\0\0\0\0:Stun,B08I:FrostArmor { armor: 0.0 }".to_owned()),
+                ("H0B3", stun.clone()),
+                ("H0B4", stun.clone()),
+                ("H0B5", stun.clone()),
                 ("H0BD", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("H0BE", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("H0BK", "\0\0\0\0:Stun,B06C:Bloodlust { attack_speed: -2.25 }".to_owned()),
+                ("H0BL", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
+                ("H0BO", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
                 ("H0BX", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
                 ("H0BY", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
                 ("H0BZ", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
@@ -8974,7 +8984,9 @@ mod tests {
                 ("h041", stun.clone()),
                 ("h047", stun.clone()),
                 ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
+                ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
                 ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h05F", stun.clone()),
