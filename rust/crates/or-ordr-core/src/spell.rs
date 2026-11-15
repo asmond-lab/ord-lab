@@ -2112,17 +2112,17 @@ pub struct WorldUnit {
 /// `h04B` (`FFF` :11827) at `SetUnitMoveSpeed` and the `h0BH` dummy, and `h06A` (`typF` :78547) at the
 /// `e0MB` dummy its timer creates.
 pub const SAMPLED_CLEAN: [&str; 177] = [
-    "H05N", "H08E", "H08J", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H",
-    "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BL", "H0BK", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL",
-    "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A",
-    "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
-    "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L",
-    "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E", "h04F",
-    "h04G", "h04H", "h04I", "h04U", "h04Q", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S",
-    "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L",
-    "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K",
-    "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0B7",
-    "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+    "H05N", "H08E", "H08J", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G",
+    "H09H", "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO",
+    "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W",
+    "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q",
+    "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I",
+    "h03J", "h03K", "h03L", "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047",
+    "h048", "h04E", "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
+    "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I",
+    "h07J", "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J",
+    "h09K", "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC",
+    "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
     "h0CP",
 ];
 
