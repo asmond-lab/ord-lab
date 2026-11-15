@@ -8764,7 +8764,6 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(residual, expected, "every dispatched handler's remaining rollbacks, pinned");
-        panic!("CP32REPORT TIMERS={with_timers:?}\nCP32REPORT RESIDUAL={residual:?}\nCP32REPORT BUFFS={with_buffs:?}");
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
         // locations) adds `H08W`, `h03J`, `h05S`, `h05V`; checkpoint 22 (unit events, body state,
@@ -8778,16 +8777,20 @@ mod tests {
         // 78 of the 148 dispatch and start a timer on this lane (FOUNDATION checkpoint 30: the
         // inferno and level-row handlers are most of the 41 new ones); checkpoint 31 adds the five
         // it finishes - `h02E` (the `stop` order), `h03B` and `h09M`/`h0CE` (an `AOae` aura row) and
-        // `h03Z` - of which four start a timer here, for 82 of the 153.
+        // `h03Z` - of which four start a timer here, for 82 of the 153. Checkpoint 32 adds the five
+        // of its thirteen that reach a timer on this lane - `H095` (`Eht` :10670, the flying dummy's
+        // 60-unit test) and the hero-bonus readers `H09A`/`H0AY`, `H09D`, `H09E` and `H0AE`, plus
+        // `h05I`/`h0A6`/`h0BC` from the `e01J` creation - for 91 of the 166.
         assert_eq!(
             with_timers,
             [
-                "H05N", "H08E", "H08W", "H08Y", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD", "H0BE", "H0BK",
-                "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y",
-                "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04G", "h04U", "h058", "h059",
-                "h05C", "h05F", "h05S", "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I",
-                "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0B7", "h0BF", "h0BI", "h0BM", "h0BQ",
-                "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM", "h0CP",
+                "H05N", "H08E", "H08W", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
+                "H0AE", "H0AY", "H0B1", "H0BD", "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y",
+                "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046",
+                "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S", "h05V", "h06V", "h071", "h077", "h07I",
+                "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0",
+                "h0A1", "h0A3", "h0A6", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+                "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -8806,17 +8809,25 @@ mod tests {
         // five it finishes: `h02E` (`Mjo` :20743) reaches an unnamed stun, `h03Z` (`tht` :70912) the
         // same, `h03B` (`CBt` :7739) a `Bslo` slow beside its `A06N` aura, and `h09M` (`t1o`
         // :70129) / `h0CE` (`F1o` :11114) a `B07E` frost armour beside `A109`, for 60 of the 153.
+        // Checkpoint 32 adds nine: `H09A`/`H0AY`/`H09D`/`H09E` reach a `Bslo` slow (the two `XOo`
+        // bodies 0.5, `vat`/`Qat` 2.5), `H095` an unnamed stun, `h03Y`/`h076` an unnamed stun,
+        // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166.
         assert_eq!(
             with_buffs,
             [
                 ("H05N", stun.clone()),
                 ("H08E", stun.clone()),
+                ("H095", stun.clone()),
                 ("H097", stun.clone()),
                 ("H098", stun.clone()),
+                ("H09A", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+                ("H09D", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
+                ("H09E", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
                 ("H09G", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("H09H", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("H09I", "B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
                 ("H0A5", stun.clone()),
+                ("H0AY", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("H0B1", stun.clone()),
                 ("H0BD", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("H0BE", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
@@ -8845,6 +8856,7 @@ mod tests {
                 ("h03L", stun.clone()),
                 ("h03O", stun.clone()),
                 ("h03V", stun.clone()),
+                ("h03Y", stun.clone()),
                 ("h03Z", stun.clone()),
                 ("h041", stun.clone()),
                 ("h047", stun.clone()),
@@ -8854,9 +8866,11 @@ mod tests {
                 ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h05F", stun.clone()),
                 ("h05G", stun.clone()),
+                ("h05I", "Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h06U", "\0\0\0\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h06V", stun.clone()),
                 ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
+                ("h076", stun.clone()),
                 ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
@@ -8866,6 +8880,7 @@ mod tests {
                 ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h0BB", stun.clone()),
+                ("h0BC", stun.clone()),
                 ("h0BM", stun.clone()),
                 ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
