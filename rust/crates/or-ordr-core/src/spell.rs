@@ -45,6 +45,10 @@ pub const WORLD_NATIVES: &[&str] = &[
     "CreateUnitAtLoc",
     "UnitApplyTimedLife",
     "SetUnitUserData",
+    "GetUnitCurrentOrder",
+    "OrderId",
+    "String2OrderIdBJ",
+    "GetIssuedOrderId",
     "GetUnitUserData",
     // FOUNDATION checkpoint 16.
     "GetRandomReal",
@@ -251,6 +255,15 @@ pub fn type_id(raw: &str) -> i32 {
     raw.bytes().fold(0u32, |acc, b| (acc << 8) | u32::from(b)) as i32
 }
 
+/// `OrderId(s)` / `UnitId(s)` (common.j): the first four bytes big-endian, 0 when shorter.
+fn order_id(raw: &str) -> i32 {
+    let b = raw.as_bytes();
+    if b.len() < 4 {
+        return 0;
+    }
+    i32::from_be_bytes([b[0], b[1], b[2], b[3]])
+}
+
 /// The permissive host `main` runs under: world natives return their declared zero value,
 /// `CreateUnit*` records a VM unit, and every call is counted for the audit.
 struct InitHost {
@@ -287,6 +300,10 @@ impl Host for InitHost {
             // string keeps the permissive declared zero during initialisation (the 1.30+ multi-byte
             // rule is not modelled; the world host refuses it).
             "StringHash" => Value::Int(a.first().and_then(|s| crate::jass_vm::string_hash(&s.string())).unwrap_or(0)),
+            "OrderId" => Value::Int(order_id(&a.first().map(Value::string).unwrap_or_default())),
+            "String2OrderIdBJ" => Value::Int(order_id(&a.first().map(Value::string).unwrap_or_default())),
+            "GetUnitCurrentOrder" | "GetIssuedOrderId" => Value::Int(0),
+            "OrderId2String" => Value::Str(Arc::from("")),
             "DefineStartLocation" => {
                 st.start_locs.insert(a.first().map(Value::int).unwrap_or(-1), (a.get(1).map(Value::real).unwrap_or(0.0), a.get(2).map(Value::real).unwrap_or(0.0)));
                 Value::Null
