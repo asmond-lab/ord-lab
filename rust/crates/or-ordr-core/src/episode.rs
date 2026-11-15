@@ -8401,7 +8401,7 @@ mod tests {
         let key = lane_key(0, state.line[0].sid);
         let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
         let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
-        assert_eq!(row.prop_window, Some(60.0f32.to_radians()), "a fresh row stands in its base row");
+        assert_eq!(row.prop_window, Some(65.0f32.to_radians()), "a fresh row stands in its own `uprw`");
         let mut lane = BTreeMap::new();
         let busy = 64f32.to_radians();
         combat.spell_apply(&mut state, vec![Effect::PropWindow { target: Body::Lane(0), key, value: busy }], &mut lane, 10.0, "test", None);

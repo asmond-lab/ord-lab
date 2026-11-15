@@ -967,3 +967,129 @@ The 400-dispatch sample named it eight times: `IssueImmediateOrder metamorphosis
   strings stay unmodelled.
 * The non-hero side of the duration rule is refused: `ahdu` is the morph's length only for a
   hero-type caster in both cited readings, so a non-hero caster rolls back.
+## Checkpoint 28 (2026-11-15): the window a body stands in, and a tie that cannot reach a number
+
+### The lever this batch was aimed at
+
+Checkpoint 27 closed on depth rather than completions: 82 handlers of the 400-dispatch sample never
+roll back, and the census's two largest *small* items were `MathRound of an exact half` (12 mentions,
+checkpoint 18 had refused the tie for want of evidence) and `GetUnitPropWindow` (6 mentions, held
+back at checkpoint 23 for want of the row that carries it). This batch takes both, plus the
+correction the second one forced.
+
+### 1. `GetUnitPropWindow` / `SetUnitPropWindow`: the map's own busy flag
+
+**What the engine answers** (`engine-external:prop-window`). common.j :17073-:17079: "Returns a
+unit's propulsion window angle in radians"; :17014-:17037 `SetUnitPropWindow(u, radians)`: "A
+propulsion window of 0 makes the unit unable to move at all. A propulsion window of 180 will force
+it to start moving as soon as the command is given ... setting a unit's prop window to 0 will
+prevent it from attacking." :17098-:17108 is the odd one out - `GetUnitDefaultPropWindow` returns
+the default **in degrees**, and jassdoc says so explicitly ("the odd case in the asymmetric prop
+window API"). Blizzard.j :8380-:8390 `SetUnitPropWindowBJ(u, degrees)` clamps its argument to
+[1, 359] and multiplies by `bj_DEGTORAD`; `GetUnitPropWindowBJ` :8396 multiplies back by
+`bj_RADTODEG`. The pair is therefore radians at the native and degrees at the BJ wrapper.
+
+**The correction.** Checkpoints 22 and 23 read the `war3map.w3u` field `ucpt` as the prop window and
+stopped there because "0.225 is not degrees". `ucpt` is not the window at all: it is the unit's
+**cast point**, the animation delay before a spell leaves (`ucbs`, "cast backswing", sits beside it
+in the same rows). This map's `ucpt` values are 0.0, 0.1, 0.125, 0.2 and 0.225 s - timings, and
+`h0F5`, a casting dummy that never turns or moves, carries `ucpt` 0.0 while `h013` carries 0.225.
+The window's field is **`uprw`**, which 93 of this map's types override: 65° for 89 of them, 180°
+for 3 and 1° for 1. `UnitMetaData.slk` (same mirror, `tools/widgetizer/Input/UnitMetaData.slk`)
+settles both ids: the row `ID=uprw` carries `slk=UnitData`, `field=propWin` - the very column
+`UnitData.slk` holds the window in - while `ID=ucpt` carries `slk=UnitWeapons`, a weapon/cast
+timing, as does `ucbs`. A type that overrides nothing stands in its parent's
+`propWin`, the `UnitData.slk` column (`crate::unit::BASE_PROP_WINDOW_ROWS`, public mirror
+`theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/UnitData.slk`, the repository
+`BASE_WEAPON_ROWS` already cross-checks `UnitWeapons.slk` against): 60° for 731 of the table's 836
+rows, 61° for the 76 `u`-prefixed undead ones, and all 16 of this map's parents are 60° except
+`ushd` at 61°. Both sources are degrees, so `MapData::spell_prop_window` converts once and answers
+radians - the native's unit.
+
+**What the map does with it.** All 8 reads are the same guard, `GetUnitPropWindow(u)*bj_RADTODEG !=
+64.` (`:7749`, `:17235`, `:27600`, `:31079`, `:32920`, `:74553`, `:77516`, `:77572`), three of them
+on the body being attacked (`GetTriggerUnit()`: a lane row or the stage); and all 8 writes are
+`SetUnitPropWindowBJ(u,64.)` on the next line of the taken branch. So the map keeps a per-unit busy
+flag in the engine's own field: a fresh body answers 60° (not 64), the script sets 64° while its
+animation machine runs, and the next attack's guard reads 64 and takes the other branch.
+
+| piece | answer | why it is not invention |
+|---|---|---|
+| `GetUnitPropWindow` of a world body (`Caps::prop_window`) | the value a write in this dispatch set, else the body's own: `uprw`, or the parent's `propWin`, in radians | the cited native; the data is the map's own row plus the engine's base row |
+| `SetUnitPropWindow` of a world body | recorded as the body's window and reported as [`Effect::PropWindow`]; the episode keeps it per body key so a later dispatch reads it | the engine keeps the value on the unit, and the map's own guard is what reads it back |
+| a script dummy | still refused, both natives | a dummy has no movement gate in the port and the script reads no dummy's window (all 8 reads are `GetTriggerUnit()`) |
+| the movement gate itself | not modelled | a 0° window stops a unit attacking *in the engine*; the port's lane damage is not per-attack, so a body's attack contribution does not read the window. Residual, recorded below |
+
+### 2. `MathRound` of an exact half
+
+Checkpoint 18 left the tie unmodelled because no registered source states the engine's rule, and
+that is still true. What changed is what the value can reach. The script has exactly six `MathRound`
+sites (`:16100`, `:16137`, `:32443`, `:35799`, `:53855`, `:74159`), and every one is the same
+shape: `set X=MathRound(K*I2R($ff)*.01)`, then `if X<0 ... elseif X>$ff ...` clamp, then `X` as the
+**alpha** argument of `SetUnitVertexColor`. Nothing reads a vertex colour back, the port models
+`SetUnitVertexColor` as a presentation no-op, and no other value flows from those locals. So neither
+reading of the tie can move a simulated number, which is the argument checkpoint 18 already used to
+answer `GetSoundFileDuration` with 0. The tie rounds away from zero (the `R2I(r + 0.5)` /
+`R2I(r - 0.5)` idiom the community's `Round` libraries use), and
+`tests::the_math_round_sites_feed_only_the_vertex_colour` pins all six sites - a seventh, or one
+whose value reaches a damage number, would make the answer a different claim. The change is in the
+VM (`jass_vm.rs`), so no `Caps` field switches it: the checkpoint-27 column of the same measurement
+already contains it.
+
+### The measurement (probe run 43719471847, spell tests 43719745138)
+
+* The 400-dispatch sample goes **82 -> 84**, `added=["H05N","H0A5"]`, `dropped=[]`. Both are the
+  same `lWF` :58764 body, whose only rollback was `MathRound of an exact half` inside a timer.
+* Two blockers leave the census without finishing a handler - the same *depth* shape checkpoints 25
+  and 26 recorded:
+
+  | handler | function | line | CP27 | CP28 | next blocker |
+  |---|---|---|---|---|---|
+  | H090 | `xpF` | :77495 | 0 | **270** | `UnitAddAbility A0SK on a dummy`, `timer:UnitAddAbility A04R on a world unit` |
+  | h02U | `wAF` | :74534 | 0 | **310** | `timer:UnitAddAbility A04R on a world unit` |
+  | h03L | `JWF` | :17210 | 0 | **360** | `dummy e03O carries abilities` |
+  | h0CI | `SVo` | :27581 | 0 | **284** | `UnitAddAbility A0H9 on a dummy`, `timer:dummy e0L3 carries abilities` |
+  | h040 | `oJt` | :62793 | 324 | **394** | `timer:GetUnitDefaultAcquireRange` (6) |
+  | h058 / h07Z | `nXo` | :61752 | 168 | **200** | `timer:BlzPauseUnitEx of a world unit` |
+  | h0A2 | `X3o` | :32699 | 54 | **368** | `timer:BlzPauseUnitEx of a world unit` (32) |
+  | h032 / h09Y | `XFo` / `BsF` | :32874 / :7349 | 360 | 360 | `timer:dummy e04T carries abilities` - a base they never reached before |
+  | h09W | `Ogo` | :23368 | 372 | 372 | `timer:UnitAddAbility A17P on a dummy` and two more |
+  | h0A6 | `tmF` | :71034 | 200 | 200 | `timer:dummy e01J carries abilities` |
+  | h03B / h084 | `CBt` / `xsF` | :7739 / :77555 | 0 | 0 | `timer:BlzPauseUnitEx` + a dummy base, i.e. earlier in the same handler |
+
+* The census's `timer:BlzPauseUnitEx of a world unit` rises 27 -> 28 (H090/h03B/h084/h058/h07Z/h0A2
+  reach it further in), and `GetUnitDefaultAcquireRange` appears for the first time (h040) - the next
+  two small items, named rather than guessed.
+* Episode pins did not move: no handler that newly dispatches fires in the story or lane path the
+  suite walks, and the full `or-ordr-core` suite is green.
+
+### Inside an episode
+
+* `Effect::PropWindow` is applied per body key (`EpisodeState::spell_prop_windows`), and
+  `spell_world` presents `spell_prop_now` - the write if there is one, else the type's window, with
+  a live morph's form type deciding the base. `episode::tests::a_prop_window_write_survives_into_the_next_attack`
+  pins that the *next* attack's world shows the value, and that another body does not.
+* The layer test `a_bodys_prop_window_is_read_and_the_scripts_write_lands_on_it` pins both data
+  paths in one world: the lane row is `mv[1]` = `o00I`, which carries its own `uprw` 65°, and the
+  stage is `n000`, whose parent `nfgo` gives the 60° base row. It also pins the write (64° comes
+  back as 64°) and the refusal under `Caps::CP27`;
+  `the_prop_window_is_the_types_uprw_or_its_parents_propwin` pins the data itself: `h013` -> `hrif`
+  60°, `o032`'s own `uprw` 65°, `ushd` 61° at the table, and `ucpt` read as the cast point it is.
+
+### Residuals recorded
+
+* The window's own effect is not modelled: a 0° window prevents a unit from attacking in the
+  engine, and the port's lane damage is not a per-attack model, so a body the script freezes still
+  contributes to the lane. The value is a script-owned number the port answers, not a gate it
+  applies.
+* `SetUnitPropWindow` on a script dummy is refused (nothing in this script writes one, and a dummy
+  has no movement gate to apply it to), as is `GetUnitPropWindow` of one.
+* A body's window is per body *instance*: the stage key is per stage body (`stage_body_key`), so a
+  new stage starts at its type's window, and a morph reads its form's `uprw`/`propWin`.
+* `GetUnitDefaultPropWindow` is still unmodelled; the port could answer it from the same table in
+  degrees, but nothing in this script reads it.
+* `MathRound`'s tie rule is still not evidenced for the engine. The answer is safe only by the
+  site argument above; a handler that rounds a tie into a number would have to be refused, and none
+  exists in this script.
+* A tie is answered for every configuration, including the pinned one, because the change is in the
+  VM rather than behind a `Caps` field (the same shape as checkpoint 23's trigger object).

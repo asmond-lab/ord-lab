@@ -3395,7 +3395,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP27);
+        assert_eq!(LAYER_CAPS, Caps::CP28);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -3786,10 +3786,12 @@ mod tests {
         // `h013` overrides no window; its parent `hrif` is the 60° base row.
         assert!(map.field("h013", "uprw").is_none());
         assert_eq!(map.spell_prop_window("h013"), Some(60.0f32.to_radians()));
-        // ... and what it does carry as `ucpt` is a cast point, not an angle.
+        // ... and what it does carry as `ucpt` is a cast point, not an angle: `UnitMetaData.slk`
+        // (`theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/UnitMetaData.slk`) maps `uprw` to
+        // `UnitData`'s `propWin` and `ucpt` to `UnitWeapons`, and its values here are 0.0-0.225 s.
+        assert!(map.field("h013", "uprw").is_none() && map.field("h013", "ucpt").is_some());
         let ucpt = map.real_or("h013", "ucpt", -1.0);
         assert!((0.0..1.0).contains(&ucpt), "ucpt {ucpt} is an animation timing");
-        assert!(map.field("h013", "ucbs").is_some(), "the cast backswing beside it");
         // The map's own overrides are degrees: 65° for 89 types, 180° for 3, 1° for 1.
         assert_eq!(map.spell_prop_window("o032"), Some(65.0f32.to_radians()));
         // The undead base row is the one parent that is not 60°.
@@ -3803,7 +3805,8 @@ mod tests {
     /// FOUNDATION checkpoint 28: `GetUnitPropWindow` answers the body's window in radians and
     /// `SetUnitPropWindow` lands on the body as [`Effect::PropWindow`], which the same dispatch then
     /// reads back. The map's own write is `SetUnitPropWindowBJ(u,64.)` - 64° as the native takes it -
-    /// and its next guard is `GetUnitPropWindow(u)*bj_RADTODEG != 64.`, i.e. 60° for a fresh body.
+    /// and its next guard is `GetUnitPropWindow(u)*bj_RADTODEG != 64.`, i.e. the type's own window
+    /// (65° for the lane type, 60° for the stage's base row) on a body nothing has written.
     #[test]
     fn a_bodys_prop_window_is_read_and_the_scripts_write_lands_on_it() {
         let layer = layer_for_tests();
@@ -3816,12 +3819,24 @@ mod tests {
         let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
         let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
         let mut ex = Exec { prog: &layer.prog };
+        let map = MapData::global().expect("map");
+        // The lane row is the round-1 lane type (`mv[1]` = `o00I`), which carries its own `uprw`
+        // 65°; the stage is `n000`, whose parent `nfgo` gives the 60° base row. Both are degrees in
+        // the .w3u and radians at the native, so the read converts once.
+        let lane_window = map.spell_prop_window(&map.round_unit(1).expect("lane type")).expect("lane window");
+        assert_eq!(lane_window, 65.0f32.to_radians());
         {
             let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP28);
-            for body in [lane, stage] {
-                let window = host.native(&mut ex, &mut vm, "GetUnitPropWindow", &[Value::Handle(body)]).expect("window");
-                assert_eq!(window, Value::Real(60.0f32.to_radians()), "a fresh body stands in its base row");
-            }
+            assert_eq!(
+                host.native(&mut ex, &mut vm, "GetUnitPropWindow", &[Value::Handle(lane)]).expect("window"),
+                Value::Real(lane_window),
+                "the lane row's own uprw"
+            );
+            assert_eq!(
+                host.native(&mut ex, &mut vm, "GetUnitPropWindow", &[Value::Handle(stage)]).expect("window"),
+                Value::Real(60.0f32.to_radians()),
+                "the stage body stands in its parent's base row"
+            );
             // `call SetUnitPropWindowBJ(pBt,64.)`: Blizzard.j :8380-:8390 clamps and converts.
             let busy = Value::Real(64f32.to_radians());
             host.native(&mut ex, &mut vm, "SetUnitPropWindow", &[Value::Handle(lane), busy.clone()]).expect("write");
