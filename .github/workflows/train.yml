@@ -1,0 +1,121 @@
+name: Train
+
+# Training and evaluation run on the repository's own Windows GPU/CPU box, registered as the
+# self-hosted runner labelled `ord-lab`. They do not run on push: a learning run takes hours and
+# rewrites a checkpoint, so it is started by hand (`workflow_dispatch`) or by the weekly schedule.
+#
+# The promotion order is enforced by the CLI itself, not by this file: `train` refuses a
+# difficulty whose lower difficulty has no passing holdout log, so a mistake here cannot skip a
+# rung. `--prior-log` carries that evidence between steps.
+
+on:
+  workflow_dispatch:
+    inputs:
+      difficulty:
+        description: "Map difficulty (easy, normal, hard, hell, god, nightmare)"
+        required: true
+        default: easy
+      seed_start:
+        description: "First training seed"
+        required: true
+        default: "2000"
+      episodes:
+        description: "Training episodes per pass"
+        required: true
+        default: "100"
+      generations:
+        description: "CEM generations"
+        required: true
+        default: "30"
+  schedule:
+    # 18:00 UTC is 03:00 KST: the box is idle, and a finished run is waiting by morning.
+    - cron: "0 18 * * *"
+
+concurrency:
+  # One training run at a time. A second dispatch waits rather than fighting for the target
+  # directory and the checkpoint file.
+  group: train-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  train:
+    name: train ${{ github.event.inputs.difficulty || 'easy' }}
+    runs-on: [self-hosted, Windows, X64, ord-lab]
+    timeout-minutes: 1440
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versions
+        run: |
+          rustc --version
+          cargo --version
+
+      # The citation tests skip when this file is absent, so a silent skip must not pass as CI.
+      - name: Confirm the map unpack is present
+        run: |
+          if (-not (Test-Path "../waves/ordr-2331-rules/unpack/war3map.w3u")) {
+            throw "the map unpack is missing; the citation tests would skip"
+          }
+        shell: pwsh
+
+      - name: Build
+        run: cargo build --workspace --release --locked
+
+      - name: Train
+        shell: pwsh
+        run: |
+          $difficulty = "${{ github.event.inputs.difficulty }}"
+          if (-not $difficulty) { $difficulty = "easy" }
+          $seedStart = "${{ github.event.inputs.seed_start }}"
+          if (-not $seedStart) { $seedStart = "2000" }
+          $episodes = "${{ github.event.inputs.episodes }}"
+          if (-not $episodes) { $episodes = "100" }
+          $generations = "${{ github.event.inputs.generations }}"
+          if (-not $generations) { $generations = "30" }
+
+          $policy = "_artifacts/policy_$difficulty.json"
+          New-Item -ItemType Directory -Force -Path "_artifacts" | Out-Null
+
+          ./target/release/or-ordr-cli.exe train `
+            --difficulty $difficulty `
+            --seed-start $seedStart `
+            --episodes $episodes `
+            --generations $generations `
+            --out $policy
+
+      - name: Evaluate on the holdout
+        shell: pwsh
+        run: |
+          $difficulty = "${{ github.event.inputs.difficulty }}"
+          if (-not $difficulty) { $difficulty = "easy" }
+          $log = "_artifacts/eval_$difficulty.jsonl"
+
+          ./target/release/or-ordr-cli.exe eval `
+            --difficulty $difficulty `
+            --seed-start 3000 `
+            --episodes 20 `
+            --policy "_artifacts/policy_$difficulty.json" `
+            --selection argmax `
+            --out $log
+
+          Get-Content $log | Select-Object -Last 1
+
+      # The checkpoint and the holdout log are the run's product.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: train-${{ github.event.inputs.difficulty || 'easy' }}-${{ github.run_id }}
+          path: rust/_artifacts/
+          if-no-files-found: warn
+          retention-days: 90
