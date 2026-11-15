@@ -84,6 +84,26 @@ impl Default for CemConfig {
     }
 }
 
+impl CemConfig {
+    /// Confine the Gaussian draw to [`crate::linear::action_dependent_slots`].
+    ///
+    /// The scope is derived from the feature map alone (no episode, no walk, no policy), so this is
+    /// the same search over the same policy class with the inert half of the vector frozen at
+    /// `0.0`: a slot every legal action shares cancels in softmax, and a draw on it only dilutes
+    /// the draw that does matter.
+    ///
+    /// # Why it is not the default
+    ///
+    /// The project contract pins the training path to `search_slots = None` (full width) and
+    /// forbids fixing the range from a walk or a known policy; `tests/learning_contract.rs` pins the
+    /// CLI line that does it. Turning this on is therefore a contract decision, not a code change,
+    /// and it arrives as an explicit constructor so that a run which uses it says so.
+    pub fn action_scoped(mut self) -> Self {
+        self.search_slots = Some(crate::linear::action_dependent_slots().to_vec());
+        self
+    }
+}
+
 fn unit_normal(seed: u64, generation: usize, candidate: usize, index: usize) -> f64 {
     let mixed = seed
         .wrapping_mul(0x9e37_79b9_7f4a_7c15)
@@ -647,6 +667,39 @@ mod tests {
             argmax_episode(&mut sim, &policy, 8).expect("episode"),
             "the argmax of the same policy always wins"
         );
+    }
+
+    #[test]
+    fn the_scoped_config_confines_the_draw_to_the_action_slots() {
+        // The default stays full-width: the contract pins `search_slots = None`.
+        assert!(CemConfig::default().search_slots.is_none());
+        let scoped = CemConfig::default().action_scoped();
+        let slots = scoped.search_slots.expect("a scoped config names its slots");
+        assert_eq!(slots, crate::linear::action_dependent_slots().to_vec());
+        assert!(slots.iter().all(|slot| *slot < crate::linear::FEATURE_WIDTH));
+        assert!(
+            slots.len() < crate::linear::FEATURE_WIDTH,
+            "the scope must be a real reduction, not the whole width"
+        );
+        // A masked draw keeps the out-of-scope slots at exactly zero, which is what makes the
+        // reduction free: nothing the scope drops can change a relative logit.
+        let mean = vec![0.0; crate::linear::FEATURE_WIDTH];
+        let mask = mask_for(crate::linear::FEATURE_WIDTH, Some(slots.as_slice())).expect("mask");
+        let sample = sample_candidate_masked(
+            &mean,
+            1.0,
+            7,
+            0,
+            0,
+            Some(mask.as_slice()),
+        );
+        for (slot, value) in sample.iter().enumerate() {
+            if slots.contains(&slot) {
+                assert!(value.is_finite(), "slot {slot}");
+            } else {
+                assert_eq!(*value, 0.0, "slot {slot} is out of scope");
+            }
+        }
     }
 
     #[test]

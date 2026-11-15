@@ -29,7 +29,7 @@
 //! name list verbatim (the checkpoint identifier). Do not "fix" either side: either change breaks
 //! checkpoint compatibility.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use or_ordr_core::episode::Difficulty;
@@ -361,6 +361,17 @@ struct Tables {
 }
 
 const EXTRA_ACTIONS: [&str; 2] = ["buy_h0ax", "buy_h0al"];
+/// Actions the mask can offer that have no slot of their own anywhere in the schema.
+///
+/// [`EXTRA_ACTIONS`] must stay at two, so `buy_h0aw` cannot join it: those two names are one-hot
+/// slots inside the golden-pinned 1,016 values, and a third entry would shift every later block.
+/// It does not need a slot to be learnable, because its price already reaches the shared
+/// `action:gold_cost`/`action:wood_cost` rows through [`action_cost`]: 3,500 gold and 5 lumber
+/// against `buy_h0ax`'s 100, so the policy can tell the two purchase rows apart. Without this
+/// entry the mask offered the ticket (`env.rs` `build_mask` `h0aw_tickets > 0`), the decoder
+/// accepted it (`ActionKind::BuyH0Aw`), and the learner silently refused it: a legal purchase the
+/// policy could never make.
+const UNSLOTTED_ACTIONS: [&str; 1] = ["buy_h0aw"];
 /// Actions the policy may choose that have no slot in the frozen 1,016-value oracle block.
 ///
 /// [`EXTRA_ACTIONS`] must not grow: those two names are one-hot slots inside the golden-pinned
@@ -787,6 +798,11 @@ pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
         "buy_h06f" => (cost("CHEAP_COST"), 0.0),
         "buy_h0ax" => (cost("H0AX_COST"), 0.0),
         "buy_h0al" => (cost("H0AL_COST"), 0.0),
+        // `env::buy_h0aw`: `state.gold -= 3500`, `state.lumber -= 5` (`OCF` :22436-:22459). The
+        // learner tables carry no `costs` row for it, so the two numbers are written here and
+        // pinned by `action_cost`'s test rather than left at 0.0, which would have made the row
+        // look free in the shared cost slots.
+        "buy_h0aw" => (3_500.0, 5.0),
         "trait_engineering" => (0.0, 1.0),
         _ => {
             if let Some(ability) = action.strip_prefix("fuse:") {
@@ -819,9 +835,68 @@ pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
     }
 }
 
-/// Fail-closed filter identical to `linear_policy.action_supported`.
+/// `kc_cast:<ability>` (a self cast) or `kc_cast:<ability>:<x>:<y>` (a point cast).
+///
+/// `env.rs` emits both shapes for the 도움소 casts (`A0BZ` nuke, `A07W`/`A081`/`A07T`/`A07U` point
+/// casts, `A0UY` mana potion, `A082`) and `ActionKind::KcCast` decodes both. The ability is a
+/// four-character rawcode; a point cast carries the map's own aim point formatted `{:.1}`, so the
+/// two numbers have to parse. There is no ability table for these in the learner data, so this
+/// checks the shape and leaves which abilities exist to the mask, which is the authority for
+/// legality.
+fn kc_cast_supported(rest: &str) -> bool {
+    let parts: Vec<&str> = rest.split(':').collect();
+    match parts.as_slice() {
+        [ability] => ability.len() == 4,
+        [ability, x, y] => ability.len() == 4 && x.parse::<f32>().is_ok() && y.parse::<f32>().is_ok(),
+        _ => false,
+    }
+}
+
+/// Fail-closed filter identical to `linear_policy.action_supported`, extended with the token
+/// families the script actually emits.
+///
+/// # Why the extensions exist
+///
+/// The list was lifted from the Python oracle's `action_supported`, whose vocabulary predates the
+/// `autonomous` profile. The port emits and decodes more than that list knows, so `prioritize` - the
+/// only place the learner builds its legal set - deleted legal actions before the policy ever saw
+/// them. `examples/learner_reach_probe.rs` measures it: `kc_cast:*` (eight aims x five abilities)
+/// and `alchemy:*` were dropped at every state, and `wisp_probe`'s winning priority order cannot be
+/// replayed against the filtered list. This is not the feature-collapse defect priced in
+/// `notes/MODELLED_SCOPE_GAPS.md` (collapsing options did not change the win rate); a dropped token
+/// is not a collapsed one, it is unreachable, and no weight can bring it back.
+///
+/// Deliberately still refused: `gamble`. The mask offers it next to `gamble_h06B` as the same shop
+/// row (`env.rs` inserts both from one `gamble("h06B", 200, 1)` call), and `gamble_h06B` is the
+/// canonical token - it carries the `action:kind:gamble_h06B` slot while `gamble` has no slot at
+/// all. Keeping both would double that shop's share of the softmax without adding a decision.
 pub fn action_supported(action: &str) -> bool {
     let tables = tables();
+    if let Some(rest) = action.strip_prefix("kc_cast:") {
+        return kc_cast_supported(rest);
+    }
+    if let Some(uid) = action.strip_prefix("alchemy:") {
+        return uid.parse::<u32>().is_ok();
+    }
+    if let Some(cast) = action.strip_prefix("open_bundle:") {
+        // `berry::BUNDLE_BOX_SPELLS` is the map's own ten-cast list (`uyo` :23214-:23246).
+        return or_ordr_core::berry::BUNDLE_BOX_SPELLS
+            .iter()
+            .any(|(id, _)| *id == cast);
+    }
+    if let Some(tid) = action.strip_prefix("berry_shop:title:") {
+        return tid
+            .parse::<i64>()
+            .is_ok_and(|tid| or_ordr_core::berry::BERRY_TITLE_COSTS.iter().any(|(id, _)| *id == tid));
+    }
+    if let Some(code) = action.strip_prefix("quest:") {
+        // The quest catalogue is `env::QUEST_SPECS`, which is private to core; the mask only emits
+        // a code it holds, so a non-empty code is the shape check here.
+        return !code.is_empty();
+    }
+    if matches!(action, "open_chest" | "unique_dig" | "parse_glyph") {
+        return true;
+    }
     if let Some(raw) = action.strip_prefix("select_wisp:") {
         return tables.select_raws.iter().any(|candidate| candidate == raw);
     }
@@ -902,6 +977,7 @@ pub fn action_supported(action: &str) -> bool {
     }
     if tables.action_kinds.iter().any(|kind| kind == action)
         || EXTRA_ACTIONS.contains(&action)
+        || UNSLOTTED_ACTIONS.contains(&action)
         || VOCAB_ONLY_ACTIONS.contains(&action)
         || NAVI_ACTIONS.contains(&action)
         || HELD_ITEM_ACTIONS.contains(&action)
@@ -1059,6 +1135,171 @@ pub fn prioritize(actions: impl IntoIterator<Item = ActionId>) -> Vec<ActionId> 
         .collect();
     unique.sort_by_cached_key(|action| sort_key(action.as_str()));
     unique
+}
+
+/// One probe observation, with everything a state-x-action row reads either off or on.
+///
+/// `Observation::default()` is the all-zero state. `rich = true` turns on each resource the
+/// interaction block multiplies, one unit whose `id` is 1 (the uid every probe action names) and a
+/// non-empty army, so a row that is `resource * action` shows its nonzero side instead of hiding
+/// at zero.
+fn probe_observation(rich: bool) -> Observation {
+    let mut observation = Observation::default();
+    if !rich {
+        return observation;
+    }
+    let tables = tables();
+    let raw = tables
+        .unit_catalog
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "h000".to_owned());
+    observation.gold = 4_000.0;
+    observation.wood = 20.0;
+    observation.held_wisps = 60.0;
+    observation.select_wisps = 5.0;
+    observation.line_count = 10.0;
+    observation.army_size = 30.0;
+    observation.wildcard_charges = 2.0;
+    observation.rare_left = 2.0;
+    observation.boss = true;
+    observation.high_made = 3.0;
+    observation.fusions_total = 30.0;
+    observation.kompu = 10.0;
+    observation.high_stock = 2.0;
+    observation.trait_points = 3.0;
+    observation.story_stage = 7.0;
+    observation.ifct_lv = 1.0;
+    observation.army = vec![raw.clone()];
+    observation.units = vec![UnitObs {
+        id: 1,
+        raw,
+        ability_levels: BTreeMap::new(),
+        speed: 320.0,
+        in_story: true,
+        order_move: true,
+    }];
+    observation.casting_uids = vec![1];
+    observation
+}
+
+/// One action per token family the mask can emit, so a probe row exists for every action shape.
+fn probe_actions() -> Vec<String> {
+    let tables = tables();
+    let mut actions: Vec<String> = Vec::new();
+    actions.extend(tables.action_kinds.iter().cloned());
+    actions.extend(EXTRA_ACTIONS.iter().map(|name| (*name).to_owned()));
+    actions.extend(UNSLOTTED_ACTIONS.iter().map(|name| (*name).to_owned()));
+    actions.extend(VOCAB_ONLY_ACTIONS.iter().map(|name| (*name).to_owned()));
+    actions.extend(NAVI_ACTIONS.iter().map(|name| (*name).to_owned()));
+    actions.extend(HELD_ITEM_ACTIONS.iter().map(|name| (*name).to_owned()));
+    actions.extend(E01A_ACTIONS.iter().map(|name| (*name).to_owned()));
+    actions.push(E015_ACTION.to_owned());
+    actions.push(FORTUNE_ACTION.to_owned());
+    actions.push(CLOCK_ACTION.to_owned());
+    actions.push("navi:random".to_owned());
+    actions.push("warehouse:ao_toggle".to_owned());
+    actions.push("select_wisp".to_owned());
+    for raw in &tables.select_raws {
+        actions.push(format!("select_wisp:{raw}"));
+    }
+    for name in &tables.hidden_catalog {
+        actions.push(format!("hidden:{name}"));
+    }
+    for ability in tables.fuse_index.keys() {
+        actions.push(format!("fuse:{ability}"));
+    }
+    for uid in &tables.research_catalog {
+        actions.push(format!("research:{uid}"));
+    }
+    for spell in &tables.exchange_spells_v25 {
+        actions.push(format!("exchange:{spell}"));
+    }
+    for spell in &tables.trait_spells {
+        actions.push(format!("trait:{spell}@1"));
+    }
+    for spell in &tables.nv_trait_actions {
+        actions.push(format!("trait:{spell}@1"));
+    }
+    for raw in tables.board_index.keys() {
+        actions.push(format!("wildcard_board:{raw}"));
+    }
+    for token in [
+        "wildcard:1",
+        "reroll:1",
+        "recycle:1",
+        "stop:1",
+        "move:1:oc",
+        "sell:rare:1",
+        "quest_swap:0",
+        "quest_swap:1",
+        "quest_swap:2",
+        "warehouse:store:1",
+        "warehouse:take:1",
+        "berry_shop:skin:h003:1",
+        "berry_shop:title:39",
+        "kc_cast:A0BZ:0.0:0.0",
+        "kc_cast:A0UY",
+        "alchemy:1",
+        "open_chest",
+        "open_bundle:A14A",
+        "unique_dig",
+        "parse_glyph",
+        "quest:Q003",
+    ] {
+        actions.push(token.to_owned());
+    }
+    actions
+}
+
+/// Every feature slot whose value can depend on which legal action the policy picks.
+///
+/// # What this measures
+///
+/// Softmax sees one row per legal action. A slot that holds the same value in every row adds the
+/// same constant to every logit, so it cancels: no weight on it can reorder two actions. A large
+/// part of the first 1,016 oracle slots is that kind - every observation scalar, and the 262-slot
+/// army-count block, are copied into every action's row - so `cem`'s Gaussian draw over all
+/// `FEATURE_WIDTH` slots spends that share of its noise on dimensions no weight can use. This
+/// function names the slots that are *not*: the ones where some pair of action rows disagrees.
+///
+/// It is derived from the feature map alone - the layout, the catalogues the one-hots are cut from,
+/// and one action per token family - so it needs no episode, no walk and no policy. That matters:
+/// the project contract forbids fixing the CEM search range with a known policy or a walk, and a
+/// name-derived mask is not trustworthy either (the oracle name list is documented as misaligned
+/// with the value layout in this module's own docs).
+///
+/// Both probes are used: the all-zero state and a state with every interaction resource turned on.
+/// A `resource * action` row is 0 for every action in the first and nonzero for its own action in
+/// the second, so the union over the two covers it.
+///
+/// # What it does not prove
+///
+/// A slot outside the result is action-independent *for these probe observations*. A resource that
+/// only the live game can raise would hide its row, so the set is offered as an opt-in search
+/// scope (`CemConfig::action_scoped`) and the training path keeps the full-width default.
+pub fn action_dependent_slots() -> &'static [usize] {
+    static SLOTS: OnceLock<Vec<usize>> = OnceLock::new();
+    SLOTS.get_or_init(|| {
+        let actions = probe_actions();
+        let mut union: BTreeSet<usize> = BTreeSet::new();
+        for rich in [false, true] {
+            let observation = probe_observation(rich);
+            let rows: Vec<Vec<f64>> = actions
+                .iter()
+                .map(|action| feature_values(&observation, action))
+                .collect();
+            let Some(first) = rows.first() else {
+                continue;
+            };
+            for slot in 0..first.len() {
+                if rows.iter().skip(1).any(|row| row[slot] != first[slot]) {
+                    union.insert(slot);
+                }
+            }
+        }
+        union.into_iter().collect()
+    })
 }
 
 fn one_hot_into(values: &mut Vec<f64>, names: &[String], target: &str) {
@@ -2481,6 +2722,8 @@ mod tests {
     #[test]
     fn unsupported_actions_are_rejected() {
         for action in [
+            // The alias half of the `h06B` shop row: `gamble_h06B` carries the identity slot, so
+            // the alias must stay out or the shop would be offered twice (see `action_supported`).
             "gamble",
             "fuse:NOTARECIPE",
             "research:NOPE",
@@ -2495,6 +2738,18 @@ mod tests {
             "sell:rare:nope",
             "trait:NOPE:7",
             "wildcard_board:nope",
+            // The extended families stay fail-closed on a malformed token.
+            "kc_cast",
+            "kc_cast:",
+            "kc_cast:A0BZ:",
+            "kc_cast:A0BZ:x:0.0",
+            "kc_cast:A0BZ:1.0",
+            "kc_cast:TOOLONG:1.0:2.0",
+            "alchemy:uid",
+            "open_bundle:NOPE",
+            "berry_shop:title:41",
+            "berry_shop:title:x",
+            "quest:",
         ] {
             assert!(!action_supported(action), "{action} must be unsupported");
         }
@@ -2518,6 +2773,99 @@ mod tests {
         ] {
             assert!(action_supported(action), "{action} must be supported");
         }
+    }
+
+    /// Every token family the autonomous mask emits is in the policy's vocabulary.
+    ///
+    /// This is the reachability contract, and it fails for the same reason the `NAVI_ACTIONS` test
+    /// above does: a token the mask offers, the decoder accepts and the filter refuses is not a
+    /// slow choice, it is an impossible one. The shapes below are copied from `env.rs`'s
+    /// `build_mask` (`kc_cast:A0BZ:{:.1}:{:.1}`, `alchemy:<uid>`, `open_bundle:<cast>`,
+    /// `berry_shop:title:<tid>`, `quest:<code>`, and the three single tokens).
+    #[test]
+    fn every_script_cast_and_item_family_is_selectable() {
+        let mut positive: Vec<String> = vec![
+            "open_chest".to_owned(),
+            "unique_dig".to_owned(),
+            "parse_glyph".to_owned(),
+            "alchemy:7".to_owned(),
+            "buy_h0aw".to_owned(),
+            "quest:Q003".to_owned(),
+        ];
+        for ability in ["A0BZ", "A07W", "A081", "A07T", "A07U"] {
+            for step in 0..8 {
+                let x = f64::from(step) * 900.0;
+                positive.push(format!("kc_cast:{ability}:{x:.1}:0.0"));
+            }
+        }
+        for ability in ["A0UY", "A082"] {
+            positive.push(format!("kc_cast:{ability}"));
+        }
+        for (cast, _) in or_ordr_core::berry::BUNDLE_BOX_SPELLS {
+            positive.push(format!("open_bundle:{cast}"));
+        }
+        for (tid, _) in or_ordr_core::berry::BERRY_TITLE_COSTS {
+            positive.push(format!("berry_shop:title:{tid}"));
+        }
+        for action in &positive {
+            assert!(
+                action_supported(action),
+                "{action} is offered by the mask but missing from the policy vocabulary"
+            );
+        }
+        // `prioritize` is where the drop happens: every one of them has to survive it too, and
+        // the order has to be deterministic (the textual class sorts by the whole token).
+        let ordered = prioritize(positive.iter().map(|token| ActionId::new(token.as_str())));
+        assert_eq!(ordered.len(), positive.len(), "prioritize dropped a legal token");
+        let mut again = ordered.clone();
+        again.sort_by_cached_key(|action| sort_key(action.as_str()));
+        assert_eq!(again, ordered, "the priority key must be a total order");
+    }
+
+    /// The scope `CemConfig::action_scoped` hands the search is a reduction, and it keeps every
+    /// slot that can separate two actions.
+    #[test]
+    fn the_action_dependent_slots_drop_the_shared_constant_block() {
+        let slots = action_dependent_slots();
+        assert!(!slots.is_empty(), "a scope that names nothing is not a search");
+        assert!(
+            slots.len() < FEATURE_WIDTH,
+            "the scope must be narrower than the width"
+        );
+        assert!(slots.windows(2).all(|pair| pair[0] < pair[1]), "sorted");
+        assert!(slots.iter().all(|slot| *slot < FEATURE_WIDTH));
+        // The ten state scalars are copied into every action's row, so they cancel in softmax.
+        for slot in 0..10 {
+            assert!(
+                !slots.contains(&slot),
+                "slot {slot} is a shared state scalar and cannot reorder two actions"
+            );
+        }
+        // The `action:kind:advance` one-hot (49 + 1) is what separates `advance` from the rest.
+        assert!(slots.contains(&50), "the advance one-hot must be in scope");
+        // Every interaction row is `resource * action`, so it is action-dependent by construction.
+        for slot in 1016..1016 + INTERACTION_TERMS.len() {
+            assert!(slots.contains(&slot), "interaction slot {slot} must be in scope");
+        }
+    }
+
+    /// `buy_h0aw`'s price is the only signal it has, so a wrong pair makes the row look free.
+    #[test]
+    fn the_h0aw_ticket_costs_what_the_episode_charges() {
+        let observation = Observation::default();
+        assert_eq!(action_cost("buy_h0aw", &observation), (3_500.0, 5.0));
+        // It differs from both sibling purchases in the shared cost slot, which is what makes the
+        // row distinguishable without a one-hot of its own.
+        assert_ne!(
+            action_cost("buy_h0aw", &observation),
+            action_cost("buy_h0ax", &observation)
+        );
+        let rich = rich_observation();
+        assert_ne!(
+            feature_values(&rich, "buy_h0aw"),
+            feature_values(&rich, "buy_h0ax"),
+            "the ticket row must not be the `buy_h0ax` row"
+        );
     }
     #[test]
     fn the_story_interaction_uses_the_attack_token_not_advance() {
