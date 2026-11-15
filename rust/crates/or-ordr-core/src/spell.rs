@@ -325,6 +325,27 @@ pub fn world_natives_cp26() -> Vec<&'static str> {
     out
 }
 
+/// FOUNDATION checkpoint 27: no new native name. The metamorphosis cast is
+/// `IssueImmediateOrder(u,"metamorphosis")` / `IssueImmediateOrderById(u,OrderId("metamorphosis"))`,
+/// and both natives are already listed - `IssueImmediateOrder` in [`WORLD_NATIVES`] and
+/// `IssueImmediateOrderById` in [`CP25_NATIVES`]. What the checkpoint adds is an *answer* for one
+/// order string on a world body ([`Caps::body_metamorphosis`]), the same kind of widening as
+/// checkpoint 26's `Caps::body_order`. So this list is empty and [`world_natives_cp27`] is
+/// [`world_natives_cp26`]; it exists so the chain test keeps one link per checkpoint.
+pub const CP27_NATIVES: &[&str] = &[];
+
+/// [`world_natives_cp26`] with the checkpoint-27 natives added (reporting only; see
+/// [`CP27_NATIVES`]).
+pub fn world_natives_cp27() -> Vec<&'static str> {
+    let mut out = world_natives_cp26();
+    for name in CP27_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// FOUNDATION checkpoint 22 (extended at checkpoint 23 and 24): which of the newer world natives
 /// [`WorldHost`] answers.
 ///
