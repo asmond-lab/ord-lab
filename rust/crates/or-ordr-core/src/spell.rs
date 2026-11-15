@@ -1060,14 +1060,16 @@ pub struct WorldUnit {
 /// Checkpoint 24 re-measured under `Caps::CP24` and found the same 78: the stage-script answers
 /// (`CreateUnit` of a stage body, `A904`/`A04Q` on one, `GetPlayerController`) are not on any
 /// on-attack handler's path, so the batch's value is the stage body's real subscription, not more
-/// dispatched handlers. Checkpoint 25 re-measured under `Caps::CP25` and again found the same 78 (the
-/// same names, none added and none dropped): the order-id arms close every `OrderId` rollback the
-/// sample hit, but each handler that reaches `OrderId` also reaches a native the port still does not
-/// model (`GetUnitCurrentOrder` of a body, an attribute bonus read, an unmodelled dummy base), so no
-/// handler completes where it did not before. The set is pinned exactly because that is a
+/// dispatched handlers. Checkpoint 25 re-measured under `Caps::CP25` and found **80**: the order-id
+/// arms close every `OrderId` rollback the sample used to hit, and the by-id decoder (which now
+/// names the ids the script itself computed, not just the six registered engine orders) lets two
+/// more handlers finish - `H0CL` and `h00U`, both of which ride the `frostarmor`/`bloodlust` by-id
+/// casts the port already models. Every other handler that names a checkpoint-25 native still
+/// reaches a native the port does not model (`GetUnitCurrentOrder` of a body, an attribute-bonus
+/// read, an unmodelled dummy base), so it stays out. The set is pinned exactly because that is a
 /// measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 78] = [
-    "H08W", "H093", "H0BV", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
+pub const SAMPLED_CLEAN: [&str; 80] = [
+    "H08W", "H093", "H0BV", "H0CL", "h00U", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
     "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
     "h02X", "h02Y", "h033", "h034", "h03H", "h03I", "h03J", "h03K", "h03S", "h03U", "h043", "h044",
     "h045", "h04H", "h04I", "h04U", "h055", "h05D", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W",
