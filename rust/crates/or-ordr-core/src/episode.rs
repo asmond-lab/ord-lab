@@ -8619,6 +8619,9 @@ mod tests {
         ]
         .into_iter()
         .collect();
+        println!("CP31PIN residual={residual:?}");
+        println!("CP31PIN timers={with_timers:?}");
+        println!("CP31PIN buffs={with_buffs:?}");
         assert_eq!(residual, expected, "every dispatched handler's remaining rollbacks, pinned");
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
@@ -8769,8 +8772,10 @@ mod tests {
         );
         let mut berserked = BTreeMap::new();
         combat.spell_apply(&mut state, hit(), &mut berserked, 10.0, "test", None);
-        assert!((berserked[&0] - plain[&0] * 1.1).abs() < 1e-6, "{:?} vs {:?}", plain, berserked);
-        assert!((state.spell_damage_increase(key, 10.0) - 0.1).abs() < 1e-9);
+        // `damage_taken` is an f32, so the factor is 0.1 as the engine would hold it; compare
+        // against the same f32 value rather than a decimal literal.
+        assert!((berserked[&0] - plain[&0] * (1.0 + f64::from(0.1f32))).abs() < 1e-6, "{:?} vs {:?}", plain, berserked);
+        assert!((state.spell_damage_increase(key, 10.0) - f64::from(0.1f32)).abs() < 1e-9);
         // Past the buff's expiry the hit is the plain one again.
         let mut expired = BTreeMap::new();
         combat.spell_apply(&mut state, hit(), &mut expired, 400.0, "test", None);

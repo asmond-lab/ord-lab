@@ -4256,7 +4256,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP30);
+        assert_eq!(LAYER_CAPS, Caps::CP31);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
