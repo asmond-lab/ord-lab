@@ -94,6 +94,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # `*.w3x` is git-ignored, so the map is not in the checkout. The runner box holds the
+      # authoritative copy outside the repository, and the provenance hash in every eval log names
+      # its sha256, so a wrong or stale map fails verification instead of scoring silently.
+      - name: Place the map where the tests hash it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = 'C:\Users\123\Documents\Warcraft III\Maps\Download\ORDR_S2_2.331[R].w3x'
+          $target = '..\waves\ordr-2331-rules\map.w3x'
+          if (-not (Test-Path $source)) { throw "the map is missing at $source" }
+          New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+          Copy-Item -Force $source $target
+          (Get-FileHash $target -Algorithm SHA256).Hash
+
       # The pinned toolchain is named in `rust/rust-toolchain.toml` (1.93.1). `rustup` installs
       # missing components and the MSVC target from that file on demand; this step only makes sure
       # a toolchain is actually present, and fails early with a readable message when it is not.
