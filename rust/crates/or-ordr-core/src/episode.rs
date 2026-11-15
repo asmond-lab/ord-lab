@@ -8350,10 +8350,14 @@ mod tests {
         // Checkpoint 25 adds `H0CL` (`wLo` :74791) and `h00U` (`vmo` :74266): both cast bloodlust by
         // id (`IssueTargetOrderById(dummy,OrderId("bloodlust"),target)`), which the order-id arms
         // only decode once the script's own literals are in the table. `H0CL`'s row carries
-        // `Blo1` 0 (a bloodlust whose only content is the buff) and `h00U`'s 3.6.
+        // `Blo1` 0 (a bloodlust whose only content is the buff) and `h00U`'s 3.6. Checkpoint 28 adds
+        // `H05N`/`H0A5` (`lWF` :58764), the two the `MathRound` tie finishes: they reach an `Awfb`
+        // row with no `abuf`, i.e. the unnamed stun the port already models.
         assert_eq!(
             with_buffs,
             [
+                ("H05N", stun.clone()),
+                ("H0A5", stun.clone()),
                 ("H0CL", "B09H:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),

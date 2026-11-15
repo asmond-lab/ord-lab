@@ -1060,11 +1060,12 @@ already contains it.
 * The census's `timer:BlzPauseUnitEx of a world unit` rises 27 -> 28 (H090/h03B/h084/h058/h07Z/h0A2
   reach it further in), and `GetUnitDefaultAcquireRange` appears for the first time (h040) - the next
   two small items, named rather than guessed.
-* Episode pins moved once, and honestly: `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`
-  gains `H05N` and `H0A5` at the head of its list, because the two handlers the tie finishes are
-  lane handlers that dispatch on the counted lane and start their own timers (`lWF` :58764). No
-  other pin moved - the story/lane numbers, the buff kinds and the goldens are unchanged - and the
-  full `or-ordr-core` suite is green (323 passed, 0 failed, 9 ignored).
+* Episode pins moved, and honestly: `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`
+  gains `H05N` and `H0A5` in both of its lists, because the two handlers the tie finishes are lane
+  handlers (`lWF` :58764) that dispatch on the counted lane, start their own timers and land an
+  unnamed `Awfb` stun on the row - a buff the port already models, now reached by two more bodies.
+  No other pin moved (story/lane numbers and goldens unchanged), and the full `or-ordr-core` suite
+  is green (323 passed, 0 failed, 9 ignored).
 
 ### Inside an episode
 
