@@ -5772,7 +5772,6 @@ mod tests {
     /// cargo test -p or-ordr-core --lib spell_cp33_probe_lines -- --ignored --nocapture
     /// ```
     #[test]
-    #[ignore]
     fn spell_cp33_probe_lines() {
         let layer = layer_for_tests();
         let max_level = layer.body_ability_levels.clone();
