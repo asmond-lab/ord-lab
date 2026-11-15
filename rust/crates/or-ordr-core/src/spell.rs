@@ -2746,10 +2746,12 @@ impl Host for WorldHost<'_> {
                 // report the same reason their string counterparts do. FOUNDATION checkpoint 27:
                 // the immediate form is now routed as its string counterpart, because a world
                 // body answers one immediate order (`metamorphosis`, and `holdposition` since
-                // checkpoint 26); the point form stays refused.
+                // checkpoint 26). FOUNDATION checkpoint 30: the point form is routed too - the map's
+                // `dreadlordinferno` casts are all `IssuePointOrderById(d,OrderId("dreadlordinferno"),x,y)`.
                 let plain = match name {
                     "IssueTargetOrderById" => "IssueTargetOrder",
                     "IssueImmediateOrderById" => "IssueImmediateOrder",
+                    "IssuePointOrderById" => "IssuePointOrder",
                     _ => return Err(VmError::Unsupported(format!("{name} {order}"))),
                 };
                 let mut by_string = a.to_vec();
