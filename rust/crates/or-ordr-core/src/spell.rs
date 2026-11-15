@@ -107,10 +107,11 @@ pub const A04M: i32 = 0x4130_344d;
 
 /// FOUNDATION checkpoint 22: the natives [`WorldHost`] answers only when the layer's [`Caps`] say
 /// so. They are listed apart from [`WORLD_NATIVES`] on purpose: `WORLD_NATIVES` is the set the
-/// 400-dispatch sample behind [`SAMPLED_CLEAN`] was measured under, and moving it would move every
-/// handler's static verdict without a re-measurement. The pinned configuration therefore stays
-/// exactly as measured; [`WORLD_NATIVES_CP22`] is what the layer would answer with every
-/// checkpoint-22 native on, and the ignored `spell_cp22_report` measures the sample under it.
+/// 400-dispatch sample behind [`SAMPLED_CLEAN`] was historically measured under, so keeping the two
+/// lists apart is what let the checkpoint-22 natives be implemented, compiled and tested while the
+/// pins still described the old configuration. [`LAYER_CAPS`] now selects [`Caps::CP22`] and
+/// [`SAMPLED_CLEAN`] was re-measured under it; the split stays because a future batch needs the same
+/// two-step (implement, measure, flip).
 ///
 /// Citations for each: `TriggerRegisterUnitEvent` common.j :15715, `GetEventDamage` :15724,
 /// `GetEventDamageSource` :15731, `GetIssuedOrderId` :15185, `GetOrderTargetUnit` :15296,
@@ -154,9 +155,9 @@ pub fn world_natives_cp22() -> Vec<&'static str> {
 /// exact sample (`SAMPLED_CLEAN`), and any native that newly lets a path finish changes that
 /// sample's outcome. The authoring host has no Rust toolchain, so the sample cannot be re-measured
 /// there, and shipping a native into the measured configuration blind would either fail the pin or
-/// silently shrink it. The pinned configuration is therefore the default, the new natives are
-/// measured through [`Caps::CP22`] (ignored `spell_cp22_report`), and switching
-/// [`LAYER_CAPS`] is the one-line flip once `SAMPLED_CLEAN` has been refreshed.
+/// silently shrink it. So the natives were implemented behind [`Caps::PINNED`] (the configuration
+/// every existing pin was measured under), the extended sample was measured through CI, and
+/// [`LAYER_CAPS`] then selected [`Caps::CP22`] with the refreshed [`SAMPLED_CLEAN`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caps {
     /// `TriggerRegisterUnitEvent` and the event-data reads (`GetEventDamage`,

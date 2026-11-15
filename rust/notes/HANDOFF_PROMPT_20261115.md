@@ -115,6 +115,11 @@ INVALID-EVIDENCE.md에 있는 과거 Easy 100%/Normal/Hard 결과와 산출물�
   script's own body creation, `Z7F` :34047), `GetUnitPropWindow` (`ucpt` units unresolved), and the
   damage bases (data measured and recorded; area/chain selection would change episode numbers and
   cannot be validated without the suite).
-- Next: run `cargo test --workspace`, then `spell_cp22_report`, refresh `SAMPLED_CLEAN`, flip
-  `LAYER_CAPS` to `Caps::CP22`. After that, let `Z7F` create the stage body so its DAMAGED trigger is
-  the map's own.
+- Done since this line was written: the sample was measured through CI (73 handlers, 19 more than
+  checkpoint 16), `SAMPLED_CLEAN` holds that set, `LAYER_CAPS` is `Caps::CP22`, and `or-ordr-core` is
+  304 passed / 0 failed / 3 ignored. The one rerun command is
+  `cargo test -p or-ordr-core --lib spell_cp22_report -- --ignored --nocapture` (both caps side by
+  side).
+- Next: let `Z7F` (`:34047`) create the stage body so its `EVENT_UNIT_DAMAGED` trigger is the map's
+  own; then the damage bases (`AUcs`/`ACfl`/`AOcl`, and `Awfb` with damage), whose `war3map.w3a` rows
+  are recorded in `SPELL_LAYER_20261115.md` checkpoint 22.
