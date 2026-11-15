@@ -1,16 +1,35 @@
 use std::collections::BTreeMap;
 use std::env;
+use std::path::PathBuf;
 
+use replay_probe::timeline::{fourcc_label, order_from_payload};
 use w3grs::action::Action;
 
-fn fourcc_label(fourcc: &[u8; 4]) -> String {
-    fourcc.iter().rev().map(|b| *b as char).collect()
-}
-
 fn main() {
-    let paths: Vec<String> = env::args().skip(1).collect();
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    if arguments.is_empty() {
+        eprintln!("usage: replay-probe <replay.w3g|dir> [more...]");
+        std::process::exit(2);
+    }
+    // A directory argument is expanded to its `.w3g` files, so a corpus can be tallied in one run
+    // (`replays/nightmare_isekai_clears`).
+    let mut paths: Vec<String> = Vec::new();
+    for argument in &arguments {
+        let candidate = PathBuf::from(argument);
+        if candidate.is_dir() {
+            match replay_probe::timeline::replay_files(&candidate) {
+                Ok(files) if files.is_empty() => {
+                    eprintln!("skip {argument}: no .w3g file");
+                }
+                Ok(files) => paths.extend(files.iter().map(|file| file.display().to_string())),
+                Err(error) => eprintln!("skip {argument}: {error}"),
+            }
+            continue;
+        }
+        paths.push(argument.clone());
+    }
     if paths.is_empty() {
-        eprintln!("usage: replay-probe <replay.w3g> [more.w3g ...]");
+        eprintln!("no replay to probe");
         std::process::exit(2);
     }
 
@@ -78,23 +97,9 @@ fn main() {
                         // the order id as ASCII fourcc bytes in reverse order, so `41 46 36 30` is
                         // `06FA` of `h06FA`. Scan for that fourcc instead of reading a fixed offset:
                         // the coordinate block is always before it and its width varies by target.
-                        if *normalized_opcode == 122 {
-                            let mut best: Option<String> = None;
-                            for window in payload.windows(4) {
-                                if window.iter().all(|b| b.is_ascii_alphanumeric()) {
-                                    let raw =
-                                        fourcc_label(&[window[0], window[1], window[2], window[3]]);
-                                    let plausible = (raw.starts_with('h') || raw.starts_with('H'))
-                                        && raw[1..].chars().all(|ch| ch.is_ascii_alphanumeric())
-                                        || (raw.starts_with('R')
-                                            && raw[1..].chars().all(|ch| ch.is_ascii_digit()));
-                                    if plausible {
-                                        *raw_totals.entry(raw.clone()).or_insert(0usize) += 1;
-                                        best = Some(raw);
-                                    }
-                                }
-                            }
-                            if let Some(order) = best {
+                        if *normalized_opcode == replay_probe::timeline::ORDER_OPCODE {
+                            if let Some(order) = order_from_payload(payload) {
+                                *raw_totals.entry(order.clone()).or_insert(0usize) += 1;
                                 timeline.push((timed.time_ms, order));
                             }
                         }

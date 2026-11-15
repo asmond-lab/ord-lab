@@ -244,6 +244,128 @@ enum Command {
         #[arg(long)]
         verify_log: Option<PathBuf>,
     },
+    /// Print a replay corpus's round-bucketed order timeline: the data the BC trainer is fed.
+    ///
+    /// Reads a `.w3g` file or a directory of them through `replay-probe`'s extractor, maps the
+    /// rounds on the map's own clock (`episode.rs::round_seconds`), and prints each round's ranked
+    /// orders with the action each one maps to. `--order-map` extends the table, so an unmapped
+    /// rawcode this report names can be covered without a rebuild.
+    ReplayTimeline {
+        /// A `.w3g` file or a directory of `.w3g` replays.
+        #[arg(long, default_value = "../replays/nightmare_isekai_clears")]
+        replays: PathBuf,
+        /// Replay slot to read; omitted, each file's dominant slot (the player who ordered most).
+        #[arg(long)]
+        player: Option<u8>,
+        /// Rounds of neighbourhood searched when a round has no recorded order.
+        #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BUCKET_WINDOW)]
+        bucket_window: u32,
+        /// JSON object extending the order -> action table, e.g. {"h0ZZ": "buy_h0ax"}.
+        #[arg(long)]
+        order_map: Option<PathBuf>,
+        /// Write the profile as JSON.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Behaviour-clone the policy from real clear replays (a separate entry point from `train`).
+    ///
+    /// The pure-RL path is untouched: `train` still starts from the zero policy and still takes only
+    /// the map's win/loss. This command also starts from the zero policy, but its supervision is the
+    /// order timeline of a clear corpus and its objective is softmax cross-entropy, so every weight
+    /// is learned from recorded play. The checkpoint it writes is a normal policy JSON, so
+    /// `eval --policy` scores it under the unchanged contract.
+    TrainBc {
+        /// A `.w3g` file or a directory of `.w3g` replays.
+        #[arg(long, default_value = "../replays/nightmare_isekai_clears")]
+        replays: PathBuf,
+        /// Replay slot to read; omitted, each file's dominant slot.
+        #[arg(long)]
+        player: Option<u8>,
+        /// JSON object extending the order -> action table.
+        #[arg(long)]
+        order_map: Option<PathBuf>,
+        /// Map difficulty the clone is trained against: English identifier or the map's label.
+        #[arg(long, default_value = "easy")]
+        difficulty: String,
+        /// Episode mode: `off` (the config `train`/`eval` use) or `isekai` (the mode the corpus was
+        /// recorded in, which opens `isekai_gamble`).
+        #[arg(long, default_value = "off")]
+        mode: String,
+        #[arg(long, default_value_t = 2000)]
+        seed_start: u64,
+        #[arg(long, default_value_t = 8)]
+        episodes: usize,
+        /// Passes over the seed list; the weights carry over between epochs.
+        #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BC_EPOCHS)]
+        epochs: usize,
+        /// One SGD step per labelled decision, not a batch average; far below the REINFORCE rate.
+        #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BC_LEARNING_RATE)]
+        lr: f64,
+        #[arg(long, default_value_t = 2500)]
+        max_steps: usize,
+        /// Decision ceiling per episode; the map's own step budget is the outer bound.
+        #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BC_DECISIONS)]
+        max_decisions: usize,
+        /// Rounds of neighbourhood searched when a round has no recorded order.
+        #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BUCKET_WINDOW)]
+        bucket_window: u32,
+        /// L2 weight decay on the descent direction, in [0, 1).
+        #[arg(long, default_value_t = 0.0)]
+        weight_decay: f64,
+        /// `ordr` (the real map simulator) or `bandit` (a three-action test fixture; not ORDR).
+        #[arg(long, default_value = "ordr")]
+        backend: String,
+        /// Where to write the cloned policy checkpoint.
+        #[arg(long)]
+        out: PathBuf,
+        /// Write the full BC report (per-epoch numbers, mapped and unmapped orders) as JSON.
+        #[arg(long)]
+        report: Option<PathBuf>,
+    },
+    /// Continue a `train-bc` checkpoint with REINFORCE on the train seeds.
+    ///
+    /// The reward is still the map's win/loss only and the ordering gate still applies: only the
+    /// starting weights come from the clone. This is the BC -> RL fine-tune half of the pipeline.
+    TrainBcFt {
+        /// The checkpoint `train-bc` wrote.
+        #[arg(long)]
+        checkpoint: PathBuf,
+        #[arg(long, default_value = "easy")]
+        difficulty: String,
+        /// Episode mode: `off` or `isekai`; use the one the clone was trained under.
+        #[arg(long, default_value = "off")]
+        mode: String,
+        #[arg(long, default_value_t = 2000)]
+        seed_start: u64,
+        #[arg(long, default_value_t = 8)]
+        episodes: usize,
+        #[arg(long, default_value_t = 3)]
+        passes: usize,
+        #[arg(long, default_value_t = 4.0)]
+        lr: f64,
+        /// Return discount γ; the contract default is `1.0` (win/loss only, no survival signal).
+        #[arg(long, default_value_t = 1.0)]
+        discount: f64,
+        /// Batch baseline: `round` (default), `mean` or `loo`.
+        #[arg(long, default_value = "round")]
+        baseline: String,
+        /// Advantage scale: `unit` (default) or `raw`.
+        #[arg(long, default_value = "unit")]
+        advantage_scale: String,
+        #[arg(long, default_value_t = 2500)]
+        max_steps: usize,
+        #[arg(long, default_value_t = DEFAULT_THREADS)]
+        threads: usize,
+        #[arg(long, default_value_t = DEFAULT_MEMORY_BUDGET_GB)]
+        memory_budget_gb: u64,
+        #[arg(long, default_value = "ordr")]
+        backend: String,
+        /// Prior evaluation log (JSONL) proving every lower difficulty passed.
+        #[arg(long)]
+        prior_log: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Report w3u entry counts and the in-place-keying defect under both key modes.
     UnitsCount {
         /// Path to war3map.w3u.
@@ -423,6 +545,89 @@ fn main() -> Result<(), Box<dyn Error>> {
             selection.as_deref(),
             verify_log.as_deref(),
         ),
+        Command::ReplayTimeline {
+            replays,
+            player,
+            bucket_window,
+            order_map,
+            out,
+        } => run_replay_timeline(
+            &replays,
+            player,
+            bucket_window,
+            order_map.as_deref(),
+            out.as_deref(),
+        ),
+        Command::TrainBc {
+            replays,
+            player,
+            order_map,
+            difficulty,
+            mode,
+            seed_start,
+            episodes,
+            epochs,
+            lr,
+            max_steps,
+            max_decisions,
+            bucket_window,
+            weight_decay,
+            backend,
+            out,
+            report,
+        } => run_train_bc(BcRequest {
+            replays: &replays,
+            player,
+            order_map: order_map.as_deref(),
+            difficulty: &difficulty,
+            mode: &mode,
+            seed_start,
+            episodes,
+            epochs,
+            lr,
+            max_steps,
+            max_decisions,
+            bucket_window,
+            weight_decay,
+            backend: &backend,
+            out: &out,
+            report: report.as_deref(),
+        }),
+        Command::TrainBcFt {
+            checkpoint,
+            difficulty,
+            mode,
+            seed_start,
+            episodes,
+            passes,
+            lr,
+            discount,
+            baseline,
+            advantage_scale,
+            max_steps,
+            threads,
+            memory_budget_gb,
+            backend,
+            prior_log,
+            out,
+        } => run_train_bc_ft(BcFtRequest {
+            checkpoint: &checkpoint,
+            difficulty: &difficulty,
+            mode: &mode,
+            seed_start,
+            episodes,
+            passes,
+            lr,
+            discount,
+            baseline: &baseline,
+            advantage_scale: &advantage_scale,
+            max_steps,
+            threads,
+            memory_budget_gb,
+            backend: &backend,
+            prior_log: prior_log.as_deref(),
+            out: &out,
+        }),
         Command::UnitsCount { w3u } => run_units_count(&w3u),
         Command::UnitsDump { w3u, correct, out } => run_units_dump(&w3u, correct, &out),
         Command::FusionDump { script, out } => run_fusion_dump(&script, &out),
@@ -2743,6 +2948,508 @@ fn run_eval_command(
         summary.backend,
         summary.profile_requested,
         summary.profile_ran
+    );
+    Ok(())
+}
+
+/// `order_config` with the episode mode set (`off` or `isekai`).
+///
+/// The BC path trains against the config `train`/`eval` use, except that the corpus was recorded in
+/// the map's `isekai` mode: that is the only switch that opens `isekai_gamble`
+/// (`or-ordr-core/src/env.rs::build_mask_with`), so a clone trained on those replays can be asked to
+/// run in the mode they were played in. Keep `--mode` equal between `train-bc` and `eval`, or the
+/// checkpoint is measured in a mode it did not learn.
+fn order_config_with_mode(difficulty: Difficulty, seed: u64, mode: &str) -> EpisodeConfig {
+    let mut config = order_config(difficulty, seed);
+    config.mode = mode.to_owned();
+    config
+}
+
+fn require_mode(mode: &str) -> Result<(), Box<dyn Error>> {
+    match mode {
+        "off" | "isekai" => Ok(()),
+        other => Err(format!("unknown --mode {other:?}; expected off or isekai").into()),
+    }
+}
+
+/// One replay corpus as the learner consumes it: extracted timelines plus the files that failed.
+struct ReplayCorpus {
+    timelines: Vec<or_ordr_learn::bc::ReplayTimeline>,
+    failures: Vec<(String, String)>,
+}
+
+fn load_replay_corpus(path: &Path) -> Result<ReplayCorpus, Box<dyn Error>> {
+    let files = replay_probe::timeline::replay_files(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if files.is_empty() {
+        return Err(format!("no .w3g replay under {}", path.display()).into());
+    }
+    let mut timelines = Vec::with_capacity(files.len());
+    let mut failures = Vec::new();
+    for file in files {
+        match replay_probe::timeline::parse_file(&file) {
+            Ok(raw) => {
+                let orders: Vec<or_ordr_learn::bc::ReplayOrder> = raw
+                    .events
+                    .iter()
+                    .map(|event| or_ordr_learn::bc::ReplayOrder {
+                        time_ms: event.time_ms,
+                        player_id: event.player_id,
+                        order: event.order.clone(),
+                    })
+                    .collect();
+                timelines.push(or_ordr_learn::bc::ReplayTimeline::from_orders(
+                    file.display().to_string(),
+                    orders,
+                ));
+            }
+            Err(error) => failures.push((file.display().to_string(), error)),
+        }
+    }
+    Ok(ReplayCorpus {
+        timelines,
+        failures,
+    })
+}
+
+/// The built-in order -> action table plus an optional JSON extension.
+fn load_order_map(path: Option<&Path>) -> Result<or_ordr_learn::bc::OrderMap, Box<dyn Error>> {
+    let mut map = or_ordr_learn::bc::OrderMap::simulator();
+    let Some(path) = path else {
+        return Ok(map);
+    };
+    let text = std::fs::read_to_string(path)?;
+    let extra: BTreeMap<String, String> = serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "{}: {error} (expected an object of order -> action)",
+            path.display()
+        )
+    })?;
+    for (order, action) in extra {
+        if !or_ordr_learn::action_supported(&action) {
+            return Err(format!(
+                "{}: {order} -> {action} is not an action token the simulator knows",
+                path.display()
+            )
+            .into());
+        }
+        map.insert(order, action);
+    }
+    Ok(map)
+}
+
+fn run_replay_timeline(
+    replays: &Path,
+    player: Option<u8>,
+    bucket_window: u32,
+    order_map: Option<&Path>,
+    out: Option<&Path>,
+) -> Result<(), Box<dyn Error>> {
+    let corpus = load_replay_corpus(replays)?;
+    for (file, error) in &corpus.failures {
+        eprintln!("skip {file}: {error}");
+    }
+    if corpus.timelines.is_empty() {
+        return Err("no replay could be parsed".into());
+    }
+    let map = load_order_map(order_map)?;
+    let buckets = or_ordr_learn::bc::TimelineBuckets::from_timelines(&corpus.timelines, player);
+    let mapped = buckets.mapped_orders(&map);
+    let unmapped = buckets.unmapped_orders(&map);
+    println!(
+        "replays={} orders={} rounds={} mapped_orders={} unmapped_orders={} window={bucket_window}",
+        buckets.replays,
+        buckets.orders,
+        buckets.buckets.len(),
+        mapped.len(),
+        unmapped.len()
+    );
+    let mut players: Vec<(&u8, &usize)> = buckets.players.iter().collect();
+    players.sort_by(|a, b| b.1.cmp(a.1));
+    let slots: Vec<String> = players
+        .iter()
+        .map(|(slot, count)| format!("{slot}:{count}"))
+        .collect();
+    println!("players(order counts): {}", slots.join(" "));
+    println!("top orders:");
+    for (order, count) in buckets.global.ranked.iter().take(20) {
+        let share = *count as f64 / buckets.orders.max(1) as f64;
+        let action = map.lookup(order).unwrap_or_else(|| "-".to_owned());
+        println!("  {count:>7}  {share:.4}  {order:<6} {action}");
+    }
+    println!("rounds:");
+    for (round, bucket) in &buckets.buckets {
+        let top: Vec<String> = bucket
+            .ranked
+            .iter()
+            .take(4)
+            .map(|(order, count)| format!("{order}x{count}"))
+            .collect();
+        println!("  r{round:<3} orders={:<6} {}", bucket.total, top.join(" "));
+    }
+    if let Some(path) = out {
+        let payload = serde_json::json!({
+            "command": "replay-timeline",
+            "replays": buckets.replays,
+            "orders": buckets.orders,
+            "player": player,
+            "bucket_window": bucket_window,
+            "mapped_orders": mapped,
+            "unmapped_orders": unmapped,
+            "rounds": buckets
+                .buckets
+                .iter()
+                .map(|(round, bucket)| serde_json::json!({
+                    "round": round,
+                    "orders": bucket.total,
+                    "ranked": bucket.ranked,
+                    "sequence": bucket.sequence,
+                }))
+                .collect::<Vec<_>>(),
+        });
+        std::fs::write(path, serde_json::to_vec_pretty(&payload)?)?;
+        println!("wrote the timeline profile to {}", path.display());
+    }
+    Ok(())
+}
+
+struct BcRequest<'a> {
+    replays: &'a Path,
+    player: Option<u8>,
+    order_map: Option<&'a Path>,
+    difficulty: &'a str,
+    mode: &'a str,
+    seed_start: u64,
+    episodes: usize,
+    epochs: usize,
+    lr: f64,
+    max_steps: usize,
+    max_decisions: usize,
+    bucket_window: u32,
+    weight_decay: f64,
+    backend: &'a str,
+    out: &'a Path,
+    report: Option<&'a Path>,
+}
+
+fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>> {
+    let BcRequest {
+        replays,
+        player,
+        order_map,
+        difficulty,
+        mode,
+        seed_start,
+        episodes,
+        epochs,
+        lr,
+        max_steps,
+        max_decisions,
+        bucket_window,
+        weight_decay,
+        backend,
+        out,
+        report,
+    } = request;
+    require_backend(backend)?;
+    let difficulty = parse_difficulty(difficulty)?;
+    require_mode(mode)?;
+    if episodes == 0 {
+        return Err("--episodes must be greater than zero".into());
+    }
+    if epochs == 0 {
+        return Err("--epochs must be greater than zero".into());
+    }
+    if max_decisions == 0 {
+        return Err("--max-decisions must be greater than zero".into());
+    }
+    if !(lr.is_finite() && lr > 0.0) {
+        return Err("--lr must be a positive finite number".into());
+    }
+    if !(0.0..1.0).contains(&weight_decay) {
+        return Err("--weight-decay must be in [0, 1)".into());
+    }
+    let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
+    // The same seed rule `train` carries: a BC rollout drives the simulator, so it may only touch
+    // the train split and never a contaminated range.
+    or_ordr_learn::curriculum::validate_seeds(
+        &seeds,
+        Some(&or_ordr_learn::curriculum::TRAIN_SPLIT),
+    )
+    .map_err(|error| format!("BC seeds rejected: {error}"))?;
+    require_family_gaps(difficulty)?;
+    let corpus = load_replay_corpus(replays)?;
+    for (file, error) in &corpus.failures {
+        eprintln!("skip {file}: {error}");
+    }
+    if corpus.timelines.is_empty() {
+        return Err("no replay could be parsed: nothing to clone".into());
+    }
+    let profile_requested = order_config_with_mode(difficulty, seed_start, mode).profile;
+    let profile_ran = if backend == "ordr" {
+        IMPLEMENTED_PROFILE.to_owned()
+    } else {
+        "bandit".to_owned()
+    };
+    if profile_requested != profile_ran {
+        eprintln!(
+            "warning: requested profile {profile_requested:?} but core implements {profile_ran:?}; \
+             story, quests, held items and the event clock are not simulated"
+        );
+    }
+    let config = or_ordr_learn::bc::BcConfig {
+        epochs,
+        learning_rate: lr,
+        seeds: seeds.clone(),
+        max_steps,
+        max_decisions,
+        bucket_window,
+        weight_decay,
+        player,
+        order_map: load_order_map(order_map)?,
+    };
+    // Zero start: every weight is learned from the replay orders, so no hand-written, encoded or
+    // designer-chosen starting point enters the pipeline.
+    let mut policy = LinearSoftmaxPolicy::new();
+    let bc_report = match backend {
+        "bandit" => {
+            or_ordr_learn::bc::train_bc(&mut policy, &corpus.timelines, &config, |_seed| {
+                BanditSim::new()
+            })?
+        }
+        "ordr" => or_ordr_learn::bc::train_bc(&mut policy, &corpus.timelines, &config, |seed| {
+            EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode))
+        })?,
+        _ => unreachable!("require_backend validated the backend"),
+    };
+    for epoch in &bc_report.epochs {
+        println!(
+            "epoch {}: decisions={} labelled={} unlabelled={} mean_nll={:.6} p_target={:.4} \
+             accuracy={:.4} clears={} |w|={:.4}",
+            epoch.epoch,
+            epoch.decisions,
+            epoch.labelled,
+            epoch.unlabelled,
+            epoch.mean_nll,
+            epoch.mean_target_probability,
+            epoch.accuracy,
+            epoch.clears,
+            epoch.param_l2
+        );
+    }
+    std::fs::write(out, policy.to_json()?)?;
+    println!(
+        "bc cloned {} replays / {} orders ({} rounds) on {} {} seeds for {} epochs -> {}",
+        bc_report.replays,
+        bc_report.orders,
+        bc_report.rounds,
+        difficulty.stage_label(),
+        seeds.len(),
+        epochs,
+        out.display()
+    );
+    println!("mapped orders: {:?}", bc_report.mapped_orders);
+    if !bc_report.unmapped_orders.is_empty() {
+        let mut unmapped: Vec<(&String, &usize)> = bc_report.unmapped_orders.iter().collect();
+        unmapped.sort_by(|a, b| b.1.cmp(a.1));
+        let rows: Vec<String> = unmapped
+            .iter()
+            .take(12)
+            .map(|(order, count)| format!("{order}x{count}"))
+            .collect();
+        println!(
+            "unmapped orders (cover them with --order-map): {}",
+            rows.join(" ")
+        );
+    }
+    if let Some(path) = report {
+        std::fs::write(path, serde_json::to_vec_pretty(&bc_report)?)?;
+        println!("wrote the BC report to {}", path.display());
+    }
+    println!(
+        "summary {}",
+        serde_json::json!({
+            "command": "train-bc",
+            "difficulty_id": difficulty as u8,
+            "epochs": epochs,
+            "seeds": seeds.len(),
+            "labelled": bc_report.labelled(),
+            "note": "behaviour cloning is not promotion evidence: score the checkpoint on the holdout",
+        })
+    );
+    Ok(())
+}
+
+struct BcFtRequest<'a> {
+    checkpoint: &'a Path,
+    difficulty: &'a str,
+    mode: &'a str,
+    seed_start: u64,
+    episodes: usize,
+    passes: usize,
+    lr: f64,
+    discount: f64,
+    baseline: &'a str,
+    advantage_scale: &'a str,
+    max_steps: usize,
+    threads: usize,
+    memory_budget_gb: u64,
+    backend: &'a str,
+    prior_log: Option<&'a Path>,
+    out: &'a Path,
+}
+
+fn run_train_bc_ft(request: BcFtRequest<'_>) -> Result<(), Box<dyn Error>> {
+    let BcFtRequest {
+        checkpoint,
+        difficulty,
+        mode,
+        seed_start,
+        episodes,
+        passes,
+        lr,
+        discount,
+        baseline,
+        advantage_scale,
+        max_steps,
+        threads,
+        memory_budget_gb,
+        backend,
+        prior_log,
+        out,
+    } = request;
+    require_backend(backend)?;
+    let difficulty = parse_difficulty(difficulty)?;
+    require_mode(mode)?;
+    if episodes == 0 {
+        return Err("--episodes must be greater than zero".into());
+    }
+    if passes == 0 {
+        return Err("--passes must be greater than zero".into());
+    }
+    resolve_memory_plan(
+        episodes,
+        memory_budget_gb,
+        &format!(
+            "each pass applies {} update(s) instead of 1 (chunked update cadence)",
+            memory_plan(episodes, memory_budget_gb).chunk_count()
+        ),
+    )?;
+    if !(lr.is_finite() && lr > 0.0) {
+        return Err("--lr must be a positive finite number".into());
+    }
+    if !(discount > 0.0 && discount <= 1.0) {
+        return Err("--discount must be in (0, 1]".into());
+    }
+    let baseline = match baseline {
+        "mean" => Baseline::Mean,
+        "loo" => Baseline::Loo,
+        "round" => Baseline::Round,
+        other => {
+            return Err(format!("unknown --baseline {other:?}; expected mean, loo or round").into())
+        }
+    };
+    let advantage_scale = match advantage_scale {
+        "raw" => AdvantageScale::Raw,
+        "unit" => AdvantageScale::Unit,
+        other => {
+            return Err(format!("unknown --advantage-scale {other:?}; expected raw or unit").into())
+        }
+    };
+    let prior_lines = read_prior_log(prior_log)?;
+    let decision = or_ordr_learn::require_ordered_start(difficulty, prior_lines.as_deref(), false)?;
+    if decision.unordered {
+        eprintln!("{}", or_ordr_learn::UNORDERED_WARNING);
+    }
+    let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
+    or_ordr_learn::curriculum::validate_seeds(
+        &seeds,
+        Some(&or_ordr_learn::curriculum::TRAIN_SPLIT),
+    )
+    .map_err(|error| format!("train seeds rejected: {error}"))?;
+    require_family_gaps(difficulty)?;
+    // The fine-tune continues from the clone. `TrainSpec::initial_mean` stays `None`: it is the CEM
+    // search's starting mean, and REINFORCE does not read it. The reward contract is unchanged, so
+    // `run_training_capped` still refuses anything but the map's win/loss.
+    let mut policy = LinearSoftmaxPolicy::from_json(&std::fs::read_to_string(checkpoint)?)?;
+    let started_l2 = policy
+        .weights
+        .iter()
+        .map(|weight| weight * weight)
+        .sum::<f64>()
+        .sqrt();
+    println!(
+        "bc fine-tune start: |w|={started_l2:.4} from {}",
+        checkpoint.display()
+    );
+    let spec = TrainSpec {
+        difficulty,
+        seeds,
+        passes,
+        max_steps,
+        initial_mean: None,
+        config: ReinforceConfig {
+            learning_rate: lr,
+            discount,
+            baseline,
+            advantage_scale,
+            ..ReinforceConfig::default()
+        },
+    };
+    let (threads, available) = resolve_threads(threads)?;
+    let pool = training_pool(threads)?;
+    eprintln!("threads: {threads} of {available}");
+    let reports = pool.install(|| match backend {
+        "bandit" => {
+            let make = |_seed: u64| BanditSim::new();
+            run_training_capped(&mut policy, &spec, memory_budget_gb, make)
+        }
+        "ordr" => {
+            let make = |seed: u64| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode));
+            run_training_capped(&mut policy, &spec, memory_budget_gb, make)
+        }
+        _ => unreachable!("require_backend validated the backend"),
+    })?;
+    for report in &reports {
+        println!(
+            "pass {}: chunks={} used={} truncated={} grad_l2={:.6} |w|={:.4} delta_l2={:.6} \
+             baseline={:?} scale={:?} mean_rounds={:.2} clears={}",
+            report.pass,
+            report.chunks,
+            report.update.n_used,
+            report.update.n_truncated_excluded,
+            report.update.grad_l2,
+            report.update.param_l2,
+            report.update.param_delta_l2,
+            report.update.baseline,
+            report.update.advantage_scale,
+            report.mean_rounds,
+            report.clears
+        );
+    }
+    std::fs::write(out, policy.to_json()?)?;
+    let final_l2 = policy
+        .weights
+        .iter()
+        .map(|weight| weight * weight)
+        .sum::<f64>()
+        .sqrt();
+    println!(
+        "bc fine-tuned {} on {} seeds ({} passes) -> {}",
+        difficulty.stage_label(),
+        spec.seeds.len(),
+        passes,
+        out.display()
+    );
+    println!(
+        "summary {}",
+        serde_json::json!({
+            "command": "train-bc-ft",
+            "difficulty_id": difficulty as u8,
+            "unordered": decision.unordered,
+            "started_l2": started_l2,
+            "final_l2": final_l2,
+        })
     );
     Ok(())
 }

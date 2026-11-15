@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod backend;
+pub mod bc;
 pub mod cem;
 pub mod curriculum;
 pub mod eval;
@@ -23,6 +24,11 @@ pub mod sim;
 use thiserror::Error;
 
 pub use backend::{backend_status, BackendStatus, Stub as BackendStub};
+pub use bc::{
+    estimated_round, train_bc, BcConfig, BcEpochReport, BcReport, OrderMap, ReplayOrder,
+    ReplayTimeline, RoundBucket, TimelineBuckets, DEFAULT_BC_DECISIONS, DEFAULT_BC_EPOCHS,
+    DEFAULT_BC_LEARNING_RATE, DEFAULT_BUCKET_WINDOW,
+};
 pub use curriculum::{
     can_promote, default_preflight, evaluate_stage, frontier, frontier_with, require_stage_ready,
     run_curriculum, stage_gaps, unit_count_zero, unit_count_zero_live, unit_count_zero_map,
@@ -90,6 +96,11 @@ pub enum LearnError {
     },
     #[error("eval log refused: {0}")]
     BadLog(String),
+    /// A replay corpus that cannot supervise a run: no order at all, or no order the simulator has
+    /// an action for. Separate from [`LearnError::Contract`] because the corpus is an input, not a
+    /// rule violation (`bc::train_bc`).
+    #[error("replay corpus refused: {0}")]
+    Replay(String),
     /// A learning-contract violation (FOUNDATION 2026-11-15): shaping, a non-zero initial policy,
     /// a skipped ordering gate, or a non-win/loss training return.
     #[error("learning contract refused: {0}")]

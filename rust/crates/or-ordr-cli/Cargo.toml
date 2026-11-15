@@ -12,6 +12,10 @@ clap.workspace = true
 serde_json.workspace = true
 or-ordr-core.workspace = true
 or-ordr-learn.workspace = true
+# `.w3g` order timelines for the behaviour-cloning pipeline. The parser stays in the probe crate
+# (the workspace dependency policy keeps `w3grs` out of the learner), so the CLI is the only place
+# that sees a replay file.
+replay-probe = { path = "../replay-probe" }
 # `--threads`: the CLI owns the pool so the flag controls it, not rayon's global default.
 rayon = "1"
 # `play`: the manual GUI. eframe/egui is pure-Rust and needs no system SDK beyond what

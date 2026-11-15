@@ -1,0 +1,1158 @@
+//! Replay-driven behaviour cloning (BC) for the linear softmax policy.
+//!
+//! # What this is for
+//!
+//! Fifteen real Nightmare(이세계) clears sit in `replays/nightmare_isekai_clears/`. A replay cannot
+//! be replayed step by step here -- the map reads the engine RNG (`GetRandomInt`) and a `.w3g` does
+//! not carry that seed -- but it does carry a **time-stamped order log**. This module turns that log
+//! into a supervised target and trains the *same* [`LinearSoftmaxPolicy`] against it by softmax
+//! cross-entropy (NLL) gradient descent. Every weight is learned from data; nothing is hand-written,
+//! encoded from a designer's opinion, or shaped by a reward term.
+//!
+//! # Why this is a separate entry point
+//!
+//! `FOUNDATION 2026-11-15` pins the pure-RL contract in `tests/learning_contract.rs`: the reward is
+//! the map's win/loss only, CEM starts from the zero mean, and the CLI's `train` path carries no
+//! starting policy. This module does not touch any of that. It is reached only through its own
+//! subcommand (`train-bc`), it starts from the zero policy like `train` does, and its supervision is
+//! a replay order distribution rather than a return. The pure RL path keeps rolling out from zero and
+//! taking the map's own +1/-1; a checkpoint this module writes is a normal policy JSON, so
+//! `eval --policy` measures it under the unchanged contract.
+//!
+//! # The pipeline
+//!
+//! 1. **Timeline.** `replay_probe::timeline` extracts `(time_ms, player, order)` from a `.w3g`. This
+//!    module takes those as [`ReplayOrder`]s, so nothing here parses a file and the learner keeps its
+//!    dependency policy (no parser crate).
+//! 2. **Round buckets.** The map's clock is `episode.rs::round_seconds` (35 s per round, 60 s on the
+//!    boss rounds that are multiples of ten), so a command time maps to the round the clearer was
+//!    playing. Each round's orders are counted and ranked, and the round's **priority sequence** (the
+//!    order of first appearance) is kept beside the counts.
+//! 3. **Matching.** At a simulator decision the observation gives the round exactly; the corpus gives
+//!    that round's ranked orders; the round's orders are mapped to simulator action tokens
+//!    ([`OrderMap`]) and the highest-ranked token that is *legal right now* is the label. A round the
+//!    corpus never reached falls back to the nearest recorded round inside `bucket_window`, then to
+//!    the corpus-wide bucket.
+//! 4. **Update.** `dL/dw = sum_i (p_i - y_i) * phi_i` for the legal rows, so the descent step is
+//!    `sum_i (y_i - p_i) * phi_i`, applied through [`LinearSoftmaxPolicy::apply_gradient`] (which
+//!    refuses a non-finite result and restores the previous weights).
+//! 5. **Trajectory.** The labelled action is taken when it is legal (teacher forcing, which is what
+//!    makes the run's gold flow follow the clearer's), otherwise the policy's argmax is taken so the
+//!    episode keeps moving. Only `advance` plays a round, so a state that repeats twice without
+//!    changing forces `advance` -- the same failure mode `reinforce::rollout_argmax` documents.
+//!
+//! # What a BC checkpoint is not
+//!
+//! It is not a promotion result. A clear rate must still come from `eval` on the holdout band; BC
+//! only changes where the weights start before that evaluation (and, optionally, before a REINFORCE
+//! fine-tune through `train-bc-ft`).
+
+use std::collections::BTreeMap;
+
+use or_ordr_core::episode::round_seconds;
+use serde::Serialize;
+
+use crate::curriculum::validate_seeds;
+use crate::linear::{feature_vector_str, ActionId, LinearSoftmaxPolicy, Observation};
+use crate::sim::Sim;
+use crate::LearnError;
+
+/// Default neighbourhood, in rounds, searched when a round has no recorded order.
+pub const DEFAULT_BUCKET_WINDOW: u32 = 3;
+/// Default BC epochs over the train seeds.
+pub const DEFAULT_BC_EPOCHS: usize = 4;
+/// Default BC learning rate. The update is one SGD step per labelled decision, not a batch average,
+/// so this is deliberately far below the REINFORCE `4.0` (`reinforce::LEARNING_RATE`).
+pub const DEFAULT_BC_LEARNING_RATE: f64 = 0.05;
+/// Default decision budget per episode; the map's own `max_steps` (2500) is the ceiling, not the plan.
+pub const DEFAULT_BC_DECISIONS: usize = 512;
+/// Highest round the map can reach; a command time past the whole clock clamps here.
+pub const ROUND_CAP: u32 = 66;
+
+// ---------------------------------------------------------------------------------------------
+// Timeline
+// ---------------------------------------------------------------------------------------------
+
+/// One order from a replay: when it happened, who issued it, and its rawcode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReplayOrder {
+    pub time_ms: u32,
+    pub player_id: u8,
+    pub order: String,
+}
+
+/// One replay's orders, in command order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplayTimeline {
+    /// Where the orders came from (a file name, usually).
+    pub source: String,
+    pub orders: Vec<ReplayOrder>,
+}
+
+impl ReplayTimeline {
+    pub fn new(source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            orders: Vec::new(),
+        }
+    }
+
+    /// Build a timeline from extracted `(time_ms, player_id, order)` rows.
+    pub fn from_orders(source: impl Into<String>, orders: Vec<ReplayOrder>) -> Self {
+        Self {
+            source: source.into(),
+            orders,
+        }
+    }
+
+    /// Highest command time, i.e. a lower bound on the file's game length.
+    pub fn duration_ms(&self) -> u32 {
+        self.orders
+            .iter()
+            .map(|order| order.time_ms)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Orders per player slot.
+    pub fn player_counts(&self) -> BTreeMap<u8, usize> {
+        let mut counts: BTreeMap<u8, usize> = BTreeMap::new();
+        for order in &self.orders {
+            *counts.entry(order.player_id).or_insert(0) += 1;
+        }
+        counts
+    }
+
+    /// The slot that issued the most orders; ties resolve to the smaller slot.
+    pub fn dominant_player(&self) -> Option<u8> {
+        let mut best: Option<(u8, usize)> = None;
+        for (player, count) in self.player_counts() {
+            match best {
+                None => best = Some((player, count)),
+                Some((_, best_count)) if count > best_count => best = Some((player, count)),
+                Some(_) => {}
+            }
+        }
+        best.map(|(player, _)| player)
+    }
+
+    /// This timeline restricted to one slot (`None` keeps everything).
+    pub fn for_player(&self, player: Option<u8>) -> Self {
+        let orders = match player {
+            None => self.orders.clone(),
+            Some(player) => self
+                .orders
+                .iter()
+                .filter(|order| order.player_id == player)
+                .cloned()
+                .collect(),
+        };
+        Self {
+            source: self.source.clone(),
+            orders,
+        }
+    }
+}
+
+/// The round a command time was played in, on the map's own clock (`episode.rs::round_seconds`:
+/// 35 s per round, 60 s on the boss rounds that are multiples of ten).
+///
+/// Round 1 starts at game time 0, which is what `EpisodeState::default` holds, so both sides of the
+/// match count from the same place. A time past the whole clock clamps to [`ROUND_CAP`].
+pub fn estimated_round(time_ms: u32) -> u32 {
+    let target = u64::from(time_ms);
+    let mut elapsed_ms = 0u64;
+    for round in 1..=ROUND_CAP {
+        elapsed_ms += u64::from(round_seconds(round)) * 1000;
+        if target < elapsed_ms {
+            return round;
+        }
+    }
+    ROUND_CAP
+}
+
+/// One round's order distribution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RoundBucket {
+    /// The round this bucket is for; `0` is the corpus-wide bucket.
+    pub round: u32,
+    pub total: usize,
+    /// Distinct orders, most issued first. Ties break on the rawcode so a run is reproducible.
+    pub ranked: Vec<(String, usize)>,
+    /// The same orders in the order the corpus first issued them: the round's priority sequence.
+    pub sequence: Vec<String>,
+}
+
+impl RoundBucket {
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    /// The rank of one rawcode, or `None` when the bucket never issued it.
+    pub fn rank_of(&self, order: &str) -> Option<usize> {
+        self.ranked.iter().position(|(raw, _)| raw == order)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct BucketAccumulator {
+    counts: BTreeMap<String, usize>,
+    sequence: Vec<String>,
+    total: usize,
+}
+
+impl BucketAccumulator {
+    fn add(&mut self, order: &str) {
+        let entry = self.counts.entry(order.to_owned()).or_insert(0);
+        if *entry == 0 {
+            self.sequence.push(order.to_owned());
+        }
+        *entry += 1;
+        self.total += 1;
+    }
+
+    fn finish(&self, round: u32) -> RoundBucket {
+        let mut ranked: Vec<(String, usize)> = self
+            .counts
+            .iter()
+            .map(|(order, count)| (order.clone(), *count))
+            .collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        RoundBucket {
+            round,
+            total: self.total,
+            ranked,
+            sequence: self.sequence.clone(),
+        }
+    }
+}
+
+/// The corpus, bucketed by estimated round.
+#[derive(Debug, Clone)]
+pub struct TimelineBuckets {
+    pub buckets: BTreeMap<u32, RoundBucket>,
+    /// Every order in the corpus: the fallback when a round has none.
+    pub global: RoundBucket,
+    /// Timelines folded in.
+    pub replays: usize,
+    /// Order events used (after the player filter).
+    pub orders: usize,
+    /// Events per slot before the player filter, so a report can show whose log this is.
+    pub players: BTreeMap<u8, usize>,
+}
+
+impl TimelineBuckets {
+    /// Fold every timeline into round buckets.
+    ///
+    /// `player` selects one slot; `None` uses each timeline's own dominant slot, because a replay of
+    /// a team map holds every player's commands and only one of them is the clearer this simulator
+    /// models (`or-ordr-core` simulates player 0's lane).
+    pub fn from_timelines(timelines: &[ReplayTimeline], player: Option<u8>) -> Self {
+        let mut per_round: BTreeMap<u32, BucketAccumulator> = BTreeMap::new();
+        let mut global = BucketAccumulator::default();
+        let mut players: BTreeMap<u8, usize> = BTreeMap::new();
+        let mut orders = 0usize;
+        for timeline in timelines {
+            let channel = player.or_else(|| timeline.dominant_player());
+            for order in &timeline.orders {
+                *players.entry(order.player_id).or_insert(0) += 1;
+                if let Some(channel) = channel {
+                    if order.player_id != channel {
+                        continue;
+                    }
+                }
+                per_round
+                    .entry(estimated_round(order.time_ms))
+                    .or_default()
+                    .add(&order.order);
+                global.add(&order.order);
+                orders += 1;
+            }
+        }
+        let buckets = per_round
+            .into_iter()
+            .map(|(round, accumulator)| (round, accumulator.finish(round)))
+            .collect();
+        Self {
+            buckets,
+            global: global.finish(0),
+            replays: timelines.len(),
+            orders,
+            players,
+        }
+    }
+
+    /// The bucket for `round`, or the nearest recorded round within `window` (earlier rounds win a
+    /// tie), or `None`.
+    pub fn at(&self, round: u32, window: u32) -> Option<&RoundBucket> {
+        if let Some(bucket) = self.buckets.get(&round) {
+            return Some(bucket);
+        }
+        for distance in 1..=window {
+            if let Some(bucket) = round
+                .checked_sub(distance)
+                .and_then(|candidate| self.buckets.get(&candidate))
+            {
+                return Some(bucket);
+            }
+            if let Some(bucket) = round
+                .checked_add(distance)
+                .and_then(|candidate| self.buckets.get(&candidate))
+            {
+                return Some(bucket);
+            }
+        }
+        None
+    }
+
+    /// The bucket the trainer should use for a round: the round itself, else its neighbourhood, else
+    /// the corpus-wide bucket.
+    pub fn target_bucket(&self, round: u32, window: u32) -> Option<&RoundBucket> {
+        match self.at(round, window) {
+            Some(bucket) => Some(bucket),
+            None if !self.global.is_empty() => Some(&self.global),
+            None => None,
+        }
+    }
+
+    /// Orders the map has an action for, with how often the corpus issued them.
+    pub fn mapped_orders(&self, map: &OrderMap) -> BTreeMap<String, usize> {
+        let mut mapped = BTreeMap::new();
+        for (order, count) in &self.global.ranked {
+            if map.lookup(order).is_some() {
+                mapped.insert(order.clone(), *count);
+            }
+        }
+        mapped
+    }
+
+    /// Orders no action covers: the list a `--order-map` extension is written from.
+    pub fn unmapped_orders(&self, map: &OrderMap) -> BTreeMap<String, usize> {
+        let mut unmapped = BTreeMap::new();
+        for (order, count) in &self.global.ranked {
+            if map.lookup(order).is_none() {
+                unmapped.insert(order.clone(), *count);
+            }
+        }
+        unmapped
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Order -> action mapping
+// ---------------------------------------------------------------------------------------------
+
+/// Maps a replay order rawcode to a simulator action token.
+///
+/// The table is the shop the map itself gates (`or-ordr-core/src/env.rs::build_mask_with`): the
+/// cheap gamble item `h06F` is `buy_h06f`, the four gamble tiers are `gamble_h06B`/`h06C`/`h06D`/
+/// `h069`, the high shop is `buy_h0az`, the ticket `h0AW` is `buy_h0aw`, the trait purchase is
+/// `buy_h0al`, and any research id `R###` is `research:R###`.
+///
+/// This is deliberately **not** `replay_prior::action_for_order`: that table is pinned by its own
+/// tests and maps `h06B` to `buy_h0aw`, which is not the action that buys `h06B`. A caller may extend
+/// or override any entry (`--order-map`), which is how an unmapped rawcode a first run reports gets
+/// covered without a rebuild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderMap {
+    entries: BTreeMap<String, String>,
+}
+
+/// The default table, taken from the shops `build_mask_with` gates and the handlers behind them.
+pub const SIMULATOR_ORDERS: [(&str, &str); 12] = [
+    ("h06F", "buy_h06f"),
+    ("h06B", "gamble_h06B"),
+    ("h06C", "gamble_h06C"),
+    ("h06D", "gamble_h06D"),
+    ("h069", "gamble_h069"),
+    ("H0AZ", "buy_h0az"),
+    ("H0AX", "buy_h0ax"),
+    ("H0AW", "buy_h0aw"),
+    ("h06G", "buy_h0aw"),
+    ("H0AL", "buy_h0al"),
+    // `env.rs` `ActionKind::BuyWood`: w3u h0AK ugol=10000, one lumber per purchase.
+    ("h0AK", "buy_wood"),
+    // `env.rs::buy_rare`: w3u H0B0 ugol=5000, the rare-shop unit.
+    ("H0B0", "buy_rare"),
+];
+
+impl Default for OrderMap {
+    fn default() -> Self {
+        Self::simulator()
+    }
+}
+
+impl OrderMap {
+    /// The built-in table.
+    pub fn simulator() -> Self {
+        Self {
+            entries: SIMULATOR_ORDERS
+                .iter()
+                .map(|(order, action)| ((*order).to_owned(), (*action).to_owned()))
+                .collect(),
+        }
+    }
+
+    /// An empty table, then [`Self::insert`] each entry. Tests and `--order-map` use this.
+    pub fn empty() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
+
+    pub fn from_pairs<I, K, V>(pairs: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        let mut map = Self::empty();
+        for (order, action) in pairs {
+            map.insert(order, action);
+        }
+        map
+    }
+
+    pub fn insert(&mut self, order: impl Into<String>, action: impl Into<String>) {
+        self.entries.insert(order.into(), action.into());
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The action for one rawcode: an exact entry, then a case-insensitive one, then the research
+    /// shape (`R` + a digit + two alphanumerics -> `research:<id>`, which is how every research token
+    /// is spelled: the map's ids are `R000`, `R00H`, `R004` and so on). A hero-ability order such as
+    /// `Rhfc` is not a research id, so the second byte has to be a digit.
+    pub fn lookup(&self, order: &str) -> Option<String> {
+        if let Some(action) = self.entries.get(order) {
+            return Some(action.clone());
+        }
+        if let Some((_, action)) = self
+            .entries
+            .iter()
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(order))
+        {
+            return Some(action.clone());
+        }
+        let bytes = order.as_bytes();
+        if bytes.len() == 4
+            && bytes[0] == b'R'
+            && bytes[1].is_ascii_digit()
+            && bytes[2..].iter().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return Some(format!("research:{order}"));
+        }
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Training
+// ---------------------------------------------------------------------------------------------
+
+/// How a BC run is configured.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BcConfig {
+    /// Passes over the seed list; the weights carry over between epochs.
+    pub epochs: usize,
+    /// One SGD step per labelled decision.
+    pub learning_rate: f64,
+    /// Simulator seeds. The learning contract's train split (`2000..3000`) is enforced.
+    pub seeds: Vec<u64>,
+    /// Hard step ceiling per episode (the runner budget; a stop is truncation, not an outcome).
+    pub max_steps: usize,
+    /// Decision ceiling per episode: the BC loop stops here even when the map has not.
+    pub max_decisions: usize,
+    /// Neighbourhood, in rounds, used when a round has no recorded order.
+    pub bucket_window: u32,
+    /// Weight decay (L2), applied as `-weight_decay * w` on the descent direction.
+    pub weight_decay: f64,
+    /// One replay slot per timeline; `None` uses each timeline's dominant slot.
+    pub player: Option<u8>,
+    pub order_map: OrderMap,
+}
+
+impl Default for BcConfig {
+    fn default() -> Self {
+        Self {
+            epochs: DEFAULT_BC_EPOCHS,
+            learning_rate: DEFAULT_BC_LEARNING_RATE,
+            seeds: Vec::new(),
+            max_steps: 2500,
+            max_decisions: DEFAULT_BC_DECISIONS,
+            bucket_window: DEFAULT_BUCKET_WINDOW,
+            weight_decay: 0.0,
+            player: None,
+            order_map: OrderMap::simulator(),
+        }
+    }
+}
+
+/// One epoch's numbers: the cross-entropy the run is minimising, and how much of it was labelable.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BcEpochReport {
+    pub epoch: usize,
+    /// Decisions taken in the simulator.
+    pub decisions: usize,
+    /// Decisions whose round bucket offered a legal label (these are the ones that update).
+    pub labelled: usize,
+    /// Decisions with no legal label; they move the episode but not the weights.
+    pub unlabelled: usize,
+    /// Decisions the simulator accepted.
+    pub accepted: usize,
+    /// Episodes that ended in a clear (reported, never a BC objective).
+    pub clears: usize,
+    /// Mean cross-entropy over the labelled decisions.
+    pub mean_nll: f64,
+    /// Mean probability the policy gave the label before each update.
+    pub mean_target_probability: f64,
+    /// Share of labelled decisions where the argmax was already the label.
+    pub accuracy: f64,
+    /// `|w|` at the end of the epoch.
+    pub param_l2: f64,
+}
+
+/// A whole BC run.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BcReport {
+    pub replays: usize,
+    pub orders: usize,
+    pub rounds: usize,
+    pub mapped_orders: BTreeMap<String, usize>,
+    pub unmapped_orders: BTreeMap<String, usize>,
+    pub epochs: Vec<BcEpochReport>,
+}
+
+impl BcReport {
+    /// Total decisions that updated the weights.
+    pub fn labelled(&self) -> usize {
+        self.epochs.iter().map(|epoch| epoch.labelled).sum()
+    }
+}
+
+/// Clone the policy from a replay corpus.
+///
+/// Starts from `LinearSoftmaxPolicy::new()`'s weights only if the caller passes such a policy; the
+/// supplied policy is updated in place, so a caller that wants a documented zero start (the CLI
+/// does) passes a fresh one. The simulator is built per seed through `make_sim`, exactly like
+/// `eval::run_training_capped`, so the same backend seam serves both.
+pub fn train_bc<S, F>(
+    policy: &mut LinearSoftmaxPolicy,
+    timelines: &[ReplayTimeline],
+    config: &BcConfig,
+    mut make_sim: F,
+) -> Result<BcReport, LearnError>
+where
+    S: Sim,
+    F: FnMut(u64) -> S,
+{
+    if config.seeds.is_empty() {
+        return Err(LearnError::BadEpisodeCount(0));
+    }
+    if config.epochs == 0 {
+        return Err(LearnError::BadPassCount(0));
+    }
+    if !(config.learning_rate.is_finite() && config.learning_rate > 0.0) {
+        return Err(LearnError::Contract(format!(
+            "BC learning rate {} is not a positive finite number",
+            config.learning_rate
+        )));
+    }
+    if !(0.0..1.0).contains(&config.weight_decay) {
+        return Err(LearnError::Contract(format!(
+            "BC weight decay {} must be in [0, 1)",
+            config.weight_decay
+        )));
+    }
+    // The same seed discipline every other learner entry point carries: BC rolls out the simulator,
+    // so it may only touch the train split (`2000..3000`) and never a contaminated range.
+    validate_seeds(&config.seeds, Some(&crate::curriculum::TRAIN_SPLIT)).map_err(|error| {
+        match error {
+            crate::curriculum::CurriculumError::BadSeed { seed, reason } => {
+                LearnError::SeedRefused { seed, reason }
+            }
+            other => LearnError::Contract(format!("BC seeds rejected: {other}")),
+        }
+    })?;
+    let dataset = TimelineBuckets::from_timelines(timelines, config.player);
+    if dataset.orders == 0 {
+        return Err(LearnError::Replay(
+            "the replay corpus holds no order: nothing to clone".to_owned(),
+        ));
+    }
+    let mapped = dataset.mapped_orders(&config.order_map);
+    if mapped.is_empty() {
+        let unmapped = dataset.unmapped_orders(&config.order_map);
+        let examples: Vec<&str> = unmapped
+            .keys()
+            .take(8)
+            .map(|order| order.as_str())
+            .collect();
+        return Err(LearnError::Replay(format!(
+            "no replay order maps to a simulator action ({} distinct orders, e.g. {examples:?}); \
+             extend the table with --order-map",
+            unmapped.len()
+        )));
+    }
+
+    let mut epochs = Vec::with_capacity(config.epochs);
+    for epoch in 0..config.epochs {
+        let mut decisions = 0usize;
+        let mut labelled = 0usize;
+        let mut accepted = 0usize;
+        let mut clears = 0usize;
+        let mut nll_total = 0.0f64;
+        let mut probability_total = 0.0f64;
+        let mut hits = 0usize;
+
+        for seed in &config.seeds {
+            let mut sim = make_sim(*seed);
+            sim.reset(*seed);
+            let mut steps = 0usize;
+            let mut previous_key: Option<ObservationKey> = None;
+            let mut repeat = 0usize;
+
+            loop {
+                if steps >= config.max_steps || steps >= config.max_decisions {
+                    break;
+                }
+                let observation = sim.observe();
+                let legal = sim.legal_actions();
+                if legal.is_empty() {
+                    return Err(LearnError::EmptyActions);
+                }
+                let round = observation.round.max(0.0) as u32;
+                let phis: Vec<Vec<f64>> = legal
+                    .iter()
+                    .map(|action| feature_vector_str(&observation, action.as_str()).to_vec())
+                    .collect();
+                let (scores, probabilities) = policy.probabilities(&phis)?;
+
+                let label = dataset
+                    .target_bucket(round, config.bucket_window)
+                    .and_then(|bucket| label_index(bucket, &config.order_map, &legal));
+
+                if let Some(index) = label {
+                    let probability = probabilities[index].max(1e-12);
+                    nll_total += -probability.ln();
+                    probability_total += probability;
+                    labelled += 1;
+                    if argmax(&scores) == index {
+                        hits += 1;
+                    }
+                    let mut gradient = vec![0.0f64; policy.weights.len()];
+                    for (candidate, phi) in phis.iter().enumerate() {
+                        let coefficient = if candidate == index {
+                            1.0 - probabilities[candidate]
+                        } else {
+                            -probabilities[candidate]
+                        };
+                        for (slot, value) in phi.iter().enumerate() {
+                            gradient[slot] += coefficient * value;
+                        }
+                    }
+                    if config.weight_decay > 0.0 {
+                        for (slot, weight) in policy.weights.iter().enumerate() {
+                            gradient[slot] -= config.weight_decay * weight;
+                        }
+                    }
+                    policy.apply_gradient(&gradient, config.learning_rate)?;
+                }
+
+                // Take the label when it is legal (teacher forcing), else the policy's own argmax so
+                // the trajectory keeps moving. Only `advance` plays a round, so a repeated state
+                // forces it: a stalling label loop would otherwise burn the whole decision budget in
+                // round 1 and teach nothing about the later rounds.
+                let key = ObservationKey::of(&observation);
+                repeat = if previous_key.as_ref() == Some(&key) {
+                    repeat + 1
+                } else {
+                    0
+                };
+                previous_key = Some(key);
+                let forced = repeat >= 2;
+                let chosen = match label {
+                    Some(index) if !forced => legal[index].clone(),
+                    _ => legal[argmax_with_advance(&scores, &legal)].clone(),
+                };
+                if forced {
+                    repeat = 0;
+                }
+                let step = sim.step(chosen);
+                steps += 1;
+                decisions += 1;
+                if step.info.accepted {
+                    accepted += 1;
+                }
+                if step.info.won {
+                    clears += 1;
+                }
+                if step.done {
+                    break;
+                }
+            }
+        }
+
+        let param_l2 = policy
+            .weights
+            .iter()
+            .map(|weight| weight * weight)
+            .sum::<f64>()
+            .sqrt();
+        epochs.push(BcEpochReport {
+            epoch,
+            decisions,
+            labelled,
+            unlabelled: decisions - labelled,
+            accepted,
+            clears,
+            mean_nll: if labelled == 0 {
+                0.0
+            } else {
+                nll_total / labelled as f64
+            },
+            mean_target_probability: if labelled == 0 {
+                0.0
+            } else {
+                probability_total / labelled as f64
+            },
+            accuracy: if labelled == 0 {
+                0.0
+            } else {
+                hits as f64 / labelled as f64
+            },
+            param_l2,
+        });
+    }
+
+    Ok(BcReport {
+        replays: dataset.replays,
+        orders: dataset.orders,
+        rounds: dataset.buckets.len(),
+        mapped_orders: dataset.mapped_orders(&config.order_map),
+        unmapped_orders: dataset.unmapped_orders(&config.order_map),
+        epochs,
+    })
+}
+
+/// The legal action the bucket prefers: the highest-ranked order whose action is legal right now.
+fn label_index(bucket: &RoundBucket, map: &OrderMap, legal: &[ActionId]) -> Option<usize> {
+    for (order, _count) in &bucket.ranked {
+        let Some(token) = map.lookup(order) else {
+            continue;
+        };
+        if let Some(index) = legal
+            .iter()
+            .position(|action| action.as_str() == token.as_str())
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn argmax(scores: &[f64]) -> usize {
+    let mut best = 0usize;
+    for (index, score) in scores.iter().enumerate() {
+        if *score > scores[best] {
+            best = index;
+        }
+    }
+    best
+}
+
+/// The argmax with a tie broken toward `advance`, the only action that plays a round.
+fn argmax_with_advance(scores: &[f64], legal: &[ActionId]) -> usize {
+    let mut best: Option<usize> = None;
+    for (index, score) in scores.iter().enumerate() {
+        match best {
+            None => best = Some(index),
+            Some(current) => {
+                let better = *score > scores[current]
+                    || (*score == scores[current]
+                        && advance_rank(legal[index].as_str())
+                            < advance_rank(legal[current].as_str()));
+                if better {
+                    best = Some(index);
+                }
+            }
+        }
+    }
+    best.unwrap_or(0)
+}
+
+fn advance_rank(token: &str) -> u8 {
+    if token == "advance" {
+        0
+    } else {
+        1
+    }
+}
+
+/// The part of an observation a repeated action would have to move. Only these fields are compared,
+/// so two decisions count as "the same state" exactly when nothing a legal action can change moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ObservationKey {
+    round: u32,
+    gold: i64,
+    wood: i64,
+    deaths: i64,
+    army_size: i64,
+    line_count: i64,
+    fusions_total: i64,
+    held_wisps: i64,
+}
+
+impl ObservationKey {
+    fn of(observation: &Observation) -> Self {
+        Self {
+            round: observation.round.max(0.0) as u32,
+            gold: observation.gold as i64,
+            wood: observation.wood as i64,
+            deaths: observation.deaths as i64,
+            army_size: observation.army_size as i64,
+            line_count: observation.line_count as i64,
+            fusions_total: observation.fusions_total as i64,
+            held_wisps: observation.held_wisps as i64,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::{StepInfo, StepResult};
+
+    /// A simulator with a fixed observation and a fixed legal list, used to prove the update.
+    struct ScriptSim {
+        observation: Observation,
+        legal: Vec<ActionId>,
+    }
+
+    impl ScriptSim {
+        fn new() -> Self {
+            Self {
+                observation: Observation {
+                    round: 1.0,
+                    ..Observation::default()
+                },
+                legal: vec![
+                    ActionId::from("noop"),
+                    ActionId::from("buy_h06f"),
+                    ActionId::from("advance"),
+                ],
+            }
+        }
+    }
+
+    impl Sim for ScriptSim {
+        fn observe(&mut self) -> Observation {
+            self.observation.clone()
+        }
+
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            self.legal.clone()
+        }
+
+        fn step(&mut self, _action: ActionId) -> StepResult {
+            StepResult {
+                reward: 0.0,
+                done: false,
+                info: StepInfo {
+                    accepted: true,
+                    won: false,
+                    lost: false,
+                },
+            }
+        }
+
+        fn reset(&mut self, _seed: u64) {}
+    }
+
+    fn corpus(orders: &[(u32, u8, &str)]) -> Vec<ReplayTimeline> {
+        vec![ReplayTimeline::from_orders(
+            "fixture",
+            orders
+                .iter()
+                .map(|(time_ms, player_id, order)| ReplayOrder {
+                    time_ms: *time_ms,
+                    player_id: *player_id,
+                    order: (*order).to_owned(),
+                })
+                .collect(),
+        )]
+    }
+
+    fn toy_config() -> BcConfig {
+        BcConfig {
+            epochs: 12,
+            learning_rate: 2.0,
+            seeds: vec![2000],
+            max_steps: 64,
+            max_decisions: 32,
+            bucket_window: 2,
+            weight_decay: 0.0,
+            player: None,
+            order_map: OrderMap::simulator(),
+        }
+    }
+
+    // ---- round bucketing ---------------------------------------------------------------------
+
+    #[test]
+    fn command_time_maps_to_the_map_round_clock() {
+        // Round 1..9 are 35 s each, and the round-ten boss round is 60 s (`round_seconds`).
+        assert_eq!(estimated_round(0), 1);
+        assert_eq!(estimated_round(34_999), 1);
+        assert_eq!(estimated_round(35_000), 2);
+        assert_eq!(estimated_round(315_000), 10);
+        assert_eq!(estimated_round(374_999), 10);
+        assert_eq!(estimated_round(375_000), 11);
+        // Past the whole clock the estimate clamps instead of running away.
+        assert_eq!(estimated_round(u32::MAX), ROUND_CAP);
+    }
+
+    #[test]
+    fn an_order_lands_in_the_round_it_was_issued_in() {
+        let timelines = corpus(&[(1_000, 0, "h06F"), (40_000, 0, "h06F"), (40_001, 0, "H0AZ")]);
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        assert_eq!(buckets.buckets.len(), 2);
+        assert_eq!(buckets.buckets[&1].ranked, vec![("h06F".to_owned(), 1)]);
+        // Both orders were issued once: the tie breaks on the rawcode (uppercase first), while the
+        // sequence keeps the order the replay actually issued them in.
+        assert_eq!(
+            buckets.buckets[&2].ranked,
+            vec![("H0AZ".to_owned(), 1), ("h06F".to_owned(), 1)]
+        );
+        assert_eq!(buckets.buckets[&2].sequence, vec!["h06F", "H0AZ"]);
+        assert_eq!(buckets.orders, 3);
+    }
+
+    #[test]
+    fn the_most_issued_order_ranks_first_and_ties_break_on_the_rawcode() {
+        let timelines = corpus(&[
+            (0, 0, "H0AZ"),
+            (1, 0, "h06F"),
+            (2, 0, "h06F"),
+            (3, 0, "R000"),
+        ]);
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let bucket = &buckets.buckets[&1];
+        assert_eq!(bucket.ranked[0], ("h06F".to_owned(), 2));
+        // `H0AZ` and `R000` are tied at one: the rawcode decides, not the file order.
+        assert_eq!(bucket.ranked[1], ("H0AZ".to_owned(), 1));
+        assert_eq!(bucket.ranked[2], ("R000".to_owned(), 1));
+        assert_eq!(bucket.rank_of("R000"), Some(2));
+        assert_eq!(bucket.rank_of("h06B"), None);
+        assert!(!bucket.is_empty());
+    }
+
+    #[test]
+    fn a_missing_round_falls_back_to_its_neighbourhood_then_to_the_corpus() {
+        let timelines = corpus(&[(0, 0, "h06F"), (140_000, 0, "H0AZ")]);
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        assert!(buckets.buckets.contains_key(&1));
+        assert!(buckets.buckets.contains_key(&5));
+        // Round 3 has no entry; one round of slack does not reach either side.
+        assert!(buckets.at(3, 1).is_none());
+        // Two rounds of slack reaches round 1 first (earlier wins a tie).
+        assert_eq!(buckets.at(3, 2).map(|bucket| bucket.round), Some(1));
+        assert_eq!(buckets.at(5, 0).map(|bucket| bucket.round), Some(5));
+        // Round 60 is past the corpus, so the corpus-wide bucket answers.
+        let fallback = buckets.target_bucket(60, 3).expect("global fallback");
+        assert_eq!(fallback.round, 0);
+        assert_eq!(fallback.total, 2);
+    }
+
+    #[test]
+    fn only_the_clearers_slot_is_bucketed() {
+        let timelines = corpus(&[
+            (0, 0, "h06F"),
+            (1, 1, "h06B"),
+            (2, 1, "h06B"),
+            (3, 1, "h06B"),
+        ]);
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        assert_eq!(buckets.players.get(&1), Some(&3));
+        assert_eq!(buckets.orders, 3, "the dominant slot 1 is the clearer");
+        assert_eq!(buckets.buckets[&1].ranked, vec![("h06B".to_owned(), 3)]);
+        let forced = TimelineBuckets::from_timelines(&timelines, Some(0));
+        assert_eq!(forced.orders, 1);
+        assert_eq!(forced.buckets[&1].ranked, vec![("h06F".to_owned(), 1)]);
+    }
+
+    // ---- order mapping -----------------------------------------------------------------------
+
+    #[test]
+    fn the_built_in_table_maps_the_shops_the_mask_gates() {
+        let map = OrderMap::simulator();
+        assert_eq!(map.lookup("h06F").as_deref(), Some("buy_h06f"));
+        assert_eq!(map.lookup("h06B").as_deref(), Some("gamble_h06B"));
+        assert_eq!(map.lookup("h069").as_deref(), Some("gamble_h069"));
+        assert_eq!(map.lookup("H0AZ").as_deref(), Some("buy_h0az"));
+        assert_eq!(map.lookup("H0AW").as_deref(), Some("buy_h0aw"));
+        assert_eq!(map.lookup("H0AL").as_deref(), Some("buy_h0al"));
+        // Measured on the committed corpus (`replay-timeline`): 198 h0AK and 55 H0B0 orders.
+        assert_eq!(map.lookup("h0AK").as_deref(), Some("buy_wood"));
+        assert_eq!(map.lookup("H0B0").as_deref(), Some("buy_rare"));
+        // Research tokens are `research:<id>` for every `R` + digit + two alphanumerics id.
+        assert_eq!(map.lookup("R000").as_deref(), Some("research:R000"));
+        assert_eq!(map.lookup("R00H").as_deref(), Some("research:R00H"));
+        assert_eq!(
+            map.lookup("Rhfc"),
+            None,
+            "a hero-ability order is not a research id"
+        );
+        assert_eq!(map.lookup("A0IW"), None);
+        assert_eq!(map.lookup("h06FF"), None);
+        // A case-insensitive entry is still found, so a lower/upper mix does not silently drop.
+        assert_eq!(map.lookup("h0az").as_deref(), Some("buy_h0az"));
+    }
+
+    #[test]
+    fn an_extension_entry_overrides_the_built_in_table() {
+        let mut map = OrderMap::simulator();
+        map.insert("h06F", "gamble_h06B");
+        map.insert("h0ZZ", "buy_h0ax");
+        assert_eq!(map.lookup("h06F").as_deref(), Some("gamble_h06B"));
+        assert_eq!(map.lookup("h0ZZ").as_deref(), Some("buy_h0ax"));
+        assert_eq!(map.len(), SIMULATOR_ORDERS.len() + 1);
+        assert!(OrderMap::empty().is_empty());
+    }
+
+    #[test]
+    fn an_unmapped_corpus_is_refused_rather_than_silently_trained_on() {
+        let config = BcConfig {
+            order_map: OrderMap::empty(),
+            ..toy_config()
+        };
+        let timelines = corpus(&[(0, 0, "h06F")]);
+        let mut policy = LinearSoftmaxPolicy::new();
+        let error =
+            train_bc(&mut policy, &timelines, &config, |_seed| ScriptSim::new()).unwrap_err();
+        assert!(matches!(error, LearnError::Replay(_)), "{error:?}");
+    }
+
+    // ---- training ----------------------------------------------------------------------------
+
+    #[test]
+    fn the_label_is_the_highest_ranked_order_that_is_legal() {
+        let bucket = RoundBucket {
+            round: 1,
+            total: 3,
+            ranked: vec![
+                ("h06F".to_owned(), 2),
+                ("H0AZ".to_owned(), 1),
+                ("A0IW".to_owned(), 1),
+            ],
+            sequence: vec!["h06F".to_owned(), "H0AZ".to_owned(), "A0IW".to_owned()],
+        };
+        let map = OrderMap::simulator();
+        let legal = vec![
+            ActionId::from("noop"),
+            ActionId::from("buy_h0az"),
+            ActionId::from("advance"),
+        ];
+        // `h06F` is not legal right now, `H0AZ` is, `A0IW` has no action.
+        assert_eq!(label_index(&bucket, &map, &legal), Some(1));
+        let nothing_legal = vec![ActionId::from("noop"), ActionId::from("advance")];
+        assert_eq!(label_index(&bucket, &map, &nothing_legal), None);
+    }
+
+    #[test]
+    fn training_drives_the_cross_entropy_down_toward_the_label() {
+        let timelines = corpus(&[(0, 0, "h06F")]);
+        let config = toy_config();
+        let mut policy = LinearSoftmaxPolicy::new();
+        let report =
+            train_bc(&mut policy, &timelines, &config, |_seed| ScriptSim::new()).expect("BC run");
+        assert_eq!(report.epochs.len(), config.epochs);
+        let first = &report.epochs[0];
+        let last = report.epochs.last().expect("epochs");
+        assert!(first.labelled > 0, "the fixture must be labelled");
+        assert_eq!(first.labelled + first.unlabelled, first.decisions);
+        assert!(
+            last.mean_nll < first.mean_nll,
+            "NLL must fall: {} -> {}",
+            first.mean_nll,
+            last.mean_nll
+        );
+        assert!(
+            last.mean_target_probability > 0.9,
+            "the label probability must be learned: {} -> {}",
+            first.mean_target_probability,
+            last.mean_target_probability
+        );
+
+        // And the finished policy prefers the label at the same observation.
+        let mut sim = ScriptSim::new();
+        let observation = sim.observe();
+        let legal = sim.legal_actions();
+        let phis: Vec<Vec<f64>> = legal
+            .iter()
+            .map(|action| feature_vector_str(&observation, action.as_str()).to_vec())
+            .collect();
+        let index = policy.act_argmax(&phis).expect("argmax");
+        assert_eq!(legal[index].as_str(), "buy_h06f");
+    }
+
+    #[test]
+    fn a_bc_run_starts_from_zero_and_moves_only_by_gradient() {
+        let timelines = corpus(&[(0, 0, "h06F")]);
+        let mut policy = LinearSoftmaxPolicy::new();
+        assert!(policy.weights.iter().all(|weight| *weight == 0.0));
+        train_bc(&mut policy, &timelines, &toy_config(), |_seed| {
+            ScriptSim::new()
+        })
+        .expect("BC run");
+        assert!(
+            policy.weights.iter().any(|weight| *weight != 0.0),
+            "the run must have moved the weights"
+        );
+    }
+
+    #[test]
+    fn bc_refuses_an_empty_corpus_and_a_contaminated_seed() {
+        let mut policy = LinearSoftmaxPolicy::new();
+        let empty: Vec<ReplayTimeline> = Vec::new();
+        let error =
+            train_bc(&mut policy, &empty, &toy_config(), |_seed| ScriptSim::new()).unwrap_err();
+        assert!(matches!(error, LearnError::Replay(_)), "{error:?}");
+
+        let timelines = corpus(&[(0, 0, "h06F")]);
+        let mut held_out = toy_config();
+        held_out.seeds = vec![3000];
+        let error =
+            train_bc(&mut policy, &timelines, &held_out, |_seed| ScriptSim::new()).unwrap_err();
+        assert!(
+            matches!(error, LearnError::SeedRefused { seed: 3000, .. }),
+            "{error:?}"
+        );
+
+        let mut no_epoch = toy_config();
+        no_epoch.epochs = 0;
+        let error =
+            train_bc(&mut policy, &timelines, &no_epoch, |_seed| ScriptSim::new()).unwrap_err();
+        assert!(matches!(error, LearnError::BadPassCount(0)), "{error:?}");
+    }
+
+    #[test]
+    fn a_tie_breaks_toward_advance_so_the_round_can_play() {
+        let legal = vec![
+            ActionId::from("noop"),
+            ActionId::from("buy_h06f"),
+            ActionId::from("advance"),
+        ];
+        let scores = vec![0.0, 0.0, 0.0];
+        assert_eq!(argmax(&scores), 0);
+        assert_eq!(argmax_with_advance(&scores, &legal), 2);
+        let weighted = vec![1.0, 2.0, 0.5];
+        assert_eq!(argmax_with_advance(&weighted, &legal), 1);
+    }
+}
