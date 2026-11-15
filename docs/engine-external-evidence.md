@@ -1186,3 +1186,41 @@ has.
 > (56 passed / 0 failed / 12 ignored under `spell::`, plus the rest of the crate through the CI
 > workflow's full run). The final gate is the Ubuntu `CI` workflow, which builds the whole
 > workspace on the pinned 1.93.1 toolchain.
+
+## Foundation checkpoint 34 (2026-11-16): the parent's `spd` row, a dummy's speed write, and the charges of no item
+
+Same sources as the checkpoint-33 block (`vendor/common.j`, jassdoc commit
+97aa8c57c2d519eeda6cb09e34a599f76d34bcdd; CASC 3.0.1.24371 `Units/UnitBalance.slk`, local extraction
+`scratch/UnitBalance.slk`), each answered only under `spell::Caps::CP34`; the measured configuration
+(`Caps::CP33` at authoring time) answers none of them.
+
+- `GetUnitMoveSpeed` :18439 with the **base row** behind it. Hive "Movement Speed Issues" (thread
+  256128, Ezekiel12) names the composition the engine runs: "ms = (base + x + flatBonus) * (1 +
+  percentageBonus...) ... base: spd value in the object editor ... `GetUnitDefaultMoveSpeed` returns
+  base, `GetUnitMoveSpeed` returns ms, `SetUnitMoveSpeed` with parameter y sets x to (y - base)".
+  A body that carries no slow and no write reads its base - and a type that leaves
+  `war3map.w3u` `umvs` alone stands in its parent's `UnitBalance.slk` `spd` column
+  (`scratch/UnitBalance.slk`, column `spd`): `Hvwd`/`ushd` 350, `ewsp`/`hfoo`/`hrif`/`ogru`/`otbk`
+  270, `hpea`/`ndog` 190, `nfro`/`nrac` 100. Five rows store **no number** - `hbla`, `hhou`, `hvlt`,
+  `ncp2`, `nfgo`, each `isbldg 1` - and the port answers those 0.0: a building cannot move, a unit
+  moves only above speed 0 (Hive "Forbidding movement to a unit", thread 160119, Berb: "A unit will
+  only be allowed to move if its movement speed is above 0"), and Hive 256128's "Exceptions are units
+  with base 0" is exactly that row. `rust/crates/or-ordr-core/src/unit.rs` `BASE_SPEED_ROWS`.
+- `SetUnitMoveSpeed` :17006 (no doc comment in jassdoc beyond the note above): the engine keeps the
+  write as the `x` term over the base. All five map sites (`CFF` :7955-:7991) write effect dummies
+  they created lines earlier, and all nine `GetUnitMoveSpeed` sites read a world body (pinned by
+  `spell::tests::every_move_speed_read_site_targets_a_world_body`), so a dummy's speed write is
+  accepted and read by nothing. A world body's write stays refused: the port does not hold the
+  episode's movement, and no map site asks for one.
+- `GetItemCharges` :16634 / `SetItemCharges` :16641 (no behavioural note in jassdoc; jassdoc issue
+  220 records that setting a perishable item's charges to 0 destroys it - none of the map's counter
+  items is perishable). The engine's reading of a **null** item is the load-bearing one here: the
+  map's per-player counters are items (`st`/`on`/`KN`/`mn`/`Yp`, created by `CreateItem` in the
+  exchange handlers, :7556, :25831, :54910, :5630, :66300) and no sampled dispatch has run one of
+  those sites, so the read a dispatch makes is the charge of no item. Hive "Zero Item Charges"
+  (thread 352363), Nichilus: the GUI read "will be evaluated as '(Charges remaining in (No item))'
+  which will evaluate as 0". The port answers `GetItemCharges(null)` 0 and makes
+  `SetItemCharges(null, n)` a no-op; a read or write of an item the port actually holds refuses
+  until `CreateItem` itself is a dispatch answer (it is not one today, and the census never names
+  it). The same thread also records the created-item reading: "items with unlimited charges will
+  also return zero".

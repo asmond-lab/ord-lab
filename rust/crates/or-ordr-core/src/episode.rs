@@ -1719,6 +1719,9 @@ pub struct MapData {
     /// FOUNDATION checkpoint 32: the order string of each [`crate::spell::ORDER_ONLY_BASES`] row the
     /// map defines, by ability id ([`spell_order_only_rows`]).
     pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 34: every unit type's movement speed (`MapData::spell_speeds`), the
+    /// type's own `umvs` or its parent's `UnitBalance.slk` `spd` row.
+    pub speeds: BTreeMap<i32, f32>,
 
     /// `war3map.w3a` `A11Z` `adur@1` (300): the `B07S` berserk duration. FOUNDATION checkpoint 14-D.
     pub a11z_duration: f64,
@@ -2144,6 +2147,7 @@ impl MapData {
                 berserks: self.berserks.clone(),
                 auras: self.dummy_auras.clone(),
                 collisions: self.spell_collisions(),
+                speeds: self.spell_speeds(),
                 order_only_kits: self.spell_order_only_kits(),
                 order_only_rows: self.spell_order_only_rows(),
             },
@@ -2255,6 +2259,15 @@ impl MapData {
         self.units
             .keys()
             .filter_map(|raw| self.spell_collision(raw).map(|radius| (crate::spell::type_id(raw), radius)))
+            .collect()
+    }
+
+    /// [`Self::spell_move_speed_resolved`] over every type the map defines, by id: the table the
+    /// spell layer's `GetUnitMoveSpeed` reads (FOUNDATION checkpoint 34).
+    pub fn spell_speeds(&self) -> BTreeMap<i32, f32> {
+        self.units
+            .keys()
+            .filter_map(|raw| self.spell_move_speed_resolved(raw).map(|speed| (crate::spell::type_id(raw), speed)))
             .collect()
     }
 
@@ -2433,6 +2446,16 @@ impl MapData {
             Some(FieldValue::Float(value)) => Some(*value as f32),
             _ => None,
         }
+    }
+
+    /// FOUNDATION checkpoint 34: the type's movement speed **with the base SLK row filled in** - the
+    /// type's own `umvs`, else its parent's `UnitBalance.slk` `spd` ([`crate::unit::BASE_SPEED_ROWS`]),
+    /// the row the object editor calls "Movement - Speed Base" and Hive thread 256128 names the
+    /// engine's base. `None` for a type the map does not define and whose parent is not one of the
+    /// 16 bases, so a read of such a unit still rolls back instead of guessing.
+    pub fn spell_move_speed_resolved(&self, raw: &str) -> Option<f32> {
+        self.spell_move_speed(raw)
+            .or_else(|| self.parent(raw).and_then(crate::unit::base_speed))
     }
 
     /// FOUNDATION checkpoint 26: the unit's acquisition range `uacq` (`GetUnitAcquireRange`,
