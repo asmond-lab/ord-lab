@@ -2291,6 +2291,18 @@ impl MapData {
         }
     }
 
+    /// FOUNDATION checkpoint 22: the type's own `umvs` movement speed (`war3map.w3u`
+    /// `Movement - Speed Base`). A type that does not override it inherits a base SLK row the .w3x
+    /// does not carry - the same gap `docs/engine-external-evidence.md` Step43 records for the wave
+    /// units' attack range - so the answer is `None` (unmodelled) rather than a guess.
+    pub fn spell_move_speed(&self, raw: &str) -> Option<f32> {
+        match self.field(raw, "umvs") {
+            Some(FieldValue::Int(value)) => Some(*value as f32),
+            Some(FieldValue::Float(value)) => Some(*value as f32),
+            _ => None,
+        }
+    }
+
     /// `episode.unit_abilities(raw)`.
     pub fn unit_abilities(&self, raw: &str) -> Vec<String> {
         self.text(raw, "uabi")
@@ -3707,6 +3719,12 @@ pub struct EpisodeState {
     /// FOUNDATION checkpoint 16: army unit life (value, game time) for life-as-counter handlers.
     #[serde(skip, default)]
     pub spell_life: BTreeMap<u32, (f64, f64)>,
+    /// FOUNDATION checkpoint 22: the `SetUnitUserData` slot of each world body, by world key
+    /// (`crate::spell::body_key` / `lane_key`). The slot changes no unit number (common.j :19417);
+    /// the map uses it as an array index (the 13 damage meters of checkpoint 20), so it is kept
+    /// per body exactly as read and written.
+    #[serde(skip, default)]
+    pub spell_user_data: BTreeMap<u64, i32>,
     /// FOUNDATION checkpoint 17: dummy-cast buffs by world key (`crate::spell::body_key` /
     /// `lane_key`) and buff id; expired entries are ignored on read.
     #[serde(skip, default)]
@@ -4001,6 +4019,7 @@ impl EpisodeState {
             lane_sid: 0,
             spell_mana: BTreeMap::new(),
             spell_life: BTreeMap::new(),
+            spell_user_data: BTreeMap::new(),
             spell_buffs: BTreeMap::new(),
             treasure_searches: 0,
             treasures: crate::hidden::TreasureList::new(),
@@ -5445,6 +5464,8 @@ impl RoundCombat {
                 mana: state.spell_mana_now(map, unit.uid, &unit.raw, now, unit.hero.as_ref().map(|h| h.attribute(2))),
                 buffs,
                 hero: unit.hero.as_ref().map(|h| (h.level as i32, [h.attribute(0), h.attribute(1), h.attribute(2)])),
+                user_data: state.spell_user_data.get(&body_key(Body::Army(unit.uid))).copied().unwrap_or(0),
+                move_speed: map.spell_move_speed(&unit.raw),
             }
         };
         let mut units = Vec::new();
@@ -5502,6 +5523,8 @@ impl RoundCombat {
                 mana: None,
                 buffs,
                 hero: None,
+                user_data: state.spell_user_data.get(&lane_key(index, row.sid)).copied().unwrap_or(0),
+                move_speed: map.spell_move_speed(&raw),
             });
         }
         if stage_up {
@@ -5530,6 +5553,8 @@ impl RoundCombat {
                 mana: None,
                 buffs,
                 hero: None,
+                user_data: state.spell_user_data.get(&(body_key(Body::Stage) | index as u64)).copied().unwrap_or(0),
+                move_speed: map.spell_move_speed(raw),
             });
         }
         units
@@ -5582,6 +5607,12 @@ impl RoundCombat {
                 // stun or slow on a lane row is read by the walk (`spell_stunned`/`spell_move_slow`).
                 Effect::Buff { key, id, buff, .. } => {
                     state.spell_buffs.entry(key).or_default().insert(id, buff);
+                }
+                // FOUNDATION checkpoint 22: `SetUnitUserData` on a world body. The slot changes no
+                // unit number (common.j :19417); the map keeps per-player tallies in `oM[...]`
+                // indexed by it (the 13 damage meters of checkpoint 20).
+                Effect::UserData { key, value, .. } => {
+                    state.spell_user_data.insert(key, value);
                 }
                 // `UnitRemoveBuffs(u, false, true)`: the landed negative buffs go, a lane row's
                 // `A0VF` stun with them; a bolt still in flight lands afterwards.
@@ -7866,14 +7897,25 @@ mod tests {
         }
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
-        // locations) adds `H08W`, `h03J`, `h05S`, `h05V`.
-        assert_eq!(with_timers, ["H08W", "h01T", "h02S", "h033", "h03J", "h05S", "h05V", "h071", "h09K", "h09L", "h0CF"]);
+        // locations) adds `H08W`, `h03J`, `h05S`, `h05V`; checkpoint 22 (unit events, body state,
+        // `umvs`) dispatches 19 more handlers and the ones that run a timer on this lane are
+        // `h01Y`, `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04U`, `h077`, `h07I`, `h07R`,
+        // `h08I`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`.
+        assert_eq!(
+            with_timers,
+            [
+                "H08W", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h033", "h03J", "h03S", "h043",
+                "h04U", "h05S", "h05V", "h071", "h077", "h07I", "h07R", "h08I", "h09K", "h09L", "h0BI", "h0BQ",
+                "h0C8", "h0CF", "h0CP",
+            ]
+        );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
         // `h02O` (`kEt` :56457) and `h02S` have an `e03V`-style kit dummy bolt the row (`Awfb`,
         // no `abuf`: an unnamed stun).
         let stun = "\0\0\0\0:Stun".to_owned();
         // Checkpoint 18: `h05G` and `h072` reach their `h04V` (`hhou`, attacks off) dummies: an
-        // unnamed `Awfb` stun and an `Aslo` slow.
+        // unnamed `Awfb` stun and an `Aslo` slow. Checkpoint 22 adds `h07I` (`B05S` bloodlust) and
+        // `h08I` (`B06O` frost armor, `Ufa2` 0 armour - the map's row carries no armour term).
         assert_eq!(
             with_buffs,
             [
@@ -7882,6 +7924,8 @@ mod tests {
                 ("h02S", stun.clone()),
                 ("h05G", stun),
                 ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
+                ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
+                ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
             ]
         );
     }

@@ -98,3 +98,28 @@ INVALID-EVIDENCE.md에 있는 과거 Easy 100%/Normal/Hard 결과와 산출물�
 - Lane-tick pins: timers now also run for H08W, h03J, h05S and h05V; buffs now include h05G (Awfb stun) and h072 (Aslo slow).
 - Tests: 751 passed / 0 failed / 68 ignored.
 - Next: TriggerRegisterUnitEvent dispatch (43 handlers blocked; DAMAGED with GetEventDamage/Source, ISSUED_ORDER), GetUnitCurrentOrder (33), SetUnitUserData on world units (10), timer SetUnitX (8), OrderId (7), GetUnitPropWindow (6; all 8 writes are inside handlers), and the AUin/AUcs/ACfl/AOcl/ANfl/nonzero-Awfb dummy bases.
+## Checkpoint 22 (2026-11-15): unit events, body state, capability gate
+
+- `Caps` gate so the 400-dispatch sample and `SAMPLED_CLEAN` stay exactly as measured: `Caps::PINNED`
+  is the default, `LAYER_CAPS` is what the layer dispatches with, and the checkpoint-22 natives are
+  answered only under `Caps::CP22` (`on_attack_with`/`run_timers_with`/`on_unit_event`).
+- Implemented: `TriggerRegisterUnitEvent` + `Exec::unit_triggers`/`fire_unit_event`, the event data in
+  `EventCtx` and the natives `GetEventDamage`, `GetEventDamageSource`, `GetIssuedOrderId`,
+  `GetOrderTargetUnit`, `GetOrderPointX/Y`, `GetOrderedUnit`; `SetUnitUserData`/`GetUnitUserData` on a
+  world body (carried back as `Effect::UserData` into `EpisodeState::spell_user_data`); `SetUnitX`/
+  `SetUnitY` and `GetUnitCurrentOrder` on a script dummy; `GetUnitMoveSpeed` from the type's own `umvs`.
+- New tests: the pinned-configuration pin, the pinned-refusal pin, per-unit event registration, the
+  order-event data sum, the dummy/body split for position/user-data, and move speed. Plus the ignored
+  `spell_cp22_report` that measures the sample under `Caps::CP22`.
+- Not done, with reasons in `SPELL_LAYER_20261115.md`: wiring DAMAGED into the episode (needs the
+  script's own body creation, `Z7F` :34047), `GetUnitPropWindow` (`ucpt` units unresolved), and the
+  damage bases (data measured and recorded; area/chain selection would change episode numbers and
+  cannot be validated without the suite).
+- Done since this line was written: the sample was measured through CI (73 handlers, 19 more than
+  checkpoint 16), `SAMPLED_CLEAN` holds that set, `LAYER_CAPS` is `Caps::CP22`, and `or-ordr-core` is
+  304 passed / 0 failed / 3 ignored. The one rerun command is
+  `cargo test -p or-ordr-core --lib spell_cp22_report -- --ignored --nocapture` (both caps side by
+  side).
+- Next: let `Z7F` (`:34047`) create the stage body so its `EVENT_UNIT_DAMAGED` trigger is the map's
+  own; then the damage bases (`AUcs`/`ACfl`/`AOcl`, and `Awfb` with damage), whose `war3map.w3a` rows
+  are recorded in `SPELL_LAYER_20261115.md` checkpoint 22.
