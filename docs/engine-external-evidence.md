@@ -465,3 +465,41 @@ only under `spell::Caps::CP22`; the measured configuration (`Caps::PINNED`) answ
   with `Htb1@1` 0 or absent), `AUin` 96 rows (every `Uin1@1` 0 - the inferno damage is scripted),
   `AUcs` 8, `ACfl` 3, `AOcl` 1, `ANfl` 0. Recorded in `rust/notes/SPELL_LAYER_20261115.md`
   checkpoint 22 with the per-row values; none is modelled yet.
+
+## Foundation checkpoint 23 (2026-11-15): the trigger object, a dummy's lifecycle, ownership, camera presentation
+
+Same sources as the checkpoint-22 block (`vendor/common.j`, jassdoc commit
+97aa8c57c2d519eeda6cb09e34a599f76d34bcdd; `vendor/Blizzard.j`), each answered only under the matching
+`spell::Caps` field, except the trigger group, which is a VM-level correction stated first.
+
+- **The trigger object (VM-level, no `Caps` switch).** `TriggerAddAction` :15839 and
+  `TriggerAddCondition` :15809 return `triggeraction` / `triggercondition`; the map stores both
+  (`triggeraction array br` :1515, `triggercondition array uP` :1307) and passes them back to
+  `TriggerRemoveAction` :15849 (:70256) and `TriggerRemoveCondition` :15814 (:25155, :36625).
+  `DestroyTrigger` :13959 destroys the trigger's registrations with it. Before checkpoint 23 the add
+  natives returned nothing, so the map's stored handles were null and the removals were no-ops.
+  Identity is the value added (the code / the boolexpr handle); common.j allows the same function
+  twice on one trigger (:15821) and this script does not do that, so no site can tell the difference.
+- **A script dummy's lifecycle (`Caps::dummy_lifecycle`).** `KillUnit` :16810, `RemoveUnit` :16820
+  (with the `ReplaceUnitBJ` note at :16814, "it's sometimes unsafe to remove hidden units" and the
+  `KillUnit`-then-`RemoveUnit` workaround), `ShowUnit` :16825, `PauseUnit` :17887, `BlzPauseUnitEx`
+  :28729 ("This does not update `IsUnitPaused` and keeps the command card visible").
+  Answered only for a dummy the VM created. A world body keeps refusing all five: its death,
+  removal, freeze and visibility are the episode's. The two consequences common.j states for a pause
+  (:17879-:17884) - buffs/effects suspended, orders stored and fired on unpause - have nothing to act
+  on in a dummy, whose cast the port makes instantaneous.
+- **Ownership (`Caps::ownership`).** `IsUnitOwnedByPlayer` :18556 is the owner comparison
+  `GetOwningPlayer(whichUnit) == whichPlayer`; both sides are the port's own values.
+- **Camera noise and queued animation (`Caps::presentation`).** `CameraSetTargetNoise` :23900,
+  `CameraSetSourceNoise` :23914 ("This will not affect the camera's target coordinates"),
+  `CameraSetTargetNoiseEx` :23933, `CameraSetSourceNoiseEx` :23946, `QueueUnitAnimation` :17237.
+  Blizzard.j wraps each camera call in `if GetLocalPlayer() == whichPlayer` to keep it off the wire
+  (`CameraSetSourceNoiseForPlayer` :4045-:4052, `CameraSetEQNoiseForPlayer` :4070-:4081), i.e. it is
+  the client's own view. **Map half:** the script holds no `GetCamera*` and no `GetUnitAnimation*`
+  call, so no site can read one back; `QueueUnitAnimation` is the queued form of the
+  `SetUnitAnimation` already accepted as presentation.
+- **A dummy's fly height (`Caps::fly_height`).** `GetUnitFlyHeight` :17084, paired with the
+  `SetUnitFlyHeight` already accepted. **Map half:** the map's only reads are the arc at `:13743`
+  (`SetUnitFlyHeight(u, GetUnitFlyHeight(u) - k, 0)`) and `:13789-:13794`, all on script dummies; the
+  dummy types carry `umvh` 30..150 with `umvt` `fly`, and the port starts a dummy at 0 rather than
+  reading that row (recorded as a residual).
