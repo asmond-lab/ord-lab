@@ -6431,8 +6431,8 @@ mod tests {
         let mut rng = || 0.5;
         let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
         let handles = SpellLayer::present(&mut vm, &units);
-        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
-        let plain = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let army = Value::Handle(handles[&body_key(Body::Army(1))].handle().expect("army handle"));
+        let plain = Value::Handle(handles[&lane_key(0, 1)].handle().expect("lane handle"));
         let mut ex = Exec { prog: &layer.prog };
         let base = units.iter().find(|u| matches!(u.body, Body::Army(_))).and_then(|u| u.hero).expect("hero state");
         let read = |host: &mut WorldHost<'_>, vm: &mut VmState, ex: &mut Exec<'_>, name: &str, unit: &Value, bonus: bool| {

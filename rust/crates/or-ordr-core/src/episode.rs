@@ -2144,8 +2144,8 @@ impl MapData {
                 berserks: self.berserks.clone(),
                 auras: self.dummy_auras.clone(),
                 collisions: self.spell_collisions(),
-                order_only_kits: self.order_only_kits.clone(),
-                order_only_rows: self.order_only_rows.clone(),
+                order_only_kits: self.spell_order_only_kits(),
+                order_only_rows: self.spell_order_only_rows(),
             },
         )
     }
@@ -2237,6 +2237,16 @@ impl MapData {
             };
         }
         self.parent(raw).and_then(crate::unit::base_collision)
+    }
+
+    /// [`Self::order_only_kits`] as the layer's table (`crate::spell::LayerTables`).
+    pub fn spell_order_only_kits(&self) -> BTreeMap<i32, Vec<i32>> {
+        self.order_only_kits.clone()
+    }
+
+    /// [`Self::order_only_rows`] as the layer's table.
+    pub fn spell_order_only_rows(&self) -> BTreeMap<i32, String> {
+        self.order_only_rows.clone()
     }
 
     /// [`Self::spell_collision`] over every type the map defines, by id: the table the spell layer's
