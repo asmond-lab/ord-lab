@@ -5529,7 +5529,7 @@ mod tests {
         assert_eq!(host.native(&mut ex, &mut vm, "IssuePointOrder", &args).expect("cast"), Value::Bool(true));
         // Both lane rows are inside 650 of the point and are enemies of `Player(4)`; the army is its
         // ally and the stage is out of range.
-        let stuns: Vec<(u64, f32)> = host.effects.iter().filter_map(|e| match e {
+        let stuns: Vec<(u64, f64)> = host.effects.iter().filter_map(|e| match e {
             Effect::Buff { key, id: 0, buff, .. } if matches!(buff.kind, BuffKind::Stun) => Some((*key, buff.until - buff.from)),
             _ => None,
         }).collect();
