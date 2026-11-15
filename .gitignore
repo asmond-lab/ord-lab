@@ -19,6 +19,19 @@ target/
 *.w3x
 /.git_local_backup_*/
 
+# Console output from local runs: cargo/audit/test transcripts and ad-hoc note dumps. These are
+# readable from the terminal that produced them and are never evidence, so they do not go in.
+# Eval logs under `rust/logs/` and the checkpoints under `rust/notes/` are different: they are
+# named by INVALID-EVIDENCE.md and read by the `#[ignore]`d diagnostics, so a log or checkpoint that
+# is meant to be kept has to be added on purpose (`git add -f`).
+/rust/audit_run.log
+/rust/test_run.log
+/rust/test_out.txt
+/rust/logs/*.jsonl
+/rust/notes/*.log
+/rust/notes/_tmp_*
+/rust/notes/ck_tmp*.json
+
 # Editor / OS
 .DS_Store
 Thumbs.db
