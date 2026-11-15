@@ -2,34 +2,40 @@ name: Train (self-hosted)
 
 # The training workflow, for a Windows PC registered as a GitHub Actions self-hosted runner.
 #
-# Everything here is pure Rust: `cargo test` proves the tree, `cargo run ... train` runs the
-# learner, and the checkpoint plus its log come back as a build artifact. There is no Python step
-# because there is no Python in the repository.
+# Everything here is pure Rust: `cargo test` proves the tree, and `cargo run ... train`, `train-bc`
+# or `train-mlp` runs one of the three learners; the checkpoint plus its log come back as a build
+# artifact. There is no Python step because there is no Python in the repository.
+#
+# The three lanes are the linear learner (`train`, CEM/REINFORCE from the zero policy), the replay
+# clone (`train-bc`, `.w3g` order timelines) and the neural lane (`train-mlp`: a burn MLP with a
+# value head and PPO, rollouts on the CPU threads and gradient updates on the RTX 3080 Ti through
+# WGPU). Each lane keeps its own checkpoint format, so a checkpoint from one never loads in another.
 #
 # This file lives in `docs/ci/` rather than `.github/workflows/` because the GitHub App that
 # commits here does not hold the `workflows` permission (see `docs/ci/README.md`). Copy it into
-# place on the branch or on `main` from an account that does:
+# place on the branch or on `main` from an account that does, keeping this copy where it is:
 #
 #   mkdir -p .github/workflows
-#   git mv docs/ci/github-actions-train.yml .github/workflows/train.yml
-#   git commit -m "Run training on the self-hosted runner"
+#   cp docs/ci/github-actions-train.yml .github/workflows/train.yml
+#   git add .github/workflows/train.yml
+#   git commit -m "Update the training workflow from docs/ci"
 #   git push
 
 on:
   workflow_dispatch:
     inputs:
       command:
-        description: "train (pure RL from the zero policy) or train-bc (behaviour-clone the clear replays)"
+        description: "train (pure RL from the zero policy), train-bc (behaviour-clone the clear replays) or train-mlp (PPO on the neural lane, GPU updates)"
         type: choice
         default: train
-        options: [train, train-bc]
+        options: [train, train-bc, train-mlp]
       difficulty:
         description: "Map difficulty"
         type: choice
         default: easy
         options: [easy, normal, hard, hell, god, nightmare]
       algorithm:
-        description: "cem (search, learns from the zero policy) or reinforce (policy gradient); ignored by train-bc"
+        description: "cem (search, learns from the zero policy) or reinforce (policy gradient); ignored by train-bc and train-mlp"
         type: choice
         default: cem
         options: [cem, reinforce]
@@ -50,8 +56,37 @@ on:
         description: "train-bc only: diagnostic run although fidelity families are open (not promotion evidence)"
         type: boolean
         default: false
+      device:
+        description: "train-mlp only: auto (GPU when WGPU answers, else CPU), gpu (refuses instead of falling back to the CPU), or cpu"
+        type: choice
+        default: auto
+        options: [auto, gpu, cpu]
+      mlp_updates:
+        description: "train-mlp only: PPO updates; each one collects mlp_episodes_per_update fresh episodes"
+        type: number
+        default: 50
+      mlp_episodes_per_update:
+        description: "train-mlp only: episodes rolled out per update (the CPU fan-out width of one update)"
+        type: number
+        default: 4
+      mlp_epochs:
+        description: "train-mlp only: passes over each collected batch"
+        type: number
+        default: 4
+      mlp_max_steps:
+        description: "train-mlp only: step cap per episode (the lane's own default; a capped episode is truncated and never trains)"
+        type: number
+        default: 1200
+      mlp_bc_dataset:
+        description: "train-mlp only: optional warm start, a JSON-lines action log written by an earlier train-mlp --dump-actions, as a path inside the checkout"
+        type: string
+        default: ""
+      mlp_dump_actions:
+        description: "train-mlp only: also write the trained policy's own argmax play-through as the next run's --bc-dataset"
+        type: boolean
+        default: false
       episodes:
-        description: "Episodes per pass"
+        description: "Episodes per pass (train-mlp: train seeds cycled)"
         type: number
         default: 20
       generations:
@@ -71,11 +106,11 @@ on:
         type: number
         default: 16
       max_steps:
-        description: "Step cap per episode"
+        description: "train only: step cap per episode (train-mlp has mlp_max_steps)"
         type: number
         default: 2500
       prior_log:
-        description: "Optional: path inside the checkout to a passing evaluation log of the previous stage (required for difficulty above easy)"
+        description: "Optional: path inside the checkout to a passing evaluation log of the previous stage (required for difficulty above easy; train and train-mlp read it, and it must be a linear `eval` log)"
         type: string
         default: ""
       evaluate:
@@ -101,6 +136,9 @@ env:
   RUST_BACKTRACE: 1
   CHECKPOINT: train-${{ inputs.difficulty }}-${{ inputs.algorithm }}.json
   TRAIN_LOG: train-${{ inputs.difficulty }}-${{ inputs.algorithm }}.log
+  MLP_CHECKPOINT: train-mlp-${{ inputs.difficulty }}.json
+  MLP_LOG: train-mlp-${{ inputs.difficulty }}.log
+  MLP_EVAL: eval-mlp-${{ inputs.difficulty }}.jsonl
 
 defaults:
   run:
@@ -108,7 +146,7 @@ defaults:
 
 jobs:
   train:
-    name: cargo test + ${{ inputs.command }} (${{ inputs.difficulty }}, ${{ inputs.algorithm }})
+    name: ${{ format('cargo test + {0} ({1}, {2})', inputs.command, inputs.difficulty, inputs.command == 'train-mlp' && format('device {0}', inputs.device) || format('algorithm {0}', inputs.algorithm)) }}
     # The default labels a fresh Windows runner receives. If the runner was registered with a
     # custom label set, add or replace the labels here to match it.
     runs-on: [self-hosted, Windows, X64]
@@ -172,6 +210,29 @@ jobs:
             if ('${{ inputs.allow_open_gates }}' -eq 'true') { $bcArgs += '--allow-open-gates' }
             cargo run --release --locked -p or-ordr-cli -- train-bc @bcArgs 2>&1 | Tee-Object -FilePath "train-bc-${{ inputs.difficulty }}.log"
             if ($LASTEXITCODE -ne 0) { throw "train-bc exited with $LASTEXITCODE" }
+          } elseif ('${{ inputs.command }}' -eq 'train-mlp') {
+            # The neural lane: a 1043 -> 128 -> 64 -> 1 MLP with a value head, PPO on the map's
+            # win/loss only. The rollouts fan out over CPU threads; the gradient updates run on
+            # `--device`, where `auto` resolves to the RTX 3080 Ti through WGPU and `gpu` refuses
+            # rather than quietly training on the CPU. `require_family_gaps` runs before the first
+            # step, exactly as it does for `train`, so an open fidelity family refuses the run.
+            $mlpArgs = @(
+              '--difficulty', "${{ inputs.difficulty }}",
+              '--seed-start', "${{ inputs.seed_start }}",
+              '--episodes', "${{ inputs.episodes }}",
+              '--updates', "${{ inputs.mlp_updates }}",
+              '--episodes-per-update', "${{ inputs.mlp_episodes_per_update }}",
+              '--epochs', "${{ inputs.mlp_epochs }}",
+              '--max-steps', "${{ inputs.mlp_max_steps }}",
+              '--threads', "${{ inputs.threads }}",
+              '--device', "${{ inputs.device }}",
+              '--out', "$env:MLP_CHECKPOINT"
+            )
+            if ("${{ inputs.prior_log }}" -ne '') { $mlpArgs += @('--prior-log', "${{ inputs.prior_log }}") }
+            if ("${{ inputs.mlp_bc_dataset }}" -ne '') { $mlpArgs += @('--bc-dataset', "${{ inputs.mlp_bc_dataset }}") }
+            if ('${{ inputs.mlp_dump_actions }}' -eq 'true') { $mlpArgs += @('--dump-actions', "train-mlp-${{ inputs.difficulty }}-actions.jsonl") }
+            cargo run --release --locked -p or-ordr-cli -- train-mlp @mlpArgs 2>&1 | Tee-Object -FilePath "$env:MLP_LOG"
+            if ($LASTEXITCODE -ne 0) { throw "train-mlp exited with $LASTEXITCODE" }
           } else {
             $trainArgs = @(
               '--difficulty', "${{ inputs.difficulty }}",
@@ -195,22 +256,41 @@ jobs:
       # promotion decision, so it is not the default here; pass 3000 for eval_seed_start when this
       # run *is* that decision. Above `easy` the promotion gate wants the previous stage's passing
       # eval log, so the same `prior_log` input is passed here.
+      #
+      # Both learners are scored on that band: `eval` for a linear checkpoint, `eval-mlp` for a
+      # neural one. `eval-mlp` takes no `prior_log`; the ordering gate belongs to training, and it
+      # only ever reads a linear log (`kind: "summary"`), never an `mlp-*` one.
       - name: Evaluate
-        if: ${{ inputs.evaluate && inputs.command == 'train' }}
+        if: ${{ inputs.evaluate && (inputs.command == 'train' || inputs.command == 'train-mlp') }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $evalArgs = @(
-            '--difficulty', "${{ inputs.difficulty }}",
-            '--policy', "$env:CHECKPOINT",
-            '--seed-start', "${{ inputs.eval_seed_start }}",
-            '--selection', 'argmax',
-            '--threads', "${{ inputs.threads }}",
-            '--out', "eval-${{ inputs.difficulty }}.jsonl"
-          )
-          if ("${{ inputs.prior_log }}" -ne '') { $evalArgs += @('--prior-log', "${{ inputs.prior_log }}") }
-          cargo run --release --locked -p or-ordr-cli -- eval @evalArgs 2>&1 | Tee-Object -FilePath "eval-${{ inputs.difficulty }}.log"
-          if ($LASTEXITCODE -ne 0) { throw "eval exited with $LASTEXITCODE" }
+          if ('${{ inputs.command }}' -eq 'train-mlp') {
+            $mlpEvalArgs = @(
+              '--difficulty', "${{ inputs.difficulty }}",
+              '--policy', "$env:MLP_CHECKPOINT",
+              '--seed-start', "${{ inputs.eval_seed_start }}",
+              '--selection', 'argmax',
+              '--max-steps', "${{ inputs.mlp_max_steps }}",
+              '--threads', "${{ inputs.threads }}",
+              '--device', "${{ inputs.device }}",
+              '--out', "$env:MLP_EVAL"
+            )
+            cargo run --release --locked -p or-ordr-cli -- eval-mlp @mlpEvalArgs 2>&1 | Tee-Object -FilePath "eval-mlp-${{ inputs.difficulty }}.log"
+            if ($LASTEXITCODE -ne 0) { throw "eval-mlp exited with $LASTEXITCODE" }
+          } else {
+            $evalArgs = @(
+              '--difficulty', "${{ inputs.difficulty }}",
+              '--policy', "$env:CHECKPOINT",
+              '--seed-start', "${{ inputs.eval_seed_start }}",
+              '--selection', 'argmax',
+              '--threads', "${{ inputs.threads }}",
+              '--out', "eval-${{ inputs.difficulty }}.jsonl"
+            )
+            if ("${{ inputs.prior_log }}" -ne '') { $evalArgs += @('--prior-log', "${{ inputs.prior_log }}") }
+            cargo run --release --locked -p or-ordr-cli -- eval @evalArgs 2>&1 | Tee-Object -FilePath "eval-${{ inputs.difficulty }}.log"
+            if ($LASTEXITCODE -ne 0) { throw "eval exited with $LASTEXITCODE" }
+          }
 
       - name: Upload the checkpoint and the logs
         if: always()
@@ -221,6 +301,7 @@ jobs:
           retention-days: 30
           path: |
             rust/train-*.json
+            rust/train-*.jsonl
             rust/train-*.log
             rust/train-bc-*-report.json
             rust/eval-*.jsonl
