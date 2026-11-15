@@ -5655,4 +5655,40 @@ mod tests {
         );
         print!("{lines}");
     }
+
+    /// TEMPORARY checkpoint-31 probe (removed before the merge).
+    #[test]
+    fn spell_cp31_probe() {
+        let layer = layer_for_tests();
+        let mut clean: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
+        for h in layer.handlers.values() {
+            let (ok, rolled, errors) = sample_handler(layer, &h.unit, 100);
+            if ok == 400 {
+                clean.push(h.unit.as_str());
+            } else {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
+                }
+            }
+            let keys: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            lines.push_str(&format!(
+                "CP31PROBE\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                h.unit,
+                h.name,
+                h.line,
+                ok,
+                errors.first(),
+                keys.join(";")
+            ));
+        }
+        let mut c: Vec<(String, u32)> = census.into_iter().collect();
+        c.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let census: Vec<String> = c.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!("CP31ALL clean={} ALL={clean:?}", clean.len());
+        println!("CP31CENSUS {}", census.join(" | "));
+        print!("{lines}");
+        panic!("checkpoint-31 probe: clean={}", clean.len());
+    }
 }
