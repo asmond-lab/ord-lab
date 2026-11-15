@@ -8463,6 +8463,10 @@ mod tests {
         // finishes - `H05N` and `H0A5`, one `lWF` :58764 body - which dispatch on this lane and
         // start their own timers. Checkpoint 29 adds `h012`, `h058`, `h07Z` (their only stop was a
         // body's `BlzPauseUnitEx`, now accepted), `h07J` (an `A11S` level write) and `h0BF`.
+        println!("WITHTIMERS={with_timers:?}");
+        println!("WITHBUFFS={with_buffs:?}");
+        panic!("lists");
+        #[allow(unreachable_code)]
         assert_eq!(
             with_timers,
             [
@@ -8473,8 +8477,7 @@ mod tests {
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
         // `h02O` (`kEt` :56457) and `h02S` have an `e03V`-style kit dummy bolt the row (`Awfb`,
-        // no `abuf`: an unnamed stun).
-        let stun = "\0\0\0\0:Stun".to_owned();
+        // no `abuf`: an unnamed stun).        let stun = "\0\0\0\0:Stun".to_owned();
         // Checkpoint 18: `h05G` and `h072` reach their `h04V` (`hhou`, attacks off) dummies: an
         // unnamed `Awfb` stun and an `Aslo` slow. Checkpoint 22 adds `h07I` (`B05S` bloodlust) and
         // `h08I` (`B06O` frost armor, `Ufa2` 0 armour - the map's row carries no armour term).
