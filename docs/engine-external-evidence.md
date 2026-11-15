@@ -542,3 +542,63 @@ Same sources as the checkpoint-22/23 blocks (`vendor/common.j`, jassdoc commit
   initialisation host allocates `CreateTimer` as an opaque handle, so the spawn's 1 s `eCt` tick
   (`j7F` :55646, `aY` only) does not run. Fixing it means making `main`'s timers real timer objects,
   which changes which handlers finish the 400-dispatch sample, so it needs its own measurement.
+
+## Foundation checkpoint 25 (2026-11-15): the order-id natives, and JASS case sensitivity
+
+### engine-external:jass-case-sensitive (decision record)
+
+The checkpoint-24 `Rv` finding assumed JASS identifiers are case-insensitive, and therefore that the
+decompiled script's `rv` (:640) and `Rv` (:641) are one variable in the engine. That premise is
+wrong; this is the record of the check.
+
+External sources (all read 2026-11-15):
+
+* warcraft.wiki.gg `JASS` (https://warcraft.wiki.gg/wiki/JASS): "It has a syntax similar to Delphi,
+  although, unlike that language, it is case sensitive."
+* Vexorian, "An Introduction to Jass"
+  (https://world-editor-tutorials.thehelper.net/tutorials/jassintro/): "It is time to say that JASS
+  is case sensitive, so typing A is not the same as typing a."
+* Hive Workshop thread 364579 ("Local Variables in GUI", post 2025-09-11): "The variables are
+  case-sensitive, so `udg_myeffect` is different from `udg_MyEffect`."
+
+**Map half (NOT engine-external — the map's own data), which is the decisive one here** because it
+does not rest on any community statement:
+
+* `war3map-recovered.j` declares 4,032 globals. Folding case, 1,327 names collide, and **630 of those
+  collisions are pairs of different types**: `a` `boolean` vs `A` `hashtable`, `p` `boolean` vs `P`
+  `integer`, `t` `hashtable` vs `T` `trigger`, `f` `boolean array` vs `F` `unit array`. One storage
+  slot cannot hold a boolean and a hashtable, so the script's own declaration block requires
+  case-sensitive resolution.
+* The script's logic requires it too. `rv` is the stage counter (`set rv=rv+1` closes each of the 14
+  spawn functions, :4178 ... :74390) and the round-35 defeat check reads it (:62255-:62291
+  `if rv<=9` / `<=11` / `<=12` / `<=13`). `Rv` starts at 21 (:641; re-set by the difficulty blocks
+  :5001, :5061, :5094, and 16 at :5129) and is the `A04Q` level every spawn body is given
+  (`SetUnitAbilityLevel(R7F,$41303451,Rv)` :34052 and thirteen more sites). Merging the two would
+  make the defeat check unreachable and give stage *k* level 21+*k*.
+
+Consequence for the port: the parser's case-sensitive resolution is the engine's, `Rv` is 21 (16 on
+nightmare) for every stage body, and that is what `story::rv_level` presents and
+`story::stage_damage` scales by. No model changed at checkpoint 25 - the checkpoint-24 paragraph that
+claimed otherwise is corrected in `rust/notes/SPELL_LAYER_20261115.md`, and
+`spell::tests::globals_that_differ_only_in_case_are_different_globals` pins the property.
+
+### The order-id family (`Caps::order_ids`)
+
+Same sources as the earlier blocks (`vendor/common.j`, jassdoc commit
+97aa8c57c2d519eeda6cb09e34a599f76d34bcdd; `vendor/Blizzard.j`):
+
+* `OrderId` :1749 - "Returns an internal ID for the unit order string", with the engine-table
+  example `OrderId("humanbuild") == 851995`; the encoding and its injectivity argument are
+  checkpoint 21's (`engine-external:jassdoc-order-ids`).
+* `String2OrderIdBJ` (`Blizzard.j` :7636-:7653) - the order id, else the unit id, else 0.
+* `UnitId` :1777 - the FourCC encoding, which `UnitId2String(FourCC("hfoo")) --> "footman"`
+  documents.
+* `OrderId2String` :1772 and `UnitId2String` :1790 - both carry `@bug Always returns null after the
+  game is loaded/if the game is a replay`, and `OrderId2String` adds "Not all order IDs have a
+  corresponding text string. Returns empty string in this case." A dispatch runs after the map is
+  loaded, so the empty string is the documented answer.
+* `IssueImmediateOrderById` :19053, `IssuePointOrderById` :19083, `IssueTargetOrderById` :19103 -
+  the order is looked up by id. The immediate form's own doc example is
+  `IssueImmediateOrderById(barracks, FourCC("hfoo"))`, i.e. the same integer space also carries
+  unit-type ids (the `String2OrderIdBJ` fallback), so the port decodes only the six ids its
+  registered order table names and rolls back for every other id instead of inventing a name.

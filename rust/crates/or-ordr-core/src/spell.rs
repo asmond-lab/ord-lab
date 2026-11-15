@@ -3622,40 +3622,48 @@ mod tests {
     }
 
     /// TEMPORARY PROBE (checkpoint 25): the authoring container has no `cargo`, so the measurement
-    /// comes back through a CI failure. Panics with the full `Caps::CP25` clean list and the delta
-    /// against [`SAMPLED_CLEAN`]; replaced by the refreshed pin in the next commit.
+    /// comes back through a CI failure. Panics with the `Caps::CP25` clean list and, for every
+    /// handler whose closure names a checkpoint-25 native, what the sample still rolls back on.
+    /// Replaced by the refreshed pin in the next commit.
     #[test]
     fn spell_cp25_probe() {
         let layer = layer_for_tests();
         let mut clean = Vec::new();
-        let mut newly = Vec::new();
-        let mut detail = Vec::new();
+        let mut lines = Vec::new();
         for h in layer.handlers.values() {
             let (cp25, rolled, errors) = sample_handler_with(layer, Caps::CP25, &h.unit, 100);
             if cp25 == 400 {
                 clean.push(h.unit.clone());
-                if !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
-                    newly.push(h.unit.clone());
-                }
-            } else if h.ported_cp25() {
-                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
-                detail.push(format!("{}({}:{}) {}/400 {:?} {:?}", h.unit, h.name, h.line, cp25, rolled, errors));
             }
-            if !errors.is_empty() {
-                detail.push(format!("{}({}) ERR {:?}", h.unit, h.name, errors.first()));
+            let touches = h.world.iter().any(|n| CP25_NATIVES.contains(&n.as_str()));
+            if touches || (cp25 != 400 && h.ported_cp25()) {
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                lines.push(format!(
+                    "{}{}({}:{}) clean={}/400 static={} missing=[{}] rolled=[{}] err={:?}",
+                    if touches { "*" } else { "-" },
+                    h.unit,
+                    h.name,
+                    h.line,
+                    cp25,
+                    h.ported_cp25(),
+                    h.missing_cp25.join(","),
+                    rolled.join(","),
+                    errors.first()
+                ));
             }
         }
         clean.sort();
-        newly.sort();
-        assert_eq!(
-            SAMPLED_CLEAN.len(),
+        let newly: Vec<&String> = clean.iter().filter(|u| !SAMPLED_CLEAN.contains(&u.as_str())).collect();
+        let dropped: Vec<&&str> = SAMPLED_CLEAN.iter().filter(|u| !clean.iter().any(|c| c == *u)).collect();
+        panic!(
+            "CP25 clean {} of {} (pinned {})\nNEWLY {:?}\nDROPPED {:?}\nALL {}\nTOUCHING:\n{}",
             clean.len(),
-            "CP25 clean {} vs pinned {}\nNEWLY {:?}\nSTATIC-BUT-NOT-CLEAN {:?}\nALL {}",
-            clean.len(),
+            layer.handlers.len(),
             SAMPLED_CLEAN.len(),
             newly,
-            detail,
-            clean.join(",")
+            dropped,
+            clean.join(","),
+            lines.join("\n")
         );
     }
 }
