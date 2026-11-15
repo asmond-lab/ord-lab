@@ -5819,6 +5819,7 @@ mod tests {
                 }
             }
         }
+        panic!("probe printed");
     }
 
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
