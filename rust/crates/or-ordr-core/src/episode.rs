@@ -1707,6 +1707,11 @@ pub struct MapData {
     pub misc: crate::misc::GameplayConstants,
     /// `A04M` `Idef@1..` from `war3map.w3a` (FOUNDATION checkpoint 12): the armour bonus per level.
     pub a04m_idef: Vec<f64>,
+    /// FOUNDATION checkpoint 29: the ability rows a dispatch may level on a world body, with the
+    /// `alev` each one declares in `war3map.w3a` - `A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46. It is
+    /// the clamp `SetUnitAbilityLevel` applies, so every host builds its `max_level` from it
+    /// ([`Self::body_ability_levels`]).
+    body_ability_levels: BTreeMap<i32, i32>,
     /// `war3map.w3a` `A11Z` `adur@1` (300): the `B07S` berserk duration. FOUNDATION checkpoint 14-D.
     pub a11z_duration: f64,
     /// `war3map.w3a` `A0VF` `adur@1` (500): the `firebolt` stun on a non-hero body.
@@ -1799,6 +1804,13 @@ impl MapData {
         };
         let a11z_duration = level_one("A11Z", "adur");
         let a0vf_stun = level_one("A0VF", "adur");
+        // FOUNDATION checkpoint 29: the `alev` of each row a handler may level on a world body.
+        let mut body_ability_levels = BTreeMap::new();
+        for (raw, id) in [("A04M", crate::spell::A04M), ("A04P", crate::spell::A04P), ("A04R", crate::spell::A04R), ("A11S", crate::spell::A11S)] {
+            if let Some(levels) = abilities.get(raw).and_then(|(_, fields)| fields.get(&("alev".to_owned(), 0))).and_then(AbilValue::as_f64) {
+                body_ability_levels.insert(id, levels.max(1.0) as i32);
+            }
+        }
         let casts = spell_casts(&abilities);
         let morphs = spell_morphs(&abilities);
         let forms = spell_morph_forms(&units, &morphs);
@@ -1907,6 +1919,7 @@ impl MapData {
             pools: Mutex::new(BTreeMap::new()),
             misc: crate::misc::GameplayConstants::load(unpack),
             a04m_idef,
+            body_ability_levels,
             a11z_duration,
             a0vf_stun,
             casts,
@@ -2358,15 +2371,22 @@ impl MapData {
     /// 0.225 s - are animation timings, and `h013` carries `ucpt` 0.225 beside `ucbs` 0.2, the cast
     /// backswing), while the prop window is `uprw`, which the object editor writes in degrees.
     pub fn spell_prop_window(&self, raw: &str) -> Option<f32> {
-        let degrees = match self.field(raw, "uprw") {
-            Some(FieldValue::Int(value)) => *value as f32,
-            Some(FieldValue::Float(value)) => *value as f32,
+        Some(self.spell_prop_window_degrees(raw)?.to_radians())
+    }
+
+    /// FOUNDATION checkpoint 29: the same row in its own unit - **degrees** - which is what
+    /// `GetUnitDefaultPropWindow` (common.j :17098-:17108) answers and what `SetUnitPropWindowBJ`
+    /// takes. Split out so the native pair (radians) and the default read (degrees) resolve one
+    /// row instead of converting back and forth.
+    pub fn spell_prop_window_degrees(&self, raw: &str) -> Option<f32> {
+        match self.field(raw, "uprw") {
+            Some(FieldValue::Int(value)) => Some(*value as f32),
+            Some(FieldValue::Float(value)) => Some(*value as f32),
             _ => {
                 let parent = self.parent(raw)?;
-                crate::unit::base_prop_window(&parent)?
+                crate::unit::base_prop_window(&parent)
             }
-        };
-        Some(degrees.to_radians())
+        }
     }
 
     /// `episode.unit_abilities(raw)`.
@@ -3876,6 +3896,15 @@ pub struct EpisodeState {
     /// between attacks; a body the script never wrote keeps its type's own window.
     #[serde(skip, default)]
     pub spell_prop_windows: BTreeMap<u64, f32>,
+    /// FOUNDATION checkpoint 29: the ability levels a dispatch wrote on a world body, by world key
+    /// and ability (`UnitAddAbility`/`SetUnitAbilityLevel` of [`crate::spell::A04P`],
+    /// [`crate::spell::A04R`] and [`crate::spell::A11S`]). Each of those rows exists in the script
+    /// only as a level it reads back, so the level has to survive between attacks; `spell_world`
+    /// merges it into the body's abilities. A lane row's `A04M` and `A11S` writes also land on the
+    /// row itself (`LaneRow::a04m`, `LaneRow::a11s`), which is where the port's lane damage model
+    /// reads them.
+    #[serde(skip, default)]
+    pub spell_ability_levels: BTreeMap<u64, BTreeMap<i32, i32>>,
     /// FOUNDATION checkpoint 27: the live `metamorphosis` form of each world body, by world key
     /// (`crate::spell::body_key`). A body whose form has expired is presented as its own type again
     /// (`MorphForm::active`), so nothing has to clear the entry.
@@ -4197,6 +4226,7 @@ impl EpisodeState {
             spell_user_data: BTreeMap::new(),
             spell_body_orders: BTreeMap::new(),
             spell_prop_windows: BTreeMap::new(),
+            spell_ability_levels: BTreeMap::new(),
             spell_morphs: BTreeMap::new(),
             spell_buffs: BTreeMap::new(),
             spell_stage_script: None,
@@ -5684,6 +5714,12 @@ impl RoundCombat {
             };
             abilities.extend(unit.ability_levels.iter().map(|(id, level)| (type_id(id), *level as i32)));
             abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+            // FOUNDATION checkpoint 29: the levels a dispatch wrote to this body (`A04P`, `A04R`,
+            // `A11S`) win over what the type starts with, exactly as the engine keeps them on the
+            // unit; the VM handle of the attacking dispatch already saw the write in its own unit.
+            if let Some(levels) = state.spell_ability_levels.get(&key) {
+                abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
+            }
             WorldUnit {
                 body: Body::Army(unit.uid),
                 key,
@@ -5714,6 +5750,9 @@ impl RoundCombat {
                 move_speed: map.spell_move_speed(&raw),
                 acquire_range: map.spell_acquire_range(&raw),
                 prop_window: state.spell_prop_now(map, key, &raw),
+                // FOUNDATION checkpoint 29: the default window is the row's own value, with no
+                // script write applied (`GetUnitDefaultPropWindow`).
+                prop_window_default: map.spell_prop_window_degrees(&raw),
             }
         };
         let mut units = Vec::new();
@@ -5755,6 +5794,11 @@ impl RoundCombat {
             }
             let buffs = state.spell_buffs_now(lane_key(index, row.sid), now);
             abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+            // FOUNDATION checkpoint 29: a level the script wrote to this row (`A04P`, `A04R`,
+            // `A11S`) is part of the row's abilities from then on.
+            if let Some(levels) = state.spell_ability_levels.get(&lane_key(index, row.sid)) {
+                abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
+            }
             units.push(WorldUnit {
                 body: Body::Lane(index),
                 key: lane_key(index, row.sid),
@@ -5777,6 +5821,7 @@ impl RoundCombat {
                 move_speed: map.spell_move_speed(&raw),
                 acquire_range: map.spell_acquire_range(&raw),
                 prop_window: state.spell_prop_now(map, lane_key(index, row.sid), &raw),
+                prop_window_default: map.spell_prop_window_degrees(&raw),
             });
         }
         if stage_up {
@@ -5788,6 +5833,9 @@ impl RoundCombat {
             abilities.insert(type_id("A04Q"), crate::story::rv_level(state.config.difficulty) as i32);
             let buffs = state.spell_buffs_now(crate::spell::stage_body_key(index), now);
             abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+            if let Some(levels) = state.spell_ability_levels.get(&crate::spell::stage_body_key(index)) {
+                abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
+            }
             units.push(WorldUnit {
                 body: Body::Stage,
                 // One key per stage body: a later stage is a new unit (`Z7F` creates each).
@@ -5811,6 +5859,7 @@ impl RoundCombat {
                 move_speed: map.spell_move_speed(raw),
                 acquire_range: map.spell_acquire_range(raw),
                 prop_window: state.spell_prop_now(map, crate::spell::stage_body_key(index), raw),
+                prop_window_default: map.spell_prop_window_degrees(raw),
             });
         }
         units
@@ -5885,6 +5934,34 @@ impl RoundCombat {
                 Effect::PropWindow { key, value, .. } => {
                     state.spell_prop_windows.insert(key, value);
                 }
+                // FOUNDATION checkpoint 24: the stage body's two ability writes are its own spawn
+                // function's (`Z7F` `:34051-:34052`), and the body is already presented with them
+                // (`spell_world`: `A904` 1, `A04Q` `story::rv_level`), so the write is answered and
+                // changes nothing: the map's `Rv` (the `A04Q` level, 21 or 16 on nightmare) is the
+                // level the body already carries. FOUNDATION checkpoint 25 checked the premise: the
+                // map's `rv` (:640) is the spawn counter and a *different* global, so `set
+                // rv=rv+1` at the end of each spawn function does not move `Rv`. See
+                // `engine-external:jass-case-sensitive`.
+                Effect::Level { target: Body::Stage, ability, .. } if ability == crate::spell::A904 || ability == crate::spell::A04Q => {}
+                // FOUNDATION checkpoint 29: an ability level written on a world body. The level is
+                // kept per body key so a later `GetUnitAbilityLevel` answers it, and the two rows the
+                // lane model reads land on their row field as well: `A04M`'s armour ladder (`LEt`,
+                // checkpoint 12) and `A11S`, the row's damage-taken ability (`damage_scale`). `A04P`
+                // and `A04R` keep only the level: their own engine effects (a second armour ladder,
+                // the `isr2` magic-damage ladder) are residuals of this checkpoint, recorded in the
+                // notes, not terms of the lane model.
+                Effect::Level { target, key, ability, level } => {
+                    state.spell_ability_levels.entry(key).or_default().insert(ability, level);
+                    if let Body::Lane(index) = target {
+                        if let Some(row) = state.line.get_mut(index) {
+                            if ability == crate::spell::A04M {
+                                row.a04m = level.max(0) as u32;
+                            } else if ability == crate::spell::A11S {
+                                row.a11s = i64::from(level).max(0);
+                            }
+                        }
+                    }
+                }
                 // FOUNDATION checkpoint 27: a `metamorphosis` cast swapped the body's type. The
                 // episode keeps the form and presents it until it expires (or for good, when the
                 // row's `ahdu` is 0 - `MorphForm::until` is then `None`).
@@ -5903,20 +5980,6 @@ impl RoundCombat {
                         }
                     }
                 }
-                Effect::Level { target: Body::Lane(index), ability, level } if ability == crate::spell::A04M => {
-                    if let Some(row) = state.line.get_mut(index) {
-                        row.a04m = level.max(0) as u32;
-                    }
-                }
-                // FOUNDATION checkpoint 24: the stage body's two ability writes are its own spawn
-                // function's (`Z7F` `:34051-:34052`), and the body is already presented with them
-                // (`spell_world`: `A904` 1, `A04Q` `story::rv_level`), so the write is answered and
-                // changes nothing: the map's `Rv` (the `A04Q` level, 21 or 16 on nightmare) is the
-                // level the body already carries. FOUNDATION checkpoint 25 checked the premise: the
-                // map's `rv` (:640) is the spawn counter and a *different* global, so `set
-                // rv=rv+1` at the end of each spawn function does not move `Rv`. See
-                // `engine-external:jass-case-sensitive`.
-                Effect::Level { target: Body::Stage, ability, .. } if ability == crate::spell::A904 || ability == crate::spell::A04Q => {}
                 other => state.spell_errors.push(format!("{label}: unapplied {other:?}")),
             }
         }
@@ -5962,7 +6025,7 @@ impl RoundCombat {
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
         let units = self.spell_world(state, Some((army_index, target)), layer, now);
-        let max_level = BTreeMap::from([(crate::spell::A04M, self.map.a04m_idef.len().max(1) as i32)]);
+        let max_level = layer.body_ability_levels.clone();
         let mut oi = state.shared.state();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
         let rng = &mut state.rng;
@@ -6005,7 +6068,7 @@ impl RoundCombat {
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
         let units = self.spell_world(state, None, layer, now);
-        let max_level = BTreeMap::from([(crate::spell::A04M, self.map.a04m_idef.len().max(1) as i32)]);
+        let max_level = layer.body_ability_levels.clone();
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else { return };
         let vm = std::sync::Arc::make_mut(arc);
@@ -6059,10 +6122,11 @@ impl RoundCombat {
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
         let units = self.spell_world(state, None, layer, now);
-        let max_level = BTreeMap::from([
-            (crate::spell::A04M, self.map.a04m_idef.len().max(1) as i32),
-            (crate::spell::A04Q, crate::story::A04Q_LEVELS as i32),
-        ]);
+        let max_level = {
+            let mut m = layer.body_ability_levels.clone();
+            m.insert(crate::spell::A04Q, crate::story::A04Q_LEVELS as i32);
+            m
+        };
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else {
             return;
@@ -6120,10 +6184,11 @@ impl RoundCombat {
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
         let units = self.spell_world(state, None, layer, now);
-        let max_level = BTreeMap::from([
-            (crate::spell::A04M, self.map.a04m_idef.len().max(1) as i32),
-            (crate::spell::A04Q, crate::story::A04Q_LEVELS as i32),
-        ]);
+        let max_level = {
+            let mut m = layer.body_ability_levels.clone();
+            m.insert(crate::spell::A04Q, crate::story::A04Q_LEVELS as i32);
+            m
+        };
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else {
             return;

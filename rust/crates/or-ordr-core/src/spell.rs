@@ -105,6 +105,32 @@ pub const WORLD_NATIVES: &[&str] = &[
 /// add to or level on a world unit in batch 1.
 pub const A04M: i32 = 0x4130_344d;
 
+/// FOUNDATION checkpoint 29: the three level-carrying rows a handler also writes to a world body.
+///
+/// Each one's whole script role is its **level**, read back by `GetUnitAbilityLevel` and turned into
+/// a number by the script's own arithmetic, so answering the write is what lets those handlers run:
+///
+/// * [`A04P`] `0x41303450` (`war3map.w3a` base `AId1`, the engine's `DefenseBonus (+1)` code
+///   `AIde`, `alev` 41 with `Idef` written at every level 0, -1, ... -40): a second armour-break
+///   ladder, stacked `+10` per hit by `lXt` (`:58798`) and `Fgt` (`:12605`), whose branch
+///   `GetUnitAbilityLevel(HXt,$41303450)-1==40` is the level-41 cap.
+/// * [`A04R`] `0x41303452` (base `AIsr`, the engine's `Runed Bracers` code, `alev` 26 with `isr2`
+///   written 0, -0.01, ... -0.25): `oUt` (`:8094-:8100`) adds it at level 1 and then stacks it, and
+///   the script reads the stack count as a multiplier (`1+.01*(level-1)`, `:10151`).
+/// * [`A11S`] `0x41313153` (base `AId1`, `alev` 46, `Idef` written only at level 1 = 0): the lane
+///   row's damage-taken ability (`:57269` stamps it at 21, `damage_scale` = `0.79+0.01*level`), and
+///   `qEt` (`:13056`) stacks it `+dEt` on a body the handler hits.
+///
+/// What the port does with each write is in [`WorldHost`]'s `UnitAddAbility` arm and
+/// [`Effect::Level`].
+pub const A04P: i32 = 0x4130_3450;
+
+/// See [`A04P`]: `A04R`, the `isr2` stack `oUt` (`:8094`) writes.
+pub const A04R: i32 = 0x4130_3452;
+
+/// See [`A04P`]: `A11S`, the lane row's damage-taken ability `qEt` (`:13056`) stacks.
+pub const A11S: i32 = 0x4131_3153;
+
 /// `A904`, one of the two abilities every stage body carries: `Z7F` `:34051`
 /// `call UnitAddAbility(R7F,$41393034)` (the other spawn bodies repeat it at `:4170`, `:7510`,
 /// `:28086`, `:31768`, `:31799`, `:33479`, `:34067`, `:38662`, `:49817`, `:51204`, `:55369`,
@@ -372,6 +398,41 @@ pub fn world_natives_cp28() -> Vec<&'static str> {
     out
 }
 
+/// FOUNDATION checkpoint 29: the default-value pair (`Caps::default_values`).
+///
+/// * `GetUnitDefaultAcquireRange` (common.j :17090, no doc comment) is the acquisition range the
+///   **unit type** carries, as against `GetUnitAcquireRange` (:17065), which answers the unit's
+///   current one. The `GetUnitDefault*` family is otherwise documented as the type's own value that
+///   a reset returns: `GetUnitDefaultPropWindow` (:17098-:17108) is "a unit's default propulsion
+///   window angle in degrees" and its note spells the reset out (`SetUnitPropWindow(u,
+///   GetUnitDefaultPropWindow(u) * bj_DEGTORAD)`), and `GetUnitDefaultMoveSpeed` (:18444) is a
+///   `constant native` - immune to `SetUnitMoveSpeed`/slows by construction. The Hive "Unit"
+///   snippet collects the three in one `run` method as "constant unit data". The map's two reads
+///   (`:36777` `R2I(TJt)-2`, `:74648` `R2I(vJt)-Mto(3,5)`) feed a spawn-row/level index, so the value
+///   has to be the type's `uacq` in the same units as `GetUnitAcquireRange` - which is what
+///   [`WorldUnit::acquire_range`] already holds. The port models no `SetUnitAcquireRange` (the
+///   script holds none), so a body's current and default range are the same number here, and the
+///   answer says so rather than guessing a difference.
+/// * `GetUnitDefaultPropWindow` (:17109) is the same row in **degrees** - the odd unit of the prop
+///   window API, which [`CP28_NATIVES`] recorded. Nothing in this script reads it; it is answered
+///   from the row the checkpoint-28 pair already resolves (`uprw`, else the parent's `propWin`) so
+///   the family is not left half-modelled.
+pub const CP29_NATIVES: &[&str] = &["GetUnitDefaultAcquireRange", "GetUnitDefaultPropWindow"];
+
+/// [`world_natives_cp28`] with the checkpoint-29 natives added (reporting only; see
+/// [`CP29_NATIVES`]). The checkpoint's other two answers add no native name: `UnitAddAbility`/
+/// `SetUnitAbilityLevel` are in [`WORLD_NATIVES`] and `PauseUnit`/`BlzPauseUnitEx` in
+/// [`CP23_NATIVES`], and checkpoint 29 widens both pairs instead of listing them again.
+pub fn world_natives_cp29() -> Vec<&'static str> {
+    let mut out = world_natives_cp28();
+    for name in CP29_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// FOUNDATION checkpoint 22 (extended at checkpoint 23 and 24): which of the newer world natives
 /// [`WorldHost`] answers.
 ///
@@ -442,6 +503,23 @@ pub struct Caps {
     /// ([`crate::unit::BASE_PROP_WINDOW_ROWS`]), held in radians; a write during a dispatch comes
     /// back as [`Effect::PropWindow`] and a later read answers it. See [`WorldUnit::prop_window`].
     pub prop_window: bool,
+    /// FOUNDATION checkpoint 29: the default-value pair ([`CP29_NATIVES`]) on a world body. The
+    /// acquisition range is the type's own (the port models no `SetUnitAcquireRange`, so current and
+    /// default agree), and the default prop window is that row in degrees. See
+    /// [`WorldUnit::prop_window_default`].
+    pub default_values: bool,
+    /// FOUNDATION checkpoint 29: `UnitAddAbility`/`SetUnitAbilityLevel` of [`A04P`], [`A04R`] and
+    /// [`A11S`] on a **world body**. Each is a level the script reads back and computes with; the
+    /// write lands on the body ([`Effect::Level`]) and the episode keeps it
+    /// (`EpisodeState::spell_ability_levels`), so a later read answers the level the script wrote.
+    /// See the `UnitAddAbility` arm for what the port does *not* claim about each row's own effect.
+    pub body_ability_write: bool,
+    /// FOUNDATION checkpoint 29: `PauseUnit`/`BlzPauseUnitEx` of a **world body**. The call is
+    /// accepted and changes nothing the port holds: no body has an activity gate to switch off
+    /// (the same residual [`Caps::prop_window`] recorded), and no script site reads a body's pause
+    /// state, so nothing is stored - which is also why a mid-machine rollback cannot leave a body
+    /// frozen. See the `PauseUnit` arm.
+    pub body_pause: bool,
 }
 
 impl Caps {
@@ -464,6 +542,9 @@ impl Caps {
         acquire_range: false,
         body_metamorphosis: false,
         prop_window: false,
+        default_values: false,
+        body_ability_write: false,
+        body_pause: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -483,6 +564,9 @@ impl Caps {
         acquire_range: false,
         body_metamorphosis: false,
         prop_window: false,
+        default_values: false,
+        body_ability_write: false,
+        body_pause: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -502,6 +586,9 @@ impl Caps {
         acquire_range: false,
         body_metamorphosis: false,
         prop_window: false,
+        default_values: false,
+        body_ability_write: false,
+        body_pause: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -523,6 +610,9 @@ impl Caps {
         acquire_range: false,
         body_metamorphosis: false,
         prop_window: false,
+        default_values: false,
+        body_ability_write: false,
+        body_pause: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -547,6 +637,15 @@ impl Caps {
     pub const CP28: Caps = Caps {
         prop_window: true,
         ..Caps::CP27
+    };
+    /// FOUNDATION checkpoint 29: the checkpoint-28 answers, plus the default-value pair
+    /// (`Caps::default_values`), the three body ability writes (`Caps::body_ability_write`) and a
+    /// body's pause (`Caps::body_pause`).
+    pub const CP29: Caps = Caps {
+        default_values: true,
+        body_ability_write: true,
+        body_pause: true,
+        ..Caps::CP28
     };
 }
 
@@ -808,6 +907,10 @@ pub struct SpellLayer {
     /// (`MapData::spell_morph_forms`). A morph presents the form's own abilities, the way a
     /// `CreateUnit` of that type starts with them.
     pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
+    /// FOUNDATION checkpoint 29: the `alev` of every ability a dispatch may level on a world body
+    /// (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46), from `war3map.w3a` via [`LayerTables`]. It is
+    /// the `max_level` every host clamps a `SetUnitAbilityLevel` to.
+    pub body_ability_levels: BTreeMap<i32, i32>,
     /// FOUNDATION checkpoint 22: the natives the host answers ([`LAYER_CAPS`]).
     pub caps: Caps,
     /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
@@ -1002,6 +1105,7 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.dummy_kits = tables.dummy_kits;
         l.morphs = tables.morphs;
         l.forms = tables.forms;
+        l.body_ability_levels = tables.body_ability_levels;
         l
     })) {
         Ok(l) => Ok(l),
@@ -1016,6 +1120,9 @@ pub struct LayerTables {
     pub dummy_kits: BTreeMap<i32, Vec<i32>>,
     pub morphs: BTreeMap<i32, MorphSpec>,
     pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
+    /// FOUNDATION checkpoint 29: the `alev` of each ability a dispatch may level on a world body
+    /// (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46), i.e. the clamp every host's `max_level` uses.
+    pub body_ability_levels: BTreeMap<i32, i32>,
 }
 
 fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, String> {
@@ -1115,7 +1222,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -1290,6 +1397,12 @@ pub struct WorldUnit {
     /// ([`Effect::PropWindow`]). The map itself uses the value as a per-unit busy flag: it writes
     /// 64° while a scripted animation runs and tests `*bj_RADTODEG != 64.` before starting one.
     pub prop_window: Option<f32>,
+    /// FOUNDATION checkpoint 29: the body's **default** propulsion window in **degrees**, the unit
+    /// `GetUnitDefaultPropWindow` (common.j :17098-:17108) answers: the type's own `uprw`, else the
+    /// parent's `propWin`, with no script write applied (that is [`WorldUnit::prop_window`]).
+    /// Nothing in this script reads it; it is carried so the native answers the row instead of
+    /// staying half-modelled. See [`Caps::default_values`].
+    pub prop_window_default: Option<f32>,
 }
 
 /// Handlers whose dispatch never reached an unmodelled native over the sample
@@ -1353,8 +1466,12 @@ pub enum Effect {
     /// Raw `UnitDamageTarget`/`UnitDamagePoint` amount with its JASS attack and damage types
     /// (`ConvertAttackType(n)` / `ConvertDamageType(n)`).
     Damage { target: Body, amount: f32, attack: i32, damage: i32 },
-    /// A world unit's ability level after an `UnitAddAbility`/`SetUnitAbilityLevel`.
-    Level { target: Body, ability: i32, level: i32 },
+    /// A world unit's ability level after an `UnitAddAbility`/`SetUnitAbilityLevel`. `key` is the
+    /// body's world key, so the episode can keep the level per body
+    /// (`EpisodeState::spell_ability_levels`) and present it to a later read; the lane-row arms
+    /// additionally land it on the row's own field where the row has one (`A04M` `a04m`, `A11S`
+    /// `a11s`). FOUNDATION checkpoint 29 widened this from `A04M` alone.
+    Level { target: Body, key: u64, ability: i32, level: i32 },
     /// A world unit's mana after `SetUnitState(u, UNIT_STATE_MANA, v)` (clamped to [0, max]).
     Mana { target: Body, value: f32 },
     /// A lane body's life after `SetUnitState(u, UNIT_STATE_LIFE, v)` (not damage: no armour, no
@@ -1903,7 +2020,16 @@ impl Host for WorldHost<'_> {
                     && self.caps.stage_script
                     && (ability == A904 || ability == A04Q)
                     && self.world(st, &unit).is_some_and(|w| matches!(w.body, Body::Stage));
-                if ability != A04M && !castable && !stage_ability {
+                // FOUNDATION checkpoint 29: the three level-carrying rows a handler writes to a body
+                // ([`A04P`], [`A04R`], [`A11S`]). Each one's script role is its level, so the write is
+                // the whole answer: the level is clamped to the row's `alev` (from `war3map.w3a`, in the
+                // caller's `max_level`), recorded as [`Effect::Level`], and kept per body key so a later
+                // `GetUnitAbilityLevel` answers it. What the port does not claim is each row's own
+                // engine effect - A04P's armour ladder and A11S's damage-taken scale are terms of the
+                // episode's abstract lane model, which still reads only the `A04M` ladder and the round
+                // stamp (checkpoint 29 residuals); A04R's `isr2` magic-damage ladder has no term at all.
+                let body_level = host && self.caps.body_ability_write && matches!(ability, A04P | A04R | A11S);
+                if ability != A04M && !castable && !stage_ability && !body_level {
                     let on = if host { "a world unit" } else { "a dummy" };
                     return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
                 }
@@ -1930,8 +2056,8 @@ impl Host for WorldHost<'_> {
                     }
                     if host {
                         if let Some(w) = self.world(st, &unit) {
-                            let target = w.body;
-                            self.effects.push(Effect::Level { target, ability, level });
+                            let (target, key) = (w.body, w.key);
+                            self.effects.push(Effect::Level { target, key, ability, level });
                         }
                     }
                 }
@@ -2215,6 +2341,31 @@ impl Host for WorldHost<'_> {
                 // acquisition range; nothing in the sample reads one either.
                 None => return Err(VmError::Unsupported("GetUnitAcquireRange of a non-world unit".into())),
             },
+            // FOUNDATION checkpoint 29: common.j :17090 `GetUnitDefaultAcquireRange` - the range the
+            // unit *type* carries, which `:36777` (`R2I(TJt)-2`) and `:74648`
+            // (`R2I(vJt)-Mto(3,5)`) turn into a spawn-row/level index. The port models no
+            // `SetUnitAcquireRange` (the script holds no such call), so the body's current range and
+            // its default are the same number here; the arm says that rather than inventing a
+            // difference. A type with no `uacq` and no weapon row, and a script dummy, stay
+            // unmodelled exactly as in the `GetUnitAcquireRange` arm above.
+            "GetUnitDefaultAcquireRange" if self.caps.default_values => match self.world(st, &arg(0)) {
+                Some(w) => match w.acquire_range {
+                    Some(range) => Value::Real(range),
+                    None => return Err(VmError::Unsupported("GetUnitDefaultAcquireRange of a type with no uacq".into())),
+                },
+                None => return Err(VmError::Unsupported("GetUnitDefaultAcquireRange of a non-world unit".into())),
+            },
+            // FOUNDATION checkpoint 29: common.j :17109 `GetUnitDefaultPropWindow`, "a unit's default
+            // propulsion window angle in degrees" - the one prop-window native that is not in
+            // radians (`:17105` spells the conversion out). Answered from the same row the
+            // checkpoint-28 pair resolves, in that row's own unit, with no script write applied.
+            "GetUnitDefaultPropWindow" if self.caps.default_values => match self.world(st, &arg(0)) {
+                Some(w) => match w.prop_window_default {
+                    Some(degrees) => Value::Real(degrees),
+                    None => return Err(VmError::Unsupported("GetUnitDefaultPropWindow of a type with no prop window".into())),
+                },
+                None => return Err(VmError::Unsupported("GetUnitDefaultPropWindow of a non-world unit".into())),
+            },
             // FOUNDATION checkpoint 28: common.j :17073-:17079 `GetUnitPropWindow` of a world body,
             // "a unit's propulsion window angle in radians". The eight map reads are the freeze
             // guard `GetUnitPropWindow(u)*bj_RADTODEG != 64.` (:7749, :17235, :27600, :31079,
@@ -2377,9 +2528,20 @@ impl Host for WorldHost<'_> {
             "KillUnit" | "RemoveUnit" | "PauseUnit" | "BlzPauseUnitEx" | "ShowUnit" if self.caps.dummy_lifecycle => {
                 let target = arg(0);
                 match st.unit(&target).map(|u| u.host_key) {
-                    // A world body's death, freeze or visibility is the episode's (`SetUnitState`
-                    // above already refuses a lane row's life write), so all five stay unmodelled
-                    // on one.
+                    // FOUNDATION checkpoint 29: `PauseUnit`/`BlzPauseUnitEx` of a **world body**: the
+                    // map's GX phase machines pause the body a spell's animation machine owns and
+                    // unpause it at phase 4 (`:6209`/`:6238`, `:7221`/`:7289`, ...), and 28 mentions in
+                    // the census stop there. The port accepts the call and stores nothing, which is the
+                    // safe structure the checkpoint set out to look for: a paused body has no activity
+                    // gate here (the port's lane damage is not per-attack, the same residual checkpoint
+                    // 28 recorded for the prop window), so there is nothing a mid-machine rollback could
+                    // leave frozen; and no script site reads a body's pause state - the only
+                    // `IsUnitPaused` reads (`:27133`, `:27142`) are over a group the port presents no
+                    // body in - so there is no value to answer either. `IsUnitPaused` stays unmodelled,
+                    // so a handler that did read one would roll back rather than be told a guess.
+                    Some(Some(_)) if self.caps.body_pause && matches!(name, "PauseUnit" | "BlzPauseUnitEx") => {}
+                    // A world body's death or visibility is the episode's (`SetUnitState` above already
+                    // refuses a lane row's life write), so those stay unmodelled on one.
                     Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
                     _ => {
                         if let Some(u) = st.unit_mut(&target) {
@@ -3009,6 +3171,7 @@ mod tests {
             move_speed: map.spell_move_speed(raw),
             acquire_range: map.spell_acquire_range(raw),
             prop_window: map.spell_prop_window(raw),
+            prop_window_default: map.spell_prop_window_degrees(raw),
         };
         let lane_abil = BTreeMap::from([(type_id("A901"), 1), (type_id("A11S"), 21)]);
         let stage_abil = BTreeMap::from([(type_id("A904"), 1), (type_id("A04Q"), 21)]);
@@ -3043,7 +3206,10 @@ mod tests {
 
     /// [`sample_handler`] under an explicit [`Caps`] (FOUNDATION checkpoint 22).
     pub(super) fn sample_handler_with(layer: &SpellLayer, caps: Caps, unit: &str, n: u32) -> (u32, BTreeMap<String, u32>, Vec<String>) {
-        let max_level = BTreeMap::from([(A04M, 41)]);
+        // FOUNDATION checkpoint 29: the clamp each row's `SetUnitAbilityLevel` uses comes from
+        // `war3map.w3a` (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46) rather than a literal here, so the
+        // sample and the episode clamp alike.
+        let max_level = layer.body_ability_levels.clone();
         let mut clean = 0;
         let mut rolled = BTreeMap::new();
         let mut errors = Vec::new();
@@ -3161,6 +3327,7 @@ mod tests {
             move_speed: None,
             acquire_range: None,
             prop_window: None,
+            prop_window_default: None,
         };
         let words = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
         let a096 = words("air,invulnerable,organic,self,neutral,ground,friend,player");
@@ -4617,6 +4784,56 @@ mod tests {
             census.join(" | ")
         );
         print!("{lines}");
+    }
+
+    /// FOUNDATION checkpoint 29 measurement probe (temporary: it panics so the CI log carries the
+    /// sample, exactly as checkpoints 25-27 did). Replaced by [`spell_cp29_report`] once the pin is
+    /// written.
+    #[test]
+    fn spell_cp29_probe() {
+        let layer = layer_for_tests();
+        let mut clean28: Vec<&str> = Vec::new();
+        let mut clean29: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
+        for h in layer.handlers.values() {
+            let (cp28, _, _) = sample_handler_with(layer, Caps::CP28, &h.unit, 100);
+            let (cp29, rolled, errors) = sample_handler_with(layer, Caps::CP29, &h.unit, 100);
+            if cp28 == 400 {
+                clean28.push(h.unit.as_str());
+            }
+            if cp29 == 400 {
+                clean29.push(h.unit.as_str());
+            }
+            if cp29 != 400 {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
+                }
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                lines.push_str(&format!(
+                    "CP29 {}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                    h.unit,
+                    h.name,
+                    h.line,
+                    cp28,
+                    cp29,
+                    errors.len(),
+                    errors.first(),
+                    rolled.join(";")
+                ));
+            }
+        }
+        clean29.sort_unstable();
+        clean28.sort_unstable();
+        let added: Vec<&str> = clean29.iter().copied().filter(|u| !clean28.contains(u)).collect();
+        let dropped: Vec<&str> = clean28.iter().copied().filter(|u| !clean29.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        panic!(
+            "CP29PROBE clean28={} clean29={} added={added:?} dropped={dropped:?} ALL={clean29:?} census={}\n{lines}",
+            clean28.len(),
+            clean29.len(),
+            census.join(" | ")
+        );
     }
 
     /// FOUNDATION checkpoint 28 report: the same 400-dispatch sample under [`Caps::CP28`] next to
