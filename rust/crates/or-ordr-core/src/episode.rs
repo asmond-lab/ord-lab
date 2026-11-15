@@ -7897,8 +7897,18 @@ mod tests {
         }
         // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
         // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
-        // locations) adds `H08W`, `h03J`, `h05S`, `h05V`.
-        assert_eq!(with_timers, ["H08W", "h01T", "h02S", "h033", "h03J", "h05S", "h05V", "h071", "h09K", "h09L", "h0CF"]);
+        // locations) adds `H08W`, `h03J`, `h05S`, `h05V`; checkpoint 22 (unit events, body state,
+        // `umvs`) dispatches 19 more handlers and the ones that run a timer on this lane are
+        // `h01Y`, `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04U`, `h077`, `h07I`, `h07R`,
+        // `h08I`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`.
+        assert_eq!(
+            with_timers,
+            [
+                "H08W", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h033", "h03J", "h03S", "h043",
+                "h04U", "h05S", "h05V", "h071", "h077", "h07I", "h07R", "h08I", "h09K", "h09L", "h0BI", "h0BQ",
+                "h0C8", "h0CF", "h0CP",
+            ]
+        );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
         // `h02O` (`kEt` :56457) and `h02S` have an `e03V`-style kit dummy bolt the row (`Awfb`,
         // no `abuf`: an unnamed stun).
