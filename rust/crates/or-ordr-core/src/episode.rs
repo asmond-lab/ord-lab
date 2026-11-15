@@ -1719,9 +1719,6 @@ pub struct MapData {
     /// FOUNDATION checkpoint 32: the order string of each [`crate::spell::ORDER_ONLY_BASES`] row the
     /// map defines, by ability id ([`spell_order_only_rows`]).
     pub order_only_rows: BTreeMap<i32, String>,
-    /// FOUNDATION checkpoint 34: every unit type's movement speed (`MapData::spell_speeds`), the
-    /// type's own `umvs` or its parent's `UnitBalance.slk` `spd` row.
-    pub speeds: BTreeMap<i32, f32>,
 
     /// `war3map.w3a` `A11Z` `adur@1` (300): the `B07S` berserk duration. FOUNDATION checkpoint 14-D.
     pub a11z_duration: f64,
