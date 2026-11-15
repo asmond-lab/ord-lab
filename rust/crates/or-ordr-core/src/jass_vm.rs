@@ -2127,6 +2127,26 @@ impl Exec<'_> {
     }
 }
 
+/// Every string literal in `text`, in source order (FOUNDATION checkpoint 25).
+///
+/// The spell layer's `OrderId` encoding is [`crate::spell::order_id`], so an id the map hands to an
+/// `Issue*OrderById` native can be decoded back to the order string only if that string is one the
+/// script itself wrote. The lexer used here is the parser's own, so escapes and comment stripping
+/// are the same as when the script was parsed; a text that does not lex gives no literals.
+pub fn string_literals(text: &str) -> Vec<String> {
+    match lex(text) {
+        Ok(lines) => lines
+            .into_iter()
+            .flat_map(|(_, tokens)| tokens.into_iter())
+            .filter_map(|token| match token {
+                Tok::Str(s) => Some(s),
+                _ => None,
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// common.j `StringHash` (FOUNDATION checkpoint 18). jassdoc: "Code for the algorithm SStrHash2 via
 /// 1997 Dr Dobbs article"; the reversed code (Hive "Bits of Interest", thread 213272) upper-cases
 /// ASCII `a`-`z`, reads `/` as `\` and returns Bob Jenkins' `hash(key, len, 0)` (lookup2). The

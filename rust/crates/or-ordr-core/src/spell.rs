@@ -273,10 +273,13 @@ pub fn world_natives_cp25() -> Vec<&'static str> {
 ///   does; they are admitted so an incident closure does not stay blocked on a native that cannot
 ///   change a number).
 /// * `IssueImmediateOrderById` (:19053), `IssuePointOrderById` (:19083) and
-///   `IssueTargetOrderById` (:19103): the engine looks the order up by id. The port owns the ids
-///   it hands out, so the only ids it can decode are the ones [`ENGINE_ORDER_IDS`] registers; any
-///   other id (an ability order, or the unit-id form the `IssueImmediateOrderById` doc example uses
-///   with `FourCC("hfoo")`) is unmodelled and rolls back rather than guessing an order name.
+///   `IssueTargetOrderById` (:19103): the engine looks the order up by id. The port is what produced
+///   every id the script can compute, so it decodes them back: the six engine orders from the
+///   registered table ([`order_name`]) and every other id the script writes as a string literal
+///   ([`order_names`], which is what makes `IssueTargetOrderById(dummy,OrderId("frostarmor"),t)`
+///   name the cast the port models). An id neither names - the unit-id form the
+///   `IssueImmediateOrderById` doc example uses with `FourCC("hfoo")`, or a value read back from
+///   the engine - is unmodelled and rolls back rather than guessing an order name.
 ///   `IssueTargetOrderById` then runs the checkpoint-17 target cast path with the decoded string
 ///   ([`WorldHost::order`]), and the other two forms stay unmodelled there as their string
 ///   counterparts already are.
@@ -422,12 +425,12 @@ impl Caps {
     };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP24`] as of checkpoint 24, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-24 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP25`] as of checkpoint 25, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-25 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
-/// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP24;
+/// describes. Reverting to [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`]
+/// restores the earlier behaviour; the sample must be re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP25;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -604,6 +607,10 @@ pub struct SpellLayer {
     pub dummy_kits: BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 22: the natives the host answers ([`LAYER_CAPS`]).
     pub caps: Caps,
+    /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
+    /// it was computed from ([`order_names`]). An id outside this table is one the port cannot name,
+    /// so an `Issue*OrderById` of it rolls back instead of guessing.
+    pub order_names: BTreeMap<i32, String>,
 }
 
 pub fn rawcode(id: i32) -> String {
@@ -691,9 +698,24 @@ pub fn string2_order_id(raw: &str) -> i32 {
 /// thing that produced the id, so this is the inverse of [`order_id`] over the six generic orders
 /// the registered source lists. Every other id - the ~30 ability orders the map names, and the
 /// unit-id form (`IssueImmediateOrderById(barracks, FourCC("hfoo"))`, common.j :19053's own
-/// example) - has no order string here, and the caller rolls back instead of inventing one.
+/// example) - has no order string here; [`SpellLayer::order_names`] covers the ability orders the
+/// map itself writes, and anything else rolls back instead of being guessed.
 pub fn order_name(id: i32) -> Option<&'static str> {
     ENGINE_ORDER_IDS.iter().find(|(_, value)| *value == id).map(|(name, _)| *name)
+}
+
+/// [`order_id`] over every string literal the script carries, so an id the map itself computed can
+/// be decoded (FOUNDATION checkpoint 25). The six engine orders are inserted first, so a hash
+/// collision with a script string can never shadow them; otherwise the first literal wins.
+pub fn order_names(script: &str) -> BTreeMap<i32, String> {
+    let mut out = BTreeMap::new();
+    for (name, id) in ENGINE_ORDER_IDS {
+        out.insert(id, name.to_owned());
+    }
+    for text in crate::jass_vm::string_literals(script) {
+        out.entry(order_id(&text)).or_insert(text);
+    }
+    out
 }
 
 /// The permissive host `main` runs under: world natives return their declared zero value,
@@ -872,7 +894,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), caps: LAYER_CAPS })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -1038,7 +1060,12 @@ pub struct WorldUnit {
 /// Checkpoint 24 re-measured under `Caps::CP24` and found the same 78: the stage-script answers
 /// (`CreateUnit` of a stage body, `A904`/`A04Q` on one, `GetPlayerController`) are not on any
 /// on-attack handler's path, so the batch's value is the stage body's real subscription, not more
-/// dispatched handlers.
+/// dispatched handlers. Checkpoint 25 re-measured under `Caps::CP25` and again found the same 78 (the
+/// same names, none added and none dropped): the order-id arms close every `OrderId` rollback the
+/// sample hit, but each handler that reaches `OrderId` also reaches a native the port still does not
+/// model (`GetUnitCurrentOrder` of a body, an attribute bonus read, an unmodelled dummy base), so no
+/// handler completes where it did not before. The set is pinned exactly because that is a
+/// measurement, not an assumption.
 pub const SAMPLED_CLEAN: [&str; 78] = [
     "H08W", "H093", "H0BV", "h00W", "h013", "h01L", "h01S", "h01T", "h01W", "h01Y", "h025", "h026",
     "h028", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T",
@@ -1103,6 +1130,9 @@ pub struct WorldHost<'w> {
     /// `Some(k)`, `CreateUnit(Player(5),<STAGES[k].unit>,…)` is the script creating that body and
     /// adopts the presented one ([`stage_body_key`]) instead of making a dummy.
     pub stage_index: Option<usize>,
+    /// FOUNDATION checkpoint 25: the ids the script can compute, decoded to their order strings
+    /// ([`SpellLayer::order_names`]).
+    pub order_names: &'w BTreeMap<i32, String>,
 }
 
 /// Targets allowed (Hive "Targets Allowed - Categorized", thread 370653) of `flags` for `t`, cast
@@ -1750,8 +1780,16 @@ impl Host for WorldHost<'_> {
             "OrderId2String" | "UnitId2String" if self.caps.order_ids => Value::Str(Arc::from("")),
             "IssueTargetOrderById" | "IssuePointOrderById" | "IssueImmediateOrderById" if self.caps.order_ids => {
                 let id = n(1);
-                let Some(order) = order_name(id) else {
-                    return Err(VmError::Unsupported(format!("{name} of the id {id}")));
+                // The engine looks the order up by id. The port owns every id the script can
+                // compute, so the six registered engine orders come from the table and every other
+                // id from the script's own literals ([`order_names`]); an id neither names (the
+                // unit-id form, or a value read back from the engine) rolls back.
+                let order: String = match order_name(id) {
+                    Some(name) => name.to_owned(),
+                    None => match self.order_names.get(&id) {
+                        Some(name) => name.clone(),
+                        None => return Err(VmError::Unsupported(format!("{name} of the id {id}"))),
+                    },
                 };
                 // Only the unit-target form has a modelled cast ([`WorldHost::order`]); the point
                 // and immediate forms are unmodelled there for every order string too, so they
@@ -1760,7 +1798,7 @@ impl Host for WorldHost<'_> {
                     return Err(VmError::Unsupported(format!("{name} {order}")));
                 }
                 let mut by_string = a.to_vec();
-                by_string[1] = Value::Str(Arc::from(order));
+                by_string[1] = Value::Str(Arc::from(order.as_str()));
                 self.order(st, "IssueTargetOrder", &by_string)?
             }
             "IssueTargetOrder" | "IssuePointOrder" | "IssuePointOrderLoc" | "IssueImmediateOrder" => self.order(st, name, a)?,
@@ -1988,7 +2026,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -2058,7 +2096,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: Some(index) };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
@@ -2115,7 +2153,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
@@ -2163,7 +2201,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, buff_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -2812,6 +2850,7 @@ mod tests {
             buff_set: BTreeMap::new(),
             caps,
             stage_index: None,
+            order_names: &layer.order_names,
         }
     }
 
@@ -2823,7 +2862,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP24);
+        assert_eq!(LAYER_CAPS, Caps::CP25);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -2930,9 +2969,18 @@ mod tests {
             Err(VmError::Unsupported(_)) => {}
             other => panic!("IssueImmediateOrderById: {other:?}"),
         }
-        match host.native(&mut ex, &mut vm, "IssueTargetOrderById", &[Value::Null, Value::Int(order_id("bloodlust"))]) {
+        // The script's own literals decode too, so an `OrderId("frostarmor")` the map passes to the
+        // by-id form names the ability the port models (the sample's remaining by-id rollbacks are
+        // exactly `frostarmor` and `bloodlust`).
+        assert_eq!(layer.order_names.get(&order_id("frostarmor")).map(String::as_str), Some("frostarmor"));
+        assert_eq!(layer.order_names.get(&order_id("bloodlust")).map(String::as_str), Some("bloodlust"));
+        // The six engine orders come from the registered table, not from a literal.
+        assert_eq!(layer.order_names.get(&851_983).map(String::as_str), Some("attack"));
+        // An id the map never writes is not decoded, so the by-id form refuses it.
+        assert!(layer.order_names.get(&12345).is_none());
+        match host.native(&mut ex, &mut vm, "IssueTargetOrderById", &[Value::Null, Value::Int(12345)]) {
             Err(VmError::Unsupported(_)) => {}
-            other => panic!("IssueTargetOrderById of an unregistered id: {other:?}"),
+            other => panic!("IssueTargetOrderById of an unwritten id: {other:?}"),
         }
         // A registered id with a null caster answers the way the string form does (no unit, no cast).
         assert_eq!(
@@ -3619,51 +3667,5 @@ mod tests {
                 rolled.join(";")
             );
         }
-    }
-
-    /// TEMPORARY PROBE (checkpoint 25): the authoring container has no `cargo`, so the measurement
-    /// comes back through a CI failure. Panics with the `Caps::CP25` clean list and, for every
-    /// handler whose closure names a checkpoint-25 native, what the sample still rolls back on.
-    /// Replaced by the refreshed pin in the next commit.
-    #[test]
-    fn spell_cp25_probe() {
-        let layer = layer_for_tests();
-        let mut clean = Vec::new();
-        let mut lines = Vec::new();
-        for h in layer.handlers.values() {
-            let (cp25, rolled, errors) = sample_handler_with(layer, Caps::CP25, &h.unit, 100);
-            if cp25 == 400 {
-                clean.push(h.unit.clone());
-            }
-            let touches = h.world.iter().any(|n| CP25_NATIVES.contains(&n.as_str()));
-            if touches || (cp25 != 400 && h.ported_cp25()) {
-                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
-                lines.push(format!(
-                    "{}{}({}:{}) clean={}/400 static={} missing=[{}] rolled=[{}] err={:?}",
-                    if touches { "*" } else { "-" },
-                    h.unit,
-                    h.name,
-                    h.line,
-                    cp25,
-                    h.ported_cp25(),
-                    h.missing_cp25.join(","),
-                    rolled.join(","),
-                    errors.first()
-                ));
-            }
-        }
-        clean.sort();
-        let newly: Vec<&String> = clean.iter().filter(|u| !SAMPLED_CLEAN.contains(&u.as_str())).collect();
-        let dropped: Vec<&&str> = SAMPLED_CLEAN.iter().filter(|u| !clean.iter().any(|c| c == *u)).collect();
-        panic!(
-            "CP25 clean {} of {} (pinned {})\nNEWLY {:?}\nDROPPED {:?}\nALL {}\nTOUCHING:\n{}",
-            clean.len(),
-            layer.handlers.len(),
-            SAMPLED_CLEAN.len(),
-            newly,
-            dropped,
-            clean.join(","),
-            lines.join("\n")
-        );
     }
 }
