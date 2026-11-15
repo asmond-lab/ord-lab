@@ -8835,7 +8835,7 @@ mod tests {
         // bodies 0.5, `vat`/`Qat` 2.5), `H095` an unnamed stun, `h03Y`/`h076` an unnamed stun,
         // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166. Checkpoint 33 adds
         // `H08Z`, whose dummy's `A0UE` `AHtb` row is ordered at a body for an unnamed stun, for 70
-        // of the 168.
+        // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust.
         assert_eq!(
             with_buffs,
             [
@@ -8904,6 +8904,7 @@ mod tests {
                 ("h09Y", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
                 ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h0AC", "B02X:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("h0BB", stun.clone()),
                 ("h0BC", stun.clone()),
                 ("h0BM", stun.clone()),
