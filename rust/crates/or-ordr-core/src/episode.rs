@@ -8477,7 +8477,8 @@ mod tests {
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
         // `h02O` (`kEt` :56457) and `h02S` have an `e03V`-style kit dummy bolt the row (`Awfb`,
-        // no `abuf`: an unnamed stun).        let stun = "\0\0\0\0:Stun".to_owned();
+        // no `abuf`: an unnamed stun).
+        let stun = "\0\0\0\0:Stun".to_owned();
         // Checkpoint 18: `h05G` and `h072` reach their `h04V` (`hhou`, attacks off) dummies: an
         // unnamed `Awfb` stun and an `Aslo` slow. Checkpoint 22 adds `h07I` (`B05S` bloodlust) and
         // `h08I` (`B06O` frost armor, `Ufa2` 0 armour - the map's row carries no armour term).
