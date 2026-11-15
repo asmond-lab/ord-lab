@@ -8801,7 +8801,8 @@ mod tests {
         // `h03Z` - of which four start a timer here, for 82 of the 153. Checkpoint 32 adds the five
         // of its thirteen that reach a timer on this lane - `H095` (`Eht` :10670, the flying dummy's
         // 60-unit test) and the hero-bonus readers `H09A`/`H0AY`, `H09D`, `H09E` and `H0AE`, plus
-        // `h05I`/`h0A6`/`h0BC` from the `e01J` creation - for 91 of the 166.
+        // `h05I`/`h0A6`/`h0BC` from the `e01J` creation - for 91 of the 166. Checkpoint 33 adds
+        // `h0AC` (its `SetPlayerState` reward runs on a timer), for 92 of the 168.
         assert_eq!(
             with_timers,
             [
@@ -8810,7 +8811,7 @@ mod tests {
                 "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046",
                 "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S", "h05V", "h06V", "h071", "h077", "h07I",
                 "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0",
-                "h0A1", "h0A3", "h0A6", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+                "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
                 "h0CP",
             ]
         );
