@@ -1805,9 +1805,25 @@ impl MapData {
         let a11z_duration = level_one("A11Z", "adur");
         let a0vf_stun = level_one("A0VF", "adur");
         // FOUNDATION checkpoint 29: the `alev` of each row a handler may level on a world body.
+        // FOUNDATION checkpoint 30 adds the four rows the hero handlers write (`A0V2`, `A0V3`,
+        // `A0V9`, `A0A1`) and `A0V8`, the row `IncUnitAbilityLevel` raises and both handlers read.
+        // A row whose `war3map.w3a` row leaves `alev` alone carries its base's level count; every
+        // one of the five bases is single-level (`Abrf`/`Aimp` excepted: `A0V8` is `Aimp` `alev` 2)
+        // but the row's own `alev` is what the map ships, so 1 is only the fallback.
         let mut body_ability_levels = BTreeMap::new();
-        for (raw, id) in [("A04M", crate::spell::A04M), ("A04P", crate::spell::A04P), ("A04R", crate::spell::A04R), ("A11S", crate::spell::A11S)] {
-            if let Some(levels) = abilities.get(raw).and_then(|(_, fields)| fields.get(&("alev".to_owned(), 0))).and_then(AbilValue::as_f64) {
+        for (raw, id) in [
+            ("A04M", crate::spell::A04M),
+            ("A04P", crate::spell::A04P),
+            ("A04R", crate::spell::A04R),
+            ("A11S", crate::spell::A11S),
+            ("A0V2", crate::spell::A0V2),
+            ("A0V3", crate::spell::A0V3),
+            ("A0V8", crate::spell::A0V8),
+            ("A0V9", crate::spell::A0V9),
+            ("A0A1", crate::spell::A0A1),
+        ] {
+            let levels = abilities.get(raw).and_then(|(_, fields)| fields.get(&("alev".to_owned(), 0))).and_then(AbilValue::as_f64);
+            if let Some(levels) = levels {
                 body_ability_levels.insert(id, levels.max(1.0) as i32);
             }
         }
@@ -2265,14 +2281,22 @@ impl MapData {
         Some((own("uhpm", base.1), regen))
     }
 
+    /// FOUNDATION checkpoint 30: the own `uabi` of `raw` at level 1 - the abilities a unit of that
+    /// type starts with. The engine gives a unit its type's abilities at level 1 (the rule
+    /// checkpoint 27 reads for a morph form's `uabi`); a row that leaves `uabi` to its parent is not
+    /// resolved here, so such a body starts with none, which is the pre-checkpoint-30 answer.
+    pub fn spell_uabi(&self, raw: &str) -> BTreeMap<i32, i32> {
+        crate::spell::uabi_levels(&self.text(raw, "uabi"))
+    }
+
     /// `utyp` classification words of `raw` (own field, as [`Self::is_mechanical`] reads it).
     ///
     /// FOUNDATION checkpoint 17 adds what targets allowed reads: `targ:<word>` for each `utar`
-    /// (Combat - Targeted As) word, own field else the parent's CASC 3.0.1.24371 `targType`
-    /// (`base_units.json`: `ground` for `ewsp hfoo hpea hrif ndog nfgo nfro nrac ogru otbk ushd`,
-    /// `structure` for `hbla hhou hvlt ncp2`; none for another parent), and `invulnerable` when
-    /// the own `uabi` holds `Avul` (Hive thread 370653: "Invulnerable is set via Invulnerability
-    /// (Neutral Passive) ability").
+    /// (Combat - Targeted As) word, own field else the parent's `UnitData.slk` `targType`
+    /// ([`crate::unit::BASE_TARGETED_AS_ROWS`], all 16 parents; checkpoint 30 completed the list,
+    /// which had left out `Hvwd`, the hero base, so no hero body could answer a targ word), and
+    /// `invulnerable` when the own `uabi` holds `Avul` (Hive thread 370653: "Invulnerable is set
+    /// via Invulnerability (Neutral Passive) ability").
     pub fn spell_classes(&self, raw: &str) -> BTreeSet<String> {
         let mut out: BTreeSet<String> = self
             .text(raw, "utyp")
@@ -2282,11 +2306,10 @@ impl MapData {
             .collect();
         let own = self.text(raw, "utar");
         let targ = if own.trim().is_empty() || own.trim() == "_" {
-            match self.parent(raw) {
-                Some("ewsp" | "hfoo" | "hpea" | "hrif" | "ndog" | "nfgo" | "nfro" | "nrac" | "ogru" | "otbk" | "ushd") => "ground".to_owned(),
-                Some("hbla" | "hhou" | "hvlt" | "ncp2") => "structure".to_owned(),
-                _ => String::new(),
-            }
+            self.parent(raw)
+                .and_then(crate::unit::base_targeted_as)
+                .unwrap_or("")
+                .to_owned()
         } else {
             own
         };
@@ -2893,12 +2916,19 @@ fn abil_value<'a>(
 const UNARMED_PARENTS: [&str; 5] = ["ewsp", "hhou", "hbla", "hvlt", "ncp2"];
 fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
     use crate::spell::{type_id, CastKind, CastLevel, CastSpec};
-    // (levels, DataA by level, DataB by level, Dur, HeroDur, Cost, Rng, targs, BuffID)
-    type Base = (i32, &'static [f32], &'static [f32], f32, f32, f32, f32, &'static str, &'static str);
-    const AWFB: Base = (1, &[100.0], &[0.0], 2.0, 2.0, 75.0, 800.0, "air,ground,organic,enemy,neutral", "");
-    const AUFA: Base = (3, &[45.0], &[3.0, 5.0, 7.0, 7.0], 5.0, 5.0, 40.0, 800.0, "air,ground,friend,self,neutral", "BUfa");
-    const ABLO: Base = (1, &[0.4], &[0.25], 60.0, 60.0, 40.0, 600.0, "air,ground,friend,organic,self,neutral", "Bblo");
-    const ASLO: Base = (1, &[0.6], &[0.25], 60.0, 10.0, 50.0, 700.0, "air,ground,enemy", "Bslo");
+    // (levels, DataA by level, DataB by level, Dur, HeroDur, Cost, Rng, targs, BuffID, Area)
+    type Base = (i32, &'static [f32], &'static [f32], f32, f32, f32, f32, &'static str, &'static str, f32);
+    const AWFB: Base = (1, &[100.0], &[0.0], 2.0, 2.0, 75.0, 800.0, "air,ground,organic,enemy,neutral", "", 0.0);
+    const AUFA: Base = (3, &[45.0], &[3.0, 5.0, 7.0, 7.0], 5.0, 5.0, 40.0, 800.0, "air,ground,friend,self,neutral", "BUfa", 0.0);
+    const ABLO: Base = (1, &[0.4], &[0.25], 60.0, 60.0, 40.0, 600.0, "air,ground,friend,organic,self,neutral", "Bblo", 0.0);
+    const ASLO: Base = (1, &[0.6], &[0.25], 60.0, 10.0, 50.0, 700.0, "air,ground,enemy", "Bslo", 0.0);
+    // FOUNDATION checkpoint 30: `AUin` (the TFT Dreadlord's Inferno) from the CASC 3.0.1.24371
+    // `AbilityData.slk` row (column set `targs`, `Cost`, `Rng`, `Area`, `Dur`/`HeroDur`, `DataA`/
+    // `DataB`/`DataC`/`UnitID`, `BuffID`), read through `docs/engine-external-evidence.md`
+    // `engine-external:inferno`: stock `ANin`/`AUin` L1 is damage 50, summon life 180, impact delay
+    // 1, stun 4 (hero 2), area 250, range 900, cost 175. The buff column is the infernal's
+    // presentation buff (`BNin`), not the stun, so the port does not read it as a buff id at all.
+    const AUIN: Base = (1, &[50.0], &[180.0], 4.0, 2.0, 175.0, 900.0, "ground,structure,debris,enemy,neutral", "", 250.0);
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         let Some(kind) = CastKind::from_base(original) else { continue };
@@ -2907,6 +2937,7 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
             CastKind::FrostArmor => (AUFA, "Ufa1", "Ufa2"),
             CastKind::Bloodlust => (ABLO, "Blo1", "Blo2"),
             CastKind::Slow => (ASLO, "Slo1", "Slo2"),
+            CastKind::Inferno => (AUIN, "Uin1", "Uin2"),
         };
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
@@ -2919,6 +2950,12 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
                 let targets = get("atar", l).map(AbilValue::as_str).unwrap_or_else(|| base.7.to_owned());
                 let buff = get("abuf", l).map(AbilValue::as_str).unwrap_or_else(|| base.8.to_owned());
                 let buff = buff.split(',').next().unwrap_or("").trim().to_owned();
+                let summon = get("Uin4", l)
+                    .map(AbilValue::as_str)
+                    .map(|text| text.trim().to_owned())
+                    .filter(|text| text.len() == 4)
+                    .map(|text| type_id(&text))
+                    .unwrap_or(0);
                 CastLevel {
                     data_a: num(fa, l, pick(base.1, l)),
                     data_b: if fb.is_empty() { 0.0 } else { num(fb, l, pick(base.2, l)) },
@@ -2928,6 +2965,9 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
                     range: num("aran", l, base.6),
                     targets: targets.split(',').map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()).collect(),
                     buff: if buff.len() == 4 { type_id(&buff) } else { 0 },
+                    area: num("aare", l, base.9),
+                    impact_delay: num("Uin3", l, 0.0),
+                    summon,
                 }
             })
             .collect();
@@ -5711,7 +5751,13 @@ impl RoundCombat {
             let mut abilities: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
                 // A form's own `uabi` at level 1: what a unit of that type starts with.
                 Some(form_abilities) => form_abilities.clone(),
-                None => BTreeMap::new(),
+                // FOUNDATION checkpoint 30: a body of its own type starts with its type's own `uabi`
+                // at level 1, the same rule. Checkpoint 30 needs it because `H0BX`/`H0BY`'s handlers
+                // read `GetUnitAbilityLevel(u,$41305638)==2` and `IncUnitAbilityLevel` the row: with
+                // the type's list presented, the level starts at the engine's 1 and the increment
+                // makes it 2. The sample harness has always presented the attacker's `uabi` this way
+                // (`spell::tests::sample_world`), so this makes the episode match its own pin.
+                None => map.spell_uabi(&raw),
             };
             abilities.extend(unit.ability_levels.iter().map(|(id, level)| (type_id(id), *level as i32)));
             abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
