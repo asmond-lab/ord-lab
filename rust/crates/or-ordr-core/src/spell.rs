@@ -1880,18 +1880,32 @@ pub struct WorldUnit {
 /// `e00K`) and `h02P` (`oYo` :63034, `e03Y`) create the carrier with **no timed life**, and the
 /// script can still remove such a unit later (57 `RemoveUnit` sites, several on stored handles), so
 /// the port refuses instead of giving it an unbounded area.
-pub const SAMPLED_CLEAN: [&str; 153] = [
-    "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD",
-    "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S",
-    "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J",
-    "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034",
-    "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h03Z", "h041", "h043",
-    "h044", "h045", "h046", "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D",
-    "h05F", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077",
-    "h07G", "h07I", "h07J", "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I",
-    "h08P", "h08Q", "h09J", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3",
-    "h0A7", "h0A9", "h0B7", "h0BA", "h0BB", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF",
-    "h0CK", "h0CM", "h0CP",
+/// Checkpoint 32 answered `IsUnitInRangeLoc` (the collision term included), the three hero attribute
+/// reads with `includeBonuses`, and the creation of a dummy whose kit carries an order-only active
+/// (`e01J`'s `AHtb`/`AUcs`), and re-measured under `Caps::CP32`, finding **166**: `H095` (`Eht`
+/// :10670) is the one `IsUnitInRangeLoc` finishes (its 36 rollbacks were the flying dummy's 60-unit
+/// test); `H09A`/`H0AY` (`XOo` :33047, a timer), `H09D` (`vat` :74001), `H09E` (`Qat` :25178),
+/// `H0AB` (`gJF` :52632) and `H0AE` (`PJF` :24130) are the six hero-bonus reads; and `h03M` (`J4o`
+/// :16644), `h03Y`/`h076` (`fvo` :52165), `h05I` (`Oio` :23399), `h0A6` (`tmF` :71034) and `h0BC`
+/// (`nAF` :61401) are the six handlers whose only rollback was the `e01J` creation. `h029` (`ioF`
+/// :55337) does **not** finish: it is one of the two `e01J` sites that order the dummy, and its
+/// `carrionswarm` is now refused at the order (`timer:IssuePointOrderLoc carrionswarm on an ability
+/// the port does not model`), which is the honest place to stop rather than dropping a 6000-damage
+/// wave. Nothing dropped, and the checkpoint-31 column of the same run still reads 153, so every new
+/// answer is behind its own [`Caps`] field.
+pub const SAMPLED_CLEAN: [&str; 166] = [
+    "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H",
+    "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0BD", "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL",
+    "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A",
+    "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
+    "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L",
+    "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E",
+    "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S",
+    "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L",
+    "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K",
+    "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0B7",
+    "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+    "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -6533,57 +6547,5 @@ mod tests {
             }
         }
         None
-    }
-
-    /// TEMPORARY probe (removed once [`SAMPLED_CLEAN`] is refreshed): the checkpoint-32 sample next
-    /// to checkpoint 31's, so the added and dropped sets and the census are measured, not assumed.
-    ///
-    /// ```text
-    /// gh workflow run fast-test.yml --ref feat/spell-layer-cp32 -f package=or-ordr-core -f test_filter=spell_cp32_probe
-    /// ```
-    #[test]
-    fn spell_cp32_probe() {
-        let layer = layer_for_tests();
-        let mut clean31: Vec<&str> = Vec::new();
-        let mut clean32: Vec<&str> = Vec::new();
-        let mut census: BTreeMap<String, u32> = BTreeMap::new();
-        let mut lines = String::new();
-        for h in layer.handlers.values() {
-            let (cp31, _, _) = sample_handler_with(layer, Caps::CP31, &h.unit, 100);
-            let (cp32, rolled, errors) = sample_handler_with(layer, Caps::CP32, &h.unit, 100);
-            if cp31 == 400 {
-                clean31.push(h.unit.as_str());
-            }
-            if cp32 == 400 {
-                clean32.push(h.unit.as_str());
-            }
-            for key in rolled.keys() {
-                *census.entry(key.clone()).or_insert(0) += 1;
-            }
-            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            lines.push_str(&format!(
-                "CP32PROBE\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-                h.unit,
-                h.name,
-                h.line,
-                cp31,
-                cp32,
-                errors.len(),
-                rolled.join(";")
-            ));
-        }
-        clean31.sort_unstable();
-        clean32.sort_unstable();
-        let added: Vec<&str> = clean32.iter().copied().filter(|u| !clean31.contains(u)).collect();
-        let dropped: Vec<&str> = clean31.iter().copied().filter(|u| !clean32.contains(u)).collect();
-        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
-        println!(
-            "CP32ALL clean31={} clean32={} added={added:?} dropped={dropped:?}\nCP32CENSUS {}",
-            clean31.len(),
-            clean32.len(),
-            census.join(" | ")
-        );
-        print!("{lines}");
-        panic!("checkpoint-32 probe: clean31={} clean32={}", clean31.len(), clean32.len());
     }
 }
