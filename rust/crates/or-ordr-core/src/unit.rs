@@ -475,6 +475,53 @@ pub fn base_collision(parent: &str) -> Option<f32> {
         .map(|(_, radius)| *radius)
 }
 
+/// Base movement speed (`UnitBalance.slk` `spd`) for every `w3u` parent, in game units per second
+/// (FOUNDATION checkpoint 34).
+///
+/// The object editor's "Movement - Speed Base" is the `war3map.w3u` override `umvs`; a unit whose
+/// row leaves it alone stands in its parent's `spd` column. Same source and layer order as
+/// [`BASE_COLLISION_ROWS`]: CASC 3.0.1.24371 `Units/UnitBalance.slk` (local extraction
+/// `scratch/UnitBalance.slk`, column `spd`, 836 rows), the table the committed `defType`/`def`,
+/// `HP`/`regenHP`/`regenType`, hero `STR`/`AGI`/`INT`, `propWin` and `collision` tables were checked
+/// against at authoring and agreed with row for row. Hive "Movement Speed Issues" (thread 256128,
+/// Ezekiel12) names the column the engine's base: "base: spd value in the object editor", with
+/// "`GetUnitDefaultMoveSpeed` returns base / `GetUnitMoveSpeed` returns ms" over it.
+///
+/// Five of the sixteen parents - the four buildings (`hbla`, `hhou`, `hvlt`, `ncp2`) and `nfgo` -
+/// store **no number**: their `spd` cell is the table's empty marker `"-"`, and each of those rows
+/// carries `isbldg 1` (a building cannot move; Hive 256128 again: "Exceptions are units with base
+/// 0", and Hive "Forbidding movement to a unit" (thread 160119), Berb: "A unit will only be allowed
+/// to move if its movement speed is above 0"). The port answers those rows `0.0` - the same reading
+/// as every other empty object-data cell, and the speed a zero-base unit's `GetUnitMoveSpeed`
+/// reports. The other eleven: `Hvwd`/`ushd` 350, `ewsp`/`hfoo`/`hrif`/`ogru`/`otbk` 270, `hpea`/
+/// `ndog` 190, `nfro`/`nrac` 100.
+pub const BASE_SPEED_ROWS: &[(&str, f32)] = &[
+    ("Hvwd", 350.0),
+    ("ewsp", 270.0),
+    ("hbla", 0.0),
+    ("hfoo", 270.0),
+    ("hhou", 0.0),
+    ("hpea", 190.0),
+    ("hrif", 270.0),
+    ("hvlt", 0.0),
+    ("ncp2", 0.0),
+    ("ndog", 190.0),
+    ("nfgo", 0.0),
+    ("nfro", 100.0),
+    ("nrac", 100.0),
+    ("ogru", 270.0),
+    ("otbk", 270.0),
+    ("ushd", 350.0),
+];
+
+/// The parent's base movement speed from [`BASE_SPEED_ROWS`], or `None` for an unknown parent.
+pub fn base_speed(parent: &str) -> Option<f32> {
+    BASE_SPEED_ROWS
+        .iter()
+        .find(|(raw, _)| *raw == parent)
+        .map(|(_, speed)| *speed)
+}
+
 /// Base `targType` ("Combat - Targeted As") for every `w3u` parent, in words (FOUNDATION
 /// checkpoint 30).
 ///

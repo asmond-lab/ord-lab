@@ -698,6 +698,35 @@ pub struct Caps {
     /// `h068` an `Ainf` row, an `AUfa` row, an `Arej` row and two more). The row stays inert until it
     /// is ordered, and [`Self::dummy_order_only`] already refuses every order that names one.
     pub dummy_order_add: bool,
+    /// FOUNDATION checkpoint 34: `GetUnitMoveSpeed` of a world body whose type leaves `umvs` alone
+    /// answers the **parent's** `UnitBalance.slk` `spd` row ([`crate::unit::BASE_SPEED_ROWS`],
+    /// [`WorldHost::speeds`]) - Hive thread 256128: "base: spd value in the object editor",
+    /// "`GetUnitMoveSpeed` returns ms" over that base with no bonuses applied. A type whose parent
+    /// is not one of the 16 bases still rolls back.
+    pub speed_base: bool,
+    /// FOUNDATION checkpoint 34: `SetUnitMoveSpeed` of a **script dummy**. All five map sites
+    /// (`CFF` :7955-:7991) write the effect dummies they created lines earlier, and no site reads a
+    /// dummy's speed back (all nine `GetUnitMoveSpeed` sites read a world body - pinned by
+    /// `spell::tests::every_move_speed_read_site_targets_a_world_body`), so the write is accepted
+    /// and read by nothing, the shape checkpoint 29's body pause took. A world body keeps refusing
+    /// the write: its speed is the episode's geometry and no map site names one.
+    pub speed_write: bool,
+    /// FOUNDATION checkpoint 34: `GetItemCharges`/`SetItemCharges` over the VM's items. The map's
+    /// counters are per-player **items** (`st`/`on`/`KN`/`mn`/`Yp`, `CreateItem` in the exchange
+    /// handlers), and every read a sampled dispatch makes finds the global still null - no creation
+    /// site is dispatched - so the answer is the engine's null reading: Hive "Zero Item Charges"
+    /// (thread 352363), Nichilus: "will be evaluated as '(Charges remaining in (No item))' which
+    /// will evaluate as 0". A write to a null item is a no-op. A read or write of an item the VM
+    /// holds refuses (`CreateItem` is not a dispatch answer, so no sampled path holds one yet).
+    pub item_charges: bool,
+    /// FOUNDATION checkpoint 34: a script dummy whose kit carries **stat-free** rows
+    /// (`MapData::spell_noop_kits` - an `AId1` row whose every level's `Idef` is 0, the attachment
+    /// art the visual dummies hang on themselves) may be created, its rows recorded and read by
+    /// nothing. A row with no number in it does not change the unit, so the admission invents no
+    /// value. A kit that carries any row with a data field (an `AIsx` attack-speed row, an `AHbz`
+    /// Blizzard row - the map's `A097` is a zero-damage visual, but the row still names an active)
+    /// stays refused.
+    pub dummy_noop_kit: bool,
 }
 
 impl Caps {
@@ -734,6 +763,10 @@ impl Caps {
         dummy_order_only: false,
         player_state: false,
         dummy_order_add: false,
+        speed_base: false,
+        speed_write: false,
+        item_charges: false,
+        dummy_noop_kit: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -767,6 +800,10 @@ impl Caps {
         dummy_order_only: false,
         player_state: false,
         dummy_order_add: false,
+        speed_base: false,
+        speed_write: false,
+        item_charges: false,
+        dummy_noop_kit: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -800,6 +837,10 @@ impl Caps {
         dummy_order_only: false,
         player_state: false,
         dummy_order_add: false,
+        speed_base: false,
+        speed_write: false,
+        item_charges: false,
+        dummy_noop_kit: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -835,6 +876,10 @@ impl Caps {
         dummy_order_only: false,
         player_state: false,
         dummy_order_add: false,
+        speed_base: false,
+        speed_write: false,
+        item_charges: false,
+        dummy_noop_kit: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -907,6 +952,17 @@ impl Caps {
         dummy_order_add: true,
         ..Caps::CP32
     };
+    /// FOUNDATION checkpoint 34: the checkpoint-33 answers, plus the parent `spd` row behind
+    /// `GetUnitMoveSpeed` (`Caps::speed_base`), `SetUnitMoveSpeed` of a script dummy
+    /// (`Caps::speed_write`), the item-charges pair (`Caps::item_charges`) and a dummy whose kit
+    /// is stat-free rows (`Caps::dummy_noop_kit`).
+    pub const CP34: Caps = Caps {
+        speed_base: true,
+        speed_write: true,
+        item_charges: true,
+        dummy_noop_kit: true,
+        ..Caps::CP33
+    };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -932,11 +988,35 @@ pub const CP32_NATIVES: &[&str] = &["IsUnitInRangeLoc"];
 /// shape checkpoints 26, 27 and 32 used.
 pub const CP33_NATIVES: &[&str] = &["GetPlayerState", "SetPlayerState"];
 
+/// FOUNDATION checkpoint 34: the native names this checkpoint adds.
+///
+/// * `GetItemCharges` (common.j :16634) and `SetItemCharges` (:16641) read and write an item's
+///   charge count - which the map uses as its per-player counters (`st`/`on`/`KN`/`mn`/`Yp`).
+/// * `SetUnitMoveSpeed` (common.j :17006) had no arm before this checkpoint, so its first answer
+///   (a script dummy's write) is a new name, like checkpoint 33's pair was.
+///
+/// The checkpoint's other two answers add no native name: the `GetUnitMoveSpeed` base row is a
+/// widening of a native [`WORLD_NATIVES`] already lists, and the stat-free dummy kit is a widening
+/// of `CreateUnit*` - the shape checkpoints 26, 27, 31 and 32 used.
+pub const CP34_NATIVES: &[&str] = &["GetItemCharges", "SetItemCharges", "SetUnitMoveSpeed"];
+
 /// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
 /// [`CP33_NATIVES`]).
 pub fn world_natives_cp33() -> Vec<&'static str> {
     let mut out = world_natives_cp32();
     for name in CP33_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// [`world_natives_cp33`] with the checkpoint-34 natives added (reporting only; see
+/// [`CP34_NATIVES`]).
+pub fn world_natives_cp34() -> Vec<&'static str> {
+    let mut out = world_natives_cp33();
+    for name in CP34_NATIVES {
         if !out.contains(name) {
             out.push(name);
         }
@@ -976,14 +1056,14 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("Arej", "rejuvination"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP32`] as of checkpoint 32, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-32 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP34`] as of checkpoint 34, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-34 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
 /// describes. Reverting to [`Caps::CP31`], [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`],
 /// [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
 /// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
 /// changes.
-pub const LAYER_CAPS: Caps = Caps::CP33;
+pub const LAYER_CAPS: Caps = Caps::CP34;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -1381,12 +1461,19 @@ pub struct SpellLayer {
     /// FOUNDATION checkpoint 32: every unit type's collision size in game units
     /// (`MapData::spell_collisions`), the radius `IsUnitInRangeLoc` adds to its distance test.
     pub collisions: BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 34: every unit type's movement speed (`MapData::spell_speeds`), the
+    /// type's own `umvs` or its parent's `UnitBalance.slk` `spd` row
+    /// ([`crate::unit::BASE_SPEED_ROWS`]).
+    pub speeds: BTreeMap<i32, f32>,
     /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
     /// (`MapData::spell_order_only_kits`): type -> its rows, at level 1.
     pub order_only_kits: BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: the order string of every [`ORDER_ONLY_BASES`] row, by ability id
     /// (`MapData::spell_order_only_rows`). An order naming one of these is refused.
     pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// (`MapData::spell_noop_kits`).
+    pub noop_kits: BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: the configuration the layer dispatches with ([`LAYER_CAPS`]).
     pub caps: Caps,
     /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
@@ -1603,7 +1690,9 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.berserks = tables.berserks;
         l.auras = tables.auras;
         l.collisions = tables.collisions;
+        l.speeds = tables.speeds;
         l.order_only_kits = tables.order_only_kits;
+        l.noop_kits = tables.noop_kits;
         l.order_only_rows = tables.order_only_rows;
         l
     })) {
@@ -1629,6 +1718,11 @@ pub struct LayerTables {
     pub auras: BTreeMap<i32, AuraSpec>,
     /// FOUNDATION checkpoint 32: every unit type's collision size (`MapData::spell_collisions`).
     pub collisions: BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 34: every unit type's movement speed (`MapData::spell_speeds`).
+    pub speeds: BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// (`MapData::spell_noop_kits`).
+    pub noop_kits: BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
     /// (`MapData::spell_order_only_kits`).
     pub order_only_kits: BTreeMap<i32, Vec<i32>>,
@@ -1733,7 +1827,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -1896,10 +1990,10 @@ pub struct WorldUnit {
     /// dummy is), so the read stays unmodelled instead of guessing.
     pub acquire_range: Option<f32>,
     /// FOUNDATION checkpoint 22: the type's own `umvs` movement speed (`war3map.w3u"), `None`
-    /// when the type does not override it - then the base SLK row the .w3x does not carry would
-    /// decide the speed, so [`WorldHost`] answers `GetUnitMoveSpeed` as unmodelled instead of
-    /// guessing (`docs/engine-external-evidence.md` Step43 records the same gap for the wave
-    /// units' attack range).
+    /// when the type does not override it - then the base SLK row the .w3x does not carry decides
+    /// the speed. Checkpoint 34 carries that row ([`SpellLayer::speeds`], the parent's
+    /// `UnitBalance.slk` `spd`) and answers it under [`Caps::speed_base`]; a parent outside the 16
+    /// base rows still rolls back instead of guessing.
     pub move_speed: Option<f32>,
     /// FOUNDATION checkpoint 28: the body's propulsion window in **radians**, the unit of
     /// `GetUnitPropWindow` (common.j :17073-:17079). It is the type's own `war3map.w3u` `uprw`
@@ -2017,18 +2111,18 @@ pub struct WorldUnit {
 /// `H0B2`/`H0B3` (`UxF` :30838, `cxF` :38588) at a `GetUnitMoveSpeed` of a type with no `umvs`,
 /// `h04B` (`FFF` :11827) at `SetUnitMoveSpeed` and the `h0BH` dummy, and `h06A` (`typF` :78547) at the
 /// `e0MB` dummy its timer creates.
-pub const SAMPLED_CLEAN: [&str; 168] = [
-    "H05N", "H08E", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H",
-    "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0BD", "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL",
-    "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A",
-    "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
-    "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L",
-    "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E",
-    "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S",
-    "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L",
-    "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K",
-    "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0B7",
-    "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+pub const SAMPLED_CLEAN: [&str; 177] = [
+    "H05N", "H08E", "H08J", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G",
+    "H09H", "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO",
+    "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W",
+    "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q",
+    "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I",
+    "h03J", "h03K", "h03L", "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047",
+    "h048", "h04E", "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
+    "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I",
+    "h07J", "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J",
+    "h09K", "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC",
+    "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
     "h0CP",
 ];
 
@@ -2120,10 +2214,17 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 32: every unit type's collision size in game units
     /// (`SpellLayer::collisions`), the radius `IsUnitInRangeLoc` adds to its distance test.
     pub collisions: &'w BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 34: every unit type's movement speed (`SpellLayer::speeds`), the
+    /// type's own `umvs` or its parent's `UnitBalance.slk` `spd` row, the base
+    /// `GetUnitMoveSpeed` answers under [`Caps::speed_base`].
+    pub speeds: &'w BTreeMap<i32, f32>,
     /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
     /// (`SpellLayer::order_only_kits`), and which may therefore be created without the port
     /// being able to cast their rows ([`Caps::dummy_order_only`]).
     pub order_only_kits: &'w BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// ([`SpellLayer::noop_kits`]), which may be created under [`Caps::dummy_noop_kit`].
+    pub noop_kits: &'w BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: the order string each order-only row answers
     /// (`SpellLayer::order_only_rows`); an order naming one is refused, not answered `false`.
     pub order_only_rows: &'w BTreeMap<i32, String>,
@@ -3212,7 +3313,8 @@ impl Host for WorldHost<'_> {
                 let kit = self
                     .kits
                     .get(&ty)
-                    .or_else(|| if self.caps.dummy_order_only { self.order_only_kits.get(&ty) } else { None });
+                    .or_else(|| if self.caps.dummy_order_only { self.order_only_kits.get(&ty) } else { None })
+                    .or_else(|| if self.caps.dummy_noop_kit { self.noop_kits.get(&ty) } else { None });
                 if !self.inert.contains(&ty) && kit.is_none() {
                     return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(ty))));
                 }
@@ -3310,16 +3412,37 @@ impl Host for WorldHost<'_> {
                 }
                 Value::Null
             }
-            "GetUnitMoveSpeed" if self.caps.move_speed => {
-                let seen = self.world(st, &arg(0)).map(|w| (w.move_speed, w.buffs.values().any(|b| matches!(b.kind, BuffKind::Slow { .. }))));
-                match seen {
-                    // The port holds its own `Aslo` slows, so a slowed body's speed is not the type's
-                    // base value; how the engine composes the two is not established here.
-                    Some((_, true)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a slowed body".into())),
-                    Some((Some(speed), false)) => Value::Real(speed),
-                    Some((None, false)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no umvs".into())),
-                    None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a non-world unit".into())),
+            "GetUnitMoveSpeed" if self.caps.move_speed => match self.world(st, &arg(0)).map(|w| (w.type_id, w.move_speed, w.buffs.values().any(|b| matches!(b.kind, BuffKind::Slow { .. })))) {
+                // The port holds its own `Aslo` slows, so a slowed body's speed is not the type's
+                // base value; how the engine composes the two is not established here.
+                Some((_, _, true)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a slowed body".into())),
+                Some((_, Some(speed), false)) => Value::Real(speed),
+                // FOUNDATION checkpoint 34: a type that leaves `umvs` alone stands in its
+                // parent's `UnitBalance.slk` `spd` row (Hive "Movement Speed Issues", 256128:
+                // "base: spd value in the object editor", `GetUnitMoveSpeed` returns that base
+                // while no bonus applies). The 16 base rows are [`crate::unit::BASE_SPEED_ROWS`];
+                // a parent outside them still rolls back.
+                Some((ty, None, false)) if self.caps.speed_base => match self.speeds.get(&ty) {
+                    Some(speed) => Value::Real(*speed),
+                    None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no speed row".into())),
+                },
+                Some((_, None, false)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no umvs".into())),
+                None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a non-world unit".into())),
+            }
+            // FOUNDATION checkpoint 34: all five map sites (`CFF` :7955-:7991) write the effect
+            // dummies they created lines earlier, and no site reads a dummy's speed back (all nine
+            // `GetUnitMoveSpeed` sites read a world body - pinned by
+            // `spell::tests::every_move_speed_read_site_targets_a_world_body`), so the write is
+            // accepted and read by nothing, the shape checkpoint 29's body pause took. A world
+            // body keeps refusing: its speed is the episode's geometry, and no map site names one.
+            "SetUnitMoveSpeed" if self.caps.speed_write => {
+                if self.world(st, &arg(0)).is_some() {
+                    return Err(VmError::Unsupported("SetUnitMoveSpeed of a world unit".into()));
                 }
+                if arg(0).handle().is_none() {
+                    return Err(VmError::Unsupported("SetUnitMoveSpeed of a null unit".into()));
+                }
+                Value::Null
             }
             // FOUNDATION checkpoint 26: `GetUnitAcquireRange` (:17065) of a world body, the read
             // `fPt` (:5228) makes to turn the attacker's order into a target check.
@@ -3550,6 +3673,28 @@ impl Host for WorldHost<'_> {
                     (None, _) => return Err(VmError::Unsupported("SetPlayerState of a non-player".into())),
                 }
             }
+            // FOUNDATION checkpoint 34: the item-charges pair (common.j :16634/:16641). The map's
+            // per-player counters (`st`/`on`/`KN`/`mn`/`Yp`) are items, and every read a sampled
+            // dispatch makes finds the global still null - the creation sites (`CreateItem` in the
+            // exchange handlers, :7556, :25831, :54910, :5630, :66300) are not dispatched - so the
+            // engine's null reading is what a dispatch needs: Hive "Zero Item Charges" (352363),
+            // Nichilus: "will be evaluated as '(Charges remaining in (No item))' which will evaluate
+            // as 0". A write to a null item does nothing the port could read back, the same no-op a
+            // null unit's `SetUnitMoveSpeed` is. The dispatch holds no item handle yet (`CreateItem`
+            // is not a dispatch answer), so a non-null item still refuses rather than half-answer.
+            "GetItemCharges" if self.caps.item_charges => {
+                if arg(0).handle().is_none() {
+                    Value::Int(0)
+                } else {
+                    return Err(VmError::Unsupported("GetItemCharges of an item the port does not hold".into()));
+                }
+            }
+            "SetItemCharges" if self.caps.item_charges => {
+                if arg(0).handle().is_some() {
+                    return Err(VmError::Unsupported("SetItemCharges of an item the port does not hold".into()));
+                }
+                Value::Null
+            }
             "KillUnit" | "RemoveUnit" | "PauseUnit" | "BlzPauseUnitEx" | "ShowUnit" if self.caps.dummy_lifecycle => {
                 let target = arg(0);
                 match st.unit(&target).map(|u| u.host_key) {
@@ -3739,7 +3884,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -3814,7 +3959,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
@@ -3875,7 +4020,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
@@ -3927,7 +4072,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, order_only_kits: &self.order_only_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -4621,7 +4766,9 @@ mod tests {
             berserks: &layer.berserks,
             auras: &layer.auras,
             collisions: &layer.collisions,
+            speeds: &layer.speeds,
             order_only_kits: &layer.order_only_kits,
+            noop_kits: &layer.noop_kits,
             order_only_rows: &layer.order_only_rows,
         }
     }
@@ -4634,7 +4781,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP33);
+        assert_eq!(LAYER_CAPS, Caps::CP34);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -4753,6 +4900,23 @@ mod tests {
         }
         assert!(!WORLD_NATIVES.contains(&"GetPlayerState"), "checkpoint 33 answers it behind its cap");
         assert!(!WORLD_NATIVES.contains(&"SetPlayerState"), "checkpoint 33 answers it behind its cap");
+        // FOUNDATION checkpoint 34: the item-charges pair and the dummy speed write, one link
+        // further out. Its other two answers widen natives already listed (`GetUnitMoveSpeed`,
+        // `CreateUnit*`).
+        let cp34 = world_natives_cp34();
+        let mut cp34_unique = cp34.clone();
+        cp34_unique.sort_unstable();
+        cp34_unique.dedup();
+        assert_eq!(cp34_unique.len(), cp34.len(), "world_natives_cp34 repeats a name");
+        for name in world_natives_cp33() {
+            assert!(cp34.contains(&name), "{name} is missing from the checkpoint-34 set");
+        }
+        for name in CP34_NATIVES {
+            assert!(cp34.contains(name), "{name} is missing from the checkpoint-34 set");
+        }
+        assert!(!WORLD_NATIVES.contains(&"GetItemCharges"), "checkpoint 34 answers it behind its cap");
+        assert!(!WORLD_NATIVES.contains(&"SetItemCharges"), "checkpoint 34 answers it behind its cap");
+        assert!(!WORLD_NATIVES.contains(&"SetUnitMoveSpeed"), "checkpoint 34 answers it behind its cap");
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
         let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
@@ -5588,6 +5752,119 @@ mod tests {
         }
     }
 
+    /// FOUNDATION checkpoint 34: the base `spd` rows ([`crate::unit::BASE_SPEED_ROWS`]) behind a
+    /// type that leaves `umvs` alone. The stage bodies (`n000`.., parent `nfgo`) inherit a
+    /// building's empty speed - the row stores `isbldg 1` and no number - and the parent rows are
+    /// what `GetUnitMoveSpeed` then answers: 0.0 for the building row, 350 for the two hero bases,
+    /// and the eleven mobile rows in between.
+    #[test]
+    fn a_type_without_umvs_reads_its_parents_spd_row() {
+        let map = MapData::global().expect("map");
+        // Own `umvs` still wins (checkpoint 22's answer, unchanged).
+        assert_eq!(map.spell_move_speed("h013"), Some(522.0));
+        assert_eq!(map.spell_move_speed_resolved("h013"), Some(522.0));
+        // The stage: no `umvs`, parent `nfgo`, whose `UnitBalance.slk` `spd` cell is empty.
+        let stage = crate::story::STAGES[0].unit;
+        assert_eq!(map.parent(stage), Some("nfgo"));
+        assert_eq!(map.spell_move_speed(stage), None);
+        assert_eq!(map.spell_move_speed_resolved(stage), Some(0.0));
+        assert_eq!(crate::unit::base_speed("nfgo"), Some(0.0));
+        assert_eq!(crate::unit::base_speed("Hvwd"), Some(350.0));
+        assert_eq!(crate::unit::base_speed("ushd"), Some(350.0));
+        assert_eq!(crate::unit::base_speed("hpea"), Some(190.0));
+        assert_eq!(crate::unit::base_speed("nfro"), Some(100.0));
+        assert_eq!(crate::unit::base_speed("otbk"), Some(270.0));
+        // Every dash row is a building row; every number row is not.
+        for (parent, speed) in crate::unit::BASE_SPEED_ROWS {
+            let dash = matches!(*parent, "hbla" | "hhou" | "hvlt" | "ncp2" | "nfgo");
+            assert_eq!(*speed == 0.0, dash, "{parent}");
+        }
+    }
+
+    /// FOUNDATION checkpoint 34: `GetUnitMoveSpeed` answers the parent row under
+    /// [`Caps::speed_base`] (the stage reads 0.0), `SetUnitMoveSpeed` of a script dummy is
+    /// accepted and read by nothing while a world body still refuses, and the item-charges pair
+    /// answers the engine's null reading (Hive 352363: charges of no item evaluate as 0).
+    #[test]
+    fn checkpoint_34_answers_the_base_row_the_dummy_speed_write_and_the_null_charges() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", true);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::from([(A04M, 41)]);
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP34);
+        let mut ex = Exec { prog: &layer.prog };
+        // The stage's parent `nfgo` stores no `spd`; the engine's answer for it is 0.
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "GetUnitMoveSpeed", &[Value::Handle(stage)]).expect("speed"),
+            Value::Real(0.0)
+        );
+        // The charges pair over a null item.
+        assert_eq!(host.native(&mut ex, &mut vm, "GetItemCharges", &[Value::Null]).expect("charges"), Value::Int(0));
+        assert_eq!(host.native(&mut ex, &mut vm, "SetItemCharges", &[Value::Null, Value::Int(3)]).expect("write"), Value::Null);
+        // A dummy write is accepted; a world write still refuses.
+        let mut vm2 = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles2 = SpellLayer::present(&mut vm2, &units);
+        let inert = *layer.inert_types.iter().next().expect("an inert dummy type");
+        let dummy = vm2.new_unit(crate::jass_vm::VmUnit { type_id: inert, owner: 0, ..Default::default() });
+        let mut rng = || 0.5;
+        let mut host2 = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP34);
+        let mut ex2 = Exec { prog: &layer.prog };
+        host2.native(&mut ex2, &mut vm2, "SetUnitMoveSpeed", &[dummy, Value::Real(522.0)]).expect("dummy write accepted");
+        let stage2 = handles2[&body_key(Body::Stage)].handle().expect("stage handle");
+        match host2.native(&mut ex2, &mut vm2, "SetUnitMoveSpeed", &[Value::Handle(stage2), Value::Real(522.0)]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("a world write: {other:?}"),
+        }
+        // Under CP33 (and every earlier configuration) the three answers stay shut.
+        let mut rng = || 0.5;
+        let mut host3 = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP33);
+        let mut ex3 = Exec { prog: &layer.prog };
+        match host3.native(&mut ex3, &mut vm, "GetItemCharges", &[Value::Null]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("under cp33: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 34: the pin behind the `SetUnitMoveSpeed` admission - every
+    /// `GetUnitMoveSpeed` site in the map's own script reads a **world body**, never a script
+    /// dummy, so a dummy's speed is read by nothing. The nine sites read either a hashtable slot
+    /// the dispatch stored a world body in (`BBF(as,1,GetTriggerUnit())`, :4399) or the unit a
+    /// group enumeration offers (enumeration offers only the simulated bodies).
+    #[test]
+    fn every_move_speed_read_site_targets_a_world_body() {
+        let script = MapData::global().expect("map").script.clone();
+        let mut sites = 0;
+        for (index, _) in script.match_indices("GetUnitMoveSpeed(") {
+            let arg = &script[index + "GetUnitMoveSpeed(".len()..];
+            let world_body = arg.starts_with("LoadUnitHandle(KR,0,as*$1f4+1)") || arg.starts_with("GetEnumUnit()");
+            assert!(world_body, "site at byte {index} reads {:#?}", arg.split(')').next());
+            sites += 1;
+        }
+        assert_eq!(sites, 9, "the nine reads the checkpoint recorded");
+    }
+
+    /// FOUNDATION checkpoint 34: the stat-free kit table. Every row in these kits is an `AId1`
+    /// whose every level's `Idef` is 0 - the attachment-art carrier the visual dummies hang on
+    /// themselves - beside the trivial `Aloc`/`Avul` pair. A kit with any row that carries a data
+    /// field stays out (`e099`'s `A097` is an `AHbz` Blizzard row: the map zeroed its damage, but
+    /// the row is still an active; `h088`'s `A0D9` is an `AIsx` row whose `Isx1` is 4.0).
+    #[test]
+    fn stat_free_kits_are_exactly_the_zero_idef_rows() {
+        let map = MapData::global().expect("map");
+        let noop = map.spell_noop_kits();
+        let id = |raw: &str| type_id(raw);
+        for raw in ["e0N6", "e0N0", "e0EB", "e0MB", "e0HQ", "h0C7"] {
+            assert!(noop.contains_key(&id(raw)), "{raw} should be admitted");
+        }
+        for raw in ["e099", "h088", "h086", "e0FY", "h04O"] {
+            assert!(!noop.contains_key(&id(raw)), "{raw} should stay refused");
+        }
+    }
+
     /// FOUNDATION checkpoint 23: under the pinned caps every checkpoint-23 answer stays shut, which
     /// is what keeps the checkpoint-22 sample reproducible for the two-step.
     #[test]
@@ -6031,6 +6308,60 @@ mod tests {
             "SPELLCP33ALL clean32={} clean33={} added={added:?} dropped={dropped:?} census={}",
             clean32.len(),
             clean33.len(),
+            census.join(" | ")
+        );
+        print!("{lines}");
+    }
+
+    /// FOUNDATION checkpoint 34 report: the 400-dispatch sample under [`Caps::CP34`] next to
+    /// [`Caps::CP33`], the census of the rollbacks that remain, and - for each handler still short
+    /// of 400 - the JASS line its first rollback stops at.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp34_report -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore]
+    fn spell_cp34_report() {
+        let layer = layer_for_tests();
+        let mut clean33: Vec<&str> = Vec::new();
+        let mut clean34: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
+        for h in layer.handlers.values() {
+            let (cp33, _, _) = sample_handler_with(layer, Caps::CP33, &h.unit, 100);
+            let (cp34, rolled, errors) = sample_handler_with(layer, Caps::CP34, &h.unit, 100);
+            if cp33 == 400 {
+                clean33.push(h.unit.as_str());
+            }
+            if cp34 == 400 {
+                clean34.push(h.unit.as_str());
+            }
+            if cp34 != 400 {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
+                }
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                lines.push_str(&format!(
+                    "SPELLCP34\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n",
+                    h.unit,
+                    h.name,
+                    h.line,
+                    cp33,
+                    cp34,
+                    errors.len(),
+                    errors.first(),
+                    rolled.join(";")
+                ));
+            }
+        }
+        let added: Vec<&str> = clean34.iter().copied().filter(|u| !clean33.contains(u)).collect();
+        let dropped: Vec<&str> = clean33.iter().copied().filter(|u| !clean34.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP34ALL clean33={} clean34={} added={added:?} dropped={dropped:?} census={}",
+            clean33.len(),
+            clean34.len(),
             census.join(" | ")
         );
         print!("{lines}");

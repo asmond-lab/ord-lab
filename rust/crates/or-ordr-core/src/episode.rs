@@ -1719,6 +1719,9 @@ pub struct MapData {
     /// FOUNDATION checkpoint 32: the order string of each [`crate::spell::ORDER_ONLY_BASES`] row the
     /// map defines, by ability id ([`spell_order_only_rows`]).
     pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// ([`spell_noop_kits`]): type -> the rows, at level 1.
+    pub noop_kits: BTreeMap<i32, Vec<i32>>,
 
     /// `war3map.w3a` `A11Z` `adur@1` (300): the `B07S` berserk duration. FOUNDATION checkpoint 14-D.
     pub a11z_duration: f64,
@@ -1851,6 +1854,7 @@ impl MapData {
         let parent_of = |raw: &str| entry_index.get(raw).and_then(|index| entries.get(*index)).map(|entry| entry.original.clone());
         let order_only_kits = spell_order_only_kits(&units, &abilities, &casts, &dummy_auras, &parent_of);
         let order_only_rows = spell_order_only_rows(&abilities);
+        let noop_kits = spell_noop_kits(&units, &abilities, &parent_of);
 
         let mut skills = BTreeMap::new();
         for (unit, row) in SKILL_ROWS {
@@ -1965,6 +1969,7 @@ impl MapData {
             berserks,
             dummy_auras,
             order_only_kits,
+            noop_kits,
             order_only_rows,
         })
     }
@@ -2144,7 +2149,9 @@ impl MapData {
                 berserks: self.berserks.clone(),
                 auras: self.dummy_auras.clone(),
                 collisions: self.spell_collisions(),
+                speeds: self.spell_speeds(),
                 order_only_kits: self.spell_order_only_kits(),
+                noop_kits: self.spell_noop_kits(),
                 order_only_rows: self.spell_order_only_rows(),
             },
         )
@@ -2244,6 +2251,11 @@ impl MapData {
         self.order_only_kits.clone()
     }
 
+    /// [`Self::noop_kits`] as the layer's table (`crate::spell::LayerTables`).
+    pub fn spell_noop_kits(&self) -> BTreeMap<i32, Vec<i32>> {
+        self.noop_kits.clone()
+    }
+
     /// [`Self::order_only_rows`] as the layer's table.
     pub fn spell_order_only_rows(&self) -> BTreeMap<i32, String> {
         self.order_only_rows.clone()
@@ -2255,6 +2267,15 @@ impl MapData {
         self.units
             .keys()
             .filter_map(|raw| self.spell_collision(raw).map(|radius| (crate::spell::type_id(raw), radius)))
+            .collect()
+    }
+
+    /// [`Self::spell_move_speed_resolved`] over every type the map defines, by id: the table the
+    /// spell layer's `GetUnitMoveSpeed` reads (FOUNDATION checkpoint 34).
+    pub fn spell_speeds(&self) -> BTreeMap<i32, f32> {
+        self.units
+            .keys()
+            .filter_map(|raw| self.spell_move_speed_resolved(raw).map(|speed| (crate::spell::type_id(raw), speed)))
             .collect()
     }
 
@@ -2433,6 +2454,16 @@ impl MapData {
             Some(FieldValue::Float(value)) => Some(*value as f32),
             _ => None,
         }
+    }
+
+    /// FOUNDATION checkpoint 34: the type's movement speed **with the base SLK row filled in** - the
+    /// type's own `umvs`, else its parent's `UnitBalance.slk` `spd` ([`crate::unit::BASE_SPEED_ROWS`]),
+    /// the row the object editor calls "Movement - Speed Base" and Hive thread 256128 names the
+    /// engine's base. `None` for a type the map does not define and whose parent is not one of the
+    /// 16 bases, so a read of such a unit still rolls back instead of guessing.
+    pub fn spell_move_speed_resolved(&self, raw: &str) -> Option<f32> {
+        self.spell_move_speed(raw)
+            .or_else(|| self.parent(raw).and_then(crate::unit::base_speed))
     }
 
     /// FOUNDATION checkpoint 26: the unit's acquisition range `uacq` (`GetUnitAcquireRange`,
@@ -3226,6 +3257,58 @@ fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraS
             type_id(id),
             AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff },
         );
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 34: dummy types whose kit carries only **stat-free** rows - type -> the
+/// rows, at level 1.
+///
+/// The map's visual-effect dummies carry an `AId1` row (the stock "Item Defense Bonus" item skill,
+/// CASC 3.0.1.24371 `AbilityData.slk` Y617: one level, `DataA1` the defense bonus) whose every
+/// level's `Idef` is **0** and whose remaining fields are attachment art (`atat` the model path,
+/// `ata0`/`ata1` the attachment points, `atac` the count). A row with no number in it does not
+/// change the unit: its only effect field is the defense bonus, and that is the stock value. The
+/// row exists to hang the art on the dummy, which is why the dummies carry it (`e0N6`'s `A106`
+/// names `AZ-Ice-Zhendi3.mdx`, `e0EB`'s `A0X5` `YellowBolt.mdx`). A type whose kit is otherwise the
+/// trivial pair (`Aloc`/`Avul`/`Amrf`) may be created with the rows recorded and read by nothing -
+/// the same no-op reading the port's inert dummies get, with the art the port does not draw.
+fn spell_noop_kits(
+    units: &UnitFields,
+    abilities: &AbilTable,
+    parent_of: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<i32, Vec<i32>> {
+    use crate::spell::type_id;
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
+        let parent = parent_of(raw);
+        let attacks_off = parent.as_deref().is_some_and(|p| match fields.get("uaen") {
+            Some(FieldValue::Int(0)) => true,
+            None => UNARMED_PARENTS.contains(&p),
+            _ => false,
+        });
+        if !attacks_off {
+            continue;
+        }
+        let mut kit = Vec::new();
+        let mut rows = 0;
+        let mut ok = true;
+        for ability in uabi.split(',').map(str::trim) {
+            match ability {
+                "" | "Aloc" | "Avul" | "Amrf" => {}
+                a => match abilities.get(a) {
+                    Some((base, levels)) if base == "AId1" && levels.iter().all(|((field, _), value)| field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0))) => {
+                        kit.push(type_id(a));
+                        rows += 1;
+                    }
+                    _ => ok = false,
+                },
+            }
+        }
+        if ok && rows > 0 {
+            out.insert(type_id(raw), kit);
+        }
     }
     out
 }
@@ -8802,17 +8885,22 @@ mod tests {
         // of its thirteen that reach a timer on this lane - `H095` (`Eht` :10670, the flying dummy's
         // 60-unit test) and the hero-bonus readers `H09A`/`H0AY`, `H09D`, `H09E` and `H0AE`, plus
         // `h05I`/`h0A6`/`h0BC` from the `e01J` creation - for 91 of the 166. Checkpoint 33 adds
-        // `h0AC` (its `SetPlayerState` reward runs on a timer), for 92 of the 168.
+        // `h0AC` (its `SetPlayerState` reward runs on a timer), for 92 of the 168. Checkpoint 34
+        // adds the nine it finishes - `H08J`/`H0B5` (the stat-free `e0EB` kit), `H0B2`/`H0B3` (the
+        // parent `spd` row behind `GetUnitMoveSpeed`), `H0B4` (the stat-free `e0N6`/`e0N0` kits),
+        // `H0BL`/`H0BO` (the null charge of the `on` counter), `h04F` (the stat-free `e0HQ` kit)
+        // and `h04Q` (the null charge of the `st` counter) - and every one of the nine starts a
+        // timer on this lane, for 101 of the 177.
         assert_eq!(
             with_timers,
             [
-                "H05N", "H08E", "H08W", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
-                "H0AE", "H0AY", "H0B1", "H0BD", "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y",
-                "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046",
-                "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S", "h05V", "h06V", "h071", "h077", "h07I",
-                "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0",
-                "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
-                "h0CP",
+                "H05N", "H08E", "H08J", "H08W", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
+                "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ",
+                "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J",
+                "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S",
+                "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M",
+                "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD",
+                "h0CE", "h0CF", "h0CK", "h0CM", "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -8835,12 +8923,16 @@ mod tests {
         // bodies 0.5, `vat`/`Qat` 2.5), `H095` an unnamed stun, `h03Y`/`h076` an unnamed stun,
         // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166. Checkpoint 33 adds
         // `H08Z`, whose dummy's `A0UE` `AHtb` row is ordered at a body for an unnamed stun, for 70
-        // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust.
+        // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust. Checkpoint 34 adds
+        // nine: `H08J`/`H0B3`/`H0B4`/`H0B5` reach an unnamed stun, `H0B2` the same beside a `B08I`
+        // frost armour, `H0BL`/`H0BO` a `Bslo` slow (0.25), `h04F` the unnamed stun beside a `B08G`
+        // frost armour, and `h04Q` a `B05Y` bloodlust (1.75) - for 80 of the 177.
         assert_eq!(
             with_buffs,
             [
                 ("H05N", stun.clone()),
                 ("H08E", stun.clone()),
+                ("H08J", stun.clone()),
                 ("H08Z", stun.clone()),
                 ("H095", stun.clone()),
                 ("H097", stun.clone()),
@@ -8854,9 +8946,15 @@ mod tests {
                 ("H0A5", stun.clone()),
                 ("H0AY", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("H0B1", stun.clone()),
+                ("H0B2", "\0\0\0\0:Stun,B08I:FrostArmor { armor: 0.0 }".to_owned()),
+                ("H0B3", stun.clone()),
+                ("H0B4", stun.clone()),
+                ("H0B5", stun.clone()),
                 ("H0BD", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("H0BE", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
                 ("H0BK", "\0\0\0\0:Stun,B06C:Bloodlust { attack_speed: -2.25 }".to_owned()),
+                ("H0BL", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
+                ("H0BO", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
                 ("H0BX", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
                 ("H0BY", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
                 ("H0BZ", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
@@ -8886,7 +8984,9 @@ mod tests {
                 ("h041", stun.clone()),
                 ("h047", stun.clone()),
                 ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
+                ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
                 ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h05F", stun.clone()),
