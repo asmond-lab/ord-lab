@@ -390,3 +390,24 @@ configuration is supposed to be untouched.
 * The `oM[...]` damage meters write no unit number (checkpoint 20), so even when they are dispatched
   under `Caps::CP22` they cannot change a simulation result; their value is the `SetUnitUserData`
   plumbing being pinned.
+
+### Correction to checkpoint 21 (found by the first CI run, checkpoint 22)
+
+The first CI run on this branch (`docs/ci/github-actions-ci.yml` only reached the repository after
+checkpoint 21 merged) failed `order_ids_never_merge_two_different_orders` on
+`assert_eq!(unit_id("slow"), 0)`: `slow` is **four** bytes, not three, so a FourCC reads its bytes
+(`0x736C6F77`) and the checkpoint-21 note's claim that "`slow` is three bytes and read 0" was wrong.
+What actually holds, measured over the map's 34 distinct order strings: none is shorter than four
+bytes, and `attack`/`attackonce` share `atta`, so the FourCC encoding merged two orders the script
+issues and compares separately. The FNV-1a fallback stays (it is what makes the encoding injective),
+the test now asserts the true property (`unit_id("hfoo") == type_id("hfoo")`,
+`unit_id("slow") == type_id("slow")`, `unit_id("abc") == 0`), and the doc comments no longer repeat
+the three-byte claim.
+
+The same run showed the rest of the new code green: 302 passed / 2 failed before the fix, where one
+failure was the order-id assertion above and the other was a test of this batch (a `SetUnitUserData`
+write on a world body is *allowed* under `Caps::CP22`, so the "body refuses" list had to drop it).
+The critical pin - `sampled_dispatch_is_clean_for_exactly_these_handlers` - passed, i.e. the pinned
+configuration really is untouched. `loaders_match_python_line_for_line` and the `or-ordr-learn`
+`eval_contract` failures are pre-existing on `main` (same failures in main's run 43691101354) and are
+not from this batch.

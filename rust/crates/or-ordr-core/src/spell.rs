@@ -385,11 +385,14 @@ const ENGINE_ORDER_IDS: [(&str, i32); 6] = [
 /// ids the registered source gives, so the ~30 ability order strings this map also names
 /// (`bloodlust`, `slow`, `firebolt`, ...) fall through to FNV-1a over the whole string.
 ///
-/// The first four bytes are not a usable fallback. `slow` is three bytes, so a FourCC reads 0 - and
-/// the script compares `GetIssuedOrderId()==OrderId("slow")` twelve times, which a zero id would
-/// make true for every order. `attack` and `attackground` share `atta`, so a FourCC cannot tell
-/// them apart either. The hash is deterministic, dependency-free, never 0 and distinct for every
-/// order string in this map (test `order_ids_never_merge_two_different_orders`).
+/// The first four bytes are not a usable fallback: `attack` and `attackonce` share `atta`, so a
+/// FourCC reads the same id for two orders the script issues and compares separately, and any order
+/// name shorter than four bytes would read 0, which every `GetIssuedOrderId()` comparison would then
+/// match. (Checkpoint 22 correction: this doc used to say `slow` was three bytes and read 0. `slow`
+/// is four characters and reads `0x736C6F77`; the collision above is the reason that survives, and it
+/// was measured over the map's 34 order strings.) The hash is deterministic, dependency-free, never 0
+/// and distinct for every order string in this map (test
+/// `order_ids_never_merge_two_different_orders`).
 ///
 /// This is an approximation of the engine's *values* for the ability orders only, and it cannot be
 /// avoided without an ability order-id table. Nothing outside an equality comparison can observe
@@ -2086,8 +2089,11 @@ mod tests {
     /// common.j gives `OrderId` an engine-table value (`OrderId("humanbuild") == 851995`), and the
     /// port has no such table. Every use in this map is an equality test against another
     /// `OrderId(...)` or against `GetIssuedOrderId()` (`:5233`), so two different order strings
-    /// must never read the same id. The four-byte encoding did not hold that: `slow` is three
-    /// bytes and read 0, which `GetIssuedOrderId()==OrderId("slow")` would match for every order.
+    /// must never read the same id. The four-byte encoding did not hold that: the map's `attack` and
+    /// `attackonce` share `atta`, so a FourCC read one id for two orders. (Checkpoint 22 corrected
+    /// this paragraph: it used to say `slow` was three bytes and read 0. `slow` is four bytes and
+    /// reads `0x736C6F77`; the collision above is what survives, measured over the map's 34 order
+    /// strings.)
     #[test]
     fn order_ids_never_merge_two_different_orders() {
         let strings = [
@@ -2126,10 +2132,12 @@ mod tests {
         ] {
             assert_eq!(order_id(order), id, "{order} must keep the engine's id");
         }
-        // `UnitId` keeps the rawcode encoding (`UnitId2String(FourCC("hfoo"))` in common.j), so
-        // a three-byte string has no unit id at all.
+        // `UnitId` keeps the rawcode encoding (`UnitId2String(FourCC("hfoo"))` in common.j): a
+        // four-byte name reads its bytes, a shorter one has no unit id at all. Checkpoint 22
+        // corrected this assertion - it used `slow`, which is four bytes, as the short example.
         assert_eq!(unit_id("hfoo"), type_id("hfoo"));
-        assert_eq!(unit_id("slow"), 0);
+        assert_eq!(unit_id("slow"), type_id("slow"));
+        assert_eq!(unit_id("abc"), 0);
         // Blizzard.j `String2OrderIdBJ` only reaches the unit-id step when the order id is 0.
         assert_eq!(string2_order_id("slow"), order_id("slow"));
         assert_eq!(string2_order_id("hfoo"), order_id("hfoo"));
@@ -2418,8 +2426,10 @@ mod tests {
     }
 
     /// FOUNDATION checkpoint 22: a script dummy is the VM's own unit, so `SetUnitX`/`SetUnitY` move
-    /// it and its `SetUnitUserData` slot is its own (common.j :4386, :19417). A world body refuses
-    /// all three: its position, its order and its slot are the episode's.
+    /// it and its `SetUnitUserData` slot is its own (common.j :16905/:16920, :19426). A world body
+    /// refuses a script move and an order read: its position and its order are the episode's. The
+    /// one checkpoint-22 answer that is allowed on a body is the user-data write (it changes no unit
+    /// number); `a_body_user_data_write_is_carried_back_as_an_effect` pins that side.
     #[test]
     fn a_dummy_moves_and_keeps_its_own_user_data_while_a_body_refuses() {
         let layer = layer_for_tests();
@@ -2448,7 +2458,6 @@ mod tests {
         assert_eq!(host.native(&mut ex, &mut vm, "GetUnitCurrentOrder", &[dummy.clone()]).expect("order"), Value::Int(0));
         for (name, args) in [
             ("SetUnitX", vec![Value::Handle(army), Value::Real(0.0)]),
-            ("SetUnitUserData", vec![Value::Handle(army), Value::Int(1)]),
             ("GetUnitCurrentOrder", vec![Value::Handle(army)]),
         ] {
             match host.native(&mut ex, &mut vm, name, &args) {
