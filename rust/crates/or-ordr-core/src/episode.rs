@@ -1725,6 +1725,12 @@ pub struct MapData {
     /// FOUNDATION checkpoint 27: the own `uabi` of each morph form type, at level 1
     /// (`spell_morph_forms`).
     pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
+    /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row by id (`spell_berserks`): the
+    /// fields a body's `berserk` cast needs.
+    pub berserks: BTreeMap<i32, crate::spell::BerserkSpec>,
+    /// FOUNDATION checkpoint 31: the `AOae` rows that may sit on a script dummy as an aura
+    /// (`spell_dummy_auras`): an enemy movement slow, by id.
+    pub dummy_auras: BTreeMap<i32, crate::spell::AuraSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -1830,6 +1836,8 @@ impl MapData {
         let casts = spell_casts(&abilities);
         let morphs = spell_morphs(&abilities);
         let forms = spell_morph_forms(&units, &morphs);
+        let berserks = spell_berserks(&abilities);
+        let dummy_auras = spell_dummy_auras(&abilities);
 
         let mut skills = BTreeMap::new();
         for (unit, row) in SKILL_ROWS {
@@ -1941,6 +1949,8 @@ impl MapData {
             casts,
             morphs,
             forms,
+            berserks,
+            dummy_auras,
         })
     }
 
@@ -2116,13 +2126,18 @@ impl MapData {
                 morphs: self.morphs.clone(),
                 forms: self.forms.clone(),
                 body_ability_levels: self.body_ability_levels.clone(),
+                berserks: self.berserks.clone(),
+                auras: self.dummy_auras.clone(),
             },
         )
     }
 
     /// FOUNDATION checkpoint 17: dummy types that keep attacks off as [`Self::spell_inert`] does
     /// and whose own `uabi` is castable abilities (`crate::spell::CastKind`, e.g. `e03V` with
-    /// `A0AR` `Awfb`) plus only `Aloc`/`Avul`/`Amrf`: type -> the castable abilities.
+    /// `A0AR` `Awfb`) plus only `Aloc`/`Avul`/`Amrf`: type -> the castable abilities. FOUNDATION
+    /// checkpoint 31: an admitted dummy aura row ([`Self::spell_dummy_auras`]) is a third kind of
+    /// kit entry - `e03Y` (`A045`), `e00K` (`A089`) and `e03U` (`A0J0`) are units that carry nothing
+    /// but an enemy movement slow, so a `CreateUnit` of one is a placed aura and nothing else.
     pub fn spell_dummy_kits(&self) -> BTreeMap<i32, Vec<i32>> {
         use crate::spell::type_id;
         let mut out = BTreeMap::new();
@@ -2144,6 +2159,7 @@ impl MapData {
                 match ability {
                     "" | "Aloc" | "Avul" | "Amrf" => {}
                     a if self.casts.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                    a if self.dummy_auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
                     _ => ok = false,
                 }
             }
@@ -3055,6 +3071,105 @@ type DataSkillTables = (
     BTreeMap<String, (i64, f64)>,
 );
 
+/// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row (the engine's Berserk), by id.
+///
+/// Field ids are `bsk1` (movement speed), `bsk2` (attack speed) and `bsk3` (damage taken); the
+/// vendored 1.31 JASS hints name all three (`ABILITY_RLF_MOVEMENT_SPEED_INCREASE_BSK1`,
+/// `..._ATTACK_SPEED_INCREASE_BSK2`, `..._DAMAGE_TAKEN_INCREASE`), and the base row's numbers are
+/// `AbilityData.slk` `Absk` `DataA1` 0.2, `DataB1` 0.5, `DataC1` 0.5 with `Dur1`/`HeroDur1` 12 and
+/// `BuffID1` `Bbsk` (the public mirror `theQuazz/wc3-devkit@d1d0ba87` this repository already cites,
+/// fetched 2026-11-16). A map row that leaves a field alone takes the base value; every map row
+/// that can be cast here writes `bsk1` and `bsk2` itself, so the base pair is a fallback rather than
+/// a live path.
+fn spell_berserks(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::BerserkSpec> {
+    use crate::spell::{type_id, BerserkLevel, BerserkSpec, BERSERK_BASE, BERSERK_ORDER};
+    // (levels, Dur, HeroDur, bsk1, bsk2, bsk3, BuffID)
+    const BASE: (i32, f32, f32, f32, f32, f32, &str) = (1, 12.0, 12.0, 0.2, 0.5, 0.5, "Bbsk");
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != BERSERK_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        let levels = get("alev", 0).and_then(AbilValue::as_f64).map_or(BASE.0, |v| v as i32).max(1);
+        let order = get("aord", 0).map(AbilValue::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| BERSERK_ORDER.to_owned());
+        let buff = get("abuf", 1)
+            .map(AbilValue::as_str)
+            .map(|text| text.split(',').next().unwrap_or("").trim().to_owned())
+            .map(|text| if text.len() == 4 { type_id(&text) } else { 0 })
+            .unwrap_or_else(|| type_id(BASE.6));
+        let rows = (1..=levels)
+            .map(|l| BerserkLevel {
+                move_speed: num("bsk1", l, BASE.3),
+                attack_speed: num("bsk2", l, BASE.4),
+                damage_taken: num("bsk3", l, BASE.5),
+                dur: num("adur", l, BASE.1),
+                hero_dur: num("ahdu", l, BASE.2),
+            })
+            .collect();
+        out.insert(type_id(id), BerserkSpec { order, buff, levels: rows });
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 31: the `AOae` rows a script dummy may carry as an aura, by id.
+///
+/// The map builds its aura carriers out of `AOae` rows: a `h0F5` dummy at a point, an `AOae` row
+/// written onto it, then a `UnitApplyTimedLife` (`:23556-:23558` `A0SK`, `:25216-:25218` `A0CH`,
+/// `:20659-:20661` `A0IA`, `:35187-:35189` `A14Z`, `:12759-:12762` `A0GF`, `:55213-:55215` `A0BN`,
+/// `:7766-:7768` `A06N`, `:64055-:64058` and `:64069-:64072` `A0GL`, `:23485-:23487` `A141`). What
+/// such a row is, is `AOae` (Endurance Aura): `Oae1` movement speed, `Oae2` attack speed (the
+/// wurstlang object-editing ref this repository already cites for the pair) and `aare` its area.
+/// The map's carriers are all `Oae1`-negative rows targeting enemies (`atar` `air,enemies,ground`),
+/// i.e. an area movement slow.
+///
+/// Admission is therefore narrow, and what it refuses stays refused rather than approximated:
+///
+/// * the base must be `AOae` - `AHad` (armour) and `ACac` (command) auras on a dummy stay
+///   unmodelled, because the port has no per-dummy armour/damage area term;
+/// * `Oae1` must be negative: a *buff* aura (`Oae2` positive, friends) would need the attack-speed
+///   term the lane model does not carry;
+/// * `Oae2` must be 0 (every admitted row writes it): its value is an attack-speed delta the port
+///   cannot apply;
+/// * `atar` must name `enemies` - a friendly aura is not this model.
+///
+/// The radius is `aare` at level 1, else the base row's `Area1` 900 (four of the map's carrier rows
+/// leave `aare` alone). The buff id is `abuf`, else the base `BOae`.
+fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraSpec> {
+    use crate::spell::{type_id, AuraSpec, AURA_BASE};
+    const BASE_AREA: f32 = 900.0;
+    const BASE_MOVE: f32 = 0.1;
+    const BASE_BUFF: &str = "BOae";
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != AURA_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        let move_speed = num("Oae1", 1, BASE_MOVE);
+        let attack_speed = num("Oae2", 1, 0.0);
+        if move_speed >= 0.0 || attack_speed != 0.0 {
+            continue;
+        }
+        let targets = get("atar", 1).map(AbilValue::as_str).unwrap_or_default();
+        if !targets.contains("enemies") {
+            continue;
+        }
+        let buff = get("abuf", 1)
+            .map(AbilValue::as_str)
+            .map(|text| text.split(',').next().unwrap_or("").trim().to_owned())
+            .map(|text| if text.len() == 4 { type_id(&text) } else { type_id(BASE_BUFF) })
+            .unwrap_or_else(|| type_id(BASE_BUFF));
+        out.insert(
+            type_id(id),
+            AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff },
+        );
+    }
+    out
+}
+
 fn build_data_skills(units: &UnitFields, abilities: &AbilTable) -> DataSkillTables {
     let mut hits = BTreeMap::new();
     let mut auras = BTreeMap::new();
@@ -3955,6 +4070,12 @@ pub struct EpisodeState {
     /// `lane_key`) and buff id; expired entries are ignored on read.
     #[serde(skip, default)]
     pub spell_buffs: BTreeMap<u64, BTreeMap<i32, crate::spell::Buff>>,
+    /// FOUNDATION checkpoint 31: the areas a script dummy's `AOae` row holds, by the dummy's VM
+    /// identity (`crate::spell::AuraSource`). An aura is re-applied by the engine to whatever is
+    /// inside its `aare` while the carrier lives, so the port keeps the area rather than a buff on
+    /// the units that were inside it when the cast happened; expired entries are ignored on read.
+    #[serde(skip, default)]
+    pub spell_auras: BTreeMap<u64, crate::spell::AuraSource>,
     /// FOUNDATION checkpoint 24: the stage body whose script spawn function (`STAGES[k].spawn_fn`,
     /// `Z7F` :34047) has not run yet. `story_spawn` sets it; the next combat tick spends it, because
     /// a reset has neither a game clock nor a VM.
@@ -4270,6 +4391,7 @@ impl EpisodeState {
             spell_ability_levels: BTreeMap::new(),
             spell_morphs: BTreeMap::new(),
             spell_buffs: BTreeMap::new(),
+            spell_auras: BTreeMap::new(),
             spell_stage_script: None,
             spell_stage_events: 0,
             spell_stage_subscribed: false,
@@ -4855,6 +4977,35 @@ impl EpisodeState {
                 crate::spell::BuffKind::Slow { move_speed, .. } => f64::from(move_speed),
                 _ => 0.0,
             })
+            .sum()
+    }
+
+    /// The damage-taken increase of the `Absk` buffs active on world key `key` at `now`: what a
+    /// body's `berserk` cast adds to every hit it takes (FOUNDATION checkpoint 31). Distinct buff
+    /// ids add, like the slow reader above.
+    pub fn spell_damage_increase(&self, key: u64, now: f64) -> f64 {
+        if self.spell_buffs.is_empty() {
+            return 0.0;
+        }
+        self.spell_buffs_now(key, now)
+            .values()
+            .map(|b| match b.kind {
+                crate::spell::BuffKind::Berserk { damage_taken } => f64::from(damage_taken),
+                _ => 0.0,
+            })
+            .sum()
+    }
+
+    /// The movement-speed delta of every script dummy's aura covering `(x, y)` at `now`
+    /// (FOUNDATION checkpoint 31). Auras add, the same way the item aura extents do.
+    pub fn spell_aura_move(&self, x: f64, y: f64, now: f64) -> f64 {
+        if self.spell_auras.is_empty() {
+            return 0.0;
+        }
+        self.spell_auras
+            .values()
+            .filter(|a| a.covers(x, y, now))
+            .map(|a| a.move_speed)
             .sum()
     }
 
@@ -5925,13 +6076,19 @@ impl RoundCombat {
                     if let Some(row) = state.line.get(index) {
                         let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
                         let armor = row.armor + map.a04m_armor(row.a04m);
-                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, &raw, armor);
+                        // FOUNDATION checkpoint 31: a body's own `berserk` buff raises what it
+                        // takes, the way the A11Y machine's `A11Z` mark does for the same base.
+                        let key = crate::spell::lane_key(index, row.sid);
+                        let scale = 1.0 + state.spell_damage_increase(key, now);
+                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, &raw, armor) * scale;
                     }
                 }
                 Effect::Damage { target: Body::Stage, amount, attack, damage } => {
                     if (0..14).contains(&state.story_stage) {
                         let raw = crate::story::STAGES[state.story_stage as usize].unit;
-                        let dealt = spell_damage(map, amount, attack, damage, raw, state.story_armor);
+                        let key = crate::spell::stage_body_key(state.story_stage as usize);
+                        let scale = 1.0 + state.spell_damage_increase(key, now);
+                        let dealt = spell_damage(map, amount, attack, damage, raw, state.story_armor) * scale;
                         // `ATTACK_TYPE_NORMAL` is the spell type and `ATTACK_TYPE_MAGIC` magic:
                         // both take `Def5`; `ATTACK_TYPE_PIERCE` takes `Def1`.
                         let incoming = match spell_attack_kind(attack) {
@@ -5962,6 +6119,12 @@ impl RoundCombat {
                 // stun or slow on a lane row is read by the walk (`spell_stunned`/`spell_move_slow`).
                 Effect::Buff { key, id, buff, .. } => {
                     state.spell_buffs.entry(key).or_default().insert(id, buff);
+                }
+                // FOUNDATION checkpoint 31: a script dummy's aura. The dummy is not a body, so what
+                // the episode keeps is the area (`spell_auras`, keyed by the dummy's identity) and
+                // the lane walk reads it for whatever is inside it while it lasts.
+                Effect::Aura { unit, source } => {
+                    state.spell_auras.insert(unit, source);
                 }
                 // FOUNDATION checkpoint 22: `SetUnitUserData` on a world body. The slot changes no
                 // unit number (common.j :19417); the map keeps per-player tallies in `oM[...]`
@@ -6748,7 +6911,7 @@ impl RoundCombat {
             }
         }
 
-        if state.config.profile == "autonomous" && !state.item_aura_extents.is_empty() {
+        if state.config.profile == "autonomous" && (!state.item_aura_extents.is_empty() || !state.spell_auras.is_empty()) {
             // `A0KS` (`AOae` `Oae1` -0.3 at `aare` 1850) is an enemy MOVEMENT slow: a body inside
             // the radius advances `speed * (1 + delta) * dt`. The radius test is the attack-speed
             // sum's (`dist(pos_at(position), LC) <= radius`), measured before the step moves the
@@ -6763,13 +6926,18 @@ impl RoundCombat {
                 .iter()
                 .enumerate()
                 .map(|(index, row)| {
-                    let d = dist(pos_at(row.position), LC);
+                    let p = pos_at(row.position);
+                    let d = dist(p, LC);
                     let mut delta = 0.0;
                     for (_, extent, radius) in &state.item_aura_extents {
                         if d <= *radius {
                             delta += extent.movement_speed;
                         }
                     }
+                    // FOUNDATION checkpoint 31: a script dummy's `AOae` aura, at the dummy's own
+                    // point rather than at `LC` - the carrier the map places is what the engine
+                    // measures from.
+                    delta += state.spell_aura_move(p.0, p.1, self.round_game_t0 + t);
                     // Safety floor, not a map constant: the engine clamps a unit's movespeed at a
                     // positive minimum, and nothing else advances `row.position`, so a zero-speed
                     // body would deadlock the line. A stacked slow therefore bottoms out at 10% of
@@ -8446,9 +8614,12 @@ mod tests {
         // `A04Q` on a body that is not the stage (the row is the stage's damage-taken ability: on
         // another body it is only a marker level, and the port refuses it there) and gives a dummy an
         // `A141` base the port does not model.
+        // FOUNDATION checkpoint 31: `A141` is an `AOae` row, so a dummy may now carry it and
+        // `h0A1`'s timer no longer rolls back there; the write it still cannot make is `A04Q` on a
+        // body that is not the stage (a row whose `Def5` this batch did not take up), 44 of the
+        // 600 ticks instead of 56.
         let expected: std::collections::BTreeMap<(String, String), u64> = [
-            (("h0A1".to_owned(), "UnitAddAbility A04Q on a world unit".to_owned()), 56),
-            (("h0A1".to_owned(), "timer:UnitAddAbility A141 on a dummy".to_owned()), 5),
+            (("h0A1".to_owned(), "UnitAddAbility A04Q on a world unit".to_owned()), 44),
         ]
         .into_iter()
         .collect();
@@ -8464,16 +8635,18 @@ mod tests {
         // start their own timers. Checkpoint 29 adds `h012`, `h058`, `h07Z` (their only stop was a
         // body's `BlzPauseUnitEx`, now accepted), `h07J` (an `A11S` level write) and `h0BF`.
         // 78 of the 148 dispatch and start a timer on this lane (FOUNDATION checkpoint 30: the
-        // inferno and level-row handlers are most of the 41 new ones).
+        // inferno and level-row handlers are most of the 41 new ones); checkpoint 31 adds the five
+        // it finishes - `h02E` (the `stop` order), `h03B` and `h09M`/`h0CE` (an `AOae` aura row) and
+        // `h03Z` - of which four start a timer here, for 82 of the 153.
         assert_eq!(
             with_timers,
             [
                 "H05N", "H08E", "H08W", "H08Y", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD", "H0BE", "H0BK",
-                "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z",
-                "h032", "h033", "h03J", "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04G", "h04U", "h058", "h059", "h05C", "h05F",
-                "h05S", "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K",
-                "h09L", "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0B7", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD", "h0CF",
-                "h0CK", "h0CM", "h0CP",
+                "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y",
+                "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04G", "h04U", "h058", "h059",
+                "h05C", "h05F", "h05S", "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I",
+                "h08Q", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0B7", "h0BF", "h0BI", "h0BM", "h0BQ",
+                "h0C8", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM", "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -8488,7 +8661,10 @@ mod tests {
         // only decode once the script's own literals are in the table. `H0CL`'s row carries
         // `Blo1` 0 (a bloodlust whose only content is the buff) and `h00U`'s 3.6. Checkpoint 28 adds
         // `H05N`/`H0A5` (`lWF` :58764), the two the `MathRound` tie finishes: they reach an `Awfb`
-        // row with no `abuf`, i.e. the unnamed stun the port already models.
+        // row with no `abuf`, i.e. the unnamed stun the port already models. Checkpoint 31 adds the
+        // five it finishes: `h02E` (`Mjo` :20743) reaches an unnamed stun, `h03Z` (`tht` :70912) the
+        // same, `h03B` (`CBt` :7739) a `Bslo` slow beside its `A06N` aura, and `h09M` (`t1o`
+        // :70129) / `h0CE` (`F1o` :11114) a `B07E` frost armour beside `A109`, for 60 of the 153.
         assert_eq!(
             with_buffs,
             [
@@ -8515,6 +8691,7 @@ mod tests {
                 ("h02A", stun.clone()),
                 ("h02B", stun.clone()),
                 ("h02C", stun.clone()),
+                ("h02E", stun.clone()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h02O", stun.clone()),
                 ("h02S", stun.clone()),
@@ -8523,9 +8700,11 @@ mod tests {
                 ("h030", stun.clone()),
                 ("h032", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
                 ("h035", stun.clone()),
+                ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
                 ("h03L", stun.clone()),
                 ("h03O", stun.clone()),
                 ("h03V", stun.clone()),
+                ("h03Z", stun.clone()),
                 ("h041", stun.clone()),
                 ("h047", stun.clone()),
                 ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
@@ -8540,6 +8719,7 @@ mod tests {
                 ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h09M", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h09U", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h09Y", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
                 ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
@@ -8547,6 +8727,7 @@ mod tests {
                 ("h0BB", stun.clone()),
                 ("h0BM", stun.clone()),
                 ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+                ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
             ]
         );
     }
@@ -8571,6 +8752,61 @@ mod tests {
         assert_eq!(state.spell_morph_raw(key, "H091", 100.0), "H091");
         let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 100.0);
         assert_eq!(units[0].type_id, type_id("H091"));
+    }
+
+    /// FOUNDATION checkpoint 31: the two numbers this checkpoint adds reach the episode. A body's
+    /// `berserk` buff raises the spell damage it takes (the `bsk3` term), and a script dummy's
+    /// `AOae` row is an area the lane walk reads at the dummy's own point for its timed life.
+    #[test]
+    fn a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode() {
+        use crate::spell::{lane_key, type_id, AuraSource, Body, Buff, BuffKind, Effect};
+        let mut state = aura_state("h013");
+        lane_at(&mut state, 2176.0);
+        let combat = RoundCombat::new(&mut state);
+        let key = lane_key(0, state.line[0].sid);
+        let hit = || vec![Effect::Damage { target: Body::Lane(0), amount: 1000.0, attack: 0, damage: 0 }];
+        let mut plain = BTreeMap::new();
+        combat.spell_apply(&mut state, hit(), &mut plain, 10.0, "test", None);
+        assert!(plain[&0] > 0.0, "a plain hit lands something to compare with");
+        combat.spell_apply(
+            &mut state,
+            vec![Effect::Buff {
+                target: Body::Lane(0),
+                key,
+                id: type_id("B06J"),
+                buff: Buff { kind: BuffKind::Berserk { damage_taken: 0.1 }, level: 1, from: 10.0, until: 310.0 },
+            }],
+            &mut BTreeMap::new(),
+            10.0,
+            "test",
+            None,
+        );
+        let mut berserked = BTreeMap::new();
+        combat.spell_apply(&mut state, hit(), &mut berserked, 10.0, "test", None);
+        // `damage_taken` is an f32, so the factor is 0.1 as the engine would hold it; compare
+        // against the same f32 value rather than a decimal literal.
+        assert!((berserked[&0] - plain[&0] * (1.0 + f64::from(0.1f32))).abs() < 1e-6, "{:?} vs {:?}", plain, berserked);
+        assert!((state.spell_damage_increase(key, 10.0) - f64::from(0.1f32)).abs() < 1e-9);
+        // Past the buff's expiry the hit is the plain one again.
+        let mut expired = BTreeMap::new();
+        combat.spell_apply(&mut state, hit(), &mut expired, 400.0, "test", None);
+        assert!((expired[&0] - plain[&0]).abs() < 1e-6);
+        // The aura: a dummy's area around (1500, 3000) with an 800 radius, alive for 2 s.
+        combat.spell_apply(
+            &mut state,
+            vec![Effect::Aura {
+                unit: 7,
+                source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, until: 12.0 },
+            }],
+            &mut BTreeMap::new(),
+            10.0,
+            "test",
+            None,
+        );
+        assert!((state.spell_aura_move(1500.0, 3500.0, 10.0) + 0.1).abs() < 1e-9, "inside the radius");
+        assert_eq!(state.spell_aura_move(3000.0, 3500.0, 10.0), 0.0, "outside it");
+        assert_eq!(state.spell_aura_move(1500.0, 3500.0, 12.5), 0.0, "past the dummy's timed life");
+        assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
     }
 
     /// FOUNDATION checkpoint 28: `SetUnitPropWindow` is a body's own state, so the write has to

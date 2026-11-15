@@ -856,6 +856,10 @@ pub struct VmUnit {
     /// FOUNDATION checkpoint 23: `KillUnit` (:16810) on a script dummy. The only reader is
     /// `IsUnitType(UNIT_TYPE_DEAD)`; a removed dummy (`removed`) keeps its own reason.
     pub dead: bool,
+    /// FOUNDATION checkpoint 31: the game time the unit was created at. A transient dummy aura is
+    /// emitted for the dummy a dispatch creates, so a dummy left in the VM by an earlier dispatch
+    /// cannot restart its own aura; the creation time is what tells them apart.
+    pub born: f64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1259,7 +1263,8 @@ impl VmState {
         Value::Handle(h)
     }
 
-    pub fn new_unit(&mut self, u: VmUnit) -> Value {
+    pub fn new_unit(&mut self, mut u: VmUnit) -> Value {
+        u.born = self.now;
         self.units.push(u);
         let h = self.alloc(HandleObj::Unit((self.units.len() - 1) as u32));
         Value::Handle(h)

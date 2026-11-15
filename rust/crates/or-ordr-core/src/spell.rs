@@ -608,6 +608,23 @@ pub struct Caps {
     /// write (its facing is the episode's geometry), the same split checkpoint 23 made for a dummy's
     /// fly height. The `duration` argument is a turn interpolation the port does not animate.
     pub facing: bool,
+    /// FOUNDATION checkpoint 31: `IssueImmediateOrder(body,"berserk")` on a world body that carries
+    /// an [`BERSERK_BASE`] row. The cast lands the row's buff on the body for `adur` (`ahdu` on a
+    /// hero) with the row's `bsk3` damage-taken increase; a row with a movement or attack-speed
+    /// delta stays unmodelled (every map row is 0 on both). See [`WorldHost::berserk`].
+    pub body_berserk: bool,
+    /// FOUNDATION checkpoint 31: an [`AURA_BASE`] row a **script dummy** carries. The write is
+    /// admitted and the aura becomes an [`AuraSource`](crate::spell::AuraSource) for the dummy's
+    /// timed life, read by the lane walk for whatever is inside its radius while it lasts. A row
+    /// that is not an enemy movement slow stays unmodelled. See [`WorldHost::collect_auras`].
+    pub dummy_aura: bool,
+    /// FOUNDATION checkpoint 31: `IssueImmediateOrder(u,"stop")` on any unit. The engine's order
+    /// is "stop current action" (`docs/engine-external-evidence.md`
+    /// `engine-external:jassdoc-order-ids`: `Stop current action aka "stop", 851972`), so a script
+    /// dummy that carries no movement order has nothing to cancel but the order a script wrote - the
+    /// port clears it and answers true. A world body's recorded order is cleared the same way
+    /// ([`Effect::Order`] with id 0). No native name is added.
+    pub stop_order: bool,
 }
 
 impl Caps {
@@ -636,6 +653,9 @@ impl Caps {
         ability_rows: false,
         inferno: false,
         facing: false,
+        body_berserk: false,
+        dummy_aura: false,
+        stop_order: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -661,6 +681,9 @@ impl Caps {
         ability_rows: false,
         inferno: false,
         facing: false,
+        body_berserk: false,
+        dummy_aura: false,
+        stop_order: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -686,6 +709,9 @@ impl Caps {
         ability_rows: false,
         inferno: false,
         facing: false,
+        body_berserk: false,
+        dummy_aura: false,
+        stop_order: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -713,6 +739,9 @@ impl Caps {
         ability_rows: false,
         inferno: false,
         facing: false,
+        body_berserk: false,
+        dummy_aura: false,
+        stop_order: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -757,15 +786,32 @@ impl Caps {
         facing: true,
         ..Caps::CP29
     };
+    /// FOUNDATION checkpoint 31: the checkpoint-30 answers, plus a world body's `berserk` cast
+    /// (`Caps::body_berserk`) and an `AOae` aura row on a script dummy (`Caps::dummy_aura`). Neither
+    /// adds a native name: `IssueImmediateOrder` and `UnitAddAbility` are already listed, so this is
+    /// a widening like checkpoint 26's `body_order` (and like checkpoint 27, [`CP31_NATIVES`] is
+    /// empty).
+    pub const CP31: Caps = Caps {
+        body_berserk: true,
+        dummy_aura: true,
+        stop_order: true,
+        ..Caps::CP30
+    };
 }
 
-/// The configuration the layer dispatches with. It is [`Caps::CP30`] as of checkpoint 30, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-30 note in
+/// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
+/// [`WORLD_NATIVES`] already lists - `IssueImmediateOrder` (a body's `berserk`) and `UnitAddAbility`
+/// (an `AOae` row on a dummy) - the shape checkpoint 27's `metamorphosis` had.
+pub const CP31_NATIVES: &[&str] = &[];
+
+/// The configuration the layer dispatches with. It is [`Caps::CP31`] as of checkpoint 31, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-31 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`],
-/// [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the
-/// earlier behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP30;
+/// describes. Reverting to [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`],
+/// [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
+/// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
+/// changes.
+pub const LAYER_CAPS: Caps = Caps::CP31;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -901,6 +947,98 @@ pub struct MorphSpec {
     pub levels: Vec<MorphLevel>,
 }
 
+/// The `war3map.w3a` base of every berserk row (`Absk`; the CASC `AbilityData.slk` row's comments
+/// read `Beserk`). FOUNDATION checkpoint 31.
+pub const BERSERK_BASE: &str = "Absk";
+
+/// The order string an `Absk` row answers. The map issues it at all four of its sites
+/// (`:21011`, `:52287`, `:58499`, `:64830`) as `IssueImmediateOrder(u,"berserk")`, and no site uses
+/// the id form.
+pub const BERSERK_ORDER: &str = "berserk";
+
+/// The `war3map.w3a` base of every dummy aura row the port models (`AOae`, the CASC `AbilityData.slk`
+/// row whose comments read `Chieftain - Endurance Aura`). FOUNDATION checkpoint 31.
+pub const AURA_BASE: &str = "AOae";
+
+/// One level of an `Absk` row.
+///
+/// The field names are the vendored 1.31 JASS hints this repository already cites for `AEme`
+/// (`https://github.com/Leginion/wc3-131-jass-hints-for-lua` `common.lua`, fetched 2026-11-16),
+/// verbatim:
+///
+/// ```text
+/// ABILITY_RLF_MOVEMENT_SPEED_INCREASE_BSK1 = ConvertAbilityRealLevelField('bsk1')
+/// ABILITY_RLF_ATTACK_SPEED_INCREASE_BSK2 = ConvertAbilityRealLevelField('bsk2')
+/// ABILITY_RLF_DAMAGE_TAKEN_INCREASE = ConvertAbilityRealLevelField('bsk3')
+/// ```
+///
+/// The stock row they describe is the WC3 Berserk: `AbilityData.slk` `Absk` carries `DataA1` 0.2,
+/// `DataB1` 0.5 and `DataC1` 0.5, and `DataC1` is the number this repository already holds as
+/// `A11Z_DAMAGE_TAKEN` (`episode.rs`, 0.5). `bsk1`/`bsk2`/`bsk3` are `DataA`/`DataB`/`DataC` by
+/// `AbilityMetaData.slk`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BerserkLevel {
+    /// `bsk1`: movement-speed delta.
+    pub move_speed: f32,
+    /// `bsk2`: attack-speed delta.
+    pub attack_speed: f32,
+    /// `bsk3`: damage-taken delta, added to `1` while the buff lives.
+    pub damage_taken: f32,
+    /// `adur`: seconds on a non-hero caster.
+    pub dur: f32,
+    /// `ahdu`: seconds on a hero caster.
+    pub hero_dur: f32,
+}
+
+/// One `Absk` row: its order string, its buff and its levels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BerserkSpec {
+    pub order: String,
+    /// `abuf`, 0 when the row names none.
+    pub buff: i32,
+    pub levels: Vec<BerserkLevel>,
+}
+
+/// One `AOae` row a script dummy may carry: the enemy movement slow the map's dummy carriers are.
+/// `MapData::spell_dummy_auras` admits only rows of that shape (a negative `Oae1`, a zero `Oae2`
+/// and an `atar` that names `enemies`); everything else stays unmodelled rather than approximated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AuraSpec {
+    /// `aare`, else the base row's `Area1` 900.
+    pub radius: f32,
+    /// `Oae1` - negative for every admitted row (a movement slow).
+    pub move_speed: f32,
+    /// `Oae2` - attack-speed delta, 0 for every admitted row.
+    pub attack_speed: f32,
+    /// `abuf`.
+    pub buff: i32,
+}
+
+/// A transient aura a script dummy carries (FOUNDATION checkpoint 31): the point the dummy stands
+/// at, the row's radius and deltas, and when its timed life runs out. The engine re-applies an aura
+/// to whatever is inside `aare` while the carrier lives, so the port keeps the *area*, not a buff on
+/// the units that happened to be inside it at the cast.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AuraSource {
+    pub x: f64,
+    pub y: f64,
+    pub radius: f64,
+    pub move_speed: f64,
+    pub attack_speed: f64,
+    pub until: f64,
+}
+
+impl AuraSource {
+    pub fn active(&self, now: f64) -> bool {
+        now < self.until
+    }
+
+    /// Whether a unit at `(x, y)` is inside the aura at `now`.
+    pub fn covers(&self, x: f64, y: f64, now: f64) -> bool {
+        self.active(now) && (self.x - x).powi(2) + (self.y - y).powi(2) <= self.radius * self.radius
+    }
+}
+
 /// A body's live morph: the type it now is and when it goes back (`None` = until used again).
 ///
 /// FOUNDATION checkpoint 27. The episode keeps one per world key and presents the form instead of
@@ -927,13 +1065,19 @@ pub enum BuffKind {
     Bloodlust { attack_speed: f32 },
     /// Movement and attack speed reduction fractions.
     Slow { move_speed: f32, attack_speed: f32 },
+    /// FOUNDATION checkpoint 31: an `Absk` row's buff - the damage-taken increase the row's `bsk3`
+    /// names, added to `1` while it lives. A row with a movement or attack-speed delta is refused at
+    /// the cast (`WorldHost::berserk`), so neither is carried here.
+    Berserk { damage_taken: f32 },
 }
 
 impl BuffKind {
     /// Polarity for `UnitRemoveBuffs` (engine-approx: no engine-external table lists buff
-    /// polarity; a stun is the target's harm, the other two are cast on friends).
+    /// polarity; a stun is the target's harm, the other two are cast on friends). A berserk buff is
+    /// harm on the body it lands on, and the map's own `N3o` (:20994-:21014) does exactly this: it
+    /// strips the body's negative buffs and then re-orders `berserk`.
     pub fn negative(self) -> bool {
-        matches!(self, Self::Stun | Self::Slow { .. })
+        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. })
     }
 }
 
@@ -1056,6 +1200,12 @@ pub struct SpellLayer {
     /// (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46), from `war3map.w3a` via [`LayerTables`]. It is
     /// the `max_level` every host clamps a `SetUnitAbilityLevel` to.
     pub body_ability_levels: BTreeMap<i32, i32>,
+    /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row by ability id
+    /// (`MapData::spell_berserks`): the fields a `berserk` cast needs.
+    pub berserks: BTreeMap<i32, BerserkSpec>,
+    /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
+    /// (`MapData::spell_dummy_auras`): an enemy movement slow, by ability id.
+    pub auras: BTreeMap<i32, AuraSpec>,
     /// FOUNDATION checkpoint 22: the natives the host answers ([`LAYER_CAPS`]).
     pub caps: Caps,
     /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
@@ -1251,6 +1401,8 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.morphs = tables.morphs;
         l.forms = tables.forms;
         l.body_ability_levels = tables.body_ability_levels;
+        l.berserks = tables.berserks;
+        l.auras = tables.auras;
         l
     })) {
         Ok(l) => Ok(l),
@@ -1268,6 +1420,11 @@ pub struct LayerTables {
     /// FOUNDATION checkpoint 29: the `alev` of each ability a dispatch may level on a world body
     /// (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46), i.e. the clamp every host's `max_level` uses.
     pub body_ability_levels: BTreeMap<i32, i32>,
+    /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row (`MapData::spell_berserks`).
+    pub berserks: BTreeMap<i32, BerserkSpec>,
+    /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
+    /// (`MapData::spell_dummy_auras`).
+    pub auras: BTreeMap<i32, AuraSpec>,
 }
 
 fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, String> {
@@ -1367,7 +1524,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -1612,17 +1769,33 @@ pub struct WorldUnit {
 /// whose only ability is an `AUin` row open under every configuration, and the 13 handlers that
 /// column gains (`H08Y`, `H09G`, `H09H`, `h01Q`, `h032`, `h046`, `h04E`, `h08Q`, `h09Y`, `h0A0`,
 /// `h0A3`, `h0CD`, `h0CK`) are the ones whose dummy the table now admits. The set is pinned exactly because that is a measurement, not an assumption.
-pub const SAMPLED_CLEAN: [&str; 148] = [
+/// Checkpoint 31 answered a world body's `berserk` cast (`Absk`), an `AOae` aura row on a script
+/// dummy (an area the lane walk reads) and the `stop` order, and re-measured under `Caps::CP31`,
+/// finding **153**: `h03B` (`CBt` :7739, `A06N`), `h03Z` (`tht` :70912, `A0GF`), `h09M` (`t1o`
+/// :70129) and `h0CE` (`F1o` :11114) (both `A109`) are the four the aura finishes, and `h02E`
+/// (`Mjo` :20743) is the one `stop` finishes. Nothing dropped. The handlers the same levers moved
+/// deeper rather than finishing are the depth shape every checkpoint since 25 recorded: `h02U`
+/// (`wAF` :74534) 346 -> 346 but its 54 failures are now the timer's `SetUnitX of a world unit`
+/// instead of the berserk order, `H090` (`xpF` :77495) 306 -> 346 likewise, `h0AV` (`XHt` :32906)
+/// 174 -> 200 on `dreadlordinferno out of range`, `H095` (`Eht` :10670) 166 -> 364 on
+/// `IsUnitInRangeLoc`, `H09E` (`Qat` :25178) 280 -> 348 on `GetHeroStr with bonuses`, and `h03N`
+/// (`p6o` :64034) 180 -> 200 on `A0GN`, the `AHad` armour aura the dummy still carries. Two aura
+/// carriers stay refused for a reason this checkpoint could not close: `h00P` (`OYo` :22944,
+/// `e00K`) and `h02P` (`oYo` :63034, `e03Y`) create the carrier with **no timed life**, and the
+/// script can still remove such a unit later (57 `RemoveUnit` sites, several on stored handles), so
+/// the port refuses instead of giving it an unbounded area.
+pub const SAMPLED_CLEAN: [&str; 153] = [
     "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H097", "H098", "H09B", "H09G", "H09H", "H09I", "H0A5", "H0B1", "H0BD",
     "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S",
-    "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02G", "h02H", "h02I", "h02J", "h02K",
-    "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035",
-    "h03A", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h041", "h043", "h044", "h045", "h046",
-    "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
-    "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077", "h07G", "h07I", "h07J",
-    "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J",
-    "h09K", "h09L", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A7", "h0A9", "h0B7", "h0BA",
-    "h0BB", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CF", "h0CK", "h0CM", "h0CP",
+    "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J",
+    "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034",
+    "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03O", "h03S", "h03U", "h03V", "h03Z", "h041", "h043",
+    "h044", "h045", "h046", "h047", "h048", "h04E", "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D",
+    "h05F", "h05G", "h05H", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h077",
+    "h07G", "h07I", "h07J", "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I",
+    "h08P", "h08Q", "h09J", "h09K", "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3",
+    "h0A7", "h0A9", "h0B7", "h0BA", "h0BB", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF",
+    "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -1666,6 +1839,11 @@ pub enum Effect {
     /// later `GetUnitPropWindow` answers it. The map writes 64° through `SetUnitPropWindowBJ` as a
     /// busy flag (`:7755` and 7 more).
     PropWindow { target: Body, key: u64, value: f32 },
+    /// FOUNDATION checkpoint 31: a script dummy carrying an [`AURA_BASE`] row. The dummy stands at
+    /// `source`'s point for its timed life, so the episode keeps the area and lands its movement
+    /// delta on whatever is inside it while it lasts. `unit` is the dummy's identity (its index in
+    /// the VM's append-only unit list), so a later presentation of the same dummy replaces it.
+    Aura { unit: u64, source: AuraSource },
 }
 
 /// The episode side of the bridge.
@@ -1693,6 +1871,12 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 27: the `AEme` rows a body's own abilities can name
     /// (`SpellLayer::morphs`).
     pub morphs: &'w BTreeMap<i32, MorphSpec>,
+    /// FOUNDATION checkpoint 31: the `Absk` rows a body's own abilities can name
+    /// (`SpellLayer::berserks`).
+    pub berserks: &'w BTreeMap<i32, BerserkSpec>,
+    /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
+    /// (`SpellLayer::auras`).
+    pub auras: &'w BTreeMap<i32, AuraSpec>,
     /// FOUNDATION checkpoint 27: the own `uabi` of each morph form type, at level 1
     /// (`SpellLayer::forms`).
     pub forms: &'w BTreeMap<i32, BTreeMap<i32, i32>>,
@@ -1838,6 +2022,22 @@ impl WorldHost<'_> {
         if name == "IssueImmediateOrder" && order == MORPH_ORDER && self.caps.body_metamorphosis {
             return self.metamorphosis(st, caster_v);
         }
+        // FOUNDATION checkpoint 31: a body's own `berserk` (`Caps::body_berserk`), the cast
+        // `:58499`/`:64830` end with after giving the body an `Absk` row.
+        if name == "IssueImmediateOrder" && order == BERSERK_ORDER && self.caps.body_berserk {
+            return self.berserk(st, caster_v);
+        }
+        // FOUNDATION checkpoint 31: `stop` on a body - "stop current action"
+        // (`engine-external:jassdoc-order-ids`). The port issues no chase to a body, so the only
+        // order it holds is the one the script itself wrote (checkpoint 26); clearing it is the
+        // whole effect.
+        if name == "IssueImmediateOrder" && order == "stop" && self.caps.stop_order {
+            if let Some(u) = st.unit_mut(caster_v) {
+                u.order = 0;
+            }
+            self.effects.push(Effect::Order { target: body, key, id: 0 });
+            return Ok(Value::Bool(true));
+        }
         if name != "IssueImmediateOrder" || order != "holdposition" {
             return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
         }
@@ -1967,6 +2167,125 @@ impl WorldHost<'_> {
         Ok(Value::Bool(true))
     }
 
+    /// FOUNDATION checkpoint 31: `IssueImmediateOrder(u,"berserk")` on a world body - the line
+    /// `:58499` (`:64830` in the same function's other branch) runs one statement after
+    /// `UnitAddAbility(u,A0A1)`, and `N3o` (:21011) is the A11Y phase machine's own, already modelled
+    /// by `env`'s `A11Z` marks.
+    ///
+    /// What the engine does, and what the port therefore claims:
+    ///
+    /// * The order only exists when the unit **has the ability**: `Absk` is the base whose order is
+    ///   `berserk`, and an order for an ability the unit does not carry returns false (the same rule
+    ///   [`Self::metamorphosis`] uses). A body without an `Absk` row answers `Ok(false)`.
+    /// * The cast is instant and targets nothing (`Absk`'s `targs1` is `_`): it lands the row's buff
+    ///   on the caster for `adur` seconds, or `ahdu` on a hero ([`BerserkLevel`]).
+    /// * While the buff lives the body takes `1 + bsk3` damage (see `EpisodeState::spell_damage_increase`
+    ///   for where the episode reads it). `bsk1`/`bsk2` move the body's movement and attack speed;
+    ///   the port has no term for either on this path, so a row that names one is refused rather
+    ///   than silently dropped. Every `Absk` row in this map writes 0 for both (`A0A1`, `A11Z`,
+    ///   `A08R`, `A1BD`, `A0FO`), and the one row that does not (`A11R`, `bsk2` 0.25) is never
+    ///   ordered: the script's guard reads its level to *skip* the cast.
+    /// * A row with no `abuf` is refused too: the episode keys a body's buffs by id, and an unnamed
+    ///   berserk would collide with the unnamed stun a `dreadlordinferno` lands as id 0.
+    fn berserk(&mut self, st: &mut VmState, caster_v: &Value) -> Result<Value, VmError> {
+        let Some(w) = self.world(st, caster_v).cloned() else {
+            return Ok(Value::Bool(false));
+        };
+        let held = st.unit(caster_v).and_then(|u| {
+            u.abilities
+                .iter()
+                .find(|(id, level)| **level >= 1 && self.berserks.contains_key(id))
+                .map(|(id, level)| (*id, *level))
+        });
+        let Some((ability, level)) = held else {
+            return Ok(Value::Bool(false));
+        };
+        let spec = self.berserks.get(&ability).cloned().expect("a berserk row");
+        if spec.order != BERSERK_ORDER {
+            return Err(VmError::Unsupported(format!("berserk on a row whose order is {}", spec.order)));
+        }
+        if spec.buff == 0 {
+            return Err(VmError::Unsupported(format!("berserk {} with no buff id", rawcode(ability))));
+        }
+        let lv = spec.levels[(level.max(1) as usize - 1).min(spec.levels.len().saturating_sub(1))];
+        if lv.move_speed != 0.0 {
+            return Err(VmError::Unsupported(format!("berserk with a movement-speed delta of {}", lv.move_speed)));
+        }
+        if lv.attack_speed != 0.0 {
+            return Err(VmError::Unsupported(format!("berserk with an attack-speed delta of {}", lv.attack_speed)));
+        }
+        let dur = if w.classes.contains("hero") { lv.hero_dur } else { lv.dur };
+        if dur <= 0.0 {
+            return Err(VmError::Unsupported(format!("berserk with duration {dur}")));
+        }
+        let now = st.now;
+        self.effects.push(Effect::Buff {
+            target: w.body,
+            key: w.key,
+            id: spec.buff,
+            buff: Buff { kind: BuffKind::Berserk { damage_taken: lv.damage_taken }, level, from: now, until: now + f64::from(dur) },
+        });
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 31: the auras the dummies this dispatch created carry.
+    ///
+    /// The map's aura carrier is a `h0F5` dummy created at a point, given an [`AURA_BASE`] row and
+    /// then a `UnitApplyTimedLife` (`:23556-:23558` `A0SK` 2 s, `:25216-:25218` `A0CH` 2 s,
+    /// `:20659-:20661` `A0IA` 2.5 s, `:35187-:35189` `A14Z` 3 s, `:12759-:12762` `A0GF` 2 s, ...).
+    /// The engine re-applies the aura to whatever is inside `aare` while the carrier lives, so what
+    /// the episode keeps is the area and its expiry, not a buff on the units that happened to be
+    /// inside it at the instant of the cast ([`Effect::Aura`]).
+    ///
+    /// Only the dummies **this dispatch** created are scanned: a dummy from an earlier dispatch is
+    /// still in the VM (the port never expires a timed life), and its aura already expired with it,
+    /// so re-emitting it would restart a slow the engine has long ended. Every carrier the map
+    /// builds has a timed life, so one without is refused rather than given an unbounded aura.
+    fn collect_auras(&mut self, st: &VmState) -> Result<(), VmError> {
+        if !self.caps.dummy_aura {
+            return Ok(());
+        }
+        let mut i = st.units.len();
+        while i > 0 {
+            i -= 1;
+            let unit = &st.units[i];
+            if unit.born != st.now {
+                break;
+            }
+            if unit.host_key.is_some() || unit.removed || unit.dead {
+                continue;
+            }
+            let rows: Vec<i32> = unit
+                .abilities
+                .iter()
+                .filter(|(id, level)| **level >= 1 && self.auras.contains_key(id))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in rows {
+                let spec = *self.auras.get(&id).expect("an aura row");
+                let Some(life) = unit.timed_life else {
+                    return Err(VmError::Unsupported(format!("aura {} on a dummy with no timed life", rawcode(id))));
+                };
+                let until = st.now + f64::from(life);
+                if until <= st.now {
+                    continue;
+                }
+                self.effects.push(Effect::Aura {
+                    unit: i as u64,
+                    source: AuraSource {
+                        x: f64::from(unit.x),
+                        y: f64::from(unit.y),
+                        radius: f64::from(spec.radius),
+                        move_speed: f64::from(spec.move_speed),
+                        attack_speed: f64::from(spec.attack_speed),
+                        until,
+                    },
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// FOUNDATION checkpoint 17: an order to a dummy. The engine looks the order string up among
     /// the unit's abilities; a unit-target cast is validated against the level's targets allowed
     /// (Hive "Targets Allowed - Categorized", thread 370653: AND across categories, OR within one,
@@ -1986,6 +2305,16 @@ impl WorldHost<'_> {
         }
         if caster.removed {
             return Ok(Value::Bool(false));
+        }
+        // FOUNDATION checkpoint 31: `stop` on a dummy - the engine's "stop current action"
+        // (`engine-external:jassdoc-order-ids`). A dummy the port never gives a movement order has
+        // no action to interrupt, so clearing the order a script wrote is the whole effect, and the
+        // order answers true the way a generic order every unit has does.
+        if order == "stop" && self.caps.stop_order {
+            if let Some(u) = st.unit_mut(&caster_v) {
+                u.order = 0;
+            }
+            return Ok(Value::Bool(true));
         }
         let held = caster.abilities.iter().find_map(|(id, level)| self.casts.get(id).filter(|s| s.order == order).map(|s| (s.clone(), *level)));
         let Some((spec, level)) = held else {
@@ -2312,7 +2641,12 @@ impl Host for WorldHost<'_> {
                 // stamp (checkpoint 29 residuals); A04R's `isr2` magic-damage ladder has no term at all.
                 let body_level = (host && self.caps.body_ability_write && matches!(ability, A04P | A04R | A11S))
                     || (host && self.caps.ability_rows && matches!(ability, A0V2 | A0V3 | A0V8 | A0V9 | A0A1));
-                if ability != A04M && !castable && !stage_ability && !body_level {
+                // FOUNDATION checkpoint 31: an `AOae` aura row on a **script dummy** - the marker the
+                // map's aura carriers are built from (`UnitAddAbility(d,A0SK)` and 11 more rows). The
+                // row's own effect is the area [`Self::collect_auras`] turns into an [`Effect::Aura`]
+                // when the dispatch ends, so the level here is just what the dummy holds.
+                let dummy_aura = !host && self.caps.dummy_aura && self.auras.contains_key(&ability);
+                if ability != A04M && !castable && !dummy_aura && !stage_ability && !body_level {
                     let on = if host { "a world unit" } else { "a dummy" };
                     return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
                 }
@@ -2998,6 +3332,9 @@ impl SpellLayer {
                 // `GetUnitFlyHeight` read of one).
                 fly_height: 0.0,
                 dead: false,
+                // A presented body is not a dummy the dispatch created: it is what stands in the
+                // world, and the aura scan looks for the carriers a handler makes (checkpoint 31).
+                born: f64::NEG_INFINITY,
             };
             let h = vm.host_unit(u.key, view);
             handles.insert(u.key, h);
@@ -3047,7 +3384,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -3065,6 +3402,11 @@ impl SpellLayer {
             _ => &[],
         };
         let r = Exec { prog: &self.prog }.fire_triggers(&mut host, vm, triggers, self.attacked, owner, ctx);
+        // FOUNDATION checkpoint 31: a dummy the handler left carrying an aura becomes an area.
+        let r = match r {
+            Ok(_) => host.collect_auras(vm),
+            Err(e) => Err(e),
+        };
         let mut out = Dispatch::default();
         match r {
             Ok(_) => {
@@ -3117,10 +3459,14 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
+        let r = match r {
+            Ok(_) => host.collect_auras(vm),
+            Err(e) => Err(e),
+        };
         match r {
             Ok(_) => {
                 *oi = vm.global(&self.prog, "OI").map(|v| v.int()).unwrap_or(*oi);
@@ -3174,10 +3520,14 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
+        let r = match r {
+            Ok(fired) => host.collect_auras(vm).map(|_| fired),
+            Err(e) => Err(e),
+        };
         let mut out = Dispatch::default();
         match r {
             Ok(fired) => {
@@ -3222,7 +3572,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -3256,6 +3606,10 @@ impl SpellLayer {
             } else {
                 let t = timer.map(|x| x.2);
                 (ex.fire_next_timer(&mut host, vm, until).map(|_| ()), t)
+            };
+            let r = match r {
+                Ok(()) => host.collect_auras(vm),
+                Err(e) => Err(e),
             };
             match r {
                 Ok(()) => {
@@ -3889,6 +4243,8 @@ mod tests {
             caps,
             stage_index: None,
             order_names: &layer.order_names,
+            berserks: &layer.berserks,
+            auras: &layer.auras,
         }
     }
 
@@ -3900,7 +4256,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP30);
+        assert_eq!(LAYER_CAPS, Caps::CP31);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -5654,5 +6010,144 @@ mod tests {
             census.join(" | ")
         );
         print!("{lines}");
+    }
+
+    /// FOUNDATION checkpoint 31: a body's own `Absk` row is what a `berserk` order casts. The map's
+    /// shape is `UnitAddAbility(u,A0A1)` one statement before `IssueImmediateOrder(u,"berserk")`
+    /// (`:58497-:58499`, and `:64824-:64830` in the same function's other branch), and the row's own
+    /// numbers are the `bsk3` damage-taken increase for its `adur` seconds.
+    #[test]
+    fn a_berserk_order_lands_the_absks_damage_taken() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "H0BX", false);
+        let unit_types = layer.unit_types();
+        let max_level = layer.body_ability_levels.clone();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
+        let order = || Value::Str(Arc::from("berserk"));
+        // A body that does not carry an `Absk` row does not answer the order: the engine refuses a
+        // cast for an ability the unit does not have (the rule `metamorphosis` already follows).
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), order()]).expect("no row"),
+            Value::Bool(false)
+        );
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(army), Value::Int(A0A1)]).expect("add"), Value::Bool(true));
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), order()]).expect("cast"),
+            Value::Bool(true)
+        );
+        let landed: Vec<(i32, Buff)> = host
+            .effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Buff { id, buff, .. } if matches!(buff.kind, BuffKind::Berserk { .. }) => Some((*id, *buff)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(landed.len(), 1, "{landed:?}");
+        assert_eq!(landed[0].0, type_id("B06J"), "the row's own `abuf`");
+        assert_eq!(landed[0].1.kind, BuffKind::Berserk { damage_taken: 0.1 }, "A0A1's `bsk3`");
+        assert!((landed[0].1.until - landed[0].1.from - 300.0).abs() < 1e-6, "A0A1's `adur`");
+        // Under the checkpoint-30 caps the cast is not answered at all.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP30);
+        match host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), order()]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("berserk under the checkpoint-30 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 31: `stop` is the engine's "stop current action"
+    /// (`docs/engine-external-evidence.md` `engine-external:jassdoc-order-ids`, `Stop current action
+    /// aka "stop", 851972`), so a dummy the port gave no movement order answers it and its recorded
+    /// order is cleared. `Mko` (:20748) is the script's own use, the order at :20757: a player short
+    /// of trait points has the unit's order cancelled.
+    #[test]
+    fn a_stop_order_cancels_the_order_and_nothing_else() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        SpellLayer::present(&mut vm, &units);
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
+        let player = vm.player(4);
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("dummy");
+        let stop = || Value::Str(Arc::from("stop"));
+        assert_eq!(host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[dummy.clone(), stop()]).expect("stop"), Value::Bool(true));
+        assert!(host.effects.is_empty(), "a dummy's stop changes no number: {:?}", host.effects);
+        // Under the checkpoint-30 caps it is still the refused base order.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP30);
+        match host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[dummy, stop()]) {
+            Err(VmError::Unsupported(_)) => {}
+            other => panic!("stop under the checkpoint-30 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 31: the map's aura carrier is a `h0F5` dummy at a point, an `AOae` row
+    /// written onto it and a `UnitApplyTimedLife` (`:23556-:23558` for `A0SK`), so the port keeps an
+    /// area that expires with the dummy rather than a buff on whatever stood inside it then.
+    #[test]
+    fn an_aoae_row_on_a_timed_dummy_is_an_aura_area() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        SpellLayer::present(&mut vm, &units);
+        let mut ex = Exec { prog: &layer.prog };
+        let row = type_id("A0SK");
+        let spec = *layer.auras.get(&row).expect("A0SK is an admitted dummy aura");
+        assert_eq!(spec.radius, 800.0, "the row's own `aare`");
+        assert!((spec.move_speed + 0.1).abs() < 1e-6 && spec.attack_speed == 0.0, "{spec:?}");
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
+        let player = vm.player(4);
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(100.0), Value::Real(50.0), Value::Real(0.0)])
+            .expect("carrier");
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(row)]).expect("aura row"), Value::Bool(true));
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "UnitApplyTimedLife", &[dummy, Value::Int(type_id("Bwhe")), Value::Real(2.0)]).expect("timed life"),
+            Value::Null
+        );
+        host.collect_auras(&vm).expect("auras");
+        let sources: Vec<AuraSource> = host
+            .effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Aura { source, .. } => Some(*source),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sources.len(), 1, "{sources:?}");
+        assert_eq!((sources[0].x, sources[0].y, sources[0].radius), (100.0, 50.0, 800.0));
+        assert!(sources[0].covers(300.0, 50.0, 1.0) && !sources[0].covers(1000.0, 50.0, 1.0), "the row's radius");
+        assert!(sources[0].active(1.9) && !sources[0].active(2.1), "the dummy's timed life");
+    }
+
+    /// FOUNDATION checkpoint 31: the three unit types whose whole kit is one admitted aura row are
+    /// dummies the port can place (`e03Y` `A045`, `e00K` `A089`, `e03U` `A0J0`). A type that also
+    /// carries an unmodelled row stays out - `e03D`'s `A0GU` is an `AHad` armour aura, and
+    /// `e0AE`'s `A0VM` is a friendly `AOae` buff aura, neither of which this model carries.
+    #[test]
+    fn a_unit_whose_kit_is_one_aura_row_is_a_dummy_the_port_places() {
+        let map = MapData::global().expect("map");
+        let kits = map.spell_dummy_kits();
+        assert_eq!(kits.get(&type_id("e03Y")), Some(&vec![type_id("A045")]));
+        assert_eq!(kits.get(&type_id("e00K")), Some(&vec![type_id("A089")]));
+        assert_eq!(kits.get(&type_id("e03U")), Some(&vec![type_id("A0J0")]));
+        for refused in ["e03D", "e0AE", "e05Q"] {
+            assert!(!kits.contains_key(&type_id(refused)), "{refused}");
+        }
+        assert!(!map.dummy_auras.contains_key(&type_id("A0VM")), "a friendly buff aura");
+        assert!(!map.dummy_auras.contains_key(&type_id("A0GN")), "an `AHad` armour aura");
     }
 }

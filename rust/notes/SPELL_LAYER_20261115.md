@@ -1396,3 +1396,195 @@ port does not animate.
   checkpoint since 22.
 * `ShowUnit` of a world body stays refused (checkpoint 29's reason: hiding one takes a simulated body
   out of the world), which is what `h040` and `h088` still stop on.
+
+## Checkpoint 31 (2026-11-16): a body's berserk, a dummy's aura, and the stop order
+
+### The levers this batch was aimed at
+
+Checkpoint 30 closed with the census naming `UnitAddAbility A0SK on a dummy` (the `AOae` family's
+largest single row), `timer:UnitAddAbility A0L2 on a dummy`, `IssueImmediateOrder berserk to a world
+unit` - appearing for the first time, and **not** modelled: "a body's Berserk needs an attack-speed
+term the port does not apply" - and `ShowUnit of a world unit` (3). This batch takes the first and
+the second, finds what the `AOae` family actually *is* (an area, not a marker), adds the `stop` order
+the same census had been carrying since checkpoint 16, and reports what each moved.
+
+### 1. A world body's `berserk` cast (`Absk`)
+
+**What the engine's row holds.** `Absk` is the engine's Berserk. Its three data fields are named by
+the vendored 1.31 JASS hints this repository already cites for `AEme` (`common.lua`, fetched
+2026-11-16), verbatim:
+
+```text
+ABILITY_RLF_MOVEMENT_SPEED_INCREASE_BSK1 = ConvertAbilityRealLevelField('bsk1')
+ABILITY_RLF_ATTACK_SPEED_INCREASE_BSK2 = ConvertAbilityRealLevelField('bsk2')
+ABILITY_RLF_DAMAGE_TAKEN_INCREASE = ConvertAbilityRealLevelField('bsk3')
+```
+
+and the base row they fill is the stock Berserk: `AbilityData.slk` `Absk` `DataA1` 0.2, `DataB1` 0.5,
+`DataC1` 0.5, `Dur1`/`HeroDur1` 12, `BuffID1` `Bbsk` (the public mirror this repository cites for
+`Aegr`, `theQuazz/wc3-devkit@d1d0ba87`, fetched 2026-11-16; the row is kept at
+`scratch/cp31/AbilityData.slk`). `DataC1` is the field this repository already holds as
+`A11Z_DAMAGE_TAKEN` (0.5), so the mapping `bsk3` = damage taken is the same claim checkpoint 14-D
+made, now with the field's own name beside it.
+
+**What the map does.** `:58497-:58499` and `:64824-:64830` are the same two statements:
+
+```text
+call UnitAddAbility(u,$41304131)            ; A0A1, an Absk row
+call IssueImmediateOrder(u,"berserk")
+```
+
+guarded by `GetUnitAbilityLevel(u,A11R)<1 and GetUnitAbilityLevel(u,A0A1)<1`. `N3o` (:21011) is the
+A11Y phase machine's own berserk, which `env` already models as the `A11Z`/`B07S` mark. The map's
+`Absk` rows and their numbers (`war3map.w3a`, base fallbacks from the slk row above):
+
+| row | bsk1 move | bsk2 attack | bsk3 damage taken | `adur`/`ahdu` | `abuf` | script role |
+|---|---|---|---|---|---|---|
+| `A0A1` | 0 | 0 | **0.1** | 300 | `B06J` | the enrage `:58498` |
+| `A11Z` | 0 | 0 | *(base 0.5)* | 300 | `B07S` | the A11Y mark (`N3o` :21011) |
+| `A08R` | 0 | 0 | *(base 0.5)* | 300 | `B013` | the spawned wave body `:52287` |
+| `A1BD` | 0 | 0 | 0 | 0.01 | none | a marker on `h0CJ` |
+| `A11R` | 0 | **0.25** | 0 | 300 | `B04W` | the guard's row, never ordered |
+
+**What the port claims.** `IssueImmediateOrder(body,"berserk")` answers the body's **own** `Absk`
+row (the `metamorphosis` rule: an order for an ability the unit does not carry returns false), and
+the cast lands the row's buff on the body for `adur` (`ahdu` on a hero) as
+[`BuffKind::Berserk`] with the row's `bsk3`. `EpisodeState::spell_damage_increase` then multiplies
+every hit the body takes (`1 + bsk3`) wherever the port lands damage on it: a lane row's share of
+the tick (`spell_apply`) and the stage's `damage_story_at` input. A row with a **movement or
+attack-speed delta** is refused rather than half-applied (the port has no term for either on this
+path, and every row that can be cast here writes 0 for both), as is a row with no `abuf` (the
+episode keys a body's buffs by id, and an unnamed berserk would collide with the unnamed stun a
+`dreadlordinferno` lands as id 0).
+
+The buff is **negative** for `UnitRemoveBuffs`: `N3o` (:21005) strips the body's negative buffs and
+then re-orders `berserk` on it, which is only coherent if the engine classifies the buff as harm.
+That also makes `:58496`'s `UnitRemoveBuffsBJ(bj_REMOVEBUFFS_NEGATIVE,u)` one statement before the
+cast a strip of the previous berserk, exactly as the script reads.
+
+### 2. A script dummy's `AOae` aura (`AuraSource`)
+
+**What the carrier is.** Every one of the map's aura carriers is the same four statements: a `h0F5`
+dummy at a point, an `AOae` row written onto it, and a `UnitApplyTimedLife` - `:23556-:23558`
+(`A0SK`, 2 s), `:25216-:25218` (`A0CH`, 2 s), `:20659-:20661` (`A0IA`, 2.5 s), `:35187-:35189`
+(`A14Z`, 3 s), `:12759-:12762` (`A0GF`, 2 s), `:55213-:55215` (`A0BN`, 2 s), `:7766-:7768` (`A06N`,
+2 s), `:64055-:64058` (`A0GL`, 3 s), `:23485-:23487` (`A141`, 4 s), and the `h0F5` slab at
+`:62640-:62642`. Checkpoint 30 read `AOae` as "the largest single dummy-base entry" and did not open
+it; what it is, is Endurance Aura: `Oae1` movement speed, `Oae2` attack speed (the wurstlang
+object-editing reference `episode.rs` already cites for the pair), `aare` its area, and the base row
+`Area1` 900, `DataA1` 0.1, `DataB1` 0.05, `BuffID1` `BOae`.
+
+**Admission (`MapData::spell_dummy_auras`).** Only a row whose `Oae1` is **negative**, whose `Oae2`
+is **0**, and whose `atar` names `enemies` is a dummy aura: the map's carriers are all area movement
+slows aimed at enemies. An `AHad` (armour) or `ACac` (command) aura on a dummy, a *friendly* `AOae`
+buff aura (`Oae2` positive, `Oae2` would need the attack-speed term the lane model does not carry),
+and any row with a nonzero attack-speed delta stay refused - `A0GN` (`AHad`) is what `h03N` still
+stops on. The same rows are a third kind of **dummy kit** entry
+(`MapData::spell_dummy_kits`): `e03Y` (`A045`), `e00K` (`A089`) and `e03U` (`A0J0`) are unit types
+whose whole `uabi` is one admitted aura.
+
+**What the port claims.** The engine re-applies an aura to whatever is inside `aare` while the
+carrier lives, so the port keeps the **area**, not a buff on the units that happened to be inside it
+at the instant of the cast: `Effect::Aura` carries the dummy's point, the row's radius and its
+movement delta, and its expiry is the dummy's timed life. `EpisodeState::spell_auras` holds them by
+the dummy's identity, and the lane walk adds `spell_aura_move(pos)` to the same `delta` the item
+aura extents feed, so a row inside the area advances at `speed * (1 + delta) * dt`. Only the dummies
+**the dispatch itself created** are scanned (`VmUnit::born`): a dummy from an earlier dispatch is
+still in the VM (the port never expires a timed life) and its aura already ended, so re-emitting it
+would restart a slow the engine has long ended.
+
+**What stays refused.** A carrier with **no** timed life (`h00P`'s `e00K` at `:22950`, `h02P`'s
+`e03Y` at `:63034`) is refused rather than given an unbounded area: the script keeps 57 `RemoveUnit`
+sites, several on stored handles, so "it lives forever" is not a claim the port can make. That is
+`h00P`'s and `h02P`'s remaining stop and is recorded below. Four of the carrier rows leave `aare`
+alone in `war3map.w3a` (`A0GF`, `A0GL`, `A06N`, `A0CH`) and take the base row's 900; a row with
+`aare` unset therefore answers 900, not 0.
+
+### 3. The `stop` order
+
+`IssueImmediateOrder(u,"stop")` is the engine's "stop current action":
+`docs/engine-external-evidence.md` `engine-external:jassdoc-order-ids` quotes it verbatim
+(`Stop current action aka "stop", 851972`), and that id is already in the port's
+[`ENGINE_ORDER_IDS`]. It moves nothing, so the whole effect on a unit the port gives no movement
+order is that its recorded current order is cancelled: a script dummy's `u.order` becomes 0, and a
+world body's recorded order becomes 0 (`Effect::Order` with id 0, the field checkpoint 26
+introduced). The map's use is `Mko` (:20748, the order at `:20757`): a player short of trait points has the
+unit's order cancelled.
+
+### The measurement (probe runs 43736489293 / 43736720801, pin probe 43737053918, crate run 43737214918)
+
+* The 400-dispatch sample goes **148 -> 153**, `added = ["h02E", "h03B", "h03Z", "h09M", "h0CE"]`,
+  `dropped = []`:
+  * the aura: `h03B` (`CBt` :7739, `A06N`), `h03Z` (`tht` :70912, `A0GF`), `h09M` (`t1o` :70129)
+    and `h0CE` (`F1o` :11114) (both `A109`);
+  * `stop`: `h02E` (`Mjo` :20743), whose only rollback was the timer's `stop` and which was 44 of
+    400 before.
+* The census no longer names `UnitAddAbility A0SK/A0CH/A0IA/A14Z/A0GF/A0GL/A0BN/A06N/A109 on a
+  dummy` or `IssueImmediateOrder stop to a dummy`. What it names next is the depth shape every
+  checkpoint since 25 has recorded - the same handler, one native further:
+
+  | handler | function | line | CP30 | CP31 | what it stops on now |
+  |---|---|---|---|---|---|
+  | `h02U` | `wAF` | :74534 | 346 | 346 | `timer:SetUnitX on a world unit` (54) - the berserk order is answered, the stop moves on |
+  | `H090` | `xpF` | :77495 | 306 | **346** | `timer:SetUnitX on a world unit` (54) - the `A0SK` aura and the berserk both answered |
+  | `h0AV` | `XHt` | :32906 | 174 | **200** | `dreadlordinferno out of range` (200) - the `A0SK` timer now runs |
+  | `H095` | `Eht` :10670 | 166 | **364** | `timer:IsUnitInRangeLoc` (36) - the `A0BN` aura answered |
+  | `H09E` | `Qat` :25178 | 280 | **348** | `GetHeroStr with bonuses` (52) - the `A0CH` aura answered |
+  | `h03N` | `p6o` :64034 | 180 | **200** | `UnitAddAbility A0GN on a dummy` (200) - `A0GL` answered, `A0GN` is an `AHad` armour aura |
+  | `h00P` | `OYo` :22944 | 360 | 360 | `aura A089 on a dummy with no timed life` (40) |
+  | `h02P` | `oYo` :63034 | 0 | 0 | `aura A045 on a dummy with no timed life` (400) |
+  | `h03B` / `h084` | `CBt` / `xsF` | :7739 / :77555 | 356 | **400** | clean (the `A06N` aura) |
+
+* `h0A1` (`Wmt` :32380), the handler checkpoint 30 pinned as the one that reaches further inside a
+  600-tick episode than the sample does, no longer rolls back on `timer:UnitAddAbility A141 on a
+  dummy` (it is an `AOae` row now): its pinned rollback set is `{A04Q on a world unit: 44}`, down
+  from 56 + 5.
+* Three pins moved, all honestly:
+  * `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` - `with_timers`
+    78 -> **82** (`h02E`, `h03B`, `h09M`, `h0CE` start a timer on the counted lane) and
+    `with_buffs` 55 -> **60** (the same five land a buff: an unnamed stun for `h02E`/`h03Z`, a
+    `Bslo` slow beside its aura for `h03B`, a `B07E` frost armour beside `A109` for
+    `h09M`/`h0CE`), and the pinned rollback map above.
+  * `spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses` now pins
+    `LAYER_CAPS == Caps::CP31`.
+* Full `or-ordr-core` suite green after those: **337 passed, 0 failed, 11 ignored** (checkpoint
+  30's 332 plus this checkpoint's five tests - the berserk cast, the stop order, the aura carrier,
+  the kit table and `episode::tests::a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode` -
+  and one more ignored report); full crate run 43737214918.
+
+### Inside an episode
+
+* `Effect::Aura` lands in `EpisodeState::spell_auras` by the dummy's VM identity, and
+  `spell_aura_move` sums the movement deltas of every source covering a point; the lane walk's
+  autonomous branch now runs when either the item aura extents or the dummy auras are non-empty, so
+  a slow aura cannot be lost to the branch condition.
+* `Effect::Buff` with `BuffKind::Berserk` is an ordinary per-body buff: `spell_damage_increase`
+  reads it wherever the episode lands damage on that body (a lane row's `spell_apply` share and the
+  stage's `damage_story_at` input), and `UnitRemoveBuffs(negative)` lifts it like a stun or a slow.
+* `IssueImmediateOrder(body,"stop")` writes order 0 through `Effect::Order`, so a later
+  `GetUnitCurrentOrder` answers 0 - the value the script's own `fPt` (:5224) treats as "no order".
+
+### Residuals recorded
+
+* A **dummy's** `stop` clears the order the port records and nothing else: a dummy never walks in
+  the port, so there is no move to cancel.
+* A **world body's** `SetUnitX`/`SetUnitY` stays refused (the body's position is the episode's: a
+  lane row's is an arc length, which a world coordinate cannot be inverted to without inventing a
+  projection). That is what `h02U` and `H090` now stop on, and 5 census mentions.
+* An aura carrier with **no timed life** is refused, so `h00P` and `h02P` stay out (see above).
+* A dummy aura's `abuf` is not landed as a buff: the episode keeps the *area*, so a script read of
+  the buff id on an affected unit answers nothing. The attack-speed delta (`Oae2`), the armour
+  (`AHad`) and command (`ACac`) auras, and a positive `Oae1` buff aura on a dummy stay unmodelled.
+* An army body is not moved by an aura in this model: the port's army units hold no traced position
+  in the lane model, so only lane rows (and the stage, which does not walk) are measured against
+  `spell_auras`.
+* `SetUnitAbilityLevel` of an aura row on a dummy clamps to 1, because the aura table carries level
+  1 only; no map row uses a second level on a carrier.
+* A berserk row with a movement or attack-speed delta, or with no buff id, is refused at the cast -
+  a guard, since no row the script can cast at a body has one.
+* The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
+  violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
+  measurement, as at every checkpoint since 22.
+* `UnitAddAbility A04Q` on a body that is not the stage stays refused: the row's `Def1/Def2/Def5`
+  meanings are not established (`Step43` recorded exactly that), and its `Def5` ladder is not 1.0,
+  so admitting it would be a claim about spell damage taken the port has no term for.
