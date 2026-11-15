@@ -67,13 +67,13 @@ jobs:
           if (-not (Test-Path "../waves/ordr-2331-rules/unpack/war3map.w3u")) {
             throw "the map unpack is missing; the citation tests would skip"
           }
-        shell: pwsh
+        shell: powershell
 
       - name: Build
         run: cargo build --workspace --release --locked
 
       - name: Train
-        shell: pwsh
+        shell: powershell
         run: |
           $difficulty = "${{ github.event.inputs.difficulty }}"
           if (-not $difficulty) { $difficulty = "easy" }
@@ -95,7 +95,7 @@ jobs:
             --out $policy
 
       - name: Evaluate on the holdout
-        shell: pwsh
+        shell: powershell
         run: |
           $difficulty = "${{ github.event.inputs.difficulty }}"
           if (-not $difficulty) { $difficulty = "easy" }
