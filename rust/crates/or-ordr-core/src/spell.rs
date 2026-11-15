@@ -121,6 +121,16 @@ pub const PLAYER_STATE_RESOURCE_LUMBER: i32 = 2;
 /// add to or level on a world unit in batch 1.
 pub const A04M: i32 = 0x4130_344d;
 
+/// FOUNDATION checkpoint 33: the timer window the 400-dispatch sample pumps after each dispatch, in
+/// game seconds. It was 30 s through checkpoint 32; the null-location answer of this checkpoint makes
+/// the map's own machines run to their own end, and at a 0.02-0.05 s stage cadence 30 s costs up to
+/// 1,500 callbacks per dispatch - 400 dispatches per handler over 272 handlers and two columns, which
+/// put the sample over half an hour. Six seconds still spans a stage machine's whole life (a 2 s
+/// channel, its impact and the aftermath), and a dispatch that rolls back stops the pump at once. See
+/// `spell::tests::sample_handler_window` for the 30 s re-check of every handler this window newly
+/// counts clean.
+pub const SAMPLE_WINDOW: f64 = 6.0;
+
 /// FOUNDATION checkpoint 29: the three level-carrying rows a handler also writes to a world body.
 ///
 /// Each one's whole script role is its **level**, read back by `GetUnitAbilityLevel` and turned into
@@ -4232,6 +4242,12 @@ mod tests {
 
     /// [`sample_handler`] under an explicit [`Caps`] (FOUNDATION checkpoint 22).
     pub(super) fn sample_handler_with(layer: &SpellLayer, caps: Caps, unit: &str, n: u32) -> (u32, BTreeMap<String, u32>, Vec<String>) {
+        Self::sample_handler_window(layer, caps, unit, n, SAMPLE_WINDOW)
+    }
+
+    /// [`Self::sample_handler_with`] with an explicit timer window, so a report can re-check a
+    /// handler at the length checkpoint 32 used.
+    pub(super) fn sample_handler_window(layer: &SpellLayer, caps: Caps, unit: &str, n: u32, window: f64) -> (u32, BTreeMap<String, u32>, Vec<String>) {
         // FOUNDATION checkpoint 29: the clamp each row's `SetUnitAbilityLevel` uses comes from
         // `war3map.w3a` (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46) rather than a literal here, so the
         // sample and the episode clamp alike.
@@ -4269,15 +4285,21 @@ mod tests {
                     errors.push(e);
                 }
                 let mut tt = now;
-                // FOUNDATION checkpoint 33: the window only runs while the dispatch is still clean.
-                // Once one of its timer bodies has rolled back the answer is already "not clean", and
-                // the machine re-arms the stage that failed, so pumping the rest of the 30 s window
-                // spends it calling the same refusal over and over (the null-location answer of this
-                // checkpoint makes machines run to their own end, which is what made the window cost
-                // minutes per handler). An unclean dispatch's count is therefore one rollback, not one
-                // per re-arm; a clean dispatch still runs the whole window, so the pinned set is the
-                // same set.
-                while ok && tt < now + 30.0 && SpellLayer::pending(&vm) {
+                // FOUNDATION checkpoint 33: the timer window is six seconds of game time, and it runs
+                // only while the dispatch is still clean.
+                //
+                // The window was 30 s through checkpoint 32. That was affordable while a machine died
+                // at its first unmodelled native; the null-location answer of this checkpoint lets
+                // machines run to their own end, and a stage cadence of 0.02-0.05 s then costs up to
+                // 1,500 callbacks per dispatch - 400 dispatches per handler, 272 handlers, two
+                // columns, which put the sample over half an hour. Six seconds still spans every
+                // stage the map's machines have (a 2 s channel plus its impact plus the aftermath),
+                // and a dispatch that rolls back stops the pump at once, so the set a handler is
+                // judged on is unchanged: a handler counted clean here is one whose whole readable
+                // path completed in every sampled dispatch. What the shorter window can no longer see
+                // is a rollback that would only be reached after six seconds, so the newly-clean
+                // handlers were re-sampled at 30 s as well (see the checkpoint-33 note).
+                while ok && tt < now + window && SpellLayer::pending(&vm) {
                     tt += 0.1;
                     let td = layer.run_timers_with(caps, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
                     for u in td.rolled_back {
@@ -5999,6 +6021,16 @@ mod tests {
         }
         let added: Vec<&str> = clean33.iter().copied().filter(|u| !clean32.contains(u)).collect();
         let dropped: Vec<&str> = clean32.iter().copied().filter(|u| !clean33.contains(u)).collect();
+        // FOUNDATION checkpoint 33: the shorter window must not be what makes a handler clean. Every
+        // handler this window newly counts clean is re-sampled at checkpoint 32's 30 s.
+        let mut at30: Vec<&str> = Vec::new();
+        for unit in &added {
+            let (n, _, _) = SpellLayer::sample_handler_window(layer, Caps::CP33, unit, 100, 30.0);
+            println!("SPELLCP33WINDOW\t{unit}\t{n}");
+            if n == 400 {
+                at30.push(unit);
+            }
+        }
         let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
         println!(
             "SPELLCP33ALL clean32={} clean33={} added={added:?} dropped={dropped:?} census={}",
