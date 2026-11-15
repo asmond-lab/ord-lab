@@ -5765,6 +5765,63 @@ mod tests {
         }
     }
 
+    /// TEMPORARY (checkpoint 33 probe): the JASS line at which each remaining handler's first
+    /// rollback happens, so the brief's three items can be traced to their call sites.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp33_probe_lines -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore]
+    fn spell_cp33_probe_lines() {
+        let layer = layer_for_tests();
+        let max_level = layer.body_ability_levels.clone();
+        let mut seed = 0x2545_f491u64;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for h in layer.handlers.values() {
+            if SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+                continue;
+            }
+            let mut printed = false;
+            for (on_stage, full) in [(false, false), (false, true), (true, false), (true, true)] {
+                if printed {
+                    break;
+                }
+                let mut units = sample_world(layer, &h.unit, on_stage);
+                if full {
+                    for u in units.iter_mut().filter(|u| matches!(u.body, Body::Army(_))) {
+                        if let Some((_, max)) = u.mana {
+                            u.mana = Some((max, max));
+                        }
+                    }
+                }
+                let target = if on_stage { Body::Stage } else { Body::Lane(0) };
+                let mut vm = (*layer.init).clone();
+                let mut oi = 1;
+                let now = 0.0;
+                let d = layer.on_attack_with(Caps::CP32, &mut vm, &units, target, &max_level, &mut oi, now, &mut rng);
+                if let Some(u) = d.unsupported {
+                    println!("CP33LINE\t{}\t{}\t{}\t{}\tattack", h.unit, h.name, u, vm.line);
+                    printed = true;
+                    continue;
+                }
+                let mut tt = now;
+                while tt < now + 30.0 && SpellLayer::pending(&vm) {
+                    tt += 0.1;
+                    let td = layer.run_timers_with(Caps::CP32, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                    if let Some(u) = td.rolled_back.first() {
+                        println!("CP33LINE\t{}\t{}\t{}\t{}\ttimer", h.unit, h.name, u, vm.line);
+                        printed = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
     /// configuration checkpoint 22 measured [`SAMPLED_CLEAN`] under, printed per handler next to the
     /// pinned measurement so a native's effect on the set is one run away.
