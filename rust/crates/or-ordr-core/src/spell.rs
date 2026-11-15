@@ -2006,8 +2006,19 @@ pub struct WorldUnit {
 /// the port does not model`), which is the honest place to stop rather than dropping a 6000-damage
 /// wave. Nothing dropped, and the checkpoint-31 column of the same run still reads 153, so every new
 /// answer is behind its own [`Caps`] field.
-pub const SAMPLED_CLEAN: [&str; 166] = [
-    "H05N", "H08E", "H08W", "H08Y", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H",
+/// Checkpoint 33 answered the player-state pair (`GetPlayerState`/`SetPlayerState` over the two money
+/// counters), a runtime `UnitAddAbility` of an order-only row on a dummy, and made a null location
+/// read as the map origin, and re-measured under `Caps::CP33`, finding **168**: `h0AC` (`Gso` :14248)
+/// is the one handler whose only rollback was `GetPlayerState` (:14264, the attacker's lumber), and
+/// `H08Z` (`KtF` :18790) the one whose dummy is given `A0UE` - an `AHtb` row, already an order-only
+/// base, but written by `UnitAddAbility` instead of carried in `uabi`, which is the write this
+/// checkpoint admits. Nothing dropped. The other handlers the three answers move are the depth shape
+/// every checkpoint since 25 recorded: `h04Q` (`oGt` :62764) now stops at `GetItemCharges` (:61557),
+/// `H0B2`/`H0B3` (`UxF` :30838, `cxF` :38588) at a `GetUnitMoveSpeed` of a type with no `umvs`,
+/// `h04B` (`FFF` :11827) at `SetUnitMoveSpeed` and the `h0BH` dummy, and `h06A` (`typF` :78547) at the
+/// `e0MB` dummy its timer creates.
+pub const SAMPLED_CLEAN: [&str; 168] = [
+    "H05N", "H08E", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H",
     "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0BD", "H0BE", "H0BK", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL",
     "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01Y", "h025", "h026", "h028", "h02A",
     "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
@@ -2016,7 +2027,7 @@ pub const SAMPLED_CLEAN: [&str; 166] = [
     "h04G", "h04H", "h04I", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S",
     "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L",
     "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K",
-    "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0B7",
+    "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0B7",
     "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
     "h0CP",
 ];
@@ -5979,6 +5990,7 @@ mod tests {
     /// cargo test -p or-ordr-core --lib spell_cp33_report -- --ignored --nocapture
     /// ```
     #[test]
+    #[ignore]
     fn spell_cp33_report() {
         let layer = layer_for_tests();
         let mut clean32: Vec<&str> = Vec::new();
@@ -6022,7 +6034,6 @@ mod tests {
             census.join(" | ")
         );
         print!("{lines}");
-        panic!("cp33 report printed");
     }
 
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
