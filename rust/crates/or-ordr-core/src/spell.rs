@@ -749,7 +749,8 @@ impl Caps {
     };
     /// FOUNDATION checkpoint 30: the checkpoint-29 answers, plus the four script-owned ability rows
     /// ([`A0V2`], [`A0V3`], [`A0V9`], [`A0A1`]) with `UnitRemoveAbility`/`IncUnitAbilityLevel`
-    /// (`Caps::ability_rows`), and the `AUin` point cast (`Caps::inferno`).
+    /// (`Caps::ability_rows`), the `AUin` point cast (`Caps::inferno`), and a script dummy's
+    /// `SetUnitFacing`/`SetUnitFacingTimed` (`Caps::facing`).
     pub const CP30: Caps = Caps {
         ability_rows: true,
         inferno: true,
