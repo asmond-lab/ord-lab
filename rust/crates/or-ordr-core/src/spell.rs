@@ -2539,10 +2539,12 @@ impl Host for WorldHost<'_> {
                     // safe structure the checkpoint set out to look for: a paused body has no activity
                     // gate here (the port's lane damage is not per-attack, the same residual checkpoint
                     // 28 recorded for the prop window), so there is nothing a mid-machine rollback could
-                    // leave frozen; and no script site reads a body's pause state - the only
-                    // `IsUnitPaused` reads (`:27133`, `:27142`) are over a group the port presents no
-                    // body in - so there is no value to answer either. `IsUnitPaused` stays unmodelled,
-                    // so a handler that did read one would roll back rather than be told a guess.
+                    // leave frozen; and no dispatch reads a body's pause state - the script's only two
+                    // `IsUnitPaused` reads (`:27133`, `:27142`) sit inside the group-enum action `S1o`
+                    // and no handler in the 400-dispatch sample reaches one (the census never names
+                    // `IsUnitPaused`) - so there is no value to answer either. `IsUnitPaused` stays
+                    // unmodelled, so a path that did read one would roll back rather than be told a
+                    // guess.
                     Some(Some(_)) if self.caps.body_pause && matches!(name, "PauseUnit" | "BlzPauseUnitEx") => {}
                     // A world body's death or visibility is the episode's (`SetUnitState` above already
                     // refuses a lane row's life write), so those stay unmodelled on one.

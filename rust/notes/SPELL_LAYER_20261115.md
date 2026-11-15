@@ -1178,10 +1178,11 @@ permanently frozen, and to hold the item if it takes invention. It exists here, 
 one: **the port stores nothing.** A world body has no activity gate for a pause to switch off - the
 lane damage is not per-attack, the same residual checkpoint 28 recorded for the movement gate - so
 the call is accepted and changes no number the port holds, and there is no state a rolled-back
-dispatch could strand. That is also why nothing is answered afterwards: the script's only
-`IsUnitPaused` reads (`:27133`, `:27142`, both in `S1o`) are over a group the port presents no body
-in, and `IsUnitPaused` itself stays unmodelled, so a handler that did read a body's pause state
-rolls back rather than being told a guess. `ShowUnit` of a body stays refused for the reason
+dispatch could strand. That is also why nothing is answered afterwards: the script's only two
+`IsUnitPaused` reads (`:27133`, `:27142`) sit inside the group-enum action `S1o`, and no handler in
+the 400-dispatch sample reaches one - the census never names `IsUnitPaused` - so there is no value to
+answer; the native itself stays unmodelled, so a path that did read a body's pause state rolls back
+rather than being told a guess. `ShowUnit` of a body stays refused for the reason
 checkpoint 23 gave - hiding one takes a simulated body out of the world - which is what `h040` and
 `h088` now stop on.
 
@@ -1231,8 +1232,9 @@ checkpoint 23 gave - hiding one takes a simulated body out of the world - which 
 * `A04P`'s armour ladder and `A04R`'s `isr2` ladder are not applied to any number; the writes' levels
   are answered and read back, nothing more.
 * `A11S`'s `Idef` above level 1 is still not established, so nothing reads it as armour.
-* `IsUnitPaused` is unmodelled for every unit, and no body's pause state is stored. A handler that
-  read a body's pause state would roll back rather than be answered.
+* `IsUnitPaused` is unmodelled for every unit, and no body's pause state is stored. A path that read
+  one would roll back rather than be answered; the sample reaches none (the two script sites are
+  inside `S1o`'s group-enum action).
 * `ShowUnit` of a world body stays refused; that is `h040`'s and `h088`'s remaining stop, and 3
   more mentions in the census (`timer:ShowUnit of a world unit`).
 * The static literal rule still lists a non-`A04M` ability write as a violation, so `ported()` -
