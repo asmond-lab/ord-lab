@@ -1940,3 +1940,131 @@ recorded. The `location read of null` census key is gone entirely.
 * The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
   violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
   measurement, as at every checkpoint since 22.
+
+## Checkpoint 34 (2026-11-16): the parent's spd row, a dummy's speed write, and the charge of no item
+
+### The levers this batch was aimed at
+
+Checkpoint 33 closed with the census naming `GetUnitMoveSpeed` of a type with no `umvs`
+(`H0B2`/`H0B3`), `GetItemCharges` (five handlers), `SetUnitMoveSpeed` (`h04B`) and the dummy
+carries-abilities clusters as the largest items left, and the brief named exactly those three.
+
+### 1. `GetUnitMoveSpeed`: the parent's `spd` row
+
+**What the engine does.** Hive "Movement Speed Issues" (thread 256128, Ezekiel12) spells the
+composition out: "ms = (base + x + flatBonus) * (1 + percentageBonus...)", "base: spd value in the
+object editor", "`GetUnitDefaultMoveSpeed` returns base, `GetUnitMoveSpeed` returns ms,
+`SetUnitMoveSpeed` with parameter y sets x to (y - base)". A body with no slow and no write reads
+its base - and a type that leaves `war3map.w3u` `umvs` alone stands in its parent's
+`UnitBalance.slk` `spd` column, the same CASC 3.0.1.24371 table
+([`BASE_SPEED_ROWS`], built the way [`BASE_COLLISION_ROWS`] was): `Hvwd`/`ushd` 350,
+`ewsp`/`hfoo`/`hrif`/`ogru`/`otbk` 270, `hpea`/`ndog` 190, `nfro`/`nrac` 100. Five rows store no
+number - `hbla`/`hhou`/`hvlt`/`ncp2`/`nfgo`, each `isbldg 1` - and the port answers those 0.0: a
+building cannot move, a unit moves only above speed 0 (Hive "Forbidding movement to a unit",
+160119, Berb), and Hive 256128's "Exceptions are units with base 0" is exactly that row. The stage
+bodies (`n000`.., all `nfgo` children) are the readers this lands for: `H0B2`'s and `H0B3`'s timer
+reads `GetUnitMoveSpeed(LoadUnitHandle(KR,0,as*$1f4+1))` on the defender they stored
+(`BBF(as,1,GetTriggerUnit())`, :4399). See `docs/engine-external-evidence.md`, the checkpoint-34
+block.
+
+**What it moved.** `H0B2` (`UxF` :30838) and `H0B3` (`cxF` :38588) finish - their 14 and 21 timer
+rollbacks were that read - and both are in the timer pin (each lands the `B08I` frost-armour pair's
+unnamed stun beside their damage machine).
+
+**Residuals.** A slowed body still refuses the read (the engine's composition over the port's own
+`Aslo` slows is not established); a type whose parent is not one of the 16 bases still rolls back.
+
+### 2. `SetUnitMoveSpeed`: a dummy's write, read by nothing
+
+All five map sites (`CFF` :7955-:7991) write the effect dummies they created lines earlier
+(`BBF(as,10,CreateUnitAtLoc(...))` then `SetUnitMoveSpeed(slot+10,522.)`), and all nine
+`GetUnitMoveSpeed` sites read a world body - pinned by
+`spell::tests::every_move_speed_read_site_targets_a_world_body` over the script's own text. So the
+write is accepted under `Caps::speed_write` and read by nothing, the shape checkpoint 29's body
+pause took. A world body keeps refusing the write: its speed is the episode's geometry, and no map
+site names one. **What it moved:** `h04B` (`FFF` :11827) past the write - to `IssuePointOrderByIdLoc`
+(the dummy's `move` order, refused as every move-to-a-dummy is) and the `h0BH` kit, which stay.
+
+### 3. `GetItemCharges` / `SetItemCharges`: the charge of no item
+
+**What the map does.** The per-player counters `st`/`on`/`KN`/`mn`/`Yp` are **items**: `CreateItem`
+in the exchange handlers (:7556 `on`, :25831 `mn`, :54910 `st`, :5630 `Yp`, :66300 `KN`), their
+charge count the counter, `UnitAddItemSwapped` onto the player's helper. No creation site is
+dispatched, so every read a sampled dispatch makes is the charge of **no item**.
+
+**What the engine does.** Hive "Zero Item Charges" (thread 352363), Nichilus: the GUI read "will be
+evaluated as '(Charges remaining in (No item))' which will evaluate as 0" - the same thread records
+"items with unlimited charges will also return zero". The port answers `GetItemCharges(null)` 0
+([`Caps::item_charges`]) and makes `SetItemCharges(null, n)` a no-op; a read or write of an item the
+port actually holds refuses until `CreateItem` itself is a dispatch answer (it is not one today, and
+the census never names it). The jassdoc issue 220 rule that setting a perishable item's charges to 0
+destroys it does not bite: none of the counters is perishable, and the writes the sample reaches are
+on a null item.
+
+**What it moved.** `h04Q` (`oGt` :62764, was 0/400), `H0BL` (`g6o` :52419) and `H0BO` (`b6o` :36219)
+finish - `h04Q` lands a `B05Y` bloodlust (1.75), `H0BL`/`H0BO` a `Bslo` slow (0.25) beside the
+damage their 0-charge formula prices; `H0B4` (`mno` :61136) past its `KN` read; `h083` (`n7o`)
+174 -> 200 on its `mn` read. The `GetItemCharges` census key is gone entirely.
+
+### 4. The stat-free dummy kits
+
+The census's biggest dummy key, `dummy e0N6/e0N0/e0EB/e0MB/e0HQ carries abilities`, is a row with no
+number in it: `A106`/`A104`/`A0X5`/`A0IQ`/`A127` are all `AId1` rows (the stock "Item Defense Bonus"
+item skill, CASC `AbilityData.slk` Y617: one level, `DataA1` the bonus) whose every level's `Idef`
+is **0** and whose remaining fields are attachment art (`atat` the model path -
+`AZ-Ice-Zhendi3.mdx`, `YellowBolt.mdx` - `ata0`/`ata1` the points, `atac` the count). The row exists
+to hang art on the dummy; a row with no number does not change the unit
+([`MapData::spell_noop_kits`], [`Caps::dummy_noop_kit`]). `h0C7` (a `uaen 0` `hrif` child) joins the
+same table. A kit with any row that carries a data field stays refused: `e099`'s `A097` is an `AHbz`
+**Blizzard** row (the map zeroed its damage, but the row is still an active), `h088`'s `A0D9` an
+`AIsx` row whose `Isx1` is 4.0, `h086` names `Agho`, which is not in this map's `w3a` at all.
+
+**What it moved.** `H08J`/`H0B5` (`YSo` :33592, the `e0EB` kit), `H0B4` (`mno`, the `e0N6`/`e0N0`
+kits) and `h04F` (`t1t` :70174, the `e0HQ` kit) finish - `h04F` lands an unnamed stun beside a
+`B08G` frost armour; `H0B4` an unnamed stun. `h06A` and `h0CJ` move past their dummy keys but stay
+(their `dreadlordinferno out of range` and tech reads remain).
+
+### The measurement (CI run 43772599245, probe 43766898553)
+
+* The 400-dispatch sample goes **168 -> 177** under `Caps::CP34`:
+  `added = ["H08J", "H0B2", "H0B3", "H0B4", "H0B5", "H0BL", "H0BO", "h04F", "h04Q"]`, `dropped = []`.
+* [`LAYER_CAPS`] is `Caps::CP34` and [`SAMPLED_CLEAN`] the measured 177. The lane-tick pin moved
+  honestly: `with_timers` 92 -> **101** (all nine start a timer here) and `with_buffs` 71 -> **80**
+  (the nine's entries above); the pinned rollback map is unchanged - still exactly `h0A1`'s 44
+  `UnitAddAbility A04Q on a world unit` - so no new handler rolls back deeper inside a 600-tick
+  episode than the sample says.
+* `spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses` pins
+  [`LAYER_CAPS`] `== Caps::CP34`, with the native chain one link longer ([`CP34_NATIVES`] =
+  `GetItemCharges`, `SetItemCharges`, `SetUnitMoveSpeed`).
+* The spell tests are green after those: **60 passed, 0 failed, 12 ignored** under `spell::`
+  (checkpoint 33's 56 plus this checkpoint's four: the base `spd` rows, the checkpoint-34 answers
+  over CP33 and their shutdown under it, the read-site pin, and the stat-free kit table), CI run
+  43772599245, the Ubuntu workspace-wide **100% PASS**.
+* Windows note: per the 2026-11-16 decision the self-hosted `Fast Test` runner is reserved for the
+  training lane; every probe and the final gate in this checkpoint ran on the Ubuntu `CI` workflow
+  alone.
+
+### Inside an episode
+
+* A stage body's speed is its parent building's empty `spd` row: the damage formulas
+  (`(GetUnitMoveSpeed(u) - 90.) / 393.` and friends) now compute on the number the engine would
+  read, 0, instead of rolling the machine back.
+* A counter read is the charge of no item: 0, and the write that follows stores nothing - the same
+  state the script would be in had the exchange never run.
+* The visual dummies stand where they stood, now carrying the art row that names their .mdx.
+
+### Residuals recorded
+
+* `SetUnitMoveSpeed` on a world body, `GetUnitMoveSpeed` of a slowed body and of a base-less parent
+  type refuse; the engine's composition of slows over the base is not established here.
+* The item counters' creation sites (`CreateItem` + `UnitAddItemSwapped` in the exchange handlers)
+  are not dispatched, so the counters stay null in every sampled state; a read of an item the port
+  holds refuses until `CreateItem` is a dispatch answer.
+* The dummy clusters: 24 `dummy <type> carries abilities` keys and 18 `UnitAddAbility <base>` keys
+  remain, every one carrying a row with a data field (`AHbz` Blizzard actives, `AIsx` attack-speed
+  rows, `AHad`/`ANab`/`Aprg`/`ANst`/... payloads, the unlisted `Agho`), plus `UnitCountBuffsEx`,
+  the `carrionswarm`/`thunderbolt` orders, `SetUnitX`/`ShowUnit`/`SetUnitFacingTimed` of a world
+  body, `CreateUnitAtLoc` of a null location and the tech reads.
+* The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
+  violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
+  measurement, as at every checkpoint since 22.
