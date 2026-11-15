@@ -594,20 +594,22 @@ pub const MORPH_ORDER: &str = "metamorphosis";
 
 /// One level of an `AEme` row: the two unit types it swaps between and its timing.
 ///
-/// Field ids (`war3map.w3a`): `Eme1` and `Emeu` are the row's two form units - the object editor's
-/// "Data - Alternate Form Unit"/"Data - Normal Form Unit" pair (`docs/engine-external-evidence.md`,
-/// `engine-external:metamorphosis-forms`) - `ahdu`/`adur` are its "Duration - Hero"/"Duration -
-/// Normal" numbers, and `amcs` its mana cost.
+/// Field ids (`war3map.w3a`): `Eme1` is the row's **normal** form unit and `Emeu` its **alternate**
+/// form (`docs/engine-external-evidence.md`, `engine-external:metamorphosis-forms`), `ahdu`/`adur`
+/// its "Duration - Hero"/"Duration - Normal" numbers and `amcs` its mana cost (`Eme2` is the morph
+/// flags, `Eme3` the altitude-adjustment duration, `Eme4` the landing delay and `Eme5` the alternate
+/// form's hit-point bonus).
 ///
-/// Which of the two fields is the "alternate" and which the "normal" form is left unnamed on
-/// purpose (`form_a`/`form_b`): the map's own table (`Zco` `:13080-:13106`, `Co` `:85544-:85550`) is a
-/// symmetric pair, and so is the port. A cast swaps to whichever of the pair the caster is not.
+/// A cast swaps to whichever of the pair the caster is not: from the normal form it becomes the
+/// alternate form, and from the alternate form it is the revert. Both sides are what the map's own
+/// table holds (`Zco` `:13080-:13106`, `Co` `:85544-:85550`, a symmetric pair), and the map's forms
+/// carry the row on both sides, which is why the symmetric swap is all the port needs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MorphLevel {
-    /// `Eme1`@level.
-    pub form_a: i32,
-    /// `Emeu`@level.
-    pub form_b: i32,
+    /// `Eme1`@level: the normal form unit.
+    pub normal: i32,
+    /// `Emeu`@level: the alternate form unit.
+    pub alternate: i32,
     /// `ahdu`@level: how long the other form lasts; 0 means until the ability is used again
     /// (`engine-external:metamorphosis-forms`).
     pub duration: f32,
@@ -1524,15 +1526,20 @@ impl WorldHost<'_> {
     ///   `metamorphosis` order, and an order for an ability the unit does not carry returns false
     ///   (`engine-external:metamorphosis-forms`). So a body without an `AEme` row answers
     ///   `Ok(false)` - the cast does not happen, and the script's `fPt` (`:5224`) runs anyway.
-    /// * The cast swaps the unit's type to the **other form of that row's pair** (`Eme1`/`Emeu`,
-    ///   `[`MorphLevel::form_a`]`/`[`MorphLevel::form_b`]`). The map's own table of pairs (`Zco`
-    ///   `:13080-:13106`, `Co` `:85544-:85550`) is symmetric, and six of the seven caster types are
-    ///   on the `Eme1` side, so the pair is all the port needs: a caster whose type is neither is
-    ///   unmodelled rather than guessed.
+    /// * The cast swaps the unit's type to the **other side of that row's pair** ([`MorphLevel::normal`]
+    ///   `Eme1` / [`MorphLevel::alternate`] `Emeu`): from the normal form it becomes the alternate
+    ///   form for the row's duration, and from the alternate form the cast is the revert. The map's
+    ///   own table of pairs (`Zco` `:13080-:13106`, `Co` `:85544-:85550`) is symmetric and its forms
+    ///   carry the row on both sides, so the pair is all the port needs: a caster whose type is
+    ///   neither is unmodelled rather than guessed. Six of the seven caster types are the `Eme1`
+    ///   side, i.e. the normal form morphing into its alternate form.
     /// * The other form lasts `ahdu@level` seconds; **0 means until the ability is used again**
     ///   (`engine-external:metamorphosis-forms`). `adur` is the take-off hold - how long the unit
-    ///   stands before the swap - not the morph's length; every one of the map's 16 rows sets it to
-    ///   0, so a nonzero one is unmodelled instead of being treated as a duration.
+    ///   stands before the swap, not the morph's length; every one of the map's 16 rows sets it to
+    ///   0, so a nonzero one is unmodelled instead of being treated as a duration. A caster that is
+    ///   not a hero-type is unmodelled too: `ahdu` is the field both readings of the row give the
+    ///   morph's length only for a hero (`engine-external:hive-hero-rawcode-case` is the port's rule
+    ///   for which rawcodes are heroes), and every caster in this map's sampled handlers is one.
     /// * The cast costs `amcs@level` mana. With less mana than that the engine refuses the order
     ///   (false); with enough it pays it, so the body's mana is written through [`Effect::Mana`].
     /// * The new form brings its own abilities on top of the unit's own (`SpellLayer::forms`): the
@@ -1560,6 +1567,12 @@ impl WorldHost<'_> {
         let Some((ability, level)) = held else {
             return Ok(Value::Bool(false));
         };
+        // `ahdu` is the field that carries the morph's length for a hero-type caster; a non-hero
+        // caster's row would need the engine's other duration rule, which this port has not read, so
+        // it rolls back instead of borrowing the hero number.
+        if !crate::hero::is_hero_id(&rawcode(type_now)) {
+            return Err(VmError::Unsupported(format!("metamorphosis of a non-hero body ({})", rawcode(type_now))));
+        }
         let spec = self.morphs.get(&ability).cloned().expect("a morph row");
         if spec.order != MORPH_ORDER {
             // A row that renames its order would answer a different string; the port has not read
@@ -1570,10 +1583,10 @@ impl WorldHost<'_> {
         if lv.take_off > 0.0 {
             return Err(VmError::Unsupported(format!("metamorphosis with a take-off hold of {}", lv.take_off)));
         }
-        let to = if type_now == lv.form_a {
-            lv.form_b
-        } else if type_now == lv.form_b {
-            lv.form_a
+        let to = if type_now == lv.normal {
+            lv.alternate
+        } else if type_now == lv.alternate {
+            lv.normal
         } else {
             return Err(VmError::Unsupported(format!("metamorphosis from {} outside its own pair", rawcode(type_now))));
         };

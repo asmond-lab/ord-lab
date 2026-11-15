@@ -2920,8 +2920,8 @@ fn spell_morphs(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::MorphSpec>
                         .unwrap_or(0)
                 };
                 MorphLevel {
-                    form_a: form("Eme1"),
-                    form_b: form("Emeu"),
+                    normal: form("Eme1"),
+                    alternate: form("Emeu"),
                     duration: num("ahdu", l, 0.0),
                     take_off: num("adur", l, 0.0),
                     cost: num("amcs", l, 0.0),
@@ -2941,7 +2941,7 @@ fn spell_morph_forms(units: &UnitFields, morphs: &BTreeMap<i32, crate::spell::Mo
     let mut out: BTreeMap<i32, BTreeMap<i32, i32>> = BTreeMap::new();
     for spec in morphs.values() {
         for level in &spec.levels {
-            for form in [level.form_a, level.form_b] {
+            for form in [level.normal, level.alternate] {
                 if form == 0 || out.contains_key(&form) {
                     continue;
                 }
