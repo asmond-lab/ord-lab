@@ -6335,9 +6335,12 @@ mod tests {
         assert_eq!(map.spell_collision("e032"), Some(0.0), "the projectile dummy the 60-unit test chases");
         assert_eq!(map.spell_collision("e01J"), Some(0.0));
         assert_eq!(map.spell_collision("h0A1"), Some(15.0), "a body's own `ucol`");
-        // `hpea` is one of the 22 types whose row leaves `ucol` alone: its parent's `collision`.
-        assert_eq!(map.spell_collision("hpea"), Some(16.0), "the parent's `collision`");
+        // `h0C8` is one of the 22 types whose row leaves `ucol` alone: its parent's `collision`.
         assert_eq!(map.spell_collision("h0C8"), Some(32.0), "a `hrif` child with no `ucol`");
+        // An in-place entry (`hpea`'s parent is itself) whose standard row is not one of the 16
+        // bases the map's own types derive from has no row here: the read rolls back rather than
+        // guessing the standard unit's collision.
+        assert_eq!(map.spell_collision("hpea"), None, "an in-place entry off the 16 bases");
         assert_eq!(map.spell_collision("zzzz"), None, "a type with no row and no known parent");
 
         let units = sample_world(layer, "h013", false);
