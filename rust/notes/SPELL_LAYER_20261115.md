@@ -1327,11 +1327,12 @@ not inside the sample's 30 s window). A world body keeps refusing it, the checkp
 split: a body's facing is the episode's geometry. The `duration` argument is a turn interpolation the
 port does not animate.
 
-### The measurement (probe run 43728761165, full crate run 43728975865)
+### The measurement (probe runs 43728761165 and 43730492143, full crate run 43731982128)
 
 * The 400-dispatch sample goes **92 -> 146** (checkpoint 29's number to checkpoint 30's), `added` =
   the 41 named in [`SAMPLED_CLEAN`]'s note, `dropped=[]`. `H0BX` and `H0BY` - the batch's item 1 - are
-  among them, as are `h048`/`h08F` (the `e068`-cluster) and the four `xPF` bodies.
+  among them, as are `h048`/`h08F` (the `e068`-cluster) and the four `xPF` bodies. Lever 4 then adds
+  `h087` and `h0B7`, for **148**.
 * The **checkpoint-29 column of the same run reads 105, not 92**: the ability tables (`casts`,
   `dummy_kits`, the presented `uabi`) are not behind a [`Caps`] field - the shape checkpoint 17's four
   bases also had - so the 34 `AUin`-only dummy types open under *every* configuration, and 13
@@ -1344,10 +1345,16 @@ port does not animate.
   likewise, `IssueImmediateOrder berserk to a world unit` appears for the first time (**not**
   modelled - a body's Berserk needs an attack-speed term the port does not apply), and `ShowUnit of a
   world unit` stays where checkpoint 29 left it (3 mentions).
-* Two pins moved, both honestly:
+* Three pins moved, all honestly:
   * `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` - `H0BK` reached
     `timer:SetUnitFacingTimed` in the episode's 600-tick run, which is why lever 4 exists; it is clean
-    again.
+    again. The test's "a dispatched handler never rolls back" invariant was **narrowed to a pinned
+    set**: a 400-dispatch sample cannot promise what a 600-tick episode reaches, and exactly one
+    handler now goes further than the sample - `h0A1` (`Wmt` :32380), which writes `A04Q` on a body
+    that is not the stage (the stage's damage-taken row; on another body it is only a marker level,
+    and the port refuses it there) and gives a dummy an `A141` base the port does not model. Both are
+    pinned with their counts, so a new one cannot appear unnoticed, and the `with_timers` (78) and
+    `with_buffs` (55) lists were re-measured.
   * `scenarios::a0ii::a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed` - its
     A0IW half counted a whole round's `combat_log` entries, and since `h05C`'s own handler now runs
     (`xQo` :76893, `UnitDamagePointLoc` 250000 in 650 plus the delayed `IHo`) that log carries the
@@ -1355,9 +1362,12 @@ port does not animate.
     bonus still applied). It reads the cooldown one attack spends instead, one round-advance in, the
     way `episode::tests::one_piece_attack_speed_aura_shortens_the_attack_interval` does: the ratio is
     the row's `1 + Isx1 = 1.25`.
-* Full `or-ordr-core` suite green after the two: **334 passed, 0 failed, 10 ignored** (checkpoint
-  29's 328 plus this checkpoint's three layer tests and three episode/scenario pins, and one more
-  ignored report).
+* Full `or-ordr-core` suite green after the two: **332 passed, 0 failed, 11 ignored** (checkpoint
+  29's 328 plus this checkpoint's four new tests - the targeted-as table, the bear-form pair with the
+  `A0V8` read, the inferno cast, and
+  `episode::tests::an_a0iw_carrier_spends_a_quarter_shorter_cooldown`, which took over the A0IW
+  claim the scenario test could no longer make - and one more ignored report); full crate run
+  43731982128.
 
 ### Inside an episode
 
