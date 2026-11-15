@@ -4210,8 +4210,13 @@ mod tests {
 /// ```
 #[cfg(test)]
 mod cp27_probe {
-    use super::tests::{layer_for_tests, sample_handler_with};
+    use super::tests::sample_handler_with;
     use super::*;
+    use crate::episode::MapData;
+
+    fn layer_for_tests() -> &'static SpellLayer {
+        MapData::global().expect("map").spell_layer().expect("spell layer")
+    }
 
     /// The 400-dispatch sample under [`Caps::CP27`] against [`Caps::CP26`], with every rollback the
     /// handlers that are still not clean stop on. Panics with the summary so a CI log carries the
