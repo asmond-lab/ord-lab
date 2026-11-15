@@ -16,6 +16,8 @@ or-ordr-learn.workspace = true
 # (the workspace dependency policy keeps `w3grs` out of the learner), so the CLI is the only place
 # that sees a replay file.
 replay-probe = { path = "../replay-probe" }
+# `train-mlp` / `eval-mlp`: the neural lane. The linear lane and the BC pipeline do not depend on it.
+or-ordr-mlp.workspace = true
 # `--threads`: the CLI owns the pool so the flag controls it, not rayon's global default.
 rayon = "1"
 # `play`: the manual GUI. eframe/egui is pure-Rust and needs no system SDK beyond what

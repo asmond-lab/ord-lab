@@ -54,7 +54,9 @@ longer in the repository.
 ```
 crates/or-ordr-core/   simulator: JASS semantics, shared-OI stream, citations, map rules, env
 crates/or-ordr-learn/  linear softmax policy, CEM, REINFORCE, BC, six-stage curriculum
-crates/or-ordr-cli/    audit, golden, diff, episode, train, eval, play, status, replay-timeline, train-bc
+crates/or-ordr-mlp/    MLP policy/value net: BC pretraining + PPO, CPU rollouts, WGPU updates
+crates/or-ordr-cli/    audit, golden, diff, episode, train, eval, play, status,
+                       replay-timeline, train-bc, train-mlp, eval-mlp
 crates/replay-probe/   .w3g replay order tallies and timeline extraction (w3grs)
 oracle/                frozen golden fixtures (JSON) and their provenance notes
 notes/                 FOUNDATION, spell-layer, and scope-gap notes
@@ -113,16 +115,43 @@ already map to an action; the rest are `H0AO`..`H0AU`, items the port has no han
 run from producing a clear rate: `audit::require_eval_ready` refuses `easy` (3 families not full),
 exactly as it refuses `train`.
 
+## Neural lane (GPU MLP + PPO)
+
+`crates/or-ordr-mlp` is a second learner beside the linear one: a 1043 -> 128 -> 64 -> 1 MLP with a
+value head, behaviour cloning from an action log, and PPO, with rollouts on the CPU (`--threads`) and
+gradient updates on the GPU. It shares the linear lane's `feature_vector`, its reward (the map's
+win/loss only) and its seed and difficulty gates, and it never reads or writes a linear checkpoint.
+
+```sh
+cargo run -p or-ordr-cli -- train-mlp --difficulty easy --updates 50 --device auto --out mlp.json
+cargo run -p or-ordr-cli -- eval-mlp --policy mlp.json --seed-start 3000 --episodes 20 --selection argmax
+```
+
+`--device auto` uses the RTX 3080 Ti through WGPU (Vulkan/DX12, no CUDA Toolkit) and falls back to
+the pure-Rust `NdArray` backend when no adapter answers, which is what CI and the unit tests run on.
+Full design, PPO objective and checkpoint format: `notes/GPU_MLP_PPO_20261115.md`.
+
+The two BC entries are different tools and do not share a checkpoint: `train-bc` clones the linear
+policy from a `.w3g` order corpus (session A), `train-mlp --bc-dataset` warm-starts the MLP from a
+JSON-lines action log (session B, see `--dump-actions`).
+
 ## Dependency policy
 
 No async runtime, no `rand`, no `ndarray`. The RNG is the map's own LCG, hand-written, because a
 differently-seeded stream anywhere breaks parity with the frozen fixtures. Allowed crates are
 `serde` + `serde_json`, `clap`, and `thiserror`, pinned exactly.
 
-`w3grs` is the one exception, and it stays inside `crates/replay-probe/`: that crate reads a `.w3g`
-replay and nothing else does. The learner takes extracted orders (`ReplayOrder`) and never a parser
-dependency, and `or-ordr-cli` depends on `replay-probe`'s library for `replay-timeline`/`train-bc`,
-so the parser cannot leak into `or-ordr-core` or `or-ordr-learn`.
+Two documented exceptions, each confined to one crate:
+
+- `w3grs` stays inside `crates/replay-probe/`: that crate reads a `.w3g` replay and nothing else
+  does. The learner takes extracted orders (`ReplayOrder`) and never a parser dependency, and
+  `or-ordr-cli` depends on `replay-probe`'s library for `replay-timeline`/`train-bc`, so the parser
+  cannot leak into `or-ordr-core` or `or-ordr-learn`.
+- `burn` (`=0.21.0`, `default-features = false`, features `std`, `ndarray`, `wgpu`, `autodiff`) for
+  the neural lane. It is the only way to reach the GPU from pure Rust without a CUDA Toolkit, and it
+  is confined to `or-ordr-mlp`: the simulator, the linear learner, the BC pipeline and their parity
+  tests do not depend on it. `burn` keeps its own RNG for weight initialisation; nothing in this
+  workspace's parity paths consumes it.
 
 ## Fidelity notes
 

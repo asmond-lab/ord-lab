@@ -1,0 +1,26 @@
+[package]
+name = "or-ordr-mlp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Burn-backed MLP policy/value network: BC pretraining + PPO with CPU rollouts and GPU (WGPU) updates."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+or-ordr-core.workspace = true
+or-ordr-learn.workspace = true
+rayon = "1"
+# `default-features = false` on purpose: the umbrella `default` set pulls `burn-train` (and its
+# egui/winit metrics UI) plus every optional backend. The four features below are exactly the ones
+# this crate needs, so the dependency tree stays small enough for `cargo test --workspace` on a
+# GPU-less CI runner (`ndarray`) and still ships the RTX 3080 Ti path (`wgpu` -> Vulkan/DX12).
+burn = { version = "=0.21.0", default-features = false, features = [
+    "std",
+    "ndarray",
+    "wgpu",
+    "autodiff",
+] }

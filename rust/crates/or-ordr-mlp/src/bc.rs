@@ -1,0 +1,442 @@
+//! Behaviour cloning: cross-entropy on a recorded action log.
+//!
+//! The dataset is a JSON-lines file of *episodes*, one per line:
+//!
+//! ```json
+//! {"difficulty":"easy","seed":2000,"actions":["advance","buy_supply","advance"]}
+//! ```
+//!
+//! The actions are replayed through the same seeded simulator the trainer uses, which reconstructs
+//! the exact legal set and feature rows each decision had, so the dataset only has to carry the
+//! action tokens — not 1,043 floats per decision. A token that is not legal at its step ends that
+//! episode and is counted as skipped: the file may come from a different build, and silently
+//! shifting the remaining targets by one decision would teach the wrong action.
+//!
+//! BC is **opt-in warm start**. It is not the promotion path and it is not a designer prior unless a
+//! caller runs it: `train-mlp` runs PPO alone when no dataset is given.
+
+use std::path::Path;
+
+use burn::module::AutodiffModule;
+use burn::optim::AdamConfig;
+use burn::prelude::*;
+use burn::tensor::backend::AutodiffBackend;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use or_ordr_learn::{feature_vector, Lcg, Sim};
+
+use crate::batch::{build_payload, StepSample};
+use crate::net::{Checkpoint, CpuAutodiff, GpuAutodiff, ParamRow, PolicyValueNet, TrainProvenance};
+use crate::ppo::bc_loss_once;
+use crate::{MlpError, ResolvedDevice};
+
+/// One recorded episode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionLog {
+    #[serde(default)]
+    pub difficulty: String,
+    pub seed: u64,
+    pub actions: Vec<String>,
+}
+
+/// Load a JSON-lines action log; blank lines are skipped, a malformed line is refused with its
+/// number so the file can be fixed.
+pub fn load_action_log(path: &Path) -> Result<Vec<ActionLog>, MlpError> {
+    let text = std::fs::read_to_string(path)?;
+    let mut logs = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let log: ActionLog = serde_json::from_str(line).map_err(|error| {
+            MlpError::Config(format!(
+                "{}:{} is not an action-log line ({error})",
+                path.display(),
+                number + 1
+            ))
+        })?;
+        logs.push(log);
+    }
+    if logs.is_empty() {
+        return Err(MlpError::NoSamples(format!(
+            "{} holds no episodes",
+            path.display()
+        )));
+    }
+    Ok(logs)
+}
+
+/// Behaviour-cloning hyper-parameters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BcConfig {
+    pub learning_rate: f64,
+    pub epochs: usize,
+    pub minibatch: usize,
+    pub seed: u64,
+}
+
+impl Default for BcConfig {
+    fn default() -> Self {
+        Self {
+            learning_rate: 1.0e-3,
+            epochs: 3,
+            minibatch: 64,
+            seed: 0x0b_c0_11_ec_7e,
+        }
+    }
+}
+
+impl BcConfig {
+    pub fn validate(&self) -> Result<(), MlpError> {
+        if !(self.learning_rate.is_finite() && self.learning_rate > 0.0) {
+            return Err(MlpError::Config(
+                "--bc-lr must be a positive finite number".to_owned(),
+            ));
+        }
+        if self.epochs == 0 {
+            return Err(MlpError::Config("--bc-epochs must be >= 1".to_owned()));
+        }
+        if self.minibatch == 0 {
+            return Err(MlpError::Config("--bc-batch must be >= 1".to_owned()));
+        }
+        Ok(())
+    }
+}
+
+/// What a BC pass measured.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BcReport {
+    pub device: String,
+    pub episodes: usize,
+    pub skipped_episodes: usize,
+    pub samples: usize,
+    pub epochs: usize,
+    /// Cross-entropy per epoch, in order: the number that must fall.
+    pub loss_by_epoch: Vec<f64>,
+    /// Target-action accuracy per epoch, measured on the same data it trained on (a fitting check,
+    /// not a generalisation claim).
+    pub accuracy_by_epoch: Vec<f64>,
+}
+
+impl BcReport {
+    pub fn first_loss(&self) -> f64 {
+        self.loss_by_epoch.first().copied().unwrap_or(f64::NAN)
+    }
+
+    pub fn last_loss(&self) -> f64 {
+        self.loss_by_epoch.last().copied().unwrap_or(f64::NAN)
+    }
+}
+
+/// Replay one log into decisions.
+///
+/// Returns `None` when a token is not legal at its step: a partial replay would label the following
+/// decisions with the previous state's actions.
+fn replay<S: Sim>(sim: &mut S, log: &ActionLog) -> (Vec<StepSample>, bool) {
+    sim.reset(log.seed);
+    let mut samples = Vec::with_capacity(log.actions.len());
+    for token in log.actions.iter() {
+        let observation = sim.observe();
+        let legal = sim.legal_actions();
+        let Some(index) = legal.iter().position(|action| action.as_str() == token) else {
+            return (Vec::new(), true);
+        };
+        let rows: Vec<Vec<f32>> = legal
+            .iter()
+            .map(|action| {
+                feature_vector(&observation, action)
+                    .iter()
+                    .map(|value| *value as f32)
+                    .collect()
+            })
+            .collect();
+        samples.push(StepSample {
+            rows,
+            chosen: index,
+            chosen_token: token.clone(),
+            // BC does not use the behaviour policy's numbers: the target is the recorded action.
+            log_prob: 0.0,
+            value: 0.0,
+            episode_return: 0.0,
+            round: observation.round.max(0.0) as u32,
+            usable: true,
+        });
+        let outcome = sim.step(legal[index].clone());
+        if outcome.done {
+            break;
+        }
+    }
+    (samples, false)
+}
+
+/// Train the policy head by cross-entropy on recorded actions.
+pub fn train_bc<S, F>(
+    logs: &[ActionLog],
+    config: &BcConfig,
+    device: &ResolvedDevice,
+    init: Option<&Checkpoint>,
+    make: F,
+) -> Result<(Checkpoint, BcReport), MlpError>
+where
+    S: Sim + Send,
+    F: Fn(u64) -> S + Sync,
+{
+    config.validate()?;
+    let collected: Vec<(Vec<StepSample>, bool)> = logs
+        .par_iter()
+        .map(|log| {
+            let mut sim = make(log.seed);
+            replay(&mut sim, log)
+        })
+        .collect();
+    let mut samples: Vec<StepSample> = Vec::new();
+    let mut skipped_episodes = 0usize;
+    for (mut episode, skipped) in collected {
+        if skipped {
+            skipped_episodes += 1;
+            continue;
+        }
+        samples.append(&mut episode);
+    }
+    if samples.is_empty() {
+        return Err(MlpError::NoSamples(
+            "every recorded episode was refused: no action in the log is legal on this build"
+                .to_owned(),
+        ));
+    }
+    match device {
+        ResolvedDevice::Cpu => train_bc_with::<CpuAutodiff>(
+            &samples,
+            logs.len(),
+            skipped_episodes,
+            config,
+            "cpu (ndarray)",
+            init,
+        ),
+        ResolvedDevice::Gpu { adapter } => train_bc_with::<GpuAutodiff>(
+            &samples,
+            logs.len(),
+            skipped_episodes,
+            config,
+            &format!("gpu (wgpu): {adapter}"),
+            init,
+        ),
+    }
+}
+
+fn train_bc_with<B: AutodiffBackend>(
+    samples: &[StepSample],
+    episodes: usize,
+    skipped_episodes: usize,
+    config: &BcConfig,
+    device_label: &str,
+    init: Option<&Checkpoint>,
+) -> Result<(Checkpoint, BcReport), MlpError> {
+    let device = Device::<B>::default();
+    let mut model: PolicyValueNet<B> = match init {
+        Some(checkpoint) => PolicyValueNet::from_params(&checkpoint.params, &device)?,
+        None => PolicyValueNet::new(&device),
+    };
+    let mut optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
+    let mut rng = Lcg::new(config.seed);
+    let mut loss_by_epoch = Vec::with_capacity(config.epochs);
+    let mut accuracy_by_epoch = Vec::with_capacity(config.epochs);
+
+    for _epoch in 0..config.epochs {
+        let mut order: Vec<usize> = (0..samples.len()).collect();
+        for index in (1..order.len()).rev() {
+            let pick = (rng.next_u64() % (index as u64 + 1)) as usize;
+            order.swap(index, pick);
+        }
+        let mut losses = Vec::new();
+        let mut correct = 0usize;
+        let mut counted = 0usize;
+        for chunk in order.chunks(config.minibatch) {
+            let batch: Vec<&StepSample> = chunk.iter().map(|index| &samples[*index]).collect();
+            let payload = build_payload(&batch)?;
+            // The value head is not trained by BC: there is no reward in an action log, and a
+            // fabricated one would be exactly the designer signal the learning contract forbids.
+            let (next_model, loss) = bc_loss_once(
+                model,
+                &mut optimizer,
+                &payload,
+                config.learning_rate,
+                &device,
+            )?;
+            model = next_model;
+            losses.push(loss);
+            if let Some(accuracy) = batch_accuracy(&model.clone().valid(), &payload) {
+                correct += (accuracy * payload.batch as f64).round() as usize;
+                counted += payload.batch;
+            }
+        }
+        loss_by_epoch.push(if losses.is_empty() {
+            f64::NAN
+        } else {
+            losses.iter().sum::<f64>() / losses.len() as f64
+        });
+        accuracy_by_epoch.push(if counted == 0 {
+            f64::NAN
+        } else {
+            correct as f64 / counted as f64
+        });
+    }
+
+    let params: Vec<ParamRow> = model.clone().valid().params();
+    let mut provenance = TrainProvenance::now("train-mlp --bc");
+    provenance.episodes = episodes;
+    provenance.bc_episodes = episodes;
+    provenance.bc_epochs = config.epochs;
+    provenance.device = device_label.to_owned();
+    let checkpoint = Checkpoint::new(params, provenance);
+    Ok((
+        checkpoint,
+        BcReport {
+            device: device_label.to_owned(),
+            episodes,
+            skipped_episodes,
+            samples: samples.len(),
+            epochs: config.epochs,
+            loss_by_epoch,
+            accuracy_by_epoch,
+        },
+    ))
+}
+
+/// How often the argmax of the current policy matches the recorded action.
+fn batch_accuracy<B: Backend>(model: &PolicyValueNet<B>, payload: &crate::Payload) -> Option<f64> {
+    let device = Device::<B>::default();
+    let [batch, actions, width] = payload.shape();
+    let rows: Tensor<B, 3> = Tensor::from_data(
+        TensorData::new(payload.rows.clone(), [batch, actions, width]),
+        &device,
+    );
+    let logits = model.logits(rows).reshape([batch, actions]);
+    let pad: Tensor<B, 2, Bool> = Tensor::from_bool(
+        TensorData::new(payload.pad.clone(), [batch, actions]),
+        &device,
+    );
+    let logits = logits.mask_fill(pad, -1.0e9f32);
+    let values = logits.into_data().convert::<f32>().to_vec::<f32>().ok()?;
+    if values.len() != batch * actions {
+        return None;
+    }
+    let mut correct = 0usize;
+    for row in 0..batch {
+        let base = row * actions;
+        let mut best = 0usize;
+        for column in 0..actions {
+            if values[base + column] > values[base + best] {
+                best = column;
+            }
+        }
+        if best == payload.chosen[row] {
+            correct += 1;
+        }
+    }
+    Some(correct as f64 / batch as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use or_ordr_learn::{ActionId, Observation, Sim, StepInfo, StepResult};
+
+    /// Two real action tokens, always one decision: the log tells the policy which one to prefer.
+    ///
+    /// The tokens are real ones (`advance`, `buy_supply`) because `feature_vector` marks the action
+    /// kind with a one-hot: two made-up tokens would produce two identical all-zero rows, every
+    /// logit would stay equal, and the cross-entropy would sit at `ln 2` no matter what the weights
+    /// did. That is a property of the feature map, not of the learner, and the test has to respect it.
+    struct TwoWay;
+    impl Sim for TwoWay {
+        fn observe(&mut self) -> Observation {
+            Observation {
+                gold: 250.0,
+                wood: 4.0,
+                round: 3.0,
+                ..Observation::default()
+            }
+        }
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            vec![ActionId::from("advance"), ActionId::from("buy_supply")]
+        }
+        fn step(&mut self, _action: ActionId) -> StepResult {
+            StepResult {
+                reward: 0.0,
+                done: true,
+                info: StepInfo {
+                    accepted: true,
+                    won: false,
+                    lost: false,
+                },
+            }
+        }
+        fn reset(&mut self, _seed: u64) {}
+    }
+
+    fn logs(count: usize) -> Vec<ActionLog> {
+        (0..count)
+            .map(|index| ActionLog {
+                difficulty: "easy".to_owned(),
+                seed: 2000 + index as u64,
+                actions: vec!["buy_supply".to_owned()],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cross_entropy_falls_and_the_accuracy_rises_on_a_fixed_target() {
+        let config = BcConfig {
+            epochs: 8,
+            minibatch: 8,
+            learning_rate: 1.0e-2,
+            ..BcConfig::default()
+        };
+        let (_checkpoint, report) =
+            train_bc(&logs(16), &config, &ResolvedDevice::Cpu, None, |_seed| {
+                TwoWay
+            })
+            .expect("bc");
+        assert_eq!(report.samples, 16);
+        assert_eq!(report.skipped_episodes, 0);
+        assert!(
+            report.last_loss() < report.first_loss(),
+            "loss must fall: {:?}",
+            report.loss_by_epoch
+        );
+        assert!(
+            report.accuracy_by_epoch.last().copied().unwrap_or(0.0) >= 0.9,
+            "accuracy {:?}",
+            report.accuracy_by_epoch
+        );
+    }
+
+    #[test]
+    fn an_illegal_token_skips_its_episode_instead_of_shifting_the_labels() {
+        let mut bad = logs(4);
+        bad[1].actions = vec!["not_an_action".to_owned()];
+        let config = BcConfig {
+            epochs: 1,
+            ..BcConfig::default()
+        };
+        let (_checkpoint, report) =
+            train_bc(&bad, &config, &ResolvedDevice::Cpu, None, |_seed| TwoWay).expect("bc");
+        assert_eq!(report.skipped_episodes, 1);
+        assert_eq!(report.samples, 3);
+    }
+
+    #[test]
+    fn an_empty_log_file_is_refused() {
+        let logs: Vec<ActionLog> = Vec::new();
+        let config = BcConfig {
+            epochs: 1,
+            ..BcConfig::default()
+        };
+        let error =
+            train_bc(&logs, &config, &ResolvedDevice::Cpu, None, |_seed| TwoWay).unwrap_err();
+        assert!(matches!(error, MlpError::NoSamples(_)));
+    }
+}

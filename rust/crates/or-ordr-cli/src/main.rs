@@ -26,6 +26,14 @@ use or_ordr_learn::{
     backend_status, AdvantageScale, BanditSim, Baseline, DifficultyLabel, EvalSpec,
     LinearSoftmaxPolicy, ReinforceConfig, Stage, TrainSpec,
 };
+// The neural lane. Nothing here is reachable from `train`/`eval`: the linear checkpoint format and
+// the MLP checkpoint format are different files with different kinds, and neither loader accepts
+// the other.
+use or_ordr_mlp::{
+    load_action_log, resolve_device, run_eval as run_eval_mlp, train_bc, train_ppo, ActionLog,
+    BcConfig, Checkpoint as MlpCheckpoint, DeviceRequest, EvalSpec as MlpEvalSpec, MlpTrainSpec,
+    PpoConfig,
+};
 // Not re-exported by the crate root; `eval` is public. `run_episode` stays serial (one seed), and
 // `train`/`eval` take the threaded entry points so `--threads` controls them.
 use or_ordr_learn::eval::{
@@ -366,6 +374,100 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Train the MLP policy/value network: PPO on the map's win/loss, optional BC warm start.
+    ///
+    /// Same seed bands and same difficulty ordering gate as `train`. The rollouts run on the CPU
+    /// over `--threads`, the gradient updates run on `--device` (`auto` picks the RTX 3080 Ti when
+    /// WGPU answers and falls back to the CPU elsewhere).
+    TrainMlp {
+        /// Map difficulty: English identifier or the map's Korean label.
+        #[arg(long, default_value = "easy")]
+        difficulty: String,
+        /// First train seed; the band must stay inside `2000..3000`.
+        #[arg(long, default_value_t = 2000)]
+        seed_start: u64,
+        /// How many train seeds to cycle through.
+        #[arg(long, default_value_t = 20)]
+        episodes: usize,
+        /// PPO updates; each one collects `--episodes-per-update` fresh episodes.
+        #[arg(long, default_value_t = 50)]
+        updates: usize,
+        /// Episodes rolled out per update (the CPU fan-out width of one update).
+        #[arg(long, default_value_t = 4)]
+        episodes_per_update: usize,
+        /// `auto` (GPU when WGPU answers, else CPU), `gpu`, or `cpu`.
+        #[arg(long, default_value = "auto")]
+        device: String,
+        #[arg(long, default_value_t = 0.0003)]
+        lr: f64,
+        /// PPO clip range `ε`; must be in `(0, 1)`.
+        #[arg(long, default_value_t = 0.2)]
+        clip: f64,
+        /// Passes over each collected batch.
+        #[arg(long, default_value_t = 4)]
+        epochs: usize,
+        #[arg(long, default_value_t = 64)]
+        minibatch: usize,
+        #[arg(long, default_value_t = 0.5)]
+        value_coef: f64,
+        /// Entropy bonus. `0.0` by default: the training signal stays the map's win/loss.
+        #[arg(long, default_value_t = 0.0)]
+        entropy_coef: f64,
+        /// Step cap per episode; a capped episode is truncated and never trains.
+        #[arg(long, default_value_t = 1200)]
+        max_steps: usize,
+        /// Rollout threads.
+        #[arg(long, default_value_t = DEFAULT_THREADS)]
+        threads: usize,
+        /// JSON-lines action log to behaviour-clone before PPO (opt-in warm start).
+        #[arg(long)]
+        bc_dataset: Option<PathBuf>,
+        #[arg(long, default_value_t = 3)]
+        bc_epochs: usize,
+        #[arg(long, default_value_t = 0.001)]
+        bc_lr: f64,
+        /// Continue from an MLP checkpoint instead of a fresh initialisation.
+        #[arg(long)]
+        init: Option<PathBuf>,
+        /// Where to write the trained MLP checkpoint.
+        #[arg(long)]
+        out: PathBuf,
+        /// Prior evaluation log (JSONL) proving every lower difficulty passed.
+        #[arg(long)]
+        prior_log: Option<PathBuf>,
+        /// Also write the trained policy's own play-through as a BC-format action log.
+        #[arg(long)]
+        dump_actions: Option<PathBuf>,
+    },
+    /// Evaluate an MLP checkpoint and emit a JSON-lines log plus a clear-rate summary.
+    EvalMlp {
+        /// MLP checkpoint produced by `train-mlp`.
+        #[arg(long)]
+        policy: PathBuf,
+        #[arg(long, default_value = "easy")]
+        difficulty: String,
+        /// The final holdout is `3000..=3019`; model selection is `4000..=4019`.
+        #[arg(long, default_value_t = 3000)]
+        seed_start: u64,
+        #[arg(long, default_value_t = 20)]
+        episodes: usize,
+        #[arg(long, default_value_t = 1200)]
+        max_steps: usize,
+        #[arg(long, default_value_t = DEFAULT_THREADS)]
+        threads: usize,
+        /// `auto`, `gpu`, or `cpu` (the rollout itself always runs on the CPU).
+        #[arg(long, default_value = "auto")]
+        device: String,
+        /// `argmax` (the deterministic policy) or `sample`.
+        #[arg(long, default_value = "argmax")]
+        selection: String,
+        /// Record each episode's action tokens in the log.
+        #[arg(long)]
+        keep_actions: bool,
+        /// JSON-lines log destination; stdout when omitted.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Report w3u entry counts and the in-place-keying defect under both key modes.
     UnitsCount {
         /// Path to war3map.w3u.
@@ -627,6 +729,74 @@ fn main() -> Result<(), Box<dyn Error>> {
             backend: &backend,
             prior_log: prior_log.as_deref(),
             out: &out,
+        }),
+        Command::TrainMlp {
+            difficulty,
+            seed_start,
+            episodes,
+            updates,
+            episodes_per_update,
+            device,
+            lr,
+            clip,
+            epochs,
+            minibatch,
+            value_coef,
+            entropy_coef,
+            max_steps,
+            threads,
+            bc_dataset,
+            bc_epochs,
+            bc_lr,
+            init,
+            out,
+            prior_log,
+            dump_actions,
+        } => run_train_mlp(MlpTrainArgs {
+            difficulty: &difficulty,
+            seed_start,
+            episodes,
+            updates,
+            episodes_per_update,
+            device: &device,
+            lr,
+            clip,
+            epochs,
+            minibatch,
+            value_coef,
+            entropy_coef,
+            max_steps,
+            threads,
+            bc_dataset: bc_dataset.as_deref(),
+            bc_epochs,
+            bc_lr,
+            init: init.as_deref(),
+            out: &out,
+            prior_log: prior_log.as_deref(),
+            dump_actions: dump_actions.as_deref(),
+        }),
+        Command::EvalMlp {
+            policy,
+            difficulty,
+            seed_start,
+            episodes,
+            max_steps,
+            threads,
+            device,
+            selection,
+            keep_actions,
+            out,
+        } => run_eval_mlp_command(MlpEvalArgs {
+            policy: &policy,
+            difficulty: &difficulty,
+            seed_start,
+            episodes,
+            max_steps,
+            threads,
+            device: &device,
+            selection: &selection,
+            keep_actions,
+            out: out.as_deref(),
         }),
         Command::UnitsCount { w3u } => run_units_count(&w3u),
         Command::UnitsDump { w3u, correct, out } => run_units_dump(&w3u, correct, &out),
@@ -2569,6 +2739,332 @@ fn read_prior_log(path: Option<&Path>) -> Result<Option<Vec<String>>, Box<dyn Er
     }
 }
 
+struct MlpTrainArgs<'a> {
+    difficulty: &'a str,
+    seed_start: u64,
+    episodes: usize,
+    updates: usize,
+    episodes_per_update: usize,
+    device: &'a str,
+    lr: f64,
+    clip: f64,
+    epochs: usize,
+    minibatch: usize,
+    value_coef: f64,
+    entropy_coef: f64,
+    max_steps: usize,
+    threads: usize,
+    bc_dataset: Option<&'a Path>,
+    bc_epochs: usize,
+    bc_lr: f64,
+    init: Option<&'a Path>,
+    out: &'a Path,
+    prior_log: Option<&'a Path>,
+    dump_actions: Option<&'a Path>,
+}
+
+/// `train-mlp`: PPO (with an optional BC warm start) on the neural lane.
+///
+/// Every gate the linear `train` runs runs here too, in the same order: the simulator must be
+/// runnable, the seeds must be the train split, the difficulty must be fully implemented, and the
+/// ordering rule must be satisfied by a prior holdout log. The only difference is the model and the
+/// optimiser.
+fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>> {
+    let MlpTrainArgs {
+        difficulty,
+        seed_start,
+        episodes,
+        updates,
+        episodes_per_update,
+        device,
+        lr,
+        clip,
+        epochs,
+        minibatch,
+        value_coef,
+        entropy_coef,
+        max_steps,
+        threads,
+        bc_dataset,
+        bc_epochs,
+        bc_lr,
+        init,
+        out,
+        prior_log,
+        dump_actions,
+    } = args;
+    if episodes == 0 {
+        return Err("--episodes must be greater than zero".into());
+    }
+    require_backend("ordr")?;
+    let request = DeviceRequest::parse(device)?;
+    let resolved = resolve_device(request)?;
+    let (threads, available) = resolve_threads(threads)?;
+    let difficulty = parse_difficulty(difficulty)?;
+    let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
+    or_ordr_learn::curriculum::validate_seeds(
+        &seeds,
+        Some(&or_ordr_learn::curriculum::TRAIN_SPLIT),
+    )
+    .map_err(|error| format!("train seeds rejected: {error}"))?;
+    require_family_gaps(difficulty)?;
+    let prior_lines = read_prior_log(prior_log)?;
+    let decision = or_ordr_learn::require_ordered_start(difficulty, prior_lines.as_deref(), false)?;
+    if decision.unordered {
+        eprintln!("{}", or_ordr_learn::UNORDERED_WARNING);
+    }
+    let starting = match init {
+        Some(path) => Some(MlpCheckpoint::load(path)?),
+        None => None,
+    };
+    let pool = training_pool(threads)?;
+    eprintln!(
+        "threads: {threads} of {available}; device requested {} resolved {}",
+        request.as_str(),
+        resolved.as_str()
+    );
+    if let or_ordr_mlp::ResolvedDevice::Gpu { adapter } = &resolved {
+        eprintln!("gpu: {adapter}");
+    }
+
+    // BC first, when asked: it is a warm start on the same architecture, so the PPO run then starts
+    // from a policy that already puts mass on recorded actions.
+    let mut current = starting;
+    let mut bc_report = None;
+    if let Some(dataset) = bc_dataset {
+        let logs: Vec<ActionLog> = load_action_log(dataset)?;
+        for log in &logs {
+            or_ordr_learn::validate_train_seeds(&[log.seed])
+                .map_err(|error| format!("{}: {error}", dataset.display()))?;
+        }
+        let config = BcConfig {
+            learning_rate: bc_lr,
+            epochs: bc_epochs,
+            minibatch,
+            ..BcConfig::default()
+        };
+        let (checkpoint, report) = train_bc(
+            &logs,
+            &config,
+            &resolved,
+            current.as_ref(),
+            |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+        )?;
+        println!(
+            "bc: {} episodes ({} skipped) / {} decisions, {} epochs, ce {:.4} -> {:.4}, accuracy {:.3} -> {:.3} on {}",
+            report.episodes,
+            report.skipped_episodes,
+            report.samples,
+            report.epochs,
+            report.first_loss(),
+            report.last_loss(),
+            report.accuracy_by_epoch.first().copied().unwrap_or(f64::NAN),
+            report.accuracy_by_epoch.last().copied().unwrap_or(f64::NAN),
+            report.device
+        );
+        current = Some(checkpoint);
+        bc_report = Some(report);
+    }
+
+    let spec = MlpTrainSpec {
+        difficulty,
+        seeds: seeds.clone(),
+        episodes_per_update,
+        updates,
+        max_steps,
+    };
+    let config = PpoConfig {
+        learning_rate: lr,
+        clip,
+        epochs,
+        minibatch,
+        value_coef,
+        entropy_coef,
+        ..PpoConfig::default()
+    };
+    let (checkpoint, report) = train_ppo(
+        &spec,
+        &config,
+        &pool,
+        &resolved,
+        current.as_ref(),
+        |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+    )?;
+    for update in &report.updates {
+        println!(
+            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3}",
+            update.update,
+            update.episodes,
+            update.wins,
+            update.losses,
+            update.truncated,
+            update.clears_unit_zero,
+            update.mean_return,
+            update.mean_rounds,
+            update.usable_decisions,
+            update.decisions,
+            update.policy_loss,
+            update.value_loss,
+            update.entropy,
+            update.mean_ratio,
+            update.clip_fraction,
+            update.params_l2
+        );
+    }
+    checkpoint.save(out)?;
+    if let Some(path) = dump_actions {
+        // The trained policy's own play-through of the train seeds, in the BC dataset format: a run
+        // can warm-start the next one from what it already does.
+        let spec = MlpEvalSpec {
+            difficulty,
+            seed_start,
+            episodes,
+            max_steps,
+            selection: or_ordr_learn::Selection::Argmax,
+        };
+        let eval = run_eval_mlp(
+            &checkpoint,
+            &spec,
+            &pool,
+            report.device.as_str(),
+            true,
+            |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+        )?;
+        let mut text = String::new();
+        for row in &eval.rows {
+            if row.actions.is_empty() {
+                continue;
+            }
+            let log = ActionLog {
+                difficulty: difficulty.stage_label().to_owned(),
+                seed: row.seed,
+                actions: row.actions.clone(),
+            };
+            text.push_str(&serde_json::to_string(&log)?);
+            text.push('\n');
+        }
+        std::fs::write(path, text)?;
+        println!("actions: {} episodes -> {}", eval.rows.len(), path.display());
+    }
+    println!(
+        "trained mlp on {} train seeds ({} updates, {} episode(s)/update, step cap {}) -> {}",
+        seeds.len(),
+        updates,
+        episodes_per_update,
+        max_steps,
+        out.display()
+    );
+    println!("training device: {}", report.device);
+    if let Some(bc) = bc_report {
+        println!(
+            "bc warm start: {} decisions from {} episodes ({} skipped), ce {:.4} -> {:.4}",
+            bc.samples,
+            bc.episodes,
+            bc.skipped_episodes,
+            bc.first_loss(),
+            bc.last_loss()
+        );
+    }
+    println!(
+        "summary {}",
+        serde_json::json!({
+            "command": "train-mlp",
+            "difficulty_id": difficulty as u8,
+            "device": report.device,
+            "updates": report.updates.len(),
+            "final_win_rate": report.final_win_rate(),
+            "unordered": decision.unordered,
+        })
+    );
+    Ok(())
+}
+
+struct MlpEvalArgs<'a> {
+    policy: &'a Path,
+    difficulty: &'a str,
+    seed_start: u64,
+    episodes: usize,
+    max_steps: usize,
+    threads: usize,
+    device: &'a str,
+    selection: &'a str,
+    keep_actions: bool,
+    out: Option<&'a Path>,
+}
+
+/// `eval-mlp`: score an MLP checkpoint on one seed band and write a JSON-lines log.
+fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn Error>> {
+    let MlpEvalArgs {
+        policy,
+        difficulty,
+        seed_start,
+        episodes,
+        max_steps,
+        threads,
+        device,
+        selection,
+        keep_actions,
+        out,
+    } = args;
+    if episodes == 0 {
+        return Err("--episodes must be greater than zero".into());
+    }
+    let request = DeviceRequest::parse(device)?;
+    let resolved = resolve_device(request)?;
+    let (threads, available) = resolve_threads(threads)?;
+    let difficulty = parse_difficulty(difficulty)?;
+    let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
+    or_ordr_learn::validate_eval_seeds(&seeds)?;
+    let selection = match selection {
+        "argmax" => or_ordr_learn::Selection::Argmax,
+        "sample" => or_ordr_learn::Selection::Sample,
+        other => {
+            return Err(format!("unknown --selection {other:?}; expected argmax or sample").into())
+        }
+    };
+    let checkpoint = MlpCheckpoint::load(policy)?;
+    let pool = training_pool(threads)?;
+    eprintln!(
+        "threads: {threads} of {available}; device requested {} resolved {}",
+        request.as_str(),
+        resolved.as_str()
+    );
+    let spec = MlpEvalSpec {
+        difficulty,
+        seed_start,
+        episodes,
+        max_steps,
+        selection,
+    };
+    let report = run_eval_mlp(
+        &checkpoint,
+        &spec,
+        &pool,
+        resolved.as_str(),
+        keep_actions,
+        |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+    )?;
+    let jsonl = report.to_jsonl()?;
+    match out {
+        Some(path) => std::fs::write(path, &jsonl)?,
+        None => print!("{jsonl}"),
+    }
+    eprintln!(
+        "{} {}: {}/{} clear(s) ({:.2}%), {}/{} win(s), mean rounds {:.1}, threshold {:.2} -> {}",
+        report.difficulty,
+        report.selection,
+        report.clears,
+        report.episodes,
+        report.clear_rate * 100.0,
+        report.wins,
+        report.episodes,
+        report.mean_rounds,
+        report.threshold,
+        if report.passes_threshold { "PASS" } else { "below" }
+    );
+    Ok(())
+}
+
 fn run_train(request: TrainRequest<'_>) -> Result<(), Box<dyn Error>> {
     let TrainRequest {
         difficulty,
@@ -3944,5 +4440,69 @@ mod learning_contract_cli_tests {
             }
             _ => panic!("eval parsed as another command"),
         }
+    }
+}
+
+#[cfg(test)]
+mod mlp_cli_tests {
+    use super::*;
+    use clap::Parser;
+
+    /// `train-mlp` defaults must land on the train band and on `auto`: a default that quietly
+    /// pinned the CPU would hide the GPU the lane exists for, and a default seed outside
+    /// `2000..3000` would be refused at run time instead of here.
+    #[test]
+    fn train_mlp_defaults_to_the_train_band_and_auto_device() {
+        let cli = Cli::try_parse_from(["or-ordr-cli", "train-mlp", "--out", "mlp.json"])
+            .expect("train-mlp parses");
+        match cli.command {
+            Command::TrainMlp {
+                seed_start,
+                episodes,
+                device,
+                updates,
+                bc_dataset,
+                entropy_coef,
+                ..
+            } => {
+                assert_eq!(seed_start, 2000);
+                assert_eq!(episodes, 20);
+                assert_eq!(device, "auto");
+                assert!(updates >= 1);
+                assert!(bc_dataset.is_none(), "BC must stay opt-in");
+                assert_eq!(entropy_coef, 0.0, "no reward term by default");
+            }
+            _ => panic!("train-mlp parsed as another command"),
+        }
+    }
+
+    /// `eval-mlp` defaults to the holdout's first seed and to the deterministic policy.
+    #[test]
+    fn eval_mlp_defaults_to_the_holdout_and_argmax() {
+        let cli = Cli::try_parse_from(["or-ordr-cli", "eval-mlp", "--policy", "mlp.json"])
+            .expect("eval-mlp parses");
+        match cli.command {
+            Command::EvalMlp {
+                seed_start,
+                episodes,
+                selection,
+                keep_actions,
+                ..
+            } => {
+                assert_eq!(seed_start, or_ordr_learn::curriculum::HOLDOUT_START);
+                assert_eq!(episodes, 20);
+                assert_eq!(selection, "argmax");
+                assert!(!keep_actions);
+            }
+            _ => panic!("eval-mlp parsed as another command"),
+        }
+    }
+
+    /// An unknown device word is refused by the same parser the runner uses, before any simulator
+    /// or GPU work happens.
+    #[test]
+    fn an_unknown_device_word_is_refused() {
+        assert!(DeviceRequest::parse("cuda").is_err());
+        assert!(DeviceRequest::parse("auto").is_ok());
     }
 }
