@@ -2153,6 +2153,7 @@ impl MapData {
                 order_only_kits: self.spell_order_only_kits(),
                 noop_kits: self.spell_noop_kits(),
                 order_only_rows: self.spell_order_only_rows(),
+                upgrades: self.spell_upgrades(),
             },
         )
     }
@@ -2254,6 +2255,16 @@ impl MapData {
     /// [`Self::noop_kits`] as the layer's table (`crate::spell::LayerTables`).
     pub fn spell_noop_kits(&self) -> BTreeMap<i32, Vec<i32>> {
         self.noop_kits.clone()
+    }
+
+    /// FOUNDATION checkpoint 35: every rawcode the map's `war3map.w3q` defines as an upgrade - the
+    /// ids a `GetPlayerTechCount`/`GetPlayerTechResearched` read may answer for. The 110 rows are the
+    /// map's whole upgrade table (`UpgradeTable::w3q.entries`), and the script's tech reads name 24
+    /// of them (`:10866`, `:52940`, `:65335`, `:73769`, the `MSF` cascade `:20438-:20465` and
+    /// `S8o`'s two conditions `:27201`/`:27326`).
+    pub fn spell_upgrades(&self) -> BTreeSet<i32> {
+        use crate::spell::type_id;
+        self.upgrades.w3q.entries.keys().map(|id| type_id(id)).collect()
     }
 
     /// [`Self::order_only_rows`] as the layer's table.
@@ -3049,6 +3060,18 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
     // 1, stun 4 (hero 2), area 250, range 900, cost 175. The buff column is the infernal's
     // presentation buff (`BNin`), not the stun, so the port does not read it as a buff id at all.
     const AUIN: Base = (1, &[50.0], &[180.0], 4.0, 2.0, 175.0, 900.0, "ground,structure,debris,enemy,neutral", "", 250.0);
+    // FOUNDATION checkpoint 35: `AHtb` ("Mountain King - Thunder Bolt") from the same sheet: stock L1
+    // is damage 100, stun 5 (hero 3), cost 75, range 600, targets "air,ground,debris,enemy,neutral,
+    // organic", area `-` (0). The buff column is `BPSE`, a stock buff this map never defines and the
+    // script never names, so - like `AUin`'s `abuf` - it is not read as a buff id: the cast lands the
+    // unnamed stun (id 0) that `Awfb` lands.
+    const AHTB: Base = (3, &[100.0], &[0.0], 5.0, 3.0, 75.0, 600.0, "air,ground,debris,enemy,neutral,organic", "", 0.0);
+    // FOUNDATION checkpoint 35: `AUcs` ("Dreadlord - Carrion Swarm") from the same sheet: stock L1 is
+    // `DataA1` 75 damage, `DataB1` 300 (the maximum total), `aare` 100 widening to 300 over 800,
+    // cost 110, range 700, targets "ground,air,organic", buff `BUcs` (again a stock buff the map does
+    // not define, and no map row writes an `abuf`). Only the rows whose `Ucs1` is 0 are admitted by
+    // the host (they land nothing); the rest refuse on their damage.
+    const AUCS: Base = (1, &[75.0], &[0.0], 0.0, 0.0, 110.0, 700.0, "ground,air,organic", "", 100.0);
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         let Some(kind) = CastKind::from_base(original) else { continue };
@@ -3058,6 +3081,8 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
             CastKind::Bloodlust => (ABLO, "Blo1", "Blo2"),
             CastKind::Slow => (ASLO, "Slo1", "Slo2"),
             CastKind::Inferno => (AUIN, "Uin1", "Uin2"),
+            CastKind::Thunderbolt => (AHTB, "Htb1", ""),
+            CastKind::CarrionSwarm => (AUCS, "Ucs1", ""),
         };
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
@@ -6582,6 +6607,14 @@ impl RoundCombat {
                 },
                 // Every other player's purse is the map's own.
                 Effect::PlayerState { .. } => {}
+                // FOUNDATION checkpoint 35: `SetPlayerTechResearched` on `Player(0)` - the episode's
+                // own upgrade levels, the table its attack-damage bonus reads
+                // (`map.upgrades.bonus(raw, levels)`). A write to any other player's table is the
+                // map's own (the stage's and the lane's starting techs).
+                Effect::Tech { player: 0, upgrade, level } => {
+                    state.levels.0.insert(crate::spell::rawcode(upgrade), i64::from(level));
+                }
+                Effect::Tech { .. } => {}
                 // FOUNDATION checkpoint 22: `SetUnitUserData` on a world body. The slot changes no
                 // unit number (common.j :19417); the map keeps per-player tallies in `oM[...]`
                 // indexed by it (the 13 damage meters of checkpoint 20).
@@ -6700,6 +6733,13 @@ impl RoundCombat {
         // through [`Effect::PlayerState`] in `spell_apply`.
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
+        // FOUNDATION checkpoint 35: the same presentation for the tech table. The levels the episode
+        // owns (`LevelState`: the map's own start-level function's grants plus every research the
+        // episode ran) are what `GetPlayerTechCount(Player(0), id, flag)` must answer, and a write
+        // comes back through [`Effect::Tech`].
+        for (id, level) in &state.levels.0 {
+            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.on_attack(vm, &units, target, &max_level, &mut oi, now, &mut draw);
@@ -6747,6 +6787,10 @@ impl RoundCombat {
         // FOUNDATION checkpoint 33: the same presentation a dispatch gets (see `spell_on_attack`).
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
+        // FOUNDATION checkpoint 35: and the same tech presentation.
+        for (id, level) in &state.levels.0 {
+            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.run_timers(vm, &units, now, &max_level, &mut oi, &mut draw);
@@ -9141,13 +9185,15 @@ mod tests {
         // parent `spd` row behind `GetUnitMoveSpeed`), `H0B4` (the stat-free `e0N6`/`e0N0` kits),
         // `H0BL`/`H0BO` (the null charge of the `on` counter), `h04F` (the stat-free `e0HQ` kit)
         // and `h04Q` (the null charge of the `st` counter) - and every one of the nine starts a
-        // timer on this lane, for 101 of the 177.
+        // timer on this lane, for 101 of the 177. Checkpoint 35 adds the two the `AHtb`
+        // `thunderbolt` cast finishes - `h01X` and `h02F`, each ordering an `e01J`/`e01T` dummy's
+        // bolt at the row - and both start a timer, for 103 of the 179.
         assert_eq!(
             with_timers,
             [
                 "H05N", "H08E", "H08J", "H08W", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
                 "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ",
-                "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J",
+                "H0C0", "h012", "h01Q", "h01T", "h01X", "h01Y", "h02E", "h02F", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J",
                 "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S",
                 "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M",
                 "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD",
@@ -9177,7 +9223,9 @@ mod tests {
         // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust. Checkpoint 34 adds
         // nine: `H08J`/`H0B3`/`H0B4`/`H0B5` reach an unnamed stun, `H0B2` the same beside a `B08I`
         // frost armour, `H0BL`/`H0BO` a `Bslo` slow (0.25), `h04F` the unnamed stun beside a `B08G`
-        // frost armour, and `h04Q` a `B05Y` bloodlust (1.75) - for 80 of the 177.
+        // frost armour, and `h04Q` a `B05Y` bloodlust (1.75) - for 80 of the 177. Checkpoint 35 adds
+        // `h01X` and `h02F`: each reaches the unnamed stun its `AHtb` bolt lands on the row, for 82
+        // of the 179.
         assert_eq!(
             with_buffs,
             [
@@ -9214,10 +9262,12 @@ mod tests {
                 ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
                 ("h01Q", stun.clone()),
                 ("h01V", stun.clone()),
+                ("h01X", stun.clone()),
                 ("h02A", stun.clone()),
                 ("h02B", stun.clone()),
                 ("h02C", stun.clone()),
                 ("h02E", stun.clone()),
+                ("h02F", stun.clone()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h02O", stun.clone()),
                 ("h02S", stun.clone()),

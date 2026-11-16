@@ -985,6 +985,15 @@ pub struct VmState {
     /// [`crate::spell::PLAYER_STATE_RESOURCE_LUMBER`]); the episode presents its own purse for
     /// `Player(0)` before a dispatch and applies a write back.
     pub player_states: BTreeMap<(i32, i32), i32>,
+    /// FOUNDATION checkpoint 35: the engine's per-player tech levels - `SetPlayerTechResearched`'s
+    /// writes, by (player index, upgrade rawcode) -> level. `main`'s own difficulty block writes a
+    /// player's starting techs here ([`Self::set_player_tech`] from the initialisation host), and a
+    /// dispatch's writes are journaled like every other state; a read
+    /// (`GetPlayerTechCount`/`GetPlayerTechResearched`) answers the stored level, and an upgrade
+    /// nothing granted reads 0 - common.j's `GetPlayerTechCount`: "For an upgrade: returns player's
+    /// upgrade level, or 0 if the player has not researched the upgrade at all." The episode presents
+    /// its own researched levels for `Player(0)` before a dispatch and applies a write back.
+    pub player_techs: BTreeMap<(i32, i32), i32>,
 }
 
 /// Undo log: a dispatch that reaches an unmodelled native is rolled back, so a handler either
@@ -1010,6 +1019,8 @@ enum Undo {
     HostUnit(u64),
     /// FOUNDATION checkpoint 33: a `SetPlayerState` write.
     PlayerState((i32, i32), Option<i32>),
+    /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write.
+    PlayerTech((i32, i32), Option<i32>),
 }
 
 /// The world behind the VM.
@@ -1061,6 +1072,7 @@ impl VmState {
             player_starts: BTreeMap::new(),
             player_controllers: BTreeMap::new(),
             player_states: BTreeMap::new(),
+            player_techs: BTreeMap::new(),
         };
         for p in 0..PLAYER_SLOTS {
             st.alloc(HandleObj::Player(p));
@@ -1120,6 +1132,12 @@ impl VmState {
                     match v {
                         Some(v) => self.player_states.insert(k, v),
                         None => self.player_states.remove(&k),
+                    };
+                }
+                Undo::PlayerTech(k, v) => {
+                    match v {
+                        Some(v) => self.player_techs.insert(k, v),
+                        None => self.player_techs.remove(&k),
                     };
                 }
                 Undo::HostUnit(k) => {
@@ -1192,6 +1210,19 @@ impl VmState {
     /// The store's value, or the type's zero for a counter nothing wrote.
     pub fn player_state(&self, player: i32, state: i32) -> i32 {
         self.player_states.get(&(player, state)).copied().unwrap_or(0)
+    }
+
+    /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write, journaled so a rolled-back
+    /// dispatch leaves the player's tech table as it found it.
+    pub fn set_player_tech(&mut self, player: i32, upgrade: i32, level: i32) {
+        let k = (player, upgrade);
+        self.log(|st| Some(Undo::PlayerTech(k, st.player_techs.get(&k).copied())));
+        self.player_techs.insert(k, level);
+    }
+
+    /// The player's level in an upgrade, or 0 for one nothing granted (common.j :19703).
+    pub fn player_tech(&self, player: i32, upgrade: i32) -> i32 {
+        self.player_techs.get(&(player, upgrade)).copied().unwrap_or(0)
     }
 
     pub fn table_insert(&mut self, k: (u32, i32, i32), v: Value) {
