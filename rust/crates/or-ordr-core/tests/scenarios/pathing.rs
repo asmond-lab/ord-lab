@@ -498,3 +498,233 @@ fn hidden_target_life_matches_the_map_object_data() {
         );
     }
 }
+
+/// The walk a body actually takes between two map points, measured on the map's own walk grid.
+///
+/// Rect centres: `Dc` (-4960, 5632) :81241 `set Dc=Rect(-5024.,5600.,-4896.,5664.)`, `lc`
+/// (-4992, 3456) :81242, `Sc` (-3232, 4992) :81290, the start location (-3776, 4480)
+/// :84095 `call DefineStartLocation(0,-3776.,4480.)`, `jc` (-7088, -4784) :81286 and `Oc`
+/// (-6768, -5072) :81295.
+///
+/// The first three are the autonomous mask's order points, so their walk is what an
+/// `attack`/`patrol`/`smart` token pays. `lc`->`Sc` and `jc`->`Oc` are the two walked legs of the
+/// story route. Each is longer than its chord exactly where the chord would cross `no walk` cells.
+#[test]
+fn the_routed_walk_is_the_grid_corridor() {
+    let grid = PathGrid::load(&unpack()).expect("wpm");
+    let cases = [
+        // from, to, chord (cited rect-centre distance), walked length, corner count
+        ((-4992.0, 3456.0), (-3232.0, 4992.0), 2_336.0, 2_491.830_534_972_896, 1usize),
+        ((-7088.0, -4784.0), (-6768.0, -5072.0), 430.515_969_506_358_7, 430.515_969_506_359, 0),
+        ((-4960.0, 5632.0), (-3776.0, 4480.0), 1_652.0, 1_873.472_748_770_498, 1),
+        ((-4960.0, 5632.0), (-4992.0, 3456.0), 2_176.2, 2_183.852_318_837_717, 1),
+    ];
+    for (from, to, chord, walked, corners) in cases {
+        let route = grid.walk_route(from, to).expect("both ends are walk-ok cells");
+        assert_eq!(route.points.first(), Some(&from), "ends at the order's own station");
+        assert_eq!(route.points.last(), Some(&to), "ends exactly on the destination");
+        assert_eq!(route.points.len(), corners + 2, "one point per corner");
+        assert!(
+            (route.length() - walked).abs() < 1e-9,
+            "walked {:.6} not {walked}",
+            route.length()
+        );
+        assert!(route.length() >= chord, "a corridor walk is never shorter than its chord");
+        assert_eq!(route.cells.first(), Some(&grid.cell_of(from.0, from.1).unwrap()));
+        assert_eq!(route.cells.last(), Some(&grid.cell_of(to.0, to.1).unwrap()));
+
+        // Independent of `PathGrid::line_walkable`: walk the emitted polyline in 2-unit steps and
+        // require every sampled point to sit on a walk-ok cell.
+        for pair in route.points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let length = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+            let steps = (length / 2.0).ceil() as usize;
+            for step in 0..=steps {
+                let t = step as f64 / steps as f64;
+                let x = a.0 + (b.0 - a.0) * t;
+                let y = a.1 + (b.1 - a.1) * t;
+                assert!(
+                    grid.walkable(x, y),
+                    "({x}, {y}) on the walked segment {a:?}->{b:?} is not walk-ok"
+                );
+            }
+        }
+    }
+
+    // The detour is the point: `Dc` to the start location is 13.4% longer walked than straight, and
+    // `lc`->`Sc` 6.7% longer. A regression that silently returns the chord fails on the lengths.
+    let start = grid.walk_route((-4960.0, 5632.0), (-3776.0, 4480.0)).unwrap();
+    assert!(start.length() / 1_652.0 > 1.13);
+    let story = grid.walk_route((-4992.0, 3456.0), (-3232.0, 4992.0)).unwrap();
+    assert!(story.length() / 2_336.0 > 1.06);
+}
+
+/// A diagonal step between two walkable cells whose shared orthogonal neighbours are both blocked
+/// passes through the single point where the two blockers meet, so no body with a radius can take
+/// it. The reachability probe still reports the pair as connected (its numbers are the census this
+/// module documents); the walk refuses.
+#[test]
+fn a_walk_never_cuts_a_blocked_corner() {
+    // A 4x4 grid of `0xCE` (no walk) with only (1,1) and (2,2) walkable: a single diagonal gap.
+    let mut wpm = b"MP3W\x00\x00\x00\x00\x04\x00\x00\x00\x04\x00\x00\x00".to_vec();
+    let mut flags = [0xCEu8; 16];
+    flags[1 * 4 + 1] = 0x40;
+    flags[2 * 4 + 2] = 0x40;
+    wpm.extend_from_slice(&flags);
+    let grid = PathGrid::parse(&wpm, 0.0, 0.0).expect("4x4 grid");
+    let a = grid.centre(1, 1);
+    let b = grid.centre(2, 2);
+
+    assert_eq!(
+        grid.path_cells(a, b).map(|chain| chain.len()),
+        Some(2),
+        "the probe treats a diagonal neighbour as reachable"
+    );
+    assert_eq!(grid.walk_cells(a, b), None, "the walk refuses the corner");
+    assert_eq!(grid.walk_route(a, b), None);
+
+    // Open the two shared orthogonal neighbours and the same diagonal becomes walkable.
+    let mut open = flags;
+    open[1 * 4 + 2] = 0x40; // (2,1): east of the first cell
+    open[2 * 4 + 1] = 0x40; // (1,2): north of the second
+    let mut wpm = b"MP3W\x00\x00\x00\x00\x04\x00\x00\x00\x04\x00\x00\x00".to_vec();
+    wpm.extend_from_slice(&open);
+    let grid = PathGrid::parse(&wpm, 0.0, 0.0).expect("4x4 grid");
+    let route = grid.walk_route(a, b).expect("the corner is open");
+    assert_eq!(route.cells, vec![(1, 1), (2, 2)]);
+    assert_eq!(route.points, vec![a, b]);
+    assert!((route.length() - 32.0 * 2f64.sqrt()).abs() < 1e-12);
+}
+
+/// A straight segment that grazes a blocked cell's corner touches it, so the shortest walk around a
+/// wall has to clear the corner by a full cell. Grid 5x4, wall column 2 for rows 0..=2, open row 3:
+/// `(1,1)` to `(3,1)` is a 64-unit chord through the wall and a detour through row 3 walked.
+#[test]
+fn the_straightening_goes_around_a_wall() {
+    let mut wpm = b"MP3W\x00\x00\x00\x00\x05\x00\x00\x00\x04\x00\x00\x00".to_vec();
+    let mut flags = [0x40u8; 20];
+    for row in 0..3 {
+        flags[row * 5 + 2] = 0xCE;
+    }
+    wpm.extend_from_slice(&flags);
+    let grid = PathGrid::parse(&wpm, 0.0, 0.0).expect("5x4 grid");
+    let from = grid.centre(1, 1);
+    let to = grid.centre(3, 1);
+
+    assert_eq!(
+        grid.path_cells(from, to).map(|chain| chain.len()),
+        Some(5),
+        "the probe leaves through row 3"
+    );
+    let route = grid.walk_route(from, to).expect("row 3 walks around the wall");
+    assert_eq!(route.cells.first(), Some(&(1, 1)));
+    assert_eq!(route.cells.last(), Some(&(3, 1)));
+    assert!(
+        route.points.iter().any(|point| point.1 >= 3.0 * 32.0),
+        "the walk passes through row 3, the only open row: {:?}",
+        route.points
+    );
+    // The chord is 64 units; going around the wall costs at least one more cell of travel.
+    assert!(route.length() > 96.0, "walked {:.3}", route.length());
+}
+
+/// The autonomous mask offers `attack`/`patrol`/`smart` on four world points; every one of them must
+/// share one walk-ok component, or the token would fall back to a chord through the map's cliffs.
+#[test]
+fn every_army_order_point_is_in_one_walk_component() {
+    use or_ordr_core::env::ARMY_ORDER_POINTS;
+    let grid = PathGrid::load(&unpack()).expect("wpm");
+    for (index, from) in ARMY_ORDER_POINTS.iter().enumerate() {
+        assert!(grid.walkable(from.0, from.1), "order point {index} is walk-ok");
+        for to in ARMY_ORDER_POINTS.iter().skip(index + 1) {
+            assert!(
+                grid.walk_route(*from, *to).is_some(),
+                "order points {from:?} and {to:?} must be mutually routable"
+            );
+        }
+    }
+    // The story exit `Oc` and the exit region `hc` are in the other component, which is why the mask
+    // does not offer them (`the_lane_can_walk_to_the_story_entry_but_not_to_the_exit`).
+    for target in [(-6768.0, -5072.0), (-6496.0, -3808.0)] {
+        assert_eq!(
+            grid.walk_route(ARMY_ORDER_POINTS[0], target),
+            None,
+            "{target:?} is beyond the lane component"
+        );
+    }
+}
+
+/// The lane ring the combat model walks (`episode::combat::loop_segments`, `pos_at`) lies on walk-ok
+/// cells for all four legs, so its straight chords never cross a cliff: rect centres `Dc`
+/// (-4960, 5632) :81241 `set Dc=Rect(-5024.,5600.,-4896.,5664.)`, `lc` (-4992, 3456) :81242,
+/// `ac` (-2560, 3456) :81243 `set ac=Rect(-2592.,3424.,-2528.,3488.)` and `Vc` (-2560, 5632)
+/// :81244 `set Vc=Rect(-2592.,5600.,-2528.,5664.)`.
+///
+/// What stays an approximation is the ring's *shape* - the engine lets the lane bodies walk the map's
+/// own creep path, which no member file states - not its walkability.
+#[test]
+fn the_lane_loop_lies_on_walk_ok_cells() {
+    let grid = PathGrid::load(&unpack()).expect("wpm");
+    let dc = (-4960.0, 5632.0);
+    let lc = (-4992.0, 3456.0);
+    let ac = (-2560.0, 3456.0);
+    let vc = (-2560.0, 5632.0);
+    for (from, to) in [(dc, lc), (lc, ac), (ac, vc), (vc, dc)] {
+        let (fx, fy, tx, ty): (f64, f64, f64, f64) = (from.0, from.1, to.0, to.1);
+        let length = ((fx - tx).powi(2) + (fy - ty).powi(2)).sqrt();
+        let steps = (length / 2.0).ceil() as usize;
+        for step in 0..=steps {
+            let t = step as f64 / steps as f64;
+            let x = fx + (tx - fx) * t;
+            let y = fy + (ty - fy) * t;
+            assert!(grid.walkable(x, y), "({x}, {y}) on {from:?}->{to:?} is not walk-ok");
+        }
+        // The grid route for the same leg is the chord up to the cell quantisation the search works
+        // in (a straight walkable leg still snaps through cell centres), i.e. no detour at all.
+        let route = grid.walk_route(from, to).expect("both ends are walk-ok");
+        assert!(
+            route.length() <= length * 1.02,
+            "leg {from:?}->{to:?}: walked {:.4} against the chord {length:.4}",
+            route.length()
+        );
+    }
+}
+
+/// Why the walk matters: the straight chord between the story entry and the lane hold crosses 17
+/// cells the map marks `no walk` (all `0x0A` deep water), and `Dc`->start crosses 16. The routed
+/// walk crosses none.
+#[test]
+fn the_order_chords_cross_water_the_walk_goes_around() {
+    let grid = PathGrid::load(&unpack()).expect("wpm");
+    let blocked_on_chord = |from: (f64, f64), to: (f64, f64)| {
+        let (fx, fy, tx, ty) = (from.0, from.1, to.0, to.1);
+        let steps = (((fx - tx).powi(2) + (fy - ty).powi(2)).sqrt()).ceil() as usize;
+        let mut blocked: std::collections::BTreeSet<u8> = std::collections::BTreeSet::new();
+        for step in 0..=steps {
+            let t = step as f64 / steps as f64;
+            let (x, y) = (fx + (tx - fx) * t, fy + (ty - fy) * t);
+            if !grid.walkable(x, y) {
+                if let Some((col, row)) = grid.cell_of(x, y) {
+                    blocked.insert(grid.flag(col, row).expect("inside the grid"));
+                }
+            }
+        }
+        blocked
+    };
+    let story = blocked_on_chord((-4992.0, 3456.0), (-3232.0, 4992.0));
+    assert_eq!(
+        story,
+        std::collections::BTreeSet::from([0x0A]),
+        "the lc -> Sc chord crosses deep water"
+    );
+    let start = blocked_on_chord((-4960.0, 5632.0), (-3776.0, 4480.0));
+    assert_eq!(
+        start,
+        std::collections::BTreeSet::from([0x0A]),
+        "the Dc -> start chord crosses deep water"
+    );
+    // A chord that happens to lie on its own corridor crosses nothing, which is why `Dc`->`lc` and
+    // `jc`->`Oc` keep their chord lengths in `the_routed_walk_is_the_grid_corridor`.
+    assert!(blocked_on_chord((-4960.0, 5632.0), (-4992.0, 3456.0)).is_empty());
+    assert!(blocked_on_chord((-7088.0, -4784.0), (-6768.0, -5072.0)).is_empty());
+}

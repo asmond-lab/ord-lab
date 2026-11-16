@@ -404,6 +404,67 @@ fn player_orders_are_off_by_default() {
     }
 }
 
+#[test]
+fn an_army_order_walks_the_corridor_not_the_chord() {
+    // `Dc` (-4960, 5632) is the station the army starts on and (-3776, 4480) is the start location
+    // the mask offers (`ARMY_ORDER_POINTS[3]`). The walk grid detours around the lane's ridge, so
+    // the order carries a corner and the army covers 1,873.47 units, not the 1,652.0 chord
+    // (`pathing::the_routed_walk_is_the_grid_corridor`).
+    let mut env = autonomous_env(14);
+    add_mobile_unit(&mut env);
+    assert_eq!(env.state.army_xy, ARMY_ORDER_POINTS[0], "Dc's centre");
+    let destination = ARMY_ORDER_POINTS[3];
+    env.state
+        .issue_army_order(crate::episode::OrderKind::Attack, destination);
+    let order = env.state.army_order.clone().expect("order recorded");
+    assert_eq!(
+        order.points,
+        vec![
+            (-4960.0, 5632.0),
+            (-4080.0, 5392.0),
+            (-3776.0, 4480.0)
+        ],
+        "the grid's corner, not one chord"
+    );
+    assert_eq!(order.points.first(), Some(&env.state.army_xy));
+    assert_eq!(order.points.last(), Some(&destination));
+
+    let speed = env.state.army_speed().expect("mobile army");
+    assert_eq!(speed, 522.0, "h003 umvs");
+    let tick = 0.1_f64;
+    let mut ticks = 0usize;
+    while env.state.army_order.is_some() && ticks < 1_000 {
+        env.state.advance_army_order(tick);
+        ticks += 1;
+    }
+    assert_eq!(env.state.army_xy, destination, "the order completes exactly");
+    // 1,873.47 / 52.2 = 35.89 ticks; the 1,652.0 chord would have completed in 32.
+    assert_eq!(ticks, 36, "the corridor walk, not the chord");
+}
+
+#[test]
+fn an_order_off_the_walk_grid_keeps_its_straight_leg() {
+    // The engine's own repath for an unreachable order is uncited, so the port keeps the straight
+    // leg it had before the grid (`EpisodeState::issue_army_order`). This is the documented
+    // fallback, pinned so it cannot silently become "no order" or a walk into a different cell.
+    let mut env = autonomous_env(15);
+    add_mobile_unit(&mut env);
+    let start = env.state.army_xy;
+    assert!(
+        env.state.map.pathing().is_some(),
+        "the unpack carries the grid"
+    );
+    let destination = (start.0, start.1 + 10_000.0);
+    assert!(
+        env.state.map.pathing().unwrap().cell_of(destination.0, destination.1).is_none(),
+        "the point is off the map"
+    );
+    env.state
+        .issue_army_order(crate::episode::OrderKind::Smart, destination);
+    let order = env.state.army_order.clone().expect("order recorded");
+    assert_eq!(order.points, vec![start, destination]);
+}
+
 fn add_mobile_unit(env: &mut EpisodeEnv) {
     let unit = env.state.make_unit("h003");
     env.state.army.add(unit).expect("h003");

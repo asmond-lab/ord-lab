@@ -45,7 +45,11 @@
 //! (`lc` to `Sc`) plus `story_pad_to_oc` (`jc` to `Oc`), with the entry->pad `FtF` snap charged at
 //! zero - and `story_engage_seconds` divides by the slowest unit's `umvs`. That is geometry from
 //! map coordinates, not a pathing model; it carries the oracle's own
-//! `straight_line_not_pathing: True`. [`story_engage_seconds`] ports it. Travel is therefore
+//! `straight_line_not_pathing: True`. [`story_engage_seconds`] keeps that chord, and
+//! [`story_engage_seconds_on`] measures the same two legs on the map's own `war3map.wpm` grid
+//! ([`crate::pathing::PathGrid::walk_route`]), which is what the episode charges
+//! (`EpisodeState::story_walk_seconds`): 2,922.3 units instead of 2,766.5, because the corridor
+//! between `lc` and `Sc` bends where the chord crosses `no walk` cells. Travel is therefore
 //! modelled, not assumed zero, and no split factor is applied: `STORY_SPLIT` (`ordr/episode.py:284`)
 //! is a self-labelled 20-seed tuning dial, and the oracle gates it on `difficulty in
 //! STORY_DEADLINE` (`ordr/episode.py:2102`), whose set is Hard/Hell/God/Nightmare
@@ -1328,24 +1332,53 @@ pub(crate) fn straight_distance(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
-/// `ordr/portals.py::story_route(...)['walk_distance']` for player 0.
+/// `ordr/portals.py::story_route(...)['walk_distance']` for player 0, as the oracle states it.
 ///
 /// The route is `lane_to_entry_region` (`lc` -> `Sc`, walked) + `entry_region_to_story_pad`
 /// (`Sc` -> `jc`, an `FtF` snap) + `story_pad_to_oc` (`jc` -> `Oc`, walked). The snap is charged at
 /// zero travel by the oracle, so it contributes no distance. `0, 2766.5159695063587` is the
 /// player-0 walk `2336.0 + 430.5159695063587`.
+///
+/// The oracle measures both walked legs as straight chords between rect centres
+/// (`ordr/portals.py:149 straight_line_not_pathing`). This function keeps that number as the
+/// oracle-parity reference; [`story_route_walk_on`] is what the episode charges, because the engine
+/// walks a body over `war3map.wpm` rather than through the cells the chord crosses.
 pub fn story_route_walk() -> f64 {
     straight_distance(LANE_HOLD, STORY_ENTRY_P0) + straight_distance(STORY_PAD_P0, STORY_OC_CENTER)
 }
 
-/// `ordr/portals.py::story_engage_seconds(player_id, movespeed)` for player 0.
+/// The same two walked legs, measured on the map's own walk grid.
+///
+/// `lc` -> `Sc` is 2,491.8305 units of corridor and `jc` -> `Oc` 430.5160, for 2,922.3465 in place
+/// of the oracle's 2,766.5160 chord: 5.63% more walking, and the chord itself crosses 17 cells the
+/// map marks `no walk` (all `0x0A` deep water; `pathing::the_order_chords_cross_water_the_walk_goes_around`). Both endpoints are walkable cells of their own walk-ok component
+/// (`pathing::the_lane_can_walk_to_the_story_entry_but_not_to_the_exit`), so a grid route exists for
+/// each leg, and the `jc`->`Oc` leg happens to lie on its own corridor, so it keeps the chord's
+/// length. A leg the grid cannot route (a partial unpack, or a point the grid rejects) falls back
+/// to its chord, so the total never disappears. The `Sc` -> `jc` snap stays at zero travel: it is a
+/// `SetUnitPosition` snap, not a walk.
+pub fn story_route_walk_on(grid: &crate::pathing::PathGrid) -> f64 {
+    let leg = |from: (f64, f64), to: (f64, f64)| {
+        grid.route_length(from, to)
+            .unwrap_or_else(|| straight_distance(from, to))
+    };
+    leg(LANE_HOLD, STORY_ENTRY_P0) + leg(STORY_PAD_P0, STORY_OC_CENTER)
+}
+
+/// `ordr/portals.py::story_engage_seconds(player_id, movespeed)` for player 0, on the oracle's chord.
 ///
 /// `None` where the oracle returns `None` (`story_walk_seconds`, `ordr/episode.py:1954-1960`): an
 /// army whose every unit has `umvs <= 0` never engages. Otherwise the walk above divided by the
 /// slowest positive movespeed in the army. This is cited straight-line geometry between map rect
-/// centres, not pathfinding, and it is the only travel the model charges.
+/// centres, not pathfinding; [`story_engage_seconds_on`] is the grid-measured twin.
 pub fn story_engage_seconds(min_movespeed: f64) -> Option<f64> {
     (min_movespeed > 0.0).then(|| story_route_walk() / min_movespeed)
+}
+
+/// [`story_engage_seconds`] over the map's own walk grid: what [`crate::episode::EpisodeState`]
+/// charges while the story track is on.
+pub fn story_engage_seconds_on(grid: &crate::pathing::PathGrid, min_movespeed: f64) -> Option<f64> {
+    (min_movespeed > 0.0).then(|| story_route_walk_on(grid) / min_movespeed)
 }
 
 /// `Def1`: piercing-attack damage multiplier, 1.0 at every level (`war3map.w3a` A04Q).

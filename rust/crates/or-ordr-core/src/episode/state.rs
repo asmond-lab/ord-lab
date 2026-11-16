@@ -18,8 +18,9 @@ pub struct EpisodeState {
     pub army: Army,
     /// Army station for the player-issued order tokens. The port has no per-unit traced creation
     /// coordinate, so `attack`/`patrol`/`smart` move this one anchor: it starts at `Dc`'s centre
-    /// (`:81241` `set Dc=Rect(-5024.,5600.,-4896.,5664.)`, the player-0 line spawn) and walks
-    /// straight lines at the slowest mobile `umvs`. Not serialised: no golden snapshot carries it.
+    /// (`:81241` `set Dc=Rect(-5024.,5600.,-4896.,5664.)`, the player-0 line spawn) and walks the
+    /// map's own walk grid at the slowest mobile `umvs` ([`EpisodeState::issue_army_order`]). Not
+    /// serialised: no golden snapshot carries it.
     #[serde(skip)]
     pub army_xy: (f64, f64),
     /// Live army-wide order, or `None` while the army holds station.
@@ -1543,8 +1544,22 @@ impl EpisodeState {
     }
 
     /// Issue an army-wide `attack`/`patrol`/`smart` order. Only the movement component is
-    /// modelled: from the current station on a straight line to the requested point. No combat,
-    /// no patrol return leg and no smart contextual resolution is claimed.
+    /// modelled: the army walks from its current station to the requested point along the map's own
+    /// walk grid (`war3map.wpm`, [`crate::pathing::PathGrid::walk_route`]), at the slowest mobile
+    /// `umvs`. No combat, no patrol return leg and no smart contextual resolution is claimed.
+    ///
+    /// The walk is the grid's corner-safe route, not the straight chord: the engine routes a ground
+    /// unit over the walk-ok cells (the format page's own words: only `war3map.wpm` is used for
+    /// pathing), while the chord crosses cells the map marks `no walk`. On this map the difference is
+    /// real - `Dc` to the start location is 1,652.0 units straight over 16 deep-water cells and
+    /// 1,873.5 walked (+13.4%),
+    /// `lc` to `Sc` 2,336.0 against 2,491.8 (`pathing::the_routed_walk_is_the_grid_corridor`).
+    /// The route stays `None` when the destination is off the grid or in another walk-ok component;
+    /// the order then keeps the straight leg, which is the behaviour the port had before the grid
+    /// and the only honest fallback while the engine's own repath for an unreachable order is
+    /// uncited. The order's polyline is always `[station, ...corners, destination]`, so
+    /// [`EpisodeState::advance_army_order`] and `unit::advance_positions` keep their contract that
+    /// `points[0]` is the walker's current position.
     ///
     /// The per-unit `move:<uid>`/`stop:<uid>` tokens are oracle-only and stay refused here. The
     /// map has no player army-order record to transcribe: its only order-id reads are
@@ -1568,10 +1583,16 @@ impl EpisodeState {
         for key in keys {
             self.spell_body_orders.remove(&key);
         }
+        let points = self
+            .map
+            .pathing()
+            .and_then(|grid| grid.walk_route(self.army_xy, destination))
+            .map(|route| route.points)
+            .unwrap_or_else(|| vec![self.army_xy, destination]);
         self.army_order = Some(ArmyOrder {
             kind,
             destination,
-            points: vec![self.army_xy, destination],
+            points,
         });
     }
 
@@ -1615,7 +1636,13 @@ impl EpisodeState {
             .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
             .filter(|speed| *speed > 0.0)
             .reduce(f64::min)?;
-        crate::story::story_engage_seconds(min_speed)
+        // The engine walks the army over `war3map.wpm`, so the grid route is charged whenever the
+        // map's grid is loaded; the oracle's straight chord is the fallback for a partial unpack
+        // (`story::story_route_walk_on`).
+        match self.map.pathing() {
+            Some(grid) => crate::story::story_engage_seconds_on(grid, min_speed),
+            None => crate::story::story_engage_seconds(min_speed),
+        }
     }
 
     /// `r7F` at game start (`:5197`, handler `Z7F` :34047-:34062): spawn `n000` and pay the first
