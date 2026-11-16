@@ -2068,3 +2068,131 @@ kits) and `h04F` (`t1t` :70174, the `e0HQ` kit) finish - `h04F` lands an unnamed
 * The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
   violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
   measurement, as at every checkpoint since 22.
+
+## Checkpoint 35 (2026-11-16): a player's tech levels, and the two casts the map zeroed
+
+### The levers this batch was aimed at
+
+Checkpoint 34 closed with the census naming the tech reads, the `carrionswarm`/`thunderbolt` orders
+of the checkpoint-32 order-only dummies and `UnitCountBuffsEx` as what is left, and the brief named
+exactly those. Three of them turned out to be a gap of the port's rather than a refusal the map
+earned; the fourth (`UnitCountBuffsEx`) keeps the checkpoint-32 reason and is recorded again below.
+
+### 1. `GetPlayerTechCount` / `GetPlayerTechResearched` / `SetPlayerTechResearched`
+
+**What the engine does.** common.j :19733 `GetPlayerTechCount` documents both questions the native
+answers: "For an upgrade: returns player's upgrade level, or 0 if the player has not researched the
+upgrade at all. For unit type: returns amount of units of this type (or their type equivalents)
+under player's control" (:19703-:19704). `specificonly` selects whether the upgrade's "Techtree -
+Dependency Equivalents" `udep` count too (:19720-:19729). `GetPlayerTechResearched` (:19698) is the
+same lookup as a boolean: Blizzard's own `Blizzard.j` :725-:735 tests it as "has this upgrade"
+before capping a unit type, and the clean-room reimplementation `open-realm`
+(`games/warcraft-3/game/tests/t_jass_map.c`) asserts the pair over one store - level 1 plus one
+added level answers `GetPlayerTechResearched` true and `GetPlayerTechCount` 2, and setting the level
+back to 0 answers false. `SetPlayerTechResearched` (:19692) is the write. See
+`docs/engine-external-evidence.md` `engine-external:tech-levels`.
+
+**Why the whole family is answerable here.** The map's upgrades are `war3map.w3q` (110 rows), the
+script grants levels in exactly two places - `b9o` (:36400-:36530, the 28 starting upgrades every
+occupied player gets) and `main`'s difficulty block (`:5009`-`:5120`, `Player(5)`/`Player(6)`'s) -
+and `MSF` (:20438-:20465) raises one plus its cascade children on a research. No `w3q` row in this
+map writes `udep` at all (pinned by `spell::tests::no_upgrade_in_the_map_has_dependency_equivalents`),
+so `specificonly` cannot change an answer, and the same test pins that all 24 rawcodes the script's
+tech reads name are upgrades of that table.
+
+**What the port claims.** The levels are the VM's own store (`VmState::player_techs`, journaled like
+every other write): the initialisation host records what `main` writes, a dispatch's
+`SetPlayerTechResearched` lands there and comes back as [`Effect::Tech`], and a read answers the
+stored level (0 for an upgrade nothing granted). The episode presents the level table it owns
+(`LevelState`: the map's start-level function's grants plus every research the episode ran) for
+`Player(0)` before every dispatch and timer run, the way checkpoint 33 presents the purse, and
+applies a write to `Player(0)` back on that table - a write to the stage's or the lane's table is
+the map's own. A rawcode outside the `w3q` table keeps refusing on both sides: for a unit type the
+native counts units, which the port does not hold.
+
+**What it moved.** `h0CJ` (`S8o` :27180) goes **0 -> 380** of 400: its first stop was the
+`GetPlayerTechCount(O8o,"R03D",true)`/`GetPlayerTechResearched(O8o,"R03F",false)` pair at :27201 and
+:27207 (the samurai's soul-stack machine, which reads the attacker's owner = `Player(0)`), and it now
+stops at the `CreateUnitAtLoc` of a null location its next branch makes. `h01X` and `h02F` finish -
+the two handlers the sample gains - and no handler's column moves the other way.
+
+**Residuals.** A unit-type `techid` refuses (the count semantics); `MSF`'s clamp question is not
+modelled - `SetPlayerTechResearched` stores the number the script wrote, and the engine may clamp it
+to the row's `glvl` (the script's own constants never exceed it: `R00O` 3 of 6, `R00R` 1 of 2,
+`R02J` 1 of 21, `R01G`'s `GetPlayerTechCount+1` the one unbound expression); `b9o`'s grants to
+`Player(1..3)` are not presented, because the episode is `Player(0)`'s alone; `AddPlayerTechResearched`
+is not answered. The **sample** seeds the store from `main` only, so a handler whose branch turns on
+a level the episode researched can run deeper inside an episode than the 400-dispatch sample says -
+the same split the checkpoint-33 purse has.
+
+### 2. `AHtb` `thunderbolt`: the bolt the map zeroed
+
+**What the map and the engine hold.** CASC `AbilityData.slk` `AHtb` ("Mountain King - Thunder Bolt")
+is an instant unit-target cast whose payload is `Htb1` damage and a `Dur`/`HeroDur` stun. The map
+defines 17 `AHtb` rows and 12 of them zero the damage; the two carriers a sampled machine orders are
+`e01J`'s `A0MN` (`Htb1` 0, `adur` 2.0/`ahdu` 1.0) and `e01T`'s `A0EU` (the same). Where the damage is
+0 the whole payload is the stun, which is the shape the `Awfb` arm already lands, so
+[`CastKind::Thunderbolt`] reuses it: the target must pass the row's `atar` (the base's
+"air,ground,debris,enemy,neutral,organic"), the stun is `adur`/`ahdu` seconds, and the buff is the
+unnamed id 0 - the row's base `Buff1` is `BPSE`, a stock buff the map never defines and the script
+never names, the same presentation buff the inferno arm declines to claim.
+
+**What stays refused.** A row that carries damage: `A0MO` (`e01H`) writes `Htb1` 1.0, `A0DR` 1.0,
+`A0EQ` 10000, `A0DT`/`A0BS` leave the base's 100 - dropping a damage number is what the port forbids
+and an ability's damage typing has no registered source. That is where `h02M` (`sLt` :69630) and
+`h03R` (`OJF` :22481) still stop (`thunderbolt damage`, 64 and 216 of their dispatches), and why a
+stun on an army body still refuses (the `Awfb` arm's own rule).
+
+### 3. `AUcs` `carrionswarm`: the wave whose damage is zero
+
+The checkpoint-32 order-only cluster orders `carrionswarm` from five places. The `AUcs` payload is a channel -
+`Ucs1` damage to everything it passes, `aare` widening to `Ucs4` over `Ucs3` - whose geometry and
+damage typing have no registered source, so a damaging wave stays refused (the four handlers that
+reach one stop there: `h00A` 360, `h00M` 360, `h01J` 340, `h023` 344). Two map rows leave `Ucs1` at
+**0** (`A0SI` 0/0, `A0H1` 0 with a 70,000,000 cap) and no row writes an `abuf` or any other payload,
+so such a wave lands nothing: [`CastKind::CarrionSwarm`] answers the cast true, records the dummy's
+current order, and changes no number. The three checks the engine makes before the channel runs
+(mana `amcs`, range `aran`) are still made.
+
+### The measurement (CI run 43781215150, probe `spell_cp35_report`)
+
+* The 400-dispatch sample goes **177 -> 179** under `Caps::CP35`: `added = ["h01X", "h02F"]`,
+  `dropped = []`.
+* [`LAYER_CAPS`] is `Caps::CP35` and [`SAMPLED_CLEAN`] the measured 179.
+* The census behind the handlers that remain (the same run): `dummy <type> carries abilities` over 30
+  types at the attack (7 more only inside a timer), `UnitAddAbility <base> on a dummy` over 21 bases
+  (17 at the attack, 6 more inside a timer), `UnitCountBuffsEx` (4 handlers, one of them also in a
+  timer), `SetUnitX` of a world body (2 at the attack and 5 in a timer), `CreateUnitAtLoc` of a null
+  location (2 at the attack and 2 in a timer), `UnitAddAbility A04Q on a world unit` (4 at the attack
+  and 1 in a timer), `ShowUnit`/`SetUnitFacingTimed` of a world body, `KillUnit of a world unit`,
+  `dreadlordinferno out of range`, the two new damage refusals (`thunderbolt damage` 2,
+  `carrionswarm damage` 4), and the smaller timer natives (`BlzGetUnitArmor`, `CreateTextTag`,
+  `IsUnitType 17`, `SetUnitAbilityLevel AIsr`).
+* The spell tests are green after the pin: **64 passed, 0 failed, 13 ignored** under `spell::`
+  (checkpoint 34's 60 plus this checkpoint's four - the tech pair, the `udep`/read-site pin, the bolt
+  and the wave), CI run 43781215150 for the report and the final run for the pin.
+* Windows note: per the 2026-11-16 decision the self-hosted `Fast Test` runner is reserved for the
+  training lane; every probe and the final gate in this checkpoint ran on the Ubuntu `CI` workflow
+  alone.
+
+### Inside an episode
+
+* A handler that asks "has this upgrade" gets the answer the episode's own research table implies,
+  and a write it makes to `Player(0)`'s levels lands on the table the attack bonus reads.
+* An `e01J` or `e01T` dummy ordered `thunderbolt` at the stage lands its 2 s stun there; a dummy
+  ordered `carrionswarm` with `A0H1` answers true and the board does not move.
+
+### Residuals recorded
+
+* The tech family: a unit-type `techid`, `AddPlayerTechResearched`, a clamp to `glvl`, `Player(1..3)`'s
+  starting grants, and the sample/episode seed difference (§1).
+* The bolt: a damaging `AHtb` row, a stun on an army body.
+* The wave: every damaging `AUcs` row - the channel's geometry and the ability's damage typing stay
+  unestablished, so its 6000-damage wave is refused rather than approximated.
+* `UnitCountBuffsEx` keeps the checkpoint-32 reason: the count is over every buff the engine holds
+  (`spell_buffs` holds only what the port's own casts landed) and the flags select by magic/physical
+  and timed/permanent, which `BuffKind` does not classify. Its four readers use it as a multiplier,
+  so a lower bound would be a wrong number rather than a missing one.
+* The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
+  violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
+  measurement, as at every checkpoint since 22.

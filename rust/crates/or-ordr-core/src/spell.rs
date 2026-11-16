@@ -1139,7 +1139,7 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
 /// [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
 /// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
 /// changes.
-pub const LAYER_CAPS: Caps = Caps::CP34;
+pub const LAYER_CAPS: Caps = Caps::CP35;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -2240,11 +2240,11 @@ pub struct WorldUnit {
 /// `H0B2`/`H0B3` (`UxF` :30838, `cxF` :38588) at a `GetUnitMoveSpeed` of a type with no `umvs`,
 /// `h04B` (`FFF` :11827) at `SetUnitMoveSpeed` and the `h0BH` dummy, and `h06A` (`typF` :78547) at the
 /// `e0MB` dummy its timer creates.
-pub const SAMPLED_CLEAN: [&str; 177] = [
+pub const SAMPLED_CLEAN: [&str; 179] = [
     "H05N", "H08E", "H08J", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G",
     "H09H", "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO",
     "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W",
-    "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q",
+    "h01X", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q",
     "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I",
     "h03J", "h03K", "h03L", "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047",
     "h048", "h04E", "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
@@ -5025,7 +5025,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP34);
+        assert_eq!(LAYER_CAPS, Caps::CP35);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -5161,6 +5161,19 @@ mod tests {
         assert!(!WORLD_NATIVES.contains(&"GetItemCharges"), "checkpoint 34 answers it behind its cap");
         assert!(!WORLD_NATIVES.contains(&"SetItemCharges"), "checkpoint 34 answers it behind its cap");
         assert!(!WORLD_NATIVES.contains(&"SetUnitMoveSpeed"), "checkpoint 34 answers it behind its cap");
+        // FOUNDATION checkpoint 35: the same for the tech pair and its write, one link further out.
+        let cp35 = world_natives_cp35();
+        let mut cp35_unique = cp35.clone();
+        cp35_unique.sort_unstable();
+        cp35_unique.dedup();
+        assert_eq!(cp35_unique.len(), cp35.len(), "world_natives_cp35 repeats a name");
+        for name in world_natives_cp34() {
+            assert!(cp35.contains(&name), "{name} is missing from the checkpoint-35 set");
+        }
+        for name in CP35_NATIVES {
+            assert!(cp35.contains(name), "{name} is missing from the checkpoint-35 set");
+            assert!(!WORLD_NATIVES.contains(name), "checkpoint 35 answers it behind its cap");
+        }
         let pinned: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported()).map(|h| h.unit.as_str()).collect();
         let extended: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp22()).map(|h| h.unit.as_str()).collect();
         let widest: BTreeSet<&str> = layer.handlers.values().filter(|h| h.ported_cp23()).map(|h| h.unit.as_str()).collect();
@@ -6669,6 +6682,19 @@ mod tests {
         let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
         println!("SPELLCP35ALL clean34={} clean35={} added={added:?} dropped={dropped:?} census={}", clean34.len(), clean35.len(), census.join(" | "));
         print!("{lines}");
+        // Which of the three answers each newly clean handler needed.
+        for unit in added.iter() {
+            for (label, caps) in [
+                ("tech", Caps { thunderbolt: false, carrion_wave: false, ..Caps::CP35 }),
+                ("bolt", Caps { tech_reads: false, carrion_wave: false, ..Caps::CP35 }),
+                ("wave", Caps { tech_reads: false, thunderbolt: false, ..Caps::CP35 }),
+                ("none", Caps::CP34),
+            ] {
+                let (n, rolled, _) = sample_handler_with(layer, caps, unit, 100);
+                let keys: Vec<&String> = rolled.keys().collect();
+                println!("CP35ATTR\t{unit}\t{label}\t{n}\t{keys:?}");
+            }
+        }
         panic!("cp35 report printed");
     }
 
@@ -7398,7 +7424,12 @@ mod tests {
         let layer = layer_for_tests();
         let map = MapData::global().expect("map");
         let kits = map.spell_order_only_kits();
-        assert_eq!(kits.get(&type_id("e01J")), Some(&vec![type_id("A0MN"), type_id("A0TP")]));
+        // FOUNDATION checkpoint 35: `e01J`'s two rows are both castable bases now (`A0MN` an `AHtb`
+        // stun, `A0TP` an `AUcs` wave), so the type is admitted by the *castable* kit table instead
+        // - the same creation, one table over - and no order-only row is left in it.
+        assert_eq!(map.spell_dummy_kits().get(&type_id("e01J")), Some(&vec![type_id("A0MN"), type_id("A0TP")]));
+        assert!(!kits.contains_key(&type_id("e01J")), "both of e01J's rows are castable bases now");
+        assert_eq!(kits.get(&type_id("e0HU")), None, "e0HU's A0SI is an AUcs row");
         for refused in ["e099", "h07G", "h06N", "e03T", "e051"] {
             assert!(!kits.contains_key(&type_id(refused)), "{refused}");
         }
