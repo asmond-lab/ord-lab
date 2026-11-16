@@ -678,6 +678,46 @@ pub struct Caps {
     /// `docs/engine-external-evidence.md` `engine-external:carrion-wave` for the geometry and what
     /// the port still does not claim.
     pub wave_damage: bool,
+    /// FOUNDATION checkpoint 44: the player's **hero group** as a world snapshot - `cO[gv[0]]`,
+    /// the group `xWo` (`:77014-:77026`) fills with every unit that carries `A07O` **and** is a
+    /// hero of `Player(0)`, and the four re-create `GroupAddUnit`s (`:13153`, `:37955`, `:53973`,
+    /// `:76880`) add to.
+    ///
+    /// The port models that rule for the *number* it pays (`EpisodeState::hero_xp_group`), but the
+    /// script's own group was never presented into the VM, so every `ForGroup(cO[gv[p]], body)` the
+    /// map runs walked an empty group: `C5o`/`HUt` (:7717, :14635), `Mgo`'s `ForGroup(cO,dl)`
+    /// (:20712) and the four re-create copies. This field presents the membership the `xWo` rule
+    /// gives, at the moment a dispatch starts ([`crate::spell::SpellLayer::seed_hero_group`]):
+    ///
+    /// * the slot is the script's own - `gv[0]` when `xWo` already allocated one, else the next
+    ///   free group index from the map's own pool allocator `K6F` (:5781-:5799), which is the call
+    ///   `xWo` itself makes (`if gv[tWo]==0 then set gv[tWo]=K6F()`);
+    /// * the members are the presented bodies whose owner is the army's player, whose class set
+    ///   carries `hero` (the CASC-verified `upro` proxy the `navi:gPo:1` entry records) and which
+    ///   carry `A07O` at level 1 or more - `xWo`'s own two tests, in its own order.
+    ///
+    /// The group is a *view*: it is cleared and refilled at every dispatch from the bodies the
+    /// episode presents, so a unit that leaves the army leaves the group with it (the engine's
+    /// `GroupRemoveUnit` sites are the four re-create copies' partners), and a membership the port
+    /// cannot present (a unit the episode does not simulate) is simply absent rather than guessed.
+    /// No native name is added: the seed is a world snapshot like the order and tech stores above,
+    /// not a call.
+    pub hero_group: bool,
+    /// FOUNDATION checkpoint 44: a script dummy type whose payload is its **own auto-attack**
+    /// ([`ArmedDummy`]) - the `hrif` children `uaen` leaves armed, which checkpoints 32-43 refused
+    /// as `dummy <type> carries abilities`. Admitting one is only half the model: the swing has to
+    /// land, so the `attack` order a handler gives such a dummy becomes [`Effect::ScriptAttack`]
+    /// (the weapon row, the target body and the timed life), the episode keeps it as a
+    /// [`crate::episode::ScriptAttacker`] and charges one swing per interval on the combat clock -
+    /// the loop the lane already runs for an army body, with the same damage pipeline
+    /// (`ua1b` + dice, armour at the map's `DefenseArmor`, the attack-type x defence-type table and
+    /// the row's `A11S` scale).
+    ///
+    /// Fail-closed on the one case the port cannot state: an armed dummy the script never orders.
+    /// The engine's acquisition would pick a target by its own runtime rules, and the port has no
+    /// registered source for that choice, so a dispatch that leaves one such dummy standing is
+    /// rolled back ([`WorldHost::check_armed`]) rather than armed with a target it invented.
+    pub dummy_attack: bool,
 }
 
 impl Caps {
@@ -735,6 +775,8 @@ impl Caps {
         lasting_aura: false,
         bolt_damage: false,
         wave_damage: false,
+        hero_group: false,
+        dummy_attack: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -789,6 +831,8 @@ impl Caps {
         lasting_aura: false,
         bolt_damage: false,
         wave_damage: false,
+        hero_group: false,
+        dummy_attack: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -843,6 +887,8 @@ impl Caps {
         lasting_aura: false,
         bolt_damage: false,
         wave_damage: false,
+        hero_group: false,
+        dummy_attack: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -899,6 +945,8 @@ impl Caps {
         lasting_aura: false,
         bolt_damage: false,
         wave_damage: false,
+        hero_group: false,
+        dummy_attack: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1041,6 +1089,13 @@ impl Caps {
         bolt_damage: true,
         wave_damage: true,
         ..Caps::CP39
+    };
+    /// FOUNDATION checkpoint 44: the checkpoint-40 answers, plus the player's hero group as a world
+    /// snapshot ([`Caps::hero_group`]).
+    pub const CP44: Caps = Caps {
+        hero_group: true,
+        dummy_attack: true,
+        ..Caps::CP40
     };
 }
 
@@ -1319,11 +1374,11 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("ANsi", "silence"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP38`] as of checkpoint 38, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-38 note in
-/// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
+/// The configuration the layer dispatches with. It is [`Caps::CP44`] as of checkpoint 44, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-44 note in
+/// `rust/notes/GATE_RESEARCH_20261117.md`), and the episode's dispatch must be the one the pin
 /// describes. Reverting to [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP40;
+pub const LAYER_CAPS: Caps = Caps::CP44;

@@ -71,6 +71,10 @@ pub struct MapData {
     /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
     /// ([`spell_noop_kits`]): type -> the rows, at level 1.
     pub noop_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 44: script dummy types whose payload is their own auto-attack
+    /// ([`spell_armed_dummies`]): type -> its weapon row (resolved through the `w3u` parent chain),
+    /// its `Isx1` attack-speed fraction, and the rows beside it the port models.
+    pub armed: BTreeMap<i32, crate::spell::ArmedDummy>,
 
     /// `war3map.w3a` `A11Z` `adur@1` (300): the `B07S` berserk duration. FOUNDATION checkpoint 14-D.
     pub a11z_duration: f64,
@@ -222,6 +226,31 @@ impl MapData {
         let order_only_kits = spell_order_only_kits(&units, &abilities, &casts, &dummy_auras, &parent_of);
         let order_only_rows = spell_order_only_rows(&abilities);
         let noop_kits = spell_noop_kits(&units, &abilities, &parent_of);
+        // FOUNDATION checkpoint 44: the armed dummies. The weapon each one fights with is resolved
+        // through its `w3u` parent chain, the reading the lane bodies take since checkpoint 43, so
+        // the table is built here where the entry table and the base rows are both in hand.
+        let base = BaseUnits::builtin();
+        let weapon_of = |raw: &str| -> Option<(i64, i64, i64, f64, f64)> {
+            let index = *entry_index.get(raw)?;
+            let mut missing = MissingWeaponFields::default();
+            let attacker = crate::unit::Attacker::from_entry(raw, &entries[index], &base, crate::unit::WeaponPolicy::ParentChain, &mut missing).ok()?;
+            Some((attacker.dmg, attacker.dice, attacker.sides, attacker.cd, attacker.rng))
+        };
+        let armed = spell_armed_dummies(&units, &abilities, &dummy_auras, &mut |raw: &str| weapon_of(raw), &|raw: &str| {
+            // The type's own `uacq`, else its parent's weapon row (`hrif` 600), the same chain
+            // [`Self::spell_acquire_range`] reads once `self` exists.
+            match units.get(raw).and_then(|f| f.get("uacq")) {
+                Some(FieldValue::Int(v)) => Some(*v as f32),
+                Some(FieldValue::Float(v)) => Some(*v),
+                Some(_) => None,
+                None => entry_index
+                    .get(raw)
+                    .and_then(|index| entries.get(*index))
+                    .and_then(|entry| crate::unit::BASE_WEAPON_ROWS.iter().find(|(base, _)| *base == entry.original))
+                    .and_then(|(_, row)| row.acquire)
+                    .map(|value| value as f32),
+            }
+        });
 
         let mut skills = BTreeMap::new();
         for (unit, row) in SKILL_ROWS {
@@ -338,6 +367,7 @@ impl MapData {
             dummy_auras,
             order_only_kits,
             noop_kits,
+            armed,
             order_only_rows,
             pathing: crate::pathing::PathGrid::load(unpack).ok(),
         })
@@ -535,6 +565,7 @@ impl MapData {
                 speeds: self.spell_speeds(),
                 order_only_kits: self.spell_order_only_kits(),
                 noop_kits: self.spell_noop_kits(),
+                armed: self.armed.clone(),
                 order_only_rows: self.spell_order_only_rows(),
                 upgrades: self.spell_upgrades(),
             },

@@ -625,6 +625,8 @@ fn world_host<'a>(
         noop_kits: &layer.noop_kits,
         order_only_rows: &layer.order_only_rows,
         upgrades: &layer.upgrades,
+        armed: &layer.armed,
+        armed_ordered: BTreeSet::new(),
     }
 }
 
@@ -636,7 +638,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP40);
+    assert_eq!(LAYER_CAPS, Caps::CP44);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -4748,5 +4750,241 @@ fn spell_cp40_report() {
         );
     } else {
         println!("SPELLCP40SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FOUNDATION checkpoint 44: the player's hero group, and the mass `A04M` write
+// ---------------------------------------------------------------------------
+
+/// One army body of the checkpoint-44 sample, standing at `x` with the class set and the rows the
+/// test needs (`A07O`, the hero class).
+fn cp44_body(uid: u32, x: f32, hero: bool, a07o: bool) -> WorldUnit {
+    let layer = layer_for_tests();
+    let mut units = sample_world(layer, "h05C", false);
+    let mut u = units.remove(0);
+    u.body = Body::Army(uid);
+    u.key = body_key(Body::Army(uid));
+    u.x = x;
+    u.y = 0.0;
+    u.classes.clear();
+    if hero {
+        u.classes.insert("hero".to_owned());
+    }
+    u.abilities.clear();
+    if a07o {
+        u.abilities.insert(A07O, 1);
+    }
+    u
+}
+
+/// The A04M level writes a `bFF` body (`LEt(GetEnumUnit(),2)`, `:36648-:36650`) landed, in order:
+/// the add at level 1, then `SetUnitAbilityLevel(current + 2)`.
+fn a04m_writes(host: &WorldHost) -> Vec<(Body, i32)> {
+    host.effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Level { target, ability, level, .. } if *ability == A04M => Some((*target, *level)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// FOUNDATION checkpoint 44: `cO[gv[0]]` is presented as the group `xWo` (`:77018-:77025`) fills -
+/// a `Player(0)` body that carries `A07O` **and** is a hero - at the slot the map's own pool
+/// allocator `K6F` hands out. The two tests `xWo` makes are applied separately: a hero without
+/// `A07O` is out, and a non-hero with `A07O` is out. Under the checkpoint-40 configuration the
+/// group is not presented at all, so the answer sits behind its own field.
+#[test]
+fn the_hero_group_is_xwos_a07o_hero_rule_presented_to_the_vm() {
+    let layer = layer_for_tests();
+    let units = vec![
+        cp44_body(1, 2000.0, true, true),
+        cp44_body(2, 2010.0, true, false),
+        cp44_body(3, 2020.0, false, true),
+        cp44_body(4, 2030.0, true, true),
+    ];
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    for (caps, expected) in [(Caps::CP44, Some(vec![1u32, 4])), (Caps::CP40, None)] {
+        let mut vm = (*layer.init).clone();
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, caps);
+        let handles = SpellLayer::present(&mut vm, &units);
+        layer.seed_hero_group(&mut host, &mut vm, &units).expect("seed");
+        let slot = vm.global_elem(&layer.prog, "gv", 0).expect("gv").int();
+        let Some(expected) = expected else {
+            assert_eq!(slot, 0, "checkpoint 40 does not allocate the slot");
+            assert!(vm.global_elem(&layer.prog, "cO", 0).is_some_and(|v| v.handle().is_none()), "cO[0] stays null");
+            continue;
+        };
+        assert!(slot > 0, "K6F allocated a slot");
+        let group = vm.global_elem(&layer.prog, "cO", slot).expect("cO");
+        let members = vm.group_units(&group).expect("a group").to_vec();
+        let want: Vec<u32> = expected
+            .iter()
+            .map(|uid| handles[&body_key(Body::Army(*uid))].handle().expect("handle"))
+            .collect();
+        assert_eq!(members, want, "only the A07O heroes of Player(0)");
+    }
+}
+
+/// FOUNDATION checkpoint 44: with the group presented, the map's own `ForGroup(cO[gv[p]], body)`
+/// walks it - here `bFF` (`:36648`, the `LEt(GetEnumUnit(),2)` callback five `hft` sites pass), which
+/// lands `A04M` on every member. This is the write the audit called "not modelled: the group it
+/// walks is empty in the port"; the group is what `xWo` gives, and the level lands.
+#[test]
+fn for_group_over_the_seeded_hero_group_writes_a04m_on_every_member() {
+    let layer = layer_for_tests();
+    let units = vec![
+        cp44_body(1, 2000.0, true, true),
+        cp44_body(2, 2010.0, true, false),
+        cp44_body(4, 2030.0, true, true),
+    ];
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = (*layer.init).clone();
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP44);
+    SpellLayer::present(&mut vm, &units);
+    layer.seed_hero_group(&mut host, &mut vm, &units).expect("seed");
+    let slot = vm.global_elem(&layer.prog, "gv", 0).expect("gv").int();
+    let group = vm.global_elem(&layer.prog, "cO", slot).expect("cO");
+    let callback = layer.prog.func("bFF").expect("bFF");
+    Exec { prog: &layer.prog }
+        .run_native(&mut host, &mut vm, "ForGroup", vec![group, Value::Code(callback)])
+        .expect("ForGroup");
+    assert_eq!(
+        a04m_writes(&host),
+        [(Body::Army(1), 1), (Body::Army(1), 3), (Body::Army(4), 1), (Body::Army(4), 3)],
+        "the add at level 1, then current + 2, on the same two heroes the group holds"
+    );
+}
+
+/// FOUNDATION checkpoint 44: `hft` (`:6134-:6137`) - the map's `GroupEnumUnitsInRangeOfLoc`
+/// into a pooled group followed by `ForGroup` over it - walks the **presented** world, so its
+/// `A04M` write lands on every body inside the radius. It is not the hero group at any point: the
+/// slot is a fresh one from the map's own `K6F`, and the enumeration fills it from the bodies the
+/// episode simulates (`hft`'s own two lines). This is the mechanism the trait entry's mass-write
+/// residual named as missing; what blocks its sites is upstream of it, not the enumeration.
+#[test]
+fn hft_walks_the_presented_bodies_and_its_a04m_write_lands_on_them() {
+    let layer = layer_for_tests();
+    // The sample world: the army body at (2000,0), two lane rows at (2100,0) and (2150,50), the
+    // stage far away at the layer's stage point.
+    let units = sample_world(layer, "h05C", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = (*layer.init).clone();
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP44);
+    SpellLayer::present(&mut vm, &units);
+    let k6f = layer.prog.func("K6F").expect("K6F");
+    let hft = layer.prog.func("hft").expect("hft");
+    let callback = layer.prog.func("bFF").expect("bFF");
+    let slot = Exec { prog: &layer.prog }.call(&mut host, &mut vm, k6f, Vec::new()).expect("K6F").int();
+    assert!(slot > 0, "a fresh pooled slot");
+    let centre = Value::Handle(vm.alloc(crate::jass_vm::HandleObj::Location(2000.0, 0.0)));
+    Exec { prog: &layer.prog }
+        .call(&mut host, &mut vm, hft, vec![Value::Int(slot), Value::Real(700.0), centre, Value::Null, Value::Code(callback)])
+        .expect("hft");
+    assert_eq!(
+        a04m_writes(&host),
+        [
+            (Body::Army(1), 1),
+            (Body::Army(1), 3),
+            (Body::Lane(0), 1),
+            (Body::Lane(0), 3),
+            (Body::Lane(1), 1),
+            (Body::Lane(1), 3),
+        ],
+        "every presented body within 700, the army body included, and nothing outside it (the stage)"
+    );
+}
+
+/// FOUNDATION checkpoint 44 report: the 400-dispatch sample under [`Caps::CP44`] next to
+/// [`Caps::CP40`], with the rollbacks that remain and the JASS line each remaining handler stops at.
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib spell_cp44_report -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp44_report() {
+    let layer = layer_for_tests();
+    let max_level = layer.body_ability_levels.clone();
+    let mut seed = 0x2545_f491u64;
+    let mut rng = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP44_FROM", 0), env_num("CP44_TO", usize::MAX));
+    let n = env_num("CP44_N", 100) as u32;
+    let short_only = std::env::var("CP44_SHORT_ONLY").is_ok();
+    let whole = from == 0 && to == usize::MAX && !short_only;
+    let mut clean_prev: Vec<&str> = Vec::new();
+    let mut clean_now: Vec<&str> = Vec::new();
+    let mut added: Vec<&str> = Vec::new();
+    let mut census: BTreeMap<String, u32> = BTreeMap::new();
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let cp_prev = sample_handler_with(layer, Caps::CP40, &h.unit, n).0;
+        let (cp_now, rolled, errors) = sample_handler_with(layer, Caps::CP44, &h.unit, n);
+        if cp_prev == 4 * n {
+            clean_prev.push(h.unit.as_str());
+        }
+        if cp_now == 4 * n {
+            clean_now.push(h.unit.as_str());
+            if cp_prev != 4 * n {
+                added.push(h.unit.as_str());
+                println!("SPELLCP44ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp_prev, cp_now);
+            }
+            continue;
+        }
+        for key in rolled.keys() {
+            *census.entry(key.clone()).or_insert(0) += 1;
+        }
+        let units = sample_world(layer, &h.unit, false);
+        let mut vm = (*layer.init).clone();
+        let mut oi = 1;
+        let d = layer.on_attack_with(Caps::CP44, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+        let (mut where_, mut line) = ("attack", vm.line);
+        if d.unsupported.is_none() && d.error.is_none() {
+            let mut tt = 0.0;
+            while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                tt += 0.1;
+                let td = layer.run_timers_with(Caps::CP44, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                if td.rolled_back.first().is_some() {
+                    where_ = "timer";
+                    line = vm.line;
+                    break;
+                }
+            }
+        }
+        let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        println!("SPELLCP44\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp_prev, cp_now, where_, line, errors.first(), rolled.join(";"));
+    }
+    if whole {
+        let dropped: Vec<&str> = clean_prev.iter().copied().filter(|u| !clean_now.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP44ALL clean_prev={} clean_now={} added={added:?} dropped={dropped:?} census={}",
+            clean_prev.len(),
+            clean_now.len(),
+            census.join(" | ")
+        );
+    } else {
+        println!("SPELLCP44SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
     }
 }

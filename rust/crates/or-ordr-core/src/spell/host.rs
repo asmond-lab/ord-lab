@@ -4,6 +4,105 @@
 use super::*;
 
 impl WorldHost<'_> {
+    /// FOUNDATION checkpoint 44: `IssueTargetOrder(d,"attack",target)` from an armed script dummy
+    /// ([`Caps::dummy_attack`]) - the order the map's armed `hrif` children exist to receive.
+    ///
+    /// What is claimed, and on what evidence:
+    ///
+    /// * the **target** must be a body the episode simulates. The engine's attack order takes any
+    ///   unit, but a swing at another script dummy is a damage term the port cannot land (it has no
+    ///   body for it), so that case rolls back instead of answering true;
+    /// * the dummy's **life** bounds the attack: `UnitApplyTimedLife` ends most of these dummies
+    ///   (1-5 s at every site). One the script leaves without a timed life is not unbounded in the
+    ///   engine either - it lives until it is removed, and the script's own `KillUnit`/`RemoveUnit`
+    ///   sites are the ones the port does not run - so the channel's end is the episode's horizon
+    ///   (`f64::INFINITY`), the reading checkpoint 39 took for an aura carrier with no timed life
+    ///   ([`Caps::lasting_aura`]). The channel still ends the moment its target dies, and the
+    ///   residual - a carrier taken away later by a removal the port does not dispatch - is the same
+    ///   one that checkpoint recorded;
+    /// * the **weapon** is the type's own row (resolved through the `w3u` parent chain,
+    ///   [`ArmedDummy`]), and the interval is `ua1c / (1 + Σ Isx1)` - the same attack-speed fraction
+    ///   the lane's army model applies;
+    /// * the first swing is charged at the order and every interval after it. The engine's damage
+    ///   point (`UnitWeapons.slk` `dmgpt1`) delays it into the animation; that field is not in the
+    ///   port's base rows, and the lane's army attack takes the same reading (its `ready` clock
+    ///   starts at 0), so the port stays with its own abstraction rather than inventing the
+    ///   constant - recorded as a residual of this checkpoint;
+    /// * no **chase**: the dummy stands where the script created it and a swing lands only while the
+    ///   target is inside `ua1r` of that point. The engine would walk a dummy whose `uacq` exceeds
+    ///   `ua1r` toward its target (the acquisition residual registered at Step43); the port has no
+    ///   walk for a script body, so it understates rather than moves a body it cannot path.
+    pub(crate) fn dummy_attack(&mut self, st: &mut VmState, caster_v: &Value, caster: &VmUnit, order: &str, a: &[Value]) -> Result<Value, VmError> {
+        let armed = self.armed.get(&caster.type_id).cloned().expect("an armed type");
+        let Some(target) = a.get(2).and_then(|v| self.world(st, v)).map(|w| w.body) else {
+            return Err(VmError::Unsupported(format!("{order} from an armed dummy to a target that is not a world body")));
+        };
+        let until = match caster.timed_life {
+            Some(life) => st.now + f64::from(life),
+            None => f64::INFINITY,
+        };
+        let Some(index) = caster_v.handle().and_then(|h| match st.handles.get(h as usize) {
+            Some(HandleObj::Unit(u)) => Some(*u),
+            _ => None,
+        }) else {
+            return Err(st.rt("armed dummy order without a unit handle"));
+        };
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        self.armed_ordered.insert(index);
+        self.effects.push(Effect::ScriptAttack {
+            unit: u64::from(index),
+            type_id: caster.type_id,
+            x: caster.x,
+            y: caster.y,
+            target,
+            until,
+            dmg: armed.dmg,
+            dice: armed.dice,
+            sides: armed.sides,
+            interval: armed.interval(),
+            range: armed.range,
+        });
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 44: the fail-closed half of [`Caps::dummy_attack`]. Every armed dummy
+    /// **created by this dispatch** must have been ordered to attack a body the episode can land a
+    /// swing on; one left standing would be fighting on the engine's own acquisition, whose target
+    /// choice no registered source states (the `uacq`-driven step `engine-external:jassdoc-acquire-range`
+    /// documents only as "the value that a unit uses to choose targets to engage with", with no rule
+    /// for the choice). Rolling the dispatch back is the honest answer: the alternative is a body
+    /// that is on screen and dealing no damage, or one that deals damage to a target the port
+    /// picked for it.
+    pub(crate) fn check_armed(&mut self, st: &VmState) -> Result<(), VmError> {
+        if !self.caps.dummy_attack {
+            return Ok(());
+        }
+        // Only the bodies this dispatch created: the unit list is append-only and ordered by
+        // creation time, so the scan walks back from the end and stops at the first older body -
+        // the shape `collect_auras` takes, and what keeps the check O(this dispatch) rather than
+        // O(every body the interpreter has ever made).
+        let mut i = st.units.len();
+        while i > 0 {
+            i -= 1;
+            let unit = &st.units[i];
+            if unit.born != st.now {
+                break;
+            }
+            if unit.host_key.is_some() || unit.removed || unit.dead {
+                continue;
+            }
+            if !self.armed.contains_key(&unit.type_id) {
+                continue;
+            }
+            if !self.armed_ordered.contains(&(i as u32)) {
+                return Err(VmError::Unsupported(format!("armed dummy {} never ordered to attack", rawcode(unit.type_id))));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn world(&self, st: &VmState, v: &Value) -> Option<&WorldUnit> {
         let key = st.unit(v)?.host_key?;
         self.units.iter().find(|u| u.key == key)
@@ -361,6 +460,14 @@ impl WorldHost<'_> {
         }
         if caster.removed {
             return Ok(Value::Bool(false));
+        }
+        // FOUNDATION checkpoint 44: an armed script dummy ordered to attack a world body - the
+        // `IssueTargetOrder(d,"attack",target)` every armed-`hrif` handler ends with (`eFF` :49934,
+        // `qFF` :65406, `vUF` :73930, `put` :65057, ...). The engine's attack loop is what the port
+        // models here; the recording is [`Effect::ScriptAttack`] and the swings are charged on the
+        // combat clock.
+        if self.caps.dummy_attack && matches!(order.as_str(), "attack" | "attackonce") && self.armed.contains_key(&caster.type_id) {
+            return self.dummy_attack(st, &caster_v, &caster, &order, a);
         }
         // FOUNDATION checkpoint 31: `stop` on a dummy - the engine's "stop current action"
         // (`engine-external:jassdoc-order-ids`). A dummy the port never gives a movement order has
@@ -1256,6 +1363,18 @@ impl Host for WorldHost<'_> {
                     // FOUNDATION checkpoint 38: a kit that carries an `AHad` armour aura needs that
                     // field, so the checkpoint-37 configuration keeps refusing the type.
                     .filter(|rows| rows.iter().all(|id| self.auras.get(id).is_none_or(|spec| spec.armor == 0.0 || self.caps.armor_aura)));
+                // FOUNDATION checkpoint 44: a type whose payload is its **own auto-attack**
+                // ([`ArmedDummy`]). Its `uabi` rows are the ones the port models beside the weapon
+                // (aura rows, stat-free rows, order-only rows), so the created dummy is presented
+                // with them - `collect_auras` then finds its aura the way it finds any carrier's.
+                // Its own weapon is not an ability, so nothing here has to describe it: the swings
+                // start when a handler orders it to attack ([`Self::dummy_attack`]).
+                let armed = self
+                    .armed
+                    .get(&ty)
+                    .filter(|_| self.caps.dummy_attack)
+                    .filter(|a| a.abilities.iter().all(|id| self.auras.get(id).is_none_or(|spec| spec.armor == 0.0 || self.caps.armor_aura)));
+                let kit = kit.or(armed.map(|a| &a.abilities));
                 if !self.inert.contains(&ty) && kit.is_none() {
                     return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(ty))));
                 }
@@ -1432,9 +1551,17 @@ impl Host for WorldHost<'_> {
                     Some(range) => Value::Real(range),
                     None => return Err(VmError::Unsupported("GetUnitAcquireRange of a type with no uacq".into())),
                 },
-                // A script dummy's type is a weaponless base (`ewsp`), whose row carries no
-                // acquisition range; nothing in the sample reads one either.
-                None => return Err(VmError::Unsupported("GetUnitAcquireRange of a non-world unit".into())),
+                // FOUNDATION checkpoint 44: an **armed** script dummy answers its own type's
+                // acquisition range - the `uacq` its `w3u` row writes (h08H 150, h06N 650, ...),
+                // else its parent's weapon row. `fPt` (:5228) reads it right after the attack order a
+                // handler gives such a dummy, so without the answer the order cannot be followed by
+                // the script's own target check.
+                None => match st.unit(&arg(0)).and_then(|u| self.armed.get(&u.type_id)) {
+                    Some(armed) => Value::Real(armed.acquire),
+                    // Any other script dummy's type is a weaponless base (`ewsp`), whose row carries
+                    // no acquisition range; nothing in the sample reads one either.
+                    None => return Err(VmError::Unsupported("GetUnitAcquireRange of a non-world unit".into())),
+                },
             },
             // FOUNDATION checkpoint 29: common.j :17090 `GetUnitDefaultAcquireRange` - the range the
             // unit *type* carries, which `:36777` (`R2I(TJt)-2`) and `:74648`

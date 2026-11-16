@@ -822,3 +822,93 @@ pub(crate) fn data_multi(abilities: &AbilTable, ability: &str) -> Option<(i64, f
     }
     Some((targets, radius))
 }
+
+/// FOUNDATION checkpoint 44: script dummy types whose payload is their **own auto-attack**.
+///
+/// The map's armed `hrif` children are the shape: a `w3u` row over the `hrif` base that overrides
+/// the weapon (`ua1b` 21,500-250,000, `ua1c` 0.17-1.85 s, `ua1r` 350-1,200, acquire up to 1,200) and
+/// carries nothing but markers and stat rows, so a `CreateUnit` of one is a body that fights with
+/// that weapon. `spell_dummy_kits`/`spell_order_only_kits`/`spell_noop_kits` all require `uaen` 0
+/// (attacks *off*), which is exactly why these types kept refusing with `dummy <type> carries
+/// abilities` over checkpoints 32-43; what they need is the other half of the model - the engine's
+/// attack loop for a body the script creates.
+///
+/// A type is admitted only when **every** row it carries has a settled answer:
+///
+/// * `Aloc` (Locust: untargetable), `Avul` (Invulnerable) and `Amrf` (Crow Form) - markers, no
+///   number (the reading `spell_inert` already takes);
+/// * a stat-free `AId1` row, every level's `Idef` 0 - the `spell_noop_kits` class (art only);
+/// * an `AIsx` row with a readable `Isx1@1` - an attack-speed **fraction**, the same field the
+///   lane's `attack_interval` already reads for `A0IW` (0.25) and `A0VI` (5.0); the dummy's
+///   interval is `ua1c / (1 + Σ Isx1)`;
+/// * an `AHad`/`AOae` row the port already models as a dummy aura (`dummy_auras`, FOUNDATION
+///   checkpoints 31 and 38) - the carrier stands in it, and [`crate::spell::Effect::Aura`] is the
+///   one reader;
+/// * a row on an [`crate::spell::ORDER_ONLY_BASES`] base - inert until ordered, and every order
+///   naming one is refused (checkpoint 32's rule, so the creation changes no number).
+///
+/// Anything else (an `AHbh` arrow, an `AHpx` phoenix, an `Aimp` impale, an `Asds` self-destruct, an
+/// `Apiv` pillage, an `Apxf` phoenix fire, or a base the map's `war3map.w3a` does not define) is a
+/// payload the port cannot state, so the type keeps refusing: placing it would drop a damage term,
+/// which is the one thing a body admission must never do.
+///
+/// The weapon is resolved through the type's `w3u` parent chain ([`crate::unit::WeaponPolicy::ParentChain`],
+/// the reading the lane bodies take since checkpoint 43), so an absent `ua1b`/`ua1c`/`ua1r` is the
+/// parent's row rather than a sentinel. A type whose weapon still resolves without a positive damage,
+/// cooldown or range is not an auto-attacker the port can price and stays out.
+pub(crate) fn spell_armed_dummies(
+    units: &UnitFields,
+    abilities: &AbilTable,
+    auras: &BTreeMap<i32, crate::spell::AuraSpec>,
+    weapon_of: &mut dyn FnMut(&str) -> Option<(i64, i64, i64, f64, f64)>,
+    acquire_of: &dyn Fn(&str) -> Option<f32>,
+) -> BTreeMap<i32, crate::spell::ArmedDummy> {
+    use crate::spell::{type_id, ORDER_ONLY_BASES};
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
+        // Attacks off is the inert-dummy classes' business, not this one's.
+        if matches!(fields.get("uaen"), Some(FieldValue::Int(0))) {
+            continue;
+        }
+        let Some((dmg, dice, sides, cd, range)) = weapon_of(raw) else { continue };
+        if dmg <= 0 || cd <= 0.0 || range <= 0.0 {
+            continue;
+        }
+        let acquire = acquire_of(raw).unwrap_or(range as f32);
+        let mut kit = Vec::new();
+        let mut attack_speed = 0.0f64;
+        let mut ok = true;
+        for ability in uabi.split(',').map(str::trim) {
+            match ability {
+                "" | "Aloc" | "Avul" | "Amrf" => {}
+                a if auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                a => match abilities.get(a) {
+                    Some((base, levels)) if base == "AId1"
+                        && levels.iter().all(|((field, _), value)| field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0))) =>
+                    {
+                        kit.push(type_id(a));
+                    }
+                    Some((base, _)) if base == "AIsx" => match abil_value(abilities, a, "Isx1", 1).and_then(AbilValue::as_f64) {
+                        Some(bonus) => {
+                            attack_speed += bonus;
+                            kit.push(type_id(a));
+                        }
+                        None => ok = false,
+                    },
+                    Some((base, _)) if ORDER_ONLY_BASES.iter().any(|pair| pair.0 == base.as_str()) => {
+                        kit.push(type_id(a));
+                    }
+                    _ => ok = false,
+                },
+            }
+        }
+        if ok {
+            out.insert(
+                type_id(raw),
+                crate::spell::ArmedDummy { dmg, dice, sides, cd, range, acquire, attack_speed: 1.0 + attack_speed, abilities: kit },
+            );
+        }
+    }
+    out
+}

@@ -292,6 +292,31 @@ impl RoundCombat {
                 Effect::Buff { key, id, buff, .. } => {
                     state.spell_buffs.entry(key).or_default().insert(id, buff);
                 }
+                // FOUNDATION checkpoint 44: an armed script dummy's `attack` order. The channel is
+                // kept on the episode's clock (`run_script_attackers`), and the first swing is due
+                // at the order's own time - it lands on the next combat tick (<= dt later), the
+                // granularity checkpoint 31 recorded for a blast's HP change.
+                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range } => {
+                    let target_sid = match target {
+                        Body::Lane(index) => state.line.get(index).map(|row| row.sid).unwrap_or(0),
+                        _ => 0,
+                    };
+                    state.script_attackers.push(ScriptAttacker {
+                        unit,
+                        type_id,
+                        x: f64::from(x),
+                        y: f64::from(y),
+                        target,
+                        target_sid,
+                        next: now,
+                        until,
+                        interval: interval.max(0.01),
+                        range: f64::from(range),
+                        dmg,
+                        dice,
+                        sides,
+                    });
+                }
                 // FOUNDATION checkpoint 31: a script dummy's aura. The dummy is not a body, so what
                 // the episode keeps is the area (`spell_auras`, keyed by the dummy's identity) and
                 // the lane walk reads it for whatever is inside it while it lasts.

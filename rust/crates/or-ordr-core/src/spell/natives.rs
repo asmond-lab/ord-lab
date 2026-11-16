@@ -218,3 +218,12 @@ pub const A904: i32 = 0x4139_3034;
 /// `A04Q`, the stage body's damage-taken row: `Z7F` `:34052`
 /// `call SetUnitAbilityLevel(R7F,$41303451,Rv)`.
 pub const A04Q: i32 = 0x4130_3451;
+
+/// FOUNDATION checkpoint 44: `A07O` `0x4130374f`, the marker `xWo` (`:77018`
+/// `GetUnitAbilityLevel(oWo,$4130374f)>0`) tests beside `IsUnitType(oWo,UNIT_TYPE_HERO)` before it
+/// puts a unit into the player's hero group `cO[gv[p]]`. The map gives the row to the bodies that
+/// belong to that group: the army's own `H`-rows name it in their `uabi`
+/// (`AInv,Avul,A07O,A0V8,...`, `spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses`
+/// reads the same list), and so does the script dummy `h04O` - which is why the seed tests the
+/// ability rather than the rawcode.
+pub const A07O: i32 = 0x4130_374f;

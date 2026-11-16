@@ -377,6 +377,128 @@ impl RoundCombat {
         }
     }
 
+    /// FOUNDATION checkpoint 44: charge every swing due on a script dummy's attack channel
+    /// ([`ScriptAttacker`], created by [`crate::spell::Effect::ScriptAttack`]).
+    ///
+    /// The engine's attack loop for a unit the script owns: the swing lands at the order's own time
+    /// and one per `interval` (`ua1c / (1 + Σ Isx1)`) after it, while the dummy's timed life holds
+    /// and the target is inside `ua1r` of the point the dummy stands at. The damage is a lane body's
+    /// auto-attack exactly: `ua1b` plus `ua1d` rolls of `ua1s`, reduced by the row's armour at the
+    /// map's `DefenseArmor` (with its `A04M` ladder and any armour aura covering it), multiplied by
+    /// the attack-type x defence-type table for the dummy's own `ua1t` and by the row's `A11S`
+    /// damage-taken scale. A dummy that has nothing to hit keeps its next swing waiting (the engine
+    /// does not spend a cooldown on a target outside range), which is also what stands in for the
+    /// walk it would take to close the distance - the port has no walk for a script body.
+    pub(crate) fn run_script_attackers(&mut self, state: &mut EpisodeState, t: f64) {
+        if state.script_attackers.is_empty() {
+            return;
+        }
+        let map = self.map;
+        let now = self.round_game_t0 + t;
+        let mut lane: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut stage: f64 = 0.0;
+        let mut stage_type: i32 = 0;
+        let mut live: Vec<ScriptAttacker> = Vec::new();
+        for mut channel in std::mem::take(&mut state.script_attackers) {
+            if now > channel.until + 1e-9 || channel.next > channel.until + 1e-9 {
+                continue;
+            }
+            let dummy_raw = crate::spell::rawcode(channel.type_id);
+            loop {
+                if channel.next > now + 1e-9 || channel.next > channel.until + 1e-9 {
+                    break;
+                }
+                match channel.target {
+                    crate::spell::Body::Lane(_) => {
+                        let Some(index) = state.line.iter().position(|row| row.sid == channel.target_sid) else {
+                            // The row is gone: the channel has no target and ends.
+                            channel.next = f64::INFINITY;
+                            break;
+                        };
+                        let row = &state.line[index];
+                        let p = pos_at(row.position);
+                        let distance = dist((channel.x, channel.y), p);
+                        if distance > channel.range {
+                            // Out of range: the swing waits, the dummy does not chase.
+                            break;
+                        }
+                        let target_raw = match &row.boss_raw {
+                            Some(boss) => boss.clone(),
+                            None => map.round_unit(self.r).unwrap_or_default(),
+                        };
+                        let armor = row.armor
+                            + map.a04m_armor(row.a04m)
+                            + state.spell_aura_armor(p.0, p.1, now);
+                        let mut base = channel.dmg as f64;
+                        for _ in 0..channel.dice {
+                            base += state.rng.randint(1, channel.sides) as f64;
+                        }
+                        let amount = base
+                            * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
+                            * map.type_multiplier(&dummy_raw, &target_raw)
+                            * damage_scale(effective_a11s_level(row.a11s));
+                        *lane.entry(index).or_insert(0.0) += amount;
+                    }
+                    crate::spell::Body::Stage => {
+                        if !(0..14).contains(&state.story_stage) || state.story_pending >= 0 {
+                            channel.next = f64::INFINITY;
+                            break;
+                        }
+                        let Ok(layer) = map.spell_layer() else {
+                            channel.next = f64::INFINITY;
+                            break;
+                        };
+                        let (sx, sy) = (f64::from(layer.stage_xy.0), f64::from(layer.stage_xy.1));
+                        if dist((channel.x, channel.y), (sx, sy)) > channel.range {
+                            break;
+                        }
+                        let index = state.story_stage as usize;
+                        let raw = crate::story::STAGES[index].unit;
+                        let mut base = channel.dmg as f64;
+                        for _ in 0..channel.dice {
+                            base += state.rng.randint(1, channel.sides) as f64;
+                        }
+                        let dealt = base
+                            * crate::misc::armor_multiplier_with(state.story_armor, map.misc.defense_armor())
+                            * map.type_multiplier(&dummy_raw, raw);
+                        stage += dealt;
+                        stage_type = channel.type_id;
+                    }
+                    // The port never arms a channel at an army body (its target must be a body the
+                    // spell layer presents as an enemy).
+                    _ => {
+                        channel.next = f64::INFINITY;
+                        break;
+                    }
+                }
+                channel.next += channel.interval;
+            }
+            if channel.next.is_finite() {
+                live.push(channel);
+            }
+        }
+        state.script_attackers = live;
+        let mut indices: Vec<usize> = lane.keys().copied().collect();
+        indices.sort_unstable_by(|a, b| b.cmp(a));
+        let mut dead: Vec<usize> = Vec::new();
+        for index in indices {
+            let amount = lane[&index] * state.line[index].a11y.damage_taken(now);
+            state.combat_log.push(crate::lane::CombatHit { attacker: 0, target: index as u32, damage: amount as f32 });
+            state.line[index].hp -= amount;
+            if state.line[index].hp <= 0.0 {
+                dead.push(index);
+            }
+        }
+        for index in dead {
+            let row = state.line.remove(index);
+            self.lane_row_died(state, &row, t);
+        }
+        if stage > 0.0 {
+            let incoming = crate::story::incoming_for_attack_type(&map.attack_type(&crate::spell::rawcode(stage_type)));
+            state.damage_story_at(stage, incoming, now);
+        }
+    }
+
     /// FOUNDATION checkpoint 12: run every `o3o` timer expiry due by this tick's game time.
     ///
     /// Each expiry is one [`crate::traits::apply_a11y_entry`] call (`GX[as]` dispatch :62349,
@@ -650,6 +772,12 @@ impl RoundCombat {
         // function first, so its script subscription exists before this tick's attacks.
         self.spell_stage_spawn(state, t);
         self.spell_timers(state, t);
+        // FOUNDATION checkpoint 44: the swings of the script dummies an earlier dispatch armed and
+        // ordered (their first swing is due at the order's own time, so it lands here, at most one
+        // tick after the handler ran).
+        if state.config.profile == "autonomous" && !state.script_attackers.is_empty() {
+            self.run_script_attackers(state, t);
+        }
         if !state.line.is_empty() {
             let ds_common: Vec<f64> = state
                 .line

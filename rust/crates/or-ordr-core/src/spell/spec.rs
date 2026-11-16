@@ -281,6 +281,44 @@ pub struct AuraSpec {
     pub armor: f32,
 }
 
+/// FOUNDATION checkpoint 44: a script dummy type whose payload is its **own auto-attack**
+/// ([`crate::episode::spell_armed_dummies`]).
+///
+/// The numbers are the type's weapon, resolved through its `w3u` parent chain, so a swing is priced
+/// exactly the way a lane body's auto-attack is (`ua1b` + `ua1d` rolls of `ua1s`, every `ua1c`
+/// seconds, at `ua1r`). `attack_speed` is `1 + Σ Isx1` over the `AIsx` rows the type carries - the
+/// same fraction `crate::episode::attack_interval` adds for the army, so the dummy's interval is
+/// `cd / attack_speed`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmedDummy {
+    /// `ua1b` through the parent chain.
+    pub dmg: i64,
+    /// `ua1d` dice count.
+    pub dice: i64,
+    /// `ua1s` dice sides.
+    pub sides: i64,
+    /// `ua1c` seconds between swings, before `attack_speed`.
+    pub cd: f64,
+    /// `ua1r`, the range the swing needs to a world body.
+    pub range: f64,
+    /// `uacq` (else the `hrif` base row's 600): the acquisition radius `GetUnitAcquireRange` answers
+    /// for the dummy, which `fPt` (:5228) reads to turn an attacker's order into a target check.
+    pub acquire: f32,
+    /// `1 + Σ Isx1` (1.0 for a type with no `AIsx` row).
+    pub attack_speed: f64,
+    /// The rows the type carries that the port models beside the weapon - the aura rows
+    /// [`crate::spell::Effect::Aura`] reads and the stat-free/order-only rows no number comes from.
+    pub abilities: Vec<i32>,
+}
+
+impl ArmedDummy {
+    /// The interval between two swings: `ua1c / (1 + Σ Isx1)`, the engine's attack-speed fraction
+    /// applied the way the lane's army model applies an item's (`attack_interval`).
+    pub fn interval(&self) -> f64 {
+        self.cd / self.attack_speed.max(0.01)
+    }
+}
+
 /// A transient aura a script dummy carries (FOUNDATION checkpoint 31): the point the dummy stands
 /// at, the row's radius and deltas, and when its timed life runs out. The engine re-applies an aura
 /// to whatever is inside `aare` while the carrier lives, so the port keeps the *area*, not a buff on
@@ -497,6 +535,11 @@ pub struct SpellLayer {
     pub upgrades: BTreeSet<i32>,
     /// FOUNDATION checkpoint 32: the configuration the layer dispatches with ([`LAYER_CAPS`]).
     pub caps: Caps,
+    /// FOUNDATION checkpoint 44: script dummy types whose payload is their own auto-attack
+    /// ([`ArmedDummy`], `MapData::spell_armed_dummies`). A `CreateUnit` of one is admitted and an
+    /// `attack` order from one becomes [`Effect::ScriptAttack`]; a type outside this table keeps the
+    /// checkpoint-43 refusal.
+    pub armed: BTreeMap<i32, ArmedDummy>,
     /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
     /// it was computed from ([`order_names`]). An id outside this table is one the port cannot name,
     /// so an `Issue*OrderById` of it rolls back instead of guessing.

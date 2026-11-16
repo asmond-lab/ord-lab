@@ -132,6 +132,7 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.noop_kits = tables.noop_kits;
         l.order_only_rows = tables.order_only_rows;
         l.upgrades = tables.upgrades;
+        l.armed = tables.armed;
         l
     })) {
         Ok(l) => Ok(l),
@@ -166,6 +167,9 @@ pub struct LayerTables {
     pub order_only_kits: BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: the order string of each such row (`MapData::spell_order_only_rows`).
     pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 44: script dummy types whose payload is their own auto-attack
+    /// (`MapData::spell_armed_dummies`), with the weapon row the swing is priced from.
+    pub armed: BTreeMap<i32, ArmedDummy>,
     /// FOUNDATION checkpoint 35: every rawcode the map's `war3map.w3q` defines as an **upgrade**
     /// (`MapData::spell_upgrades`), i.e. the ids a tech read may answer for. common.j's
     /// `GetPlayerTechCount` answers two different questions by the rawcode it is given - "For an
@@ -271,7 +275,7 @@ pub(crate) fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellL
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), armed: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,

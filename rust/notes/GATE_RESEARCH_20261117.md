@@ -154,3 +154,69 @@ The one pinned test that moved with the truth is
 single handler that never reached its dispatch on that lane (its `ua1r` was the sentinel 0), and
 with the parent chain every one of the 213 dispatches. The timer and buff pins are unchanged, so
 the assertion now reads "every handler dispatches" rather than "exactly `h07G` does not".
+
+## 7. Checkpoint 44 (2026-11-17): the hero group, and a script dummy's own auto-attack
+
+Two pieces of §4 are now settled, and one of its sentences was wrong.
+
+### 7.1 The `hft` group is not empty; the hero group was
+
+§4 said "the group `hft` walks is empty in the port". That is the pooled group `cO[Cft]`, and it is
+filled by `GroupEnumUnitsInRangeOfLoc` from the presented bodies on every call. The script's own
+`hft` (`:6134-:6137`) run against the sample world lands its `LEt` callback's `A04M` stack on every
+body inside the radius (`spell::tests::hft_walks_the_presented_bodies_and_its_a04m_write_lands_on_them`);
+no handler reaches it, because the writers stop upstream (`CTt` at `UnitAddAbility A0CA`, `pSo` at
+`acidbomb`). What *was* empty is `cO[gv[0]]`, the player's **hero** group: `xWo` (`:77018-:77025`)
+fills it on a unit-enters-region event the port does not dispatch. Checkpoint 44 presents it
+(`Caps::hero_group`: `SpellLayer::seed_hero_group`, at the slot the map's own allocator `K6F` hands
+out, cleared and refilled from the presented bodies by the `A07O` + `hero` rule, journaled like
+every other write), and `ForGroup(cO[gv[0]], body)` now walks it
+(`spell::tests::for_group_over_the_seeded_hero_group_writes_a04m_on_every_member`). All six
+`ForGroup(cO[gv[p]], …)` bodies are `AddHeroXP` calls (`S5o`, `dUt`, `ego`, `h0o`, `m2F`, `N7F`), and
+the port answers hero XP with the episode's own rule rather than through the VM, so the presentation
+changes no number yet; it is the group the VM now holds, stated exactly.
+
+### 7.2 An armed dummy's own auto-attack (`Caps::dummy_attack`)
+
+The 19 handlers §5 counted on 22 armed dummy types split into the weapon (which the port could not
+price) and the rows beside it (which for most types are payloads the port does not model either).
+The model:
+
+* `MapData::spell_armed_dummies` admits **43** types - `uaen` on, a weapon resolved through the
+  `w3u` parent chain (`ua1b`/`ua1d`/`ua1s`/`ua1c`/`ua1r`), and every `uabi` row in one settled class:
+  a marker (`Aloc`/`Avul`/`Amrf`), a stat-free `AId1`, an `AIsx` row's `Isx1` attack-speed fraction, an
+  `AHad`/`AOae` row the port already models as a dummy aura, or an `ORDER_ONLY_BASES` row (inert until
+  ordered, and every such order is refused). Nine of the census's 22 qualify: `h076`, `h077`, `h078`,
+  `h05D`, `h06N`, `h06O`, `h07G`, `h088`, `h08H`. The other 13 carry `AHbh` arrows, `AHpx`, `Aimp`,
+  `Asds`, `Apiv`, `Apxf`, `AIcb` or an undefined `Agho`, and keep refusing.
+* `IssueTargetOrder(d,"attack",body)` on such a dummy becomes `Effect::ScriptAttack`; the episode keeps
+  it as a `ScriptAttacker` and `RoundCombat::run_script_attackers` charges one swing per
+  `ua1c / (1 + Σ Isx1)` from the order's time to the dummy's timed life, on the lane row it names (or
+  the stage), for `ua1b` + `ua1d` rolls of `ua1s` at the row's armour (map `DefenseArmor`, its `A04M`
+  ladder and any armour aura), times the attack-type × defence-type table for the dummy's own `ua1t`
+  (`hrif`'s base is `pierce`) and the row's `A11S` scale. Pinned end to end by
+  `episode::tests::a_script_dummy_swings_on_the_lane_at_its_weapon_interval` (h077: 4 swings of
+  50,626.25 over a 3 s timed life).
+* Fail-closed: an armed dummy the script never orders would be fighting on the engine's own
+  acquisition, whose *choice* no registered source states, so the dispatch rolls back
+  (`WorldHost::check_armed`); no chase is modelled (a swing only lands while the target is inside
+  `ua1r` of the point the dummy stands at); the first swing is charged at the order, not after the
+  weapon's damage point (`UnitWeapons.slk` `dmgpt1` is not in the port's base rows - the same
+  abstraction the lane's army attack takes); a dummy with no timed life runs to the episode's horizon
+  (the reading checkpoint 39 took for an aura carrier).
+
+**Measured** (`spell_cp44_report`, 400 dispatches per handler, `Caps::CP44` next to `Caps::CP40`):
+213 -> **215** clean, added `H09F` (`uGF` :71686) and `H0BT` (`TGF` :28454), dropped none. The armed
+group's remaining 8 handlers stop on their second wall: `h02N`/`h05A` on an un-ordered dummy,
+`h049`/`h08M`/`h0C2`/`h0CC`/`h039` on `AHpx`/`AHbh`/`AIcb`/`A051`, `h067`/`h0AF` on `h04O`'s `Apiv`
+plus an `h088` never ordered. Depth moves without finishes: `h05A` 312 -> 348, `h04D` 364 -> 364 now
+on `holdposition of a dummy` instead of the acquire-range read, `h027` 360 -> 360 now on the
+`selfdestruct` order the `h06O` kit names.
+
+### 7.3 What is left for the two families
+
+* `trait`: the `A04M` writers need their own bodies (`acidbomb` on the paper doll, `UnitAddAbility
+  A0CA`/`A0QD`/`A0SL`/`A086`/`A08O`/`A03O`/`A0SG`/`A10X`, `fanofknives`/`howlofterror`/`purge`), and
+  the group mechanism under them now works.
+* `advance`: unchanged by this batch (its residuals are the XP sources, the typing of proc damage and
+  the `H`-row attributes).

@@ -981,8 +981,8 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     assert_eq!(
         with_timers,
         [
-            "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H092", "H094", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AE",
-            "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
+            "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H092", "H094", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AE",
+            "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
             "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
             "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
             "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
@@ -1023,7 +1023,9 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // more - `H092` (a stun plus its own `B042` frost armour and `Bslo` slow), `H094` and `h0CI`
     // (unnamed stuns) - for 94 of the 200. Checkpoint 40 adds three: `h02M` and `h03R` reach the
     // unnamed stun their `AHtb` bolt lands now that the bolt's damage is modelled, and `h04C` a
-    // `B064` bloodlust (0.45) from the machine's own `Ablo` cast - for 97 of the 213.
+    // `B064` bloodlust (0.45) from the machine's own `Ablo` cast - for 97 of the 213. Checkpoint 44
+    // adds `H09F` and `H0BT`, each reaching the unnamed stun the `A0VF`/`Y4o` machine lands on the
+    // row once its armed dummy is admitted and ordered - for 99 of the 215.
     assert_eq!(
         with_buffs,
         [
@@ -1039,6 +1041,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H09A", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("H09D", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
             ("H09E", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
+            ("H09F", stun.clone()),
             ("H09G", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("H09H", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("H09I", "B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
@@ -1054,6 +1057,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H0BK", "\0\0\0\0:Stun,B06C:Bloodlust { attack_speed: -2.25 }".to_owned()),
             ("H0BL", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
             ("H0BO", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
+            ("H0BT", stun.clone()),
             ("H0BX", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
             ("H0BY", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
             ("H0BZ", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
@@ -1895,4 +1899,59 @@ fn every_isekai_ticket_grant_carries_the_casino_bonus() {
     state.pv = 0;
     assert_eq!(state.grant_h0aw_tickets(1), 1);
     assert_eq!(state.h0aw_tickets, 17);
+}
+
+/// FOUNDATION checkpoint 44: the channel an armed dummy's attack order opens
+/// (`EpisodeState::script_attackers`, `RoundCombat::run_script_attackers`) lands one swing per
+/// interval on the lane row it was ordered at, for as long as its timed life holds.
+///
+/// The numbers are `h077`'s own row: `ua1b` 40,500 with `ua1d` 1 die of `ua1s` 1 side (so one
+/// certain pip), `ua1c` 0.83 s, `ua1r` 900. The row stands 100 units away with armour 0 and `A11S`
+/// 21, so `damage_scale` is exactly 1.0 and the armour factor 1.0; what is left is the attack-type x
+/// defence-type table for the dummy's own `ua1t` (`hrif`'s base is `pierce`, `BASE_ATTACK_TYPE_ROWS`)
+/// against the round unit's defence. Three seconds of timed life with a 0.83 s interval is four
+/// swings at 0, 0.83, 1.66 and 2.49 s; the fifth (3.32 s) is past the life.
+#[test]
+fn a_script_dummy_swings_on_the_lane_at_its_weapon_interval() {
+    use crate::spell::Body;
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    // No army: the row must take the dummy's swings alone.
+    state.army.units.clear();
+    lane_at(&mut state, 100.0);
+    let row = &state.line[0];
+    let raw = map.round_unit(1).unwrap_or_default();
+    let swing = (40_500 + 1) as f64 * map.type_multiplier("h077", &raw) * damage_scale(effective_a11s_level(row.a11s));
+    let hp = row.hp;
+    let armed = map.armed.get(&crate::spell::type_id("h077")).expect("h077").clone();
+    let t0 = state.game_time;
+    state.script_attackers.push(ScriptAttacker {
+        unit: 0,
+        type_id: crate::spell::type_id("h077"),
+        x: crate::episode::pos_at(100.0).0,
+        y: crate::episode::pos_at(100.0).1,
+        target: Body::Lane(0),
+        target_sid: 0,
+        next: t0,
+        until: t0 + 3.0,
+        interval: armed.interval(),
+        range: armed.range,
+        dmg: armed.dmg,
+        dice: armed.dice,
+        sides: armed.sides,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    // One tick: the first swing is due at the order's own time.
+    combat.tick(&mut state);
+    let after_one = state.line[0].hp;
+    assert!((hp - after_one - swing).abs() < 1e-6, "first swing {} vs {}", hp - after_one, swing);
+    // The second swing is one interval later, not on the next tick.
+    combat.tick(&mut state);
+    assert!((state.line[0].hp - after_one).abs() < 1e-9, "the interval has not elapsed");
+    for _ in 0..40 {
+        combat.tick(&mut state);
+    }
+    let dealt = hp - state.line[0].hp;
+    let swings = (dealt / swing).round();
+    assert!((swings - 4.0).abs() < 1e-6, "{swings} swings, {} dealt", dealt);
 }

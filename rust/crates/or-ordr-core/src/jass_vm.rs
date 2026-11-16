@@ -1306,6 +1306,46 @@ impl VmState {
         }
     }
 
+    /// Write one element of a global array (`set cO[slot]=…`), journaled exactly like
+    /// [`Self::set_global`]: a dispatch that rolls back leaves the element as it was.
+    ///
+    /// FOUNDATION checkpoint 44: the hero-group seed ([`crate::spell::SpellLayer::seed_hero_group`])
+    /// writes `gv[0]` (the slot `xWo` allocates on the unit's first entry) and the group itself
+    /// through the handle journal. Nothing in a handler body reaches this method: the script writes
+    /// its own arrays through `Expr::Index`, which the interpreter already journals.
+    pub fn set_global_elem(&mut self, prog: &Program, name: &str, idx: i32, v: Value) {
+        if let Some(&g) = prog.global_index.get(name) {
+            self.note_global(g, Some(idx));
+            if let Slot::Array(m, _) = &mut self.globals[g as usize] {
+                m.insert(idx, v);
+            }
+        }
+    }
+
+    /// `GroupAddUnit`'s own effect, for a caller outside the interpreter: add `unit` to the group
+    /// `group` when it is not already a member (`common.j` :18938 answers false for a duplicate, so
+    /// the engine holds one copy of a handle). Journaled through [`Self::handle_mut`], so a
+    /// rolled-back dispatch restores the group's membership with everything else.
+    pub fn group_add_unit(&mut self, group: &Value, unit: &Value) -> bool {
+        let (Some(g), Some(u)) = (group.handle(), unit.handle()) else { return false };
+        let mut added = false;
+        if let Some(HandleObj::Group(v)) = self.handle_mut(g) {
+            if !v.contains(&u) {
+                v.push(u);
+                added = true;
+            }
+        }
+        added
+    }
+
+    /// The handles a group holds, in the engine's enumeration order (the order they were added).
+    pub fn group_units(&self, group: &Value) -> Option<&[u32]> {
+        match self.handles.get(group.handle()? as usize) {
+            Some(HandleObj::Group(v)) => Some(v),
+            _ => None,
+        }
+    }
+
     /// Intern a host-backed unit: the same key always maps to the same handle. `refresh`
     /// overwrites the cached record with the host's current view.
     pub fn host_unit(&mut self, key: u64, mut view: VmUnit) -> Value {
@@ -1415,6 +1455,15 @@ pub struct Exec<'p> {
 }
 
 impl Exec<'_> {
+    /// One native by name, with values the caller already holds - the entry point for a caller
+    /// outside a handler body (the checkpoint tests drive `ForGroup` over a group the layer seeded,
+    /// and `hft` over the presented world, this way). It is the same dispatch every interpreted
+    /// call goes through: the core natives first, then the host's (`GroupAddUnit`, `ForGroup`,
+    /// `GroupEnumUnitsInRangeOfLoc` are core natives; the world ones fall through to `Host`).
+    pub fn run_native(&mut self, host: &mut dyn Host, st: &mut VmState, name: &str, args: Vec<Value>) -> Result<Value, VmError> {
+        self.native(host, st, name, args)
+    }
+
     pub fn call(&mut self, host: &mut dyn Host, st: &mut VmState, f: FnId, args: Vec<Value>) -> Result<Value, VmError> {
         let func = &self.prog.funcs[f as usize];
         if st.depth > 400 {
