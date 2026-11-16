@@ -2901,7 +2901,9 @@ impl WorldHost<'_> {
                 (lv.buff, BuffKind::Slow { move_speed: lv.data_a, attack_speed: lv.data_b }, if hero { lv.hero_dur } else { lv.dur })
             }
             // A point cast never reaches this path (the `order` arm returns before it).
-            CastKind::Inferno => return Err(VmError::Unsupported(format!("{order} needs a point"))),
+            CastKind::Inferno | CastKind::CarrionSwarm => {
+                return Err(VmError::Unsupported(format!("{order} needs a point")));
+            }
             // FOUNDATION checkpoint 35: `AHtb`'s zero-damage stun, the `Awfb` shape. A row that
             // carries damage, or a target whose body is the army, stays unmodelled: the port models
             // no stun on an army body (the `Awfb` arm's own rule) and no ability damage type.
