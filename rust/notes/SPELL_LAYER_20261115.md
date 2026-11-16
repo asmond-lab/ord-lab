@@ -2522,3 +2522,161 @@ ticks), which is the honest place for that machine to stop after its move and it
   new census shows how deep they now run - `h067`'s timer stops on `h04O`/`h088` (an `ANab`/`AHad`
   kit), `h0CI` on an `A0H9` write - and the next batch should take one base the way checkpoint 35 took
   `AHtb`.
+
+## Checkpoint 38 (2026-11-16): a buff count, floating text, and the `AHad` armour aura
+
+### The levers this batch was aimed at
+
+Checkpoint 37 closed at 194 of 272 and named the dummy kits (30 types) and the runtime
+`UnitAddAbility <base> on a dummy` writes (21 bases) as the next batch, suggesting one base be taken
+the way checkpoint 35 took `AHtb`. Re-reading the checkpoint-37 census with that in view split the
+78 remaining handlers in two: the **kits whose machines also order the row** (create the dummy, then
+`Issue*Order` the row at it - `purge` at `:78603`, `blizzard` at `:72136`, `fanofknives` at `:62942`)
+and the ones where the row is only *carried*. Admitting a base as an order-only row moves the first
+group's stop from the creation to the order and finishes none of them, so this batch took the
+carried rows that actually land something, plus three gaps of the port's own that the same census
+named.
+
+### 1. `UnitCountBuffsEx`: the count of a body's buffs, and nothing else
+
+**What the engine does.** common.j :18888 declares
+`UnitCountBuffsEx(unit, removePositive, removeNegative, magic, physical, timedLife, aura, autoDispel)`
+and its own note (:18873-:18882) is the answer's definition: a `SELECT COUNT(*)` over the unit's
+buffs on those criteria. The two polarity parameters are **filters**, not a removal - `@bug` :18884
+records that "the criteria work differently than in `UnitRemoveBuffsEx`", which is the call that
+takes buffs off. The map reaches it through Blizzard.j :8685-:8692, whose body passes
+`UnitCountBuffsEx(u, bPos, bNeg, bMagic, bPhys, bTLife, bAura, false)`, and its one call site is
+`Y4o` :33422: `UnitCountBuffsExBJ(bj_BUFF_POLARITY_EITHER, bj_BUFF_RESIST_EITHER, G4o, true, true)`
+- "both polarities, both resist classes, timed-life and aura included" - scaling a hit by
+`500000 + 50000 * count`.
+
+**What the port claims.** The count reads the buffs the episode holds for that body
+(`EpisodeState::spell_buffs`, presented per world key), so every criterion the map's own arguments
+pass is a criterion the port can evaluate:
+
+* polarity: `both false` includes everything (:18857) and `both true` does too, so the word only
+  narrows when exactly one is set;
+* magic/physical: `both false` includes everything, `magic` alone keeps only magical buffs,
+  `physical` alone only physical ones and `both true` includes nothing (:18859-:18863). Every buff
+  the port lands is a dummy cast's, i.e. magical, so `physical` without `magic` counts 0;
+* timed life / aura: the port's buffs are neither, and both `true`/`false` on those words includes
+  or excludes exactly that class, so no counted buff moves either way;
+* `autoDispel` is the one narrowing the port cannot evaluate (it holds no dispel classification of
+  a buff), and a call that sets it rolls back instead of guessing.
+
+**What it moved.** `H092` (`Y4o` :33365) **0 -> 400** and `H094` (`bso` :37457) **0 -> 400**. `H0CO`
+(`dEo` :38823) goes **0 -> 392** and now stops on the `h0CP` dummy its machine creates - the depth
+shape every checkpoint since 25 recorded.
+
+### 2. The floating-text family: the client's own drawing
+
+common.j :15110 `CreateTextTag` makes the tag and :15124-:15224 are its writes - text, position,
+unit, colour, velocity, visibility, suspend, permanence, age, lifespan, fade point - with :15237
+`DestroyTextTag` taking it away. The script uses the whole family (45 creations, 38 `SetTextTagText`,
+33 `SetTextTagVisibility`, 30 `SetTextTagPos`, 27 `SetTextTagColor`), and common.j declares **no**
+reader of any of it: there is no `GetTextTag*` native at all. So the creation answers a handle and
+every write is accepted and stores nothing - the shape checkpoint 23's camera-noise and
+`QueueUnitAnimation` answers took, and the reason `Caps::text_tag` is one field with the answer
+`Caps::presentation`'s.
+
+**What it moved.** `h09O` (`WEF` :31846) **300 -> 400**; its remaining 100 dispatches were the
+`CreateTextTag` of a damage number.
+
+### 3. `AHad` on a dummy: the armour aura the map's carriers stand in a lane with
+
+**What the engine holds.** CASC 3.0.1.24371 `AbilityData.slk` comment "Paladin - Devotion Aura"
+(`scratch/cp31/AbilityData.slk`): the row's payload is `Had1`, the armour its side gains or, negative,
+its enemies lose, inside `aare` for whatever `atar` names. The map defines five rows and all five are
+the negative shape - `A0GN` -15 at `aare` 600, `A0H9` -20 at 450, `A0GU` -18 at 600, `A05Y` -10 at
+450, `A0DF` -11 at 850, each `atar` `air,enemies,ground`. Its carriers are the effect dummies
+`e03D` (`A0GU`), `e05Q` (`A05Y`) and `h076` (`A0DF`), and two machines write the row onto an `h0F5`
+carrier they then give a timed life - `p6o` :64066 `UnitAddAbility(x6o,A0GN)` with
+`UnitApplyTimedLife(...,3.)` (:64068) and `SVo` :27581 `A0H9` - which is exactly the shape
+checkpoint 31's `AOae` carriers have.
+
+**What the port claims.** It is the *third* kind of dummy aura and the same area model: an `AuraSpec`
+gains an `armor` channel (`Had1`, 0 on every `AOae` row), `WorldHost::collect_auras` carries it into
+the `AuraSource` beside the movement slow, and `EpisodeState::spell_aura_armor` sums it for whatever
+point is inside a live carrier's radius. The delta lands where the port computes a **lane row's**
+armour: the army's auto-attack (`RoundCombat`, beside the army's own `AHad` term) and a dispatch's
+spell damage (`RoundCombat::spell_apply`, the checkpoint-37 ladder sum). A body inside a -15 aura
+therefore takes the hit at 15 less armour, which is the number the map put the carrier there for.
+
+**What it does not claim.** The stage body has no point in the port ("a stage body has no distance in
+this port", the checkpoint-11 note on the same armour read), so an aura cannot be measured against it
+and none is. An army unit's own armour is not a number the port holds either: the aura's negative
+rows are the enemy's debuff, and the only bodies the port charges armour to are lane rows. A row whose
+`atar` does not name enemies, or whose `Had1` is 0, stays out of the table.
+
+**What it moved.** `h03N` (`p6o` :64034) **200 -> 400** and `h0CI` (`SVo` :27581) **340 -> 400**, the
+two `UnitAddAbility A0GN`/`A0H9` writes. `h03W` (`GhF` :13955) stays at 200 for a different reason
+than before: its `e03D` is now a dummy the port may place (its two rows are an `AUin` cast and this
+aura), but the machine creates that carrier with **no** timed life, so its 200 rollbacks are
+`aura A0GU on a dummy with no timed life` - checkpoint 31's rule that an unbounded area is refused
+rather than invented, the same one `h00P`/`h02P` keep.
+
+### 4. `UNIT_TYPE_SAPPER`: a `utyp` word the table was missing
+
+common.j :4687 `UNIT_TYPE_SAPPER = ConvertUnitType(17)`. The map writes the word on 56 of its 1,408
+types (`war3map.w3u` `utyp`: mechanical 869, giant 341, sapper 56, ancient 31, undead 9 - five words,
+four of which the `IsUnitType` table already answered), and `mJF`'s machine (:60532) tests it before
+its mana-200 branch. `IsUnitType` answers a `utyp` word from the class set the world already presents
+(`MapData::spell_classes`), so this is one table entry, not a native.
+
+**What it moved.** `H0AA` (`mJF` :60532) **200 -> 400**.
+
+### The measurement (probe `spell_cp38_report`)
+
+* The 400-dispatch sample goes **194 -> 200** under `Caps::CP38`: `added = ["H092", "H094", "H0AA",
+  "h03N", "h09O", "h0CI"]`, `dropped = []`. The additions were measured over the 78 handlers the
+  checkpoint-37 set does not hold and attributed one answer at a time (`CP38_ATTR`): the buff count
+  finishes `H092` and `H094`, the text tags `h09O`, the armour aura `h03N` and `h0CI`, and
+  `UNIT_TYPE_SAPPER` `H0AA`. The full sample is re-measured by the pin itself on CI.
+* The lane-tick pins moved honestly: `with_timers` 115 -> **118** and `with_buffs` 91 -> **94**
+  (`H092`, `H094` and `h0CI` dispatch and start a timer on that lane; `h03N`, `h09O` and `H0AA` run
+  no timer there).
+* [`LAYER_CAPS`] is `Caps::CP38` and [`SAMPLED_CLEAN`] the measured 200.
+* Five new tests: the `AHad` carrier's area (with the checkpoint-37 refusal of the same write), the
+  buff count's polarity/magic-physical criteria with the no-removal check and the `autoDispel`
+  rollback, the text-tag family as presentation (and its refusal under checkpoint 37), the `sapper`
+  word against the map's own 56 types, and the episode side (a -15 aura inside the radius making the
+  same hit land harder, and the plain hit again past the timed life).
+* Windows note: per the 2026-11-16 decision the self-hosted `Fast Test` runner is reserved for the
+  training lane; every measurement and the final gate in this checkpoint ran on the Ubuntu `CI`
+  workflow alone.
+
+### Inside an episode
+
+* A body standing in an `AHad` carrier's field takes every hit at that much less armour for the
+  carrier's timed life - the map's own reason for placing it (`p6o`'s second branch does it once per
+  target it hits).
+* A machine that scales a hit by the attacker's buff count now reads the count the port holds, so a
+  body carrying a stun, a frost armour and a slow takes the `500000 + 50000*3` version.
+
+### Residuals recorded
+
+* The dummy kits (30 types) and the runtime `UnitAddAbility <base> on a dummy` writes (21 bases) keep
+  checkpoint 36's reason for the **active** rows, and this batch's census shows exactly why: each of
+  those machines creates the dummy and then orders it (`purge` :78603, `blizzard` :72136,
+  `fanofknives` :62942), so admitting the row only moves the stop to the order. What is left on that
+  list are the payloads with no model at all - `ANab` (Acid Bomb), `ACpa` (Parasite), `Apxf` (Phoenix
+  Fire), `AHpx`, `Agho`, `AIsx`/`AIcb` (item stat rows on an *armed* `hrif` child the port will not
+  place).
+* `IssuePointOrderByIdLoc` has **no arm** - the by-id decoder covers `IssuePointOrderById`, whose
+  point arrives as two reals, but not the `Loc` variant. Three handlers stop there (`h00R` :26269,
+  `h029` :55348, `h04B` :11827), and two of the three then order a `carrionswarm`. That is a gap of
+  the port's, not a refusal the map earned, and it is the next batch's cheapest answer.
+* A **lane row** moved by `SetUnitX`/`SetUnitY` (`H090`, `h02U`, 54 dispatches each),
+  `KillUnit`/`RemoveUnit` of an army body (`h040`, `h088`, `h06H`), `IssueTargetOrder attack` on one
+  (`h06H`), `BlzGetUnitArmor` (`h0C2`), `SetUnitAbilityLevel AIsr` of a world unit (`h021`),
+  `CreateUnit... of a null location` in the `e03T`/`e05S` kits, and the three cast payloads the port
+  refuses by design (`thunderbolt damage`, `carrionswarm damage`, `dreadlordinferno out of range`)
+  keep the reasons checkpoints 35-37 recorded.
+* `UnitCountBuffsEx` with `autoDispel` true refuses: the port holds no dispel classification of the
+  buffs it lands, and common.j's note (:18881) makes that word a filter rather than a count of one
+  class.
+* The `UNIT_TYPE_*` table is a table, not a native (the shape checkpoint 30 recorded for the ability
+  tables): the `sapper` entry answers under **every** configuration, so the checkpoint-37 column of
+  the same probe no longer reads 194 but **195** - the pin plus `H0AA`, which is the one handler that
+  entry finishes with the field off. The two columns were measured together in the same run, and the
+  five `Caps`-gated answers are exactly the 195 -> 200 gap.

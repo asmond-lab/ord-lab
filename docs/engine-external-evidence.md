@@ -1400,3 +1400,66 @@ No new external source: the numbers are `war3map.w3a` and the base behaviour is 
   `1 + isr2`. What it does not claim: `A11S` - its row writes `Idef` only at level 1 (= 0), so the
   engine row has no effect at all; the `damage_scale` reading of its level is the map's own script
   arithmetic, applied where the script applies it.
+
+### engine-external:unit-count-buffs — a count, not a removal (checkpoint 38)
+
+Source: the repository's vendored `common.j` (`rust/crates/or-ordr-core/vendor/common.j`, the sheet
+the `jassdoc`/1.32 line numbers throughout this file refer to).
+
+- :18888 `native UnitCountBuffsEx takes unit whichUnit, boolean removePositive, boolean
+  removeNegative, boolean magic, boolean physical, boolean timedLife, boolean aura, boolean
+  autoDispel returns integer`.
+- Its note (:18873-:18882) states the result as a query, which is what the port implements:
+  `SELECT COUNT(*) FROM whichUnit.buffs WHERE ((removePositive = FALSE AND removeNegative = FALSE) OR
+  POSITIVE = removePositive OR NEGATIVE = removeNegative) AND ((magic = FALSE AND physical = FALSE)
+  OR ...) AND (TIMED_LIFE = timedLife OR TIMED_LIFE = FALSE) AND (AURA = aura OR AURA = FALSE) AND
+  (DISPELABLE = autoDispel OR DISPELABLE = TRUE)`.
+- :18884 `@bug The criteria work differently than in UnitRemoveBuffsEx.` - i.e. this call does not
+  take buffs off; `UnitRemoveBuffsEx` is the one that does (the port already answers
+  `UnitRemoveBuffs`, checkpoint 17).
+- Established: the answer is a count over the buffs a unit carries, narrowed by the parameters, and
+  the call changes nothing. The port's buffs are the ones a dispatch landed on a body
+  ([`crate::spell::Buff`]), all of them magical and none timed-life or aura.
+- Not established: a polarity or magic/physical classification of a buff the *engine* keeps besides
+  the ones the port lands, and the `autoDispel` class (the port holds no dispel-ability
+  classification), which is why a call setting `autoDispel` rolls back.
+
+### engine-external:text-tags — floating text is the client's (checkpoint 38)
+
+Source: the same `common.j`.
+
+- :15110 `native CreateTextTag takes nothing returns texttag`; :15124-:15224 are the writes
+  (`SetTextTagText`, `SetTextTagPos`, `SetTextTagPosUnit`, `SetTextTagColor`, `SetTextTagVelocity`,
+  `SetTextTagVisibility`, `SetTextTagSuspended`, `SetTextTagPermanent`, `SetTextTagAge`,
+  `SetTextTagLifespan`, `SetTextTagFadepoint`); :15237 `DestroyTextTag`.
+- Established: a text tag is a drawn overlay - its own doc comments describe position, colour,
+  velocity and lifespan in screen terms - and **no** native in `common.j` reads any of those values
+  back (there is no `GetTextTag*` at all), so nothing a script computes can depend on one.
+- Therefore the creation answers an opaque handle and every write is accepted and stores nothing, the
+  shape checkpoint 23's camera-noise and `QueueUnitAnimation` answers took.
+
+### engine-external:armor-aura — `Had1` on a dummy carrier (checkpoint 38)
+
+No new source: the same CASC 3.0.1.24371 `AbilityData.slk` (`scratch/cp31/AbilityData.slk`, the sheet
+`engine-external:ability-data-rows` registers) and the map's own `war3map.w3a`.
+
+- `AHad`'s comment column reads `Paladin - Devotion Aura`; the row's data field is `Had1`, the armour
+  the aura grants (or, negative, removes), with `aare` the radius and `atar` the targets.
+- The map's five rows are all the enemy-debuff shape: `A0GN` -15 at 600, `A0H9` -20 at 450, `A0GU`
+  -18 at 600, `A05Y` -10 at 450, `A0DF` -11 at 850, each `atar` `air,enemies,ground`.
+- Established: the payload is an armour delta over an area, so it is a number the lane damage model can
+  hold (`crate::misc::armor_multiplier_with`), unlike a damage or a buff the port has no term for.
+- The port's carriers are the effect dummies the map stands in a lane - `e03D` (`A0GU`), `e05Q`
+  (`A05Y`), `h076` (`A0DF`) - and the `h0F5` carriers `p6o` :64066 (`A0GN`) and `SVo` :27581
+  (`A0H9`) write onto before giving them a timed life, so the area expires with the carrier the same
+  way checkpoint 31's `AOae` areas do.
+- Not claimed: an aura on the **stage** body (the port gives it no point to measure from) and an
+  **army** unit's own armour (the port holds none); and a row whose `atar` does not name enemies.
+
+### engine-external:unit-type-sapper — a `utyp` word (checkpoint 38)
+
+- common.j :4687 `constant unittype UNIT_TYPE_SAPPER = ConvertUnitType(17)`; the `war3map.w3u` `utyp`
+  column carries the same five words the map uses - `mechanical` 869, `giant` 341, `sapper` 56,
+  `ancient` 31, `undead` 9 - and the `IsUnitType` table already answers four of them.
+- Established: `IsUnitType(u, UNIT_TYPE_SAPPER)` is the unit type's own `utyp` word, which the world
+  already presents as its class set, so this is a table entry rather than a native to model.

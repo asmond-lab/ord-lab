@@ -201,18 +201,34 @@ pub struct WorldUnit {
 /// 275 -> 357 on the `h04O`/`h088` dummies their timers create; and `H090` (`xpF` :77495) /
 /// `h02U` (`wAF` :74534) still 346, their 54 rollbacks now the same timer's `SetUnitX on a lane
 /// body` (a lane row walks a one-number track, so the write stays refused).
-pub const SAMPLED_CLEAN: [&str; 194] = [
-    "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09G",
-    "H09H", "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX",
-    "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h025", "h026",
-    "h028", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
-    "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03O",
-    "h03S", "h03U", "h03V", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E", "h04F", "h04G", "h04H", "h04I",
-    "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D", "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N",
-    "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N", "h07R", "h07Z", "h081", "h085",
-    "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U", "h09V", "h09W",
-    "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI",
-    "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CA", "h0CB", "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM", "h0CP",
+/// Checkpoint 38 answered `UnitCountBuffsEx` over the port's own buff store (`Caps::buff_count`), the
+/// floating-text family (`Caps::text_tag`), the `AHad` armour aura a script dummy may carry
+/// (`Caps::armor_aura`) and `UNIT_TYPE_SAPPER` in the `IsUnitType` table, and re-measured under
+/// `Caps::CP38`, finding **200**: `H092` (`Y4o` :33365), `H094` (`bso` :37457) and `h09O` (`WEF`
+/// :31846) are the three the count and the text tags finish, `h03N` (`p6o` :64034) and `h0CI` (`SVo`
+/// :27581) the two the `A0GN`/`A0H9` armour-aura writes finish (`:64066`, `:27581` are the
+/// `UnitAddAbility` sites), and `H0AA` (`mJF` :60532) the one `UNIT_TYPE_SAPPER` finishes. Nothing
+/// dropped. The same run shows the answers' depth effect on the rest: `H0CO` (`dEo` :38823) goes
+/// 0 -> 392 and now stops on the `h0CP` dummy its machine creates, and the census gains
+/// `timer:firebolt damage` where `BlzGetUnitArmor` used to be reached first.
+pub const SAMPLED_CLEAN: [&str; 200] = [
+    "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094", "H095",
+    "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AA",
+    "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL",
+    "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L",
+    "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h025", "h026", "h028", "h02A", "h02B",
+    "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R",
+    "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
+    "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03S", "h03U",
+    "h03V", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E",
+    "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D",
+    "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U",
+    "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N",
+    "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q",
+    "h09J", "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X",
+    "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0B7",
+    "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CA", "h0CB",
+    "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.

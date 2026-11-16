@@ -1439,6 +1439,21 @@ impl EpisodeState {
             .sum()
     }
 
+    /// The armour delta of every script dummy's aura covering `(x, y)` at `now` - an `AHad` carrier's
+    /// `Had1` (FOUNDATION checkpoint 38). Negative on every row the map ships (an armour-break aura),
+    /// so a body inside one takes `armor + delta` at the port's armour reads. Distinct carriers add,
+    /// the same way the movement slows above do.
+    pub fn spell_aura_armor(&self, x: f64, y: f64, now: f64) -> f64 {
+        if self.spell_auras.is_empty() {
+            return 0.0;
+        }
+        self.spell_auras
+            .values()
+            .filter(|a| a.covers(x, y, now))
+            .map(|a| a.armor)
+            .sum()
+    }
+
     /// The attack speed bonus of army unit `uid`'s active `Ablo` buffs at `now` (distinct buff
     /// ids add; one id holds one cast).
     pub fn spell_attack_speed(&self, uid: u32, now: f64) -> f64 {

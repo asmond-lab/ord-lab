@@ -295,6 +295,11 @@ impl WorldHost<'_> {
                 .collect();
             for id in rows {
                 let spec = *self.auras.get(&id).expect("an aura row");
+                // FOUNDATION checkpoint 38: an `AHad` armour aura is admitted only under its own
+                // field, so the checkpoint-37 configuration keeps refusing a carrier that holds one.
+                if spec.armor != 0.0 && !self.caps.armor_aura {
+                    return Err(VmError::Unsupported(format!("aura {} on a dummy", rawcode(id))));
+                }
                 let Some(life) = unit.timed_life else {
                     return Err(VmError::Unsupported(format!("aura {} on a dummy with no timed life", rawcode(id))));
                 };
@@ -310,6 +315,7 @@ impl WorldHost<'_> {
                         radius: f64::from(spec.radius),
                         move_speed: f64::from(spec.move_speed),
                         attack_speed: f64::from(spec.attack_speed),
+                        armor: f64::from(spec.armor),
                         until,
                     },
                 });
@@ -781,7 +787,12 @@ impl Host for WorldHost<'_> {
                 // map's aura carriers are built from (`UnitAddAbility(d,A0SK)` and 11 more rows). The
                 // row's own effect is the area [`Self::collect_auras`] turns into an [`Effect::Aura`]
                 // when the dispatch ends, so the level here is just what the dummy holds.
-                let dummy_aura = !host && self.caps.dummy_aura && self.auras.contains_key(&ability);
+                // FOUNDATION checkpoint 38: an `AHad` armour aura row is the same write with the
+                // other payload channel, gated by its own field so the checkpoint-37 answer stays
+                // reproducible.
+                let dummy_aura = !host
+                    && self.caps.dummy_aura
+                    && self.auras.get(&ability).is_some_and(|spec| spec.armor == 0.0 || self.caps.armor_aura);
                 // FOUNDATION checkpoint 33: an [`ORDER_ONLY_BASES`] row added at runtime to a script
                 // dummy - `jko` (:21549-:21555) gives the map's per-player helper `h068` an `Ainf`
                 // row and an `Arej` row beside two `AUfa` rows. The row is inert until ordered, and
@@ -1021,6 +1032,62 @@ impl Host for WorldHost<'_> {
                     (_, None) => return Err(VmError::Unsupported(format!("IsUnitType {}", n(1)))),
                 }
             }
+            // FOUNDATION checkpoint 38: `UnitCountBuffsEx` (common.j :18888). Its own note
+            // (:18873-:18882) is the answer's definition - a filter over the unit's buffs, never a
+            // removal (the `@bug` note :18884 says its criteria differ from `UnitRemoveBuffsEx`'s,
+            // which is the only thing that does remove). The port holds exactly the buffs a dispatch
+            // landed on a body ([`crate::spell::Buff`], presented per world key), so the count reads
+            // that store:
+            //
+            // * polarity: the map's own call site passes both `removePositive` and `removeNegative`
+            //   (`UnitCountBuffsExBJ(bj_BUFF_POLARITY_EITHER, ...)`, `Y4o` :33422), which the note
+            //   says includes both - and `both false` does too, so the polarity word only narrows
+            //   when exactly one of the two is set.
+            // * magic/physical: `both false` includes everything (:18860); `magic` alone keeps only
+            //   magical buffs and `physical` alone only physical ones, and `both true` includes
+            //   nothing. Every buff the port lands is a dummy cast's (a spell), i.e. magical, so
+            //   `physical` without `magic` has nothing to count.
+            // * timed life / aura / auto-dispel: the map's call passes `bTLife`/`bAura` true and
+            //   `autoDispel` false, each of which includes the port's (non-timed-life, non-aura,
+            //   dispelable-by-a-dispel) buffs; `timedLife`/`aura` **false** would exclude a class the
+            //   port never lands, so no counted buff changes either way. `autoDispel` true is the one
+            //   narrowing the port cannot evaluate (it holds no dispel-ability classification of a
+            //   buff) and it rolls back instead of guessing.
+            "UnitCountBuffsEx" if self.caps.buff_count => {
+                let flag = |i: usize| a.get(i).is_some_and(|v| v.truthy());
+                let (pos, neg, magic, physical) = (flag(1), flag(2), flag(3), flag(4));
+                let auto_dispel = flag(7);
+                if auto_dispel {
+                    return Err(VmError::Unsupported("UnitCountBuffsEx autoDispel".into()));
+                }
+                match self.world(st, &arg(0)) {
+                    Some(w) => {
+                        if magic && physical {
+                            return Ok(Value::Int(0));
+                        }
+                        if physical && !magic {
+                            return Ok(Value::Int(0));
+                        }
+                        let now = st.now;
+                        let count = w
+                            .buffs
+                            .values()
+                            .filter(|buff| buff.active(now))
+                            .filter(|buff| {
+                                let negative = buff.kind.negative();
+                                if !pos && !neg {
+                                    return true;
+                                }
+                                (pos && !negative) || (neg && negative)
+                            })
+                            .count();
+                        Value::Int(count as i32)
+                    }
+                    // A script dummy: the port lands no buff on one (checkpoint 23's "a dummy's cast
+                    // is instantaneous" and every admitted cast targets a body), so the count is 0.
+                    None => Value::Int(0),
+                }
+            }
             "UnitDamageTarget" => {
                 if let Some(w) = self.world(st, &arg(1)) {
                     let (body, life) = (w.body, self.life_set.get(&w.key).copied().unwrap_or(w.life));
@@ -1083,7 +1150,10 @@ impl Host for WorldHost<'_> {
                     .kits
                     .get(&ty)
                     .or_else(|| if self.caps.dummy_order_only { self.order_only_kits.get(&ty) } else { None })
-                    .or_else(|| if self.caps.dummy_noop_kit { self.noop_kits.get(&ty) } else { None });
+                    .or_else(|| if self.caps.dummy_noop_kit { self.noop_kits.get(&ty) } else { None })
+                    // FOUNDATION checkpoint 38: a kit that carries an `AHad` armour aura needs that
+                    // field, so the checkpoint-37 configuration keeps refusing the type.
+                    .filter(|rows| rows.iter().all(|id| self.auras.get(id).is_none_or(|spec| spec.armor == 0.0 || self.caps.armor_aura)));
                 if !self.inert.contains(&ty) && kit.is_none() {
                     return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(ty))));
                 }
@@ -1621,6 +1691,21 @@ impl Host for WorldHost<'_> {
             // of them back (see [`CP23_NATIVES`]).
             "CameraSetSourceNoise" | "CameraSetTargetNoise" | "CameraSetSourceNoiseEx" | "CameraSetTargetNoiseEx" | "QueueUnitAnimation"
                 if self.caps.presentation =>
+            {
+                Value::Null
+            }
+            // FOUNDATION checkpoint 38: the floating-text family. common.j :15110
+            // `CreateTextTag` makes the tag and :15124-:15224 are the writes the script makes to it
+            // (text, point, unit, colour, velocity, visibility, suspend, permanence, age, lifespan,
+            // fade point) with :15237 `DestroyTextTag` taking it away. Every one of them is the
+            // client's own drawing: common.j declares no `GetTextTag*` reader at all, so the handle
+            // is the whole of what a script can observe, and it is interned as an opaque one - the
+            // shape checkpoint 23's camera and animation answers took.
+            "CreateTextTag" if self.caps.text_tag => Value::Handle(st.alloc(HandleObj::Opaque("texttag".to_owned()))),
+            "SetTextTagText" | "SetTextTagPos" | "SetTextTagPosUnit" | "SetTextTagColor" | "SetTextTagVelocity"
+            | "SetTextTagVisibility" | "SetTextTagSuspended" | "SetTextTagPermanent" | "SetTextTagAge"
+            | "SetTextTagLifespan" | "SetTextTagFadepoint" | "DestroyTextTag"
+                if self.caps.text_tag =>
             {
                 Value::Null
             }

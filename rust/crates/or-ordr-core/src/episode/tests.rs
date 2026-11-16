@@ -808,17 +808,20 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // this lane) - for 106 of the 183. Checkpoint 37 adds nine: `h057` (the bone-look pair),
     // `h05E`/`h07M`/`h0AD`/`h0BW` (the `A04Q`/`A04O` writes), `h09N`/`h09W`/`h0A2` (a body's
     // move) and `h0CB` (the move and then the immediate turn), for 115 of the 194; `h031` and
-    // `h03X`, the other two the `A04Q` write finishes, run no timer on this lane.
+    // `h03X`, the other two the `A04Q` write finishes, run no timer on this lane. Checkpoint 38
+    // adds the three of its six that start a timer here - `H092`/`H094` (the buff count) and
+    // `h0CI` (the `A0H9` armour-aura write) - for 118 of the 200; `h03N` (the `A0GN` write),
+    // `h09O` (the text tags) and `H0AA` (`UNIT_TYPE_SAPPER`) run no timer on this lane.
     assert_eq!(
         with_timers,
         [
-            "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AE",
+            "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H092", "H094", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AE",
             "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
             "h01T", "h01X", "h01Y", "h02E", "h02F", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043",
             "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
             "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
             "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CB",
-            "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM", "h0CP",
+            "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
         ]
     );
     // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -850,7 +853,9 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // stops rolling it back - casts its `B09B` frost armour on the row, for 83 of the 183.
     // Checkpoint 37 adds eight: `h031`/`h07M`/`h09W`/`h0A2`/`h0AD`/`h0BW` reach an unnamed stun,
     // `h03X` a `Bslo` slow (0.3) and `h057` an unnamed stun beside a `B03P` frost armour, for 91
-    // of the 194 (`h09N`, `h05E` and `h0CB` land no buff on this lane).
+    // of the 194 (`h09N`, `h05E` and `h0CB` land no buff on this lane). Checkpoint 38 adds three
+    // more - `H092` (a stun plus its own `B042` frost armour and `Bslo` slow), `H094` and `h0CI`
+    // (unnamed stuns) - for 94 of the 200.
     assert_eq!(
         with_buffs,
         [
@@ -858,6 +863,8 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H08E", stun.clone()),
             ("H08J", stun.clone()),
             ("H08Z", stun.clone()),
+            ("H092", "\0\0\0\0:Stun,B042:FrostArmor { armor: 0.0 },Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
+            ("H094", stun.clone()),
             ("H095", stun.clone()),
             ("H097", stun.clone()),
             ("H098", stun.clone()),
@@ -944,6 +951,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h0BW", stun.clone()),
             ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h0CI", stun.clone()),
             ("h0CJ", "B09B:FrostArmor { armor: 0.0 }".to_owned()),
         ]
     );
@@ -1079,7 +1087,7 @@ fn a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode() {
         &mut state,
         vec![Effect::Aura {
             unit: 7,
-            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, until: 12.0 },
+            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, armor: 0.0, until: 12.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -1089,6 +1097,50 @@ fn a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode() {
     assert!((state.spell_aura_move(1500.0, 3500.0, 10.0) + 0.1).abs() < 1e-9, "inside the radius");
     assert_eq!(state.spell_aura_move(3000.0, 3500.0, 10.0), 0.0, "outside it");
     assert_eq!(state.spell_aura_move(1500.0, 3500.0, 12.5), 0.0, "past the dummy's timed life");
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// FOUNDATION checkpoint 38: an `AHad` carrier's armour aura reaches the lane damage model. The
+/// map's five rows are all negative (`A0GN` `Had1` -15 in `aare` 600), so a body inside one loses
+/// that much armour and a dispatch hit lands harder; a body outside the radius, or past the carrier's
+/// timed life, takes the plain hit.
+#[test]
+fn an_armor_aura_row_lowers_the_armour_of_the_bodies_inside_it() {
+    use crate::spell::{lane_key, AuraSource, Body, Effect};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let key = lane_key(0, state.line[0].sid);
+    let _ = key;
+    // `DAMAGE_TYPE_NORMAL` (4) is the one type armour reduces, so it is the type this test needs.
+    let hit = || vec![Effect::Damage { target: Body::Lane(0), amount: 1000.0, attack: 0, damage: 4 }];
+    let mut plain = BTreeMap::new();
+    combat.spell_apply(&mut state, hit(), &mut plain, 10.0, "test", None);
+    assert!(state.spell_aura_armor(2176.0, 0.0, 10.0) == 0.0, "no carrier yet");
+    // A carrier at the body's own station, -15 armour, 600 radius, alive for 2 s.
+    let p = crate::episode::pos_at(state.line[0].position);
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Aura {
+            unit: 9,
+            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, until: 12.0 },
+        }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    assert!((state.spell_aura_armor(p.0, p.1, 10.0) + 15.0).abs() < 1e-9, "inside the radius");
+    let mut broken = BTreeMap::new();
+    combat.spell_apply(&mut state, hit(), &mut broken, 10.0, "test", None);
+    let plain_armor = crate::misc::armor_multiplier_with(state.line[0].armor, 0.02);
+    let broken_armor = crate::misc::armor_multiplier_with(state.line[0].armor - 15.0, 0.02);
+    assert!(broken_armor > plain_armor, "15 less armour takes more of the same hit");
+    assert!((broken[&0] / plain[&0] - broken_armor / plain_armor).abs() < 1e-6, "{:?} vs {:?}", plain, broken);
+    // Past the timed life the aura is gone and the hit is the plain one again.
+    let mut expired = BTreeMap::new();
+    combat.spell_apply(&mut state, hit(), &mut expired, 12.5, "test", None);
+    assert!((expired[&0] - plain[&0]).abs() < 1e-6);
     assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
 }
 
