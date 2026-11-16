@@ -101,7 +101,7 @@ always safe; the next run clones again.
 | `difficulty` | `easy` | `easy` … `nightmare` |
 | `algorithm` | `cem` | `cem` learns from the zero policy; `reinforce` needs a non-zero starting signal and is for diagnosis |
 | `replays` | `../replays/nightmare_isekai_clears` | *train-bc only*: the `.w3g` corpus, as a path inside the checkout |
-| `mode` | `isekai` | *train-bc only*: the episode mode the corpus was recorded in. Keep it equal to the mode the clone will be measured in |
+| `mode` | `isekai` | the episode mode. `train-bc` records the corpus in it, `train-mlp` replays a `mlp_bc_dataset` in it and trains in it, `eval-mlp` measures in it — keep it equal across the whole run, or a dataset's tokens are no longer legal where they were recorded |
 | `bc_epochs` | `4` | *train-bc only*: passes over the replay corpus |
 | `allow_open_gates` | `false` | *train-bc and train-mlp*: run as a **diagnostic** although the fidelity families are not all full (`--allow-open-gates`). The run then warns loudly, its summary carries `diagnostic_only: true` (and a `train-mlp` checkpoint records the same flag in its provenance), and the checkpoint is not promotion evidence. Leave it off unless you know you want a diagnostic |
 | `device` | `auto` | *train-mlp only*: `auto` uses the RTX 3080 Ti when WGPU answers and falls back to the CPU; `gpu` **refuses** instead of falling back, which is how you prove the GPU is the thing training; `cpu` never probes. The log prints the resolved device and adapter |
@@ -109,7 +109,8 @@ always safe; the next run clones again.
 | `mlp_episodes_per_update` | `4` | *train-mlp only*: episodes rolled out per update (the CPU fan-out width) |
 | `mlp_epochs` | `4` | *train-mlp only*: passes over each collected batch |
 | `mlp_max_steps` | `1200` | *train-mlp only*: step cap per episode, the lane's own default. It is lower than `train`'s `2500` on purpose: a capped episode is truncated and never trains |
-| `mlp_bc_dataset` | empty | *train-mlp only*: optional warm start — a JSON-lines action log that an earlier `train-mlp --dump-actions` wrote (for example `train-mlp-easy-actions.jsonl` from a previous run's artifact) |
+| `mlp_bc_dataset` | empty | *train-mlp only*: optional warm start — a JSON-lines action log that an earlier `train-mlp --dump-actions` wrote (for example `train-mlp-easy-actions.jsonl` from a previous run's artifact), or `train-bc-<difficulty>-dataset.jsonl` from a `train-bc` run with `bc_dump_mlp_dataset` on. It must have been recorded in the same `mode` |
+| `bc_dump_mlp_dataset` | `false` | *train-bc only*: also write the clone's own play-through of the train seeds as `train-bc-<difficulty>-dataset.jsonl` — one JSON line per seed, with a `labels` mask so the decisions the corpus did not label (filler that only played a round) do not train. That file is the `mlp_bc_dataset` of the next `train-mlp` run |
 | `mlp_dump_actions` | `false` | *train-mlp only*: also write the trained policy's own argmax play-through as `train-mlp-<difficulty>-actions.jsonl`, i.e. the `mlp_bc_dataset` of the next run |
 | `episodes` | `20` | episodes per pass (`train-mlp`: train seeds cycled) |
 | `generations` | `30` | CEM generations (`reinforce` ignores it) |

@@ -87,6 +87,11 @@ cargo run --release -p or-ordr-cli -- eval --difficulty easy \
 # optional: continue the clone with REINFORCE on the train seeds
 cargo run --release -p or-ordr-cli -- train-bc-ft \
   --checkpoint logs/bc_easy.json --passes 3 --out logs/bc_easy_ft.json
+
+# optional: hand the clone's play-through to the neural lane (see the next section)
+cargo run --release -p or-ordr-cli -- train-bc \
+  --replays ../replays/nightmare_isekai_clears --mode isekai \
+  --out logs/bc_easy.json --dump-mlp-dataset logs/bc_easy-dataset.jsonl
 ```
 
 How the label is formed, and why this is not a shaped reward:
@@ -109,11 +114,14 @@ How the label is formed, and why this is not a shaped reward:
 
 `--order-map path.json` (an object of `{"rawcode": "action token"}`) extends the order table, which
 is how an unmapped rawcode gets covered without a rebuild: `train-bc` and `replay-timeline` print the
-unmapped orders with their corpus counts. On the committed corpus 97.9 % of orders (9,895 of 10,111)
-already map to an action; the rest are `H0AO`..`H0AU`, items the port has no handler for. See
-`notes/REPLAY_BC_20261115.md` for the measured table and for the single gate that still stops a BC
-run from producing a clear rate: `audit::require_eval_ready` refuses `easy` (3 families not full),
-exactly as it refuses `train`.
+unmapped orders with their corpus counts. On the committed corpus, 32 distinct orders appear; 28 of
+them map to an action (the shops, every `R###` research id, and the seven 미션 tickets `H0AO`..`H0AU`
+-> `mission:<ticket>`). The four that do not are `Rhra`, `Rhfc`, `Rhpt` and `Rhgb` — hero-ability
+orders (`R` + ability rawcode), about **1.1 %** of the corpus, for which the port has no action
+family at all, so mapping one would be an invention rather than a transcription. See
+`notes/BC_MLP_BRIDGE_20261116.md` §5 for the measured tally and `notes/REPLAY_BC_20261115.md` for
+the pipeline, and note the single gate that still stops a BC run from producing a clear rate:
+`audit::require_eval_ready` refuses `easy` (3 families not full), exactly as it refuses `train`.
 
 ## Neural lane (GPU MLP + PPO)
 
@@ -131,9 +139,30 @@ cargo run -p or-ordr-cli -- eval-mlp --policy mlp.json --seed-start 3000 --episo
 the pure-Rust `NdArray` backend when no adapter answers, which is what CI and the unit tests run on.
 Full design, PPO objective and checkpoint format: `notes/GPU_MLP_PPO_20261115.md`.
 
-The two BC entries are different tools and do not share a checkpoint: `train-bc` clones the linear
-policy from a `.w3g` order corpus (session A), `train-mlp --bc-dataset` warm-starts the MLP from a
-JSON-lines action log (session B, see `--dump-actions`).
+### From the replay clone to the neural lane
+
+The two BC entries do not share a checkpoint — a linear policy JSON and an `ordr-mlp-policy-value-v1`
+checkpoint are not readable by each other — but they do meet at the action sequence:
+
+```sh
+# 1. clone the linear policy from the replay corpus and export what the clone does
+cargo run --release -p or-ordr-cli -- train-bc \
+  --replays ../replays/nightmare_isekai_clears --mode isekai --epochs 8 \
+  --out logs/bc.json --dump-mlp-dataset logs/bc-dataset.jsonl
+
+# 2. warm-start the neural lane on it, then let PPO continue from there
+cargo run --release -p or-ordr-cli -- train-mlp --difficulty nightmare --mode isekai \
+  --bc-dataset logs/bc-dataset.jsonl --bc-epochs 3 --updates 50 --device auto --out logs/mlp.json
+```
+
+`--dump-mlp-dataset` writes one JSON line per train seed in the `--bc-dataset` format:
+`actions` is the token the rollout drove, `labels` marks which of those decisions were replay labels
+(the rest only kept the episode moving and are masked out of the lane's objective), and `mode`
+records the episode mode, because the lane replays the tokens through its own simulator and an
+`isekai`-recorded sequence contains `gamble_*` decisions an `off` mask never offers. `--mode` is
+therefore a `train-mlp`/`eval-mlp` flag too, and a dataset recorded in another mode is refused.
+`--dump-actions` (a `train-mlp` run exporting its own play-through) writes the same format without a
+mask, through the same writer. Design and limits: `notes/BC_MLP_BRIDGE_20261116.md`.
 
 ## Dependency policy
 

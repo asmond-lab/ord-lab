@@ -6,18 +6,19 @@ use std::path::Path;
 use or_ordr_core::env::EpisodeEnv;
 use or_ordr_learn::DifficultyLabel;
 use or_ordr_mlp::{
+    load_action_log, resolve_device, run_eval as run_eval_mlp, train_bc, train_ppo, write_action_log,
     ActionLog, BcConfig, Checkpoint as MlpCheckpoint, DeviceRequest, EvalSpec as MlpEvalSpec,
-    MlpTrainSpec, PpoConfig, load_action_log, resolve_device, run_eval as run_eval_mlp, train_bc,
-    train_ppo,
+    MlpTrainSpec, PpoConfig,
 };
 
 use crate::common::{
-    order_config, parse_difficulty, read_prior_log, require_backend, require_family_gaps,
-    resolve_threads, training_pool,
+    order_config_with_mode, parse_difficulty, read_prior_log, require_backend, require_family_gaps,
+    require_mode, resolve_threads, training_pool,
 };
 
 pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) difficulty: &'a str,
+    pub(crate) mode: &'a str,
     pub(crate) seed_start: u64,
     pub(crate) episodes: usize,
     pub(crate) updates: usize,
@@ -50,6 +51,7 @@ pub(crate) struct MlpTrainArgs<'a> {
 pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>> {
     let MlpTrainArgs {
         difficulty,
+        mode,
         seed_start,
         episodes,
         updates,
@@ -76,6 +78,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         return Err("--episodes must be greater than zero".into());
     }
     require_backend("ordr")?;
+    require_mode(mode)?;
     let request = DeviceRequest::parse(device)?;
     let resolved = resolve_device(request)?;
     let (threads, available) = resolve_threads(threads)?;
@@ -137,6 +140,20 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         for log in &logs {
             or_ordr_learn::validate_train_seeds(&[log.seed])
                 .map_err(|error| format!("{}: {error}", dataset.display()))?;
+            // A log recorded under another episode mode holds tokens that mode made legal. Replaying
+            // it here would refuse every such episode (the `isekai_gamble` rows an `off` mask never
+            // offers), so the mismatch is a refusal with the fix in the message instead.
+            if !log.mode.is_empty() && !log.mode.eq_ignore_ascii_case(mode) {
+                return Err(format!(
+                    "{}: an episode was recorded in mode {:?} but this run replays mode {:?}; \
+                     re-run with --mode {}",
+                    dataset.display(),
+                    log.mode,
+                    mode,
+                    log.mode
+                )
+                .into());
+            }
         }
         let config = BcConfig {
             learning_rate: bc_lr,
@@ -149,13 +166,16 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             &config,
             &resolved,
             current.as_ref(),
-            |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+            |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
         )?;
         println!(
-            "bc: {} episodes ({} skipped) / {} decisions, {} epochs, ce {:.4} -> {:.4}, accuracy {:.3} -> {:.3} on {}",
+            "bc: {} episodes ({} skipped) / {} decision(s) ({} target, {} filler) / {} epochs, \
+             ce {:.4} -> {:.4}, accuracy {:.3} -> {:.3} on {}",
             report.episodes,
             report.skipped_episodes,
+            report.decisions,
             report.samples,
+            report.filler,
             report.epochs,
             report.first_loss(),
             report.last_loss(),
@@ -163,6 +183,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             report.accuracy_by_epoch.last().copied().unwrap_or(f64::NAN),
             report.device
         );
+        if report.skipped_episodes > 0 {
+            eprintln!(
+                "warning: {} episode(s) of {} were refused: a token was not legal at its \
+                 decision on this build in mode {mode}",
+                report.skipped_episodes,
+                dataset.display()
+            );
+        }
         current = Some(checkpoint);
         bc_report = Some(report);
     }
@@ -190,7 +218,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         &pool,
         &resolved,
         current.as_ref(),
-        |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+        |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
     )?;
     for update in &report.updates {
         println!(
@@ -230,23 +258,29 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             &pool,
             report.device.as_str(),
             true,
-            |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+            |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
         )?;
-        let mut text = String::new();
-        for row in &eval.rows {
-            if row.actions.is_empty() {
-                continue;
-            }
-            let log = ActionLog {
+        // The same writer the replay bridge uses, so `--dump-actions` and `train-bc
+        // --dump-mlp-dataset` cannot drift apart. Every action here is the policy's own choice, so
+        // there is no filler to mask out.
+        let logs: Vec<ActionLog> = eval
+            .rows
+            .iter()
+            .filter(|row| !row.actions.is_empty())
+            .map(|row| ActionLog {
                 difficulty: difficulty.stage_label().to_owned(),
+                mode: mode.to_owned(),
                 seed: row.seed,
                 actions: row.actions.clone(),
-            };
-            text.push_str(&serde_json::to_string(&log)?);
-            text.push('\n');
-        }
-        std::fs::write(path, text)?;
-        println!("actions: {} episodes -> {}", eval.rows.len(), path.display());
+                labels: None,
+            })
+            .collect();
+        write_action_log(path, &logs)?;
+        println!(
+            "actions: {} episode(s) -> {}",
+            logs.len(),
+            path.display()
+        );
     }
     println!(
         "trained mlp on {} train seeds ({} updates, {} episode(s)/update, step cap {}) -> {}",
@@ -259,9 +293,10 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     println!("training device: {}", report.device);
     if let Some(bc) = bc_report {
         println!(
-            "bc warm start: {} decisions from {} episodes ({} skipped), ce {:.4} -> {:.4}",
+            "bc warm start: {} target decision(s) ({} filler, {} episode(s) skipped), ce {:.4} -> \
+             {:.4}",
             bc.samples,
-            bc.episodes,
+            bc.filler,
             bc.skipped_episodes,
             bc.first_loss(),
             bc.last_loss()
@@ -286,6 +321,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
 pub(crate) struct MlpEvalArgs<'a> {
     pub(crate) policy: &'a Path,
     pub(crate) difficulty: &'a str,
+    pub(crate) mode: &'a str,
     pub(crate) seed_start: u64,
     pub(crate) episodes: usize,
     pub(crate) max_steps: usize,
@@ -301,6 +337,7 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
     let MlpEvalArgs {
         policy,
         difficulty,
+        mode,
         seed_start,
         episodes,
         max_steps,
@@ -317,6 +354,7 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
     let resolved = resolve_device(request)?;
     let (threads, available) = resolve_threads(threads)?;
     let difficulty = parse_difficulty(difficulty)?;
+    require_mode(mode)?;
     let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
     or_ordr_learn::validate_eval_seeds(&seeds)?;
     let selection = match selection {
@@ -351,7 +389,7 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
         &pool,
         resolved.as_str(),
         keep_actions,
-        |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+        |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
     )?;
     let jsonl = report.to_jsonl()?;
     match out {
