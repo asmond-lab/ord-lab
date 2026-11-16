@@ -2680,3 +2680,149 @@ its mana-200 branch. `IsUnitType` answers a `utyp` word from the class set the w
   the same probe no longer reads 194 but **195** - the pin plus `H0AA`, which is the one handler that
   entry finishes with the field off. The two columns were measured together in the same run, and the
   five `Caps`-gated answers are exactly the 195 -> 200 gap.
+
+## Checkpoint 39 (2026-11-16): the by-id location order, an aura that has no timed life, and the actives a kit only carries
+
+### The levers this batch was aimed at, and what the census answered
+
+Checkpoint 38 closed at 200 of 272 and named "`IssuePointOrderByIdLoc` has **no** arm" as the next
+batch's cheapest answer, expecting three handlers (`h00R` :26269, `h029` :55348, `h04B` :11827).
+The census first, and it said something the expectation did not: **all three stop there because of a
+row that deals damage**, not because the native is missing for its own sake. Decoding the id moves
+each of them one step - `h00R` and `h04B` order `carrionswarm` on a `h0F5` dummy carrying `A08D`
+(`AUcs`, `Ucs1` 600), `h029`'s `e01J` carries `A0TP` (`Ucs1` 6000) - so the three land on
+`carrionswarm damage`, the wave model checkpoints 35-38 refused to invent because the wave's
+corridor geometry and its damage typing have no registered engine source. The decode is still the
+right thing to have (a gap of the port's, not a refusal the map earned) but it finishes nothing, and
+this note says so rather than claiming three.
+
+The second read of the same census found the batch's real levers: the `aura <row> on a dummy with no
+timed life` refusals (3 handlers), and a dummy-kit class the port had been refusing wholesale - the
+**actives a kit only carries** (14 bases, 15 kit types), which checkpoint 32's rule already covers.
+
+### 1. `IssuePointOrderByIdLoc`: the fourth by-id form
+
+common.j declares four by-id order natives that differ only in how the target travels - an id plus a
+unit (:19103 `IssueTargetOrderById`), an id plus two reals (:19083 `IssuePointOrderById`), an id plus
+a **location** (:19093 `IssuePointOrderByIdLoc`) and an id alone (:19053 `IssueImmediateOrderById`).
+Checkpoint 25's decoder covered the three that existed in the census then; the `Loc` form fell
+through to the bare-native refusal, which is why the census counts it as a native name rather than a
+reason.
+
+**What the port claims.** The id is decoded by the same lookup (the six registered engine orders from
+`order_name`, every other id from the script's own literals in `order_names`) and the decoded name
+runs the **string** form's path - `IssuePointOrderLoc`, whose point arm `WorldHost::carrion_wave` and
+`WorldHost::inferno` already read a location handle from. Nothing new is modelled: this is a widening
+of the decoder, the shape checkpoints 26, 27, 31 and 36 used, and it is behind its own
+[`Caps::point_order_loc`] so the checkpoint-38 column keeps the bare-name refusal.
+
+**What it moved.** Nothing finished, and the note above says why: `h00R` (`RLo` :26259) 360 -> 360,
+`h029` (`ioF` :55337) 360 -> 360 and `h04B` (`FFF` :11827) 192 -> 192, their stop now the
+`carrionswarm damage` of the row their machine orders. One handler's message moved without a count
+change: the `CFI`-shaped sites at `:7957`-`:7993` order `move` on a dummy, which is still the
+`IssuePointOrderLoc move to a dummy` refusal (a dummy's walk is not modelled).
+
+### 2. An aura whose carrier has no timed life: the engine's bound is the carrier
+
+Checkpoints 31 and 38 refused `aura <row> on a dummy with no timed life` as "an unbounded area ...
+invented". Re-read against the engine, that is not what the map says: an aura is a **property of the
+unit that carries it** (common.j :27058 `BlzUnitEnableAuras` is the same per-unit switch; the port's
+own checkpoint-31 note already models it as "the engine re-applies the aura to whatever is inside
+`aare` while the carrier lives"), and the map's carriers are `h0F5`/effect dummies that it gives a
+timed life only when it wants them to end. A carrier with **no** timed life is a carrier the map
+leaves standing - so the aura's expiry is the carrier's own life, and for a dummy the port created
+and never expires that is the episode's whole horizon. `until = f64::INFINITY` states exactly that;
+no duration, radius or channel is guessed.
+
+**What it moved.** `h00P` (`OYo` :22944) **360 -> 400**, `h02P` (`oYo` :63024) **0 -> 400** and
+`h03W` (`GhF` :13955) **200 -> 400**, the three handlers that create such a carrier (`e00K` `A089`,
+`e03Y` `A045`, `e03D` `A0GU`; `:22944`/`:63024`/`:13955` are the creations, none of them ever
+removes or kills the carrier).
+
+**What it does not claim.** A carrier the script **takes away later** (`RemoveUnit`/`KillUnit` after
+the aura was read) would keep its area in the port, because the episode keeps what a dispatch emitted
+(`EpisodeState::spell_auras`) and does not re-derive it. None of the three handlers above removes its
+carrier - the creation is the whole life the map gives it - so no sampled path reaches the residual,
+which is recorded here rather than modelled.
+
+### 3. The actives a dummy kit only carries: fourteen bases, fifteen types
+
+Checkpoint 32's rule is that "a unit carrying an active does nothing until it is ordered", and that an
+order naming such a row is **refused** rather than answered `false` (which would tell the script a
+cast happened). It admitted four bases that way (`AHtb`, `AUcs`, `Ainf`, `Arej`) and the census shows
+the rest of the same class: fifteen `ewsp` kit types whose whole kit is one active the port does not
+model, each with the script's own order site to name it -
+
+| base | order | script site | kit types |
+|---|---|---|---|
+| `ANst` | `stampede` | `:65608`, `:10278` | `e0FY` |
+| `ACpa` | `parasite` | (unit-target; payload is its `ipmu` spawn) | `e03T` |
+| `AOcl` | `chainlightning` | `:15876` | `e023` |
+| `AEfk` | `fanofknives` | `:76969` | `e00U` |
+| `AHbz` | `blizzard` | `:72136`, `:20671`, `:20677` | (`e099` stays out: its second row is a stat row) |
+| `Aprg` | `purge` | `:78603` | `e051`, `e05S`, `e05T` |
+| `Acht` | `howlofterror` | `:32857` | `e05N` |
+| `ANab` | `acidbomb` | `:9067` | `e05P`, `e05Q` |
+| `Afae` | `faeriefire` | `:55423` | `e0LE` |
+| `Aroa` | `roar` | `:36369` | `e050` |
+| `ANcs` | `clusterrockets` | `:57070` | (`A000`, `A0TZ` runtime writes) |
+| `Asds` | `selfdestruct` | `:5982` | `h06O` |
+| `Aimp` | `impale` | (stock Crypt Lord active) | `h05D` |
+| `ANsi` | `silence` | `:35582` | `e0MC` |
+
+Each row's own `aord` wins over the base's order string when it writes one
+([`MapData::spell_order_only_rows`]), so a row that names its order is refused on the name the script
+actually uses.
+
+**What stays out, and why.** A row that acts **without** an order is not order-only: `Apxf` (Phoenix
+Fire) fires by itself (`e01C`), `AIsx`/`AIcb`/`AId1` write a stat the moment the unit is created
+(`h07F`, `h0CD`, `h0BH`, `h04O`, `h088`), and the armed `hrif` children (`h077`, `h078`, `h079`,
+`h0A9`, `h056`, `h05J`, `h0CP`, `h086`) fight with their own auto-attack - placing one would drop a
+damage term the port does not model at all. A row whose base the map's `war3map.w3a` does not define
+(`Agho` on `h085`/`h0A9`/`h086`) cannot be classified and keeps refusing. The classes are asserted in
+`spell::tests::every_admitted_active_row_names_the_order_its_script_write_uses`.
+
+**What it moved.** `h01M` (`lFo` :58562) **0 -> 400** (`e023`'s alone-row). It is a table entry, not a
+`Caps` field, so it answers under every configuration and the checkpoint-38 column of the same probe
+reads **201** rather than 200. The rest of the class moves *deeper* rather than finishing, which is
+the honest shape: `h02N` (`puo` :65014) 0 -> 0 now stops on the `h05D` dummy its timer creates,
+`h08R` (`gTo` :52999) 0 -> 200 on `e0MC`, and five handlers stop on `IssueTargetOrder purge on an
+ability the port does not model` (`h02V`, `h03C`, `h04J`, `h0C9`, ...) instead of on the dummy's
+creation. `e03T` and `e051` (which two checkpoints recorded as refused types) are placed now.
+
+### The measurement (probe `spell_cp39_report`)
+
+* The 400-dispatch sample goes **200 -> 204** under `Caps::CP39`: `added = ["h00P", "h01M", "h02P",
+  "h03W"]`, `dropped = []`. Three are `Caps::lasting_aura`, one is the order-only table.
+* Nothing dropped, and the one candidate was re-sampled: `h08Q` (`Lit` :19645) is the only
+  previously-clean handler whose reachable calls name a newly admitted order string, and its path
+  never orders one (400 of 400 under `Caps::CP39`).
+* The lane-tick pins are unchanged: `with_timers` 118 and `with_buffs` 94 - none of the four starts a
+  timer or lands a buff on that lane.
+* [`LAYER_CAPS`] is `Caps::CP39` and [`SAMPLED_CLEAN`] the measured 204.
+* Three new tests: the by-id location order (the wave arm answers it, `move` keeps its refusal, and
+  `Caps::CP38` keeps the bare-name refusal), the carrier with no timed life (`until` = infinity, and
+  the checkpoint-38 refusal), and the admitted actives (each row's order name, the stat rows'
+  exclusion, the placed `ewsp` kits and the refused armed children). Two existing expectations moved
+  with the truth: `e03T`/`e051` are placed now, and `e05Q` comes in through the order-only table.
+
+### Residuals recorded
+
+* The wave's damage is now the stop for **six** handlers (`carrionswarm damage`), the largest single
+  reason left. It stays refused: the corridor's geometry (`aare` width widening to `Ucs4` over `Ucs3`)
+  and an ability's damage typing have no registered engine source, and guessing either would move
+  every lane number that follows it.
+* An ability's own damage is still refused for `thunderbolt damage` (2), `firebolt damage` (1) and
+  `dreadlordinferno out of range` (3, where the engine walks the unit into range and casts later).
+* `KillUnit` of a world body (4 handlers) is a death the episode owns, not the spell layer: the two
+  sites that reach it kill the carrying body itself (`h088`, `h06H`) or an `o00I` structure (`h040`,
+  394 of 400 - six rollbacks from finishing).
+* `BlzGetUnitArmor` (`h0C2`, 112) reads an **army** body's armour, which the port does not hold (the
+  episode's armour terms are the lane row's and the `AHad`/`AOae` auras), and `SetUnitAbilityLevel
+  AIsr` of a world body (`h021`, 52) would level a stock row whose `isr2` numbers the map does not
+  carry.
+* `SetUnitX` of a lane body (`H090`, `h02U`, 54 each) stays refused: a lane row walks a one-number
+  track, so an arbitrary (x, y) would have to be guessed back into it.
+* The armed `hrif` children (12 kit types) and the stat-row kits (`AIsx`/`AIcb`/`AId1`) stay out for
+  the reasons section 3 lists, and `e099` stays out because its kit is an active **plus** a stat row -
+  a mixed kit is admitted only when every row is one of the admitted classes.

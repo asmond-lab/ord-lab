@@ -300,13 +300,31 @@ impl WorldHost<'_> {
                 if spec.armor != 0.0 && !self.caps.armor_aura {
                     return Err(VmError::Unsupported(format!("aura {} on a dummy", rawcode(id))));
                 }
-                let Some(life) = unit.timed_life else {
-                    return Err(VmError::Unsupported(format!("aura {} on a dummy with no timed life", rawcode(id))));
+                // FOUNDATION checkpoint 39: a carrier with **no** timed life. Checkpoints 31-38
+                // refused one as "an unbounded area ... invented"; the engine's answer is not
+                // unbounded, it is the carrier's own life - an aura is a per-unit state
+                // (`docs/engine-external-evidence.md` `engine-external:aura-carrier-life`), and the
+                // map ends the carriers it wants ended with `UnitApplyTimedLife` (:23556-:23558
+                // `A0SK`, :25216-:25218 `A0CH`). A dummy the port created and never expires therefore
+                // carries its aura for the episode's whole horizon, which is what
+                // `f64::INFINITY` says exactly; nothing about the area, the channel or the row is
+                // invented. What the port still cannot claim is the carrier being taken away later
+                // (a `RemoveUnit`/`KillUnit` of it after the aura was read) - the residual is
+                // recorded with the checkpoint. Under the checkpoint-38 configuration the refusal
+                // stands, so the older column of the sample is unchanged.
+                let until = match unit.timed_life {
+                    Some(life) => {
+                        let until = st.now + f64::from(life);
+                        if until <= st.now {
+                            continue;
+                        }
+                        until
+                    }
+                    None if self.caps.lasting_aura => f64::INFINITY,
+                    None => {
+                        return Err(VmError::Unsupported(format!("aura {} on a dummy with no timed life", rawcode(id))));
+                    }
                 };
-                let until = st.now + f64::from(life);
-                if until <= st.now {
-                    continue;
-                }
                 self.effects.push(Effect::Aura {
                     unit: i as u64,
                     source: AuraSource {
@@ -1438,7 +1456,18 @@ impl Host for WorldHost<'_> {
             // case" for an id with no text form. A dispatch runs after the map is loaded, so the
             // empty string is the documented answer.
             "OrderId2String" | "UnitId2String" if self.caps.order_ids => Value::Str(Arc::from("")),
-            "IssueTargetOrderById" | "IssuePointOrderById" | "IssueImmediateOrderById" if self.caps.order_ids => {
+            // FOUNDATION checkpoint 39: the by-id family's **location** form joins the decoder. The
+            // engine's four by-id natives differ only in how the target travels - an id plus a
+            // unit, an id plus two reals, an id plus a location, an id alone (common.j :19053
+            // `IssueImmediateOrderById`, :19083 `IssuePointOrderById`, :19093
+            // `IssuePointOrderByIdLoc`, :19103 `IssueTargetOrderById`) - so decoding the id is the
+            // same lookup for all four and the decoded name runs the string form's own path. Under
+            // the checkpoint-38 configuration the `Loc` form keeps its refusal (the bare native
+            // name, the census key checkpoints 35-38 recorded), which is why it is gated on its own
+            // [`Caps::point_order_loc`] rather than joining the arm unconditionally.
+            "IssueTargetOrderById" | "IssuePointOrderById" | "IssuePointOrderByIdLoc" | "IssueImmediateOrderById"
+                if self.caps.order_ids && (name != "IssuePointOrderByIdLoc" || self.caps.point_order_loc) =>
+            {
                 let id = n(1);
                 // The engine looks the order up by id. The port owns every id the script can
                 // compute, so the six registered engine orders come from the table and every other
@@ -1458,10 +1487,15 @@ impl Host for WorldHost<'_> {
                 // body answers one immediate order (`metamorphosis`, and `holdposition` since
                 // checkpoint 26). FOUNDATION checkpoint 30: the point form is routed too - the map's
                 // `dreadlordinferno` casts are all `IssuePointOrderById(d,OrderId("dreadlordinferno"),x,y)`.
+                // FOUNDATION checkpoint 39: `IssuePointOrderByIdLoc` carries the point as a
+                // **location handle** instead of two reals, so it is routed to
+                // `IssuePointOrderLoc` - the string form whose point arm is what
+                // [`WorldHost::inferno`] and [`WorldHost::carrion_wave`] already read a handle from.
                 let plain = match name {
                     "IssueTargetOrderById" => "IssueTargetOrder",
                     "IssueImmediateOrderById" => "IssueImmediateOrder",
                     "IssuePointOrderById" => "IssuePointOrder",
+                    "IssuePointOrderByIdLoc" => "IssuePointOrderLoc",
                     _ => return Err(VmError::Unsupported(format!("{name} {order}"))),
                 };
                 let mut by_string = a.to_vec();

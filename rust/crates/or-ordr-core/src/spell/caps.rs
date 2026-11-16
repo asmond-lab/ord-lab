@@ -643,6 +643,24 @@ pub struct Caps {
     /// debuff field the carrier's own timed life bounds. A row whose `atar` does not name enemies,
     /// or whose `Had1` is 0, stays unmodelled ([`crate::episode::MapData::spell_dummy_auras`]).
     pub armor_aura: bool,
+    /// FOUNDATION checkpoint 39: `IssuePointOrderByIdLoc` (common.j :19093) - the by-id point order
+    /// whose point arrives as a **location handle** rather than two reals. Checkpoint 25's decoder
+    /// covered the three by-id forms that existed in the census then (`IssueTargetOrderById`,
+    /// `IssuePointOrderById`, `IssueImmediateOrderById`) and the `Loc` form fell through to the
+    /// bare-native refusal, so three handlers stopped at it (`h00R` :26269, `h029` :55348 and
+    /// `h04B` :11827) for a gap of the port's, not a refusal the map earned. The answer decodes the
+    /// id exactly as the other three do and then routes to `IssuePointOrderLoc`, whose point arm
+    /// [`WorldHost::carrion_wave`] already reads a handle from - so this field adds no new native to
+    /// the world set and no new cast model: it is a widening of the decoder, the shape checkpoints
+    /// 26, 27, 31 and 36 used.
+    pub point_order_loc: bool,
+    /// FOUNDATION checkpoint 39: an [`AURA_BASE`]/[`ARMOR_AURA_BASE`] row on a script dummy with
+    /// **no** timed life. Checkpoints 31 and 38 refused that carrier as "an unbounded area ...
+    /// invented"; the engine's bound is the carrier's own life, and a dummy the port created and
+    /// never expires lives for the episode's whole horizon - so the aura's `until` is
+    /// `f64::INFINITY`, which is the engine's answer stated exactly rather than a duration guessed.
+    /// See [`WorldHost::collect_auras`].
+    pub lasting_aura: bool,
 }
 
 impl Caps {
@@ -696,6 +714,8 @@ impl Caps {
         buff_count: false,
         text_tag: false,
         armor_aura: false,
+        point_order_loc: false,
+        lasting_aura: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -746,6 +766,8 @@ impl Caps {
         buff_count: false,
         text_tag: false,
         armor_aura: false,
+        point_order_loc: false,
+        lasting_aura: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -796,6 +818,8 @@ impl Caps {
         buff_count: false,
         text_tag: false,
         armor_aura: false,
+        point_order_loc: false,
+        lasting_aura: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -848,6 +872,8 @@ impl Caps {
         buff_count: false,
         text_tag: false,
         armor_aura: false,
+        point_order_loc: false,
+        lasting_aura: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -976,6 +1002,13 @@ impl Caps {
         armor_aura: true,
         ..Caps::CP37
     };
+    /// FOUNDATION checkpoint 39: the checkpoint-38 answers, plus the `IssuePointOrderByIdLoc`
+    /// decode ([`Caps::point_order_loc`]).
+    pub const CP39: Caps = Caps {
+        point_order_loc: true,
+        lasting_aura: true,
+        ..Caps::CP38
+    };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -1093,6 +1126,25 @@ pub fn world_natives_cp38() -> Vec<&'static str> {
     out
 }
 
+/// FOUNDATION checkpoint 39: the one native name this checkpoint adds, `IssuePointOrderByIdLoc`
+/// (common.j :19093). Checkpoint 25's decoder covered the by-id forms that existed in the census
+/// then; the `Loc` form fell through to the bare-name refusal and three handlers stopped at it. The
+/// checkpoint's other two answers add no name: `last_aura`-shaped structures (a lasting aura) and
+/// the order-only bases are table entries, not natives ([`ORDER_ONLY_BASES`]).
+pub const CP39_NATIVES: &[&str] = &["IssuePointOrderByIdLoc"];
+
+/// [`world_natives_cp38`] with the checkpoint-39 natives added (reporting only; see
+/// [`CP39_NATIVES`]).
+pub fn world_natives_cp39() -> Vec<&'static str> {
+    let mut out = world_natives_cp38();
+    for name in CP39_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
 /// [`CP33_NATIVES`]).
 pub fn world_natives_cp33() -> Vec<&'static str> {
@@ -1159,6 +1211,70 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     // creating and ability-writing handlers run.
     ("Ainf", "innerfire"),
     ("Arej", "rejuvination"),
+    // FOUNDATION checkpoint 39: four more actives the map's dummy kits carry and no handler ever
+    // casts. Checkpoint 32's rule is what admits them - "a unit carrying an active does nothing
+    // until it is ordered", and every order for one of these rows is refused in `order` rather than
+    // answered `false` - so the creation of such a dummy changes no number the port holds, and the
+    // census entries the five checkpoints since 32 recorded as `dummy <type> carries abilities` for
+    // these kits are a gap of the port's rather than a refusal the map earned:
+    //
+    // * `ANst` ("Stampede"): `Nst1`-`Nst5` the channel's own numbers, order `stampede`
+    //   (`:65608` `IssuePointOrderById(d,OrderId("stampede"),x,y)`, `:10278`
+    //   `IssuePointOrderLoc(v,"stampede",jOo)`). The `e0FY` kit is this row alone (`:53028` creates
+    //   it and never orders it).
+    // * `ACpa` ("Parasite"): a unit-target active whose payload is the `ipmu` unit it spawns; the
+    //   `e03T` kit carries it beside two castable rows (`:56128` creates it and deals its damage
+    //   with `UnitDamagePointLoc`, never ordering it).
+    // * `AOcl` ("Chain Lightning"): `Ocl1` damage over `Ocl2` jumps, order `chainlightning`
+    //   (`:15876`); the `e023` kit is this row alone.
+    // * `AEfk` ("Fan of Knives"): `Efk1` damage in `aare` to `Efk3` targets, order `fanofknives`
+    //   (`:76969`); the `e00U` kit is this row alone.
+    //
+    // A row that is **passive on the carrier** stays out: `Apxf` (Phoenix Fire) fires by itself, so
+    // admitting a kit that carries it would drop its damage - `e01C` keeps refusing, and so do the
+    // armed `hrif` children whose payload is their own auto-attack (`h077`, `h078`, `h079`, ...).
+    ("ANst", "stampede"),
+    ("ACpa", "parasite"),
+    ("AOcl", "chainlightning"),
+    ("AEfk", "fanofknives"),
+    // FOUNDATION checkpoint 39: and the rest of the actives the map's **dummy kits** carry, each
+    // one with the script's own order site as the evidence for its name:
+    //
+    // * `AHbz`, order `blizzard` (`:72136` `IssuePointOrderLoc(d,"blizzard",Xht)`, and
+    //   `:20671`/`:20677` by id) - the `e099` kit is this row plus a stat-free `AId1`.
+    // * `Aprg`, order `purge` (`:78603` `IssueTargetOrder(KsF,"purge",YsF)`) - the `e051`, `e05S`
+    //   and `e05T` kits.
+    // * `Acht`, order `howlofterror` (`:32857` `IssueImmediateOrderById(c,OrderId("howlofterror"))`)
+    //   - the `e05N` kit.
+    // * `ANab`, order `acidbomb` (`:9067` `IssueTargetOrder(HN[KCo],"acidbomb",uCo)`) - the `e05P`
+    //   and `e05Q` kits.
+    // * `Afae`, order `faeriefire` (`:55423` `IssueTargetOrderById(Epo,OrderId("faeriefire"),Spo)`)
+    //   - the `e0LE` kit.
+    // * `Aroa`, order `roar` (`:36369` `IssueImmediateOrder(e9F,"roar")`) - the `e050` kit.
+    // * `ANcs`, order `clusterrockets` (`:57070` `IssuePointOrderById(d,OrderId("clusterrockets"),..)`)
+    //   - the `A000`/`A0TZ` rows a machine writes onto a dummy at runtime.
+    // * `Asds`, order `selfdestruct` (`:5982` `IssueTargetOrderById(xWF,OrderId("selfdestruct"),sWF)`)
+    //   - the `h06O` kit.
+    // * `Aimp`, order `impale` (the stock Crypt Lord active; the map's `A065` row is an `Aimp` row
+    //   and `:65036` places the `h05D` kit that carries it) - the `h05D` kit.
+    // * `ANsi`, order `silence` (`:35582` `IssuePointOrderByIdLoc(..,OrderId("silence"),..)`) - the
+    //   `e0MC` kit.
+    //
+    // What stays out, and why: a row that acts **without an order** is not an order-only active -
+    // `Apxf` (Phoenix Fire) fires by itself, `AIsx`/`AIcb`/`AId1` write a stat on creation, and the
+    // armed `hrif` children (`h077`, `h078`, `h079`, `h0A9`, ...) fight with their own auto-attack.
+    // A row whose base the map's `war3map.w3a` does not define (`Agho`, `Aimp` on a type that only
+    // names it, `A090`'s `Aimp`) cannot be classified at all and keeps refusing.
+    ("AHbz", "blizzard"),
+    ("Aprg", "purge"),
+    ("Acht", "howlofterror"),
+    ("ANab", "acidbomb"),
+    ("Afae", "faeriefire"),
+    ("Aroa", "roar"),
+    ("ANcs", "clusterrockets"),
+    ("Asds", "selfdestruct"),
+    ("Aimp", "impale"),
+    ("ANsi", "silence"),
 ];
 
 /// The configuration the layer dispatches with. It is [`Caps::CP38`] as of checkpoint 38, because
@@ -1168,4 +1284,4 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP38;
+pub const LAYER_CAPS: Caps = Caps::CP39;
