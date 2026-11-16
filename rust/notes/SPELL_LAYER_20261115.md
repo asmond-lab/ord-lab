@@ -2113,8 +2113,8 @@ native counts units, which the port does not hold.
 **What it moved.** `h0CJ` (`S8o` :27180) goes **0 -> 380** of 400: its first stop was the
 `GetPlayerTechCount(O8o,"R03D",true)`/`GetPlayerTechResearched(O8o,"R03F",false)` pair at :27201 and
 :27207 (the samurai's soul-stack machine, which reads the attacker's owner = `Player(0)`), and it now
-stops at the `CreateUnitAtLoc` of a null location its next branch makes. `h01X` and `h02F` finish -
-the two handlers the sample gains - and no handler's column moves the other way.
+stops at the `CreateUnitAtLoc` of a null location its next branch makes. No handler *finishes* on
+the tech pair alone - the attribution probe in the report says so handler by handler.
 
 **Residuals.** A unit-type `techid` refuses (the count semantics); `MSF`'s clamp question is not
 modelled - `SetPlayerTechResearched` stores the number the script wrote, and the engine may clamp it
@@ -2157,7 +2157,13 @@ current order, and changes no number. The three checks the engine makes before t
 ### The measurement (CI run 43781215150, probe `spell_cp35_report`)
 
 * The 400-dispatch sample goes **177 -> 179** under `Caps::CP35`: `added = ["h01X", "h02F"]`,
-  `dropped = []`.
+  `dropped = []`. The same probe re-sampled both additions under one cap at a time and they are the
+  bolt and nothing else: with only `tech_reads` on they read 336 and 376 (their stop is still
+  `timer:IssueTargetOrder thunderbolt on an ability the port does not model`), with only `thunderbolt`
+  on they read 400, and with only `carrion_wave` on they read the same as `Caps::CP34`.
+* The lane-tick pin moved honestly: `with_timers` 101 -> **103** (`h01X`, `h02F`) and `with_buffs`
+  80 -> **82** (each lands the unnamed stun its bolt puts on the row); the pinned rollback map is
+  unchanged - still exactly `h0A1`'s 44 `UnitAddAbility A04Q on a world unit`.
 * [`LAYER_CAPS`] is `Caps::CP35` and [`SAMPLED_CLEAN`] the measured 179.
 * The census behind the handlers that remain (the same run): `dummy <type> carries abilities` over 30
   types at the attack (7 more only inside a timer), `UnitAddAbility <base> on a dummy` over 21 bases

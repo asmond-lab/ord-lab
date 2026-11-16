@@ -7457,11 +7457,19 @@ mod tests {
             Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{why}"),
             other => panic!("thunderbolt: {other:?}"),
         }
-        // Under the checkpoint-31 caps the type cannot be created at all.
+        // Under the checkpoint-31 caps the order is the pre-checkpoint-32 rollback (the cap is what
+        // makes the two bases answerable), and the type is still placed - its kit is two castable
+        // rows, which is the checkpoint-17 table that was never behind a `Caps` field (the shape the
+        // checkpoint-30 `AUin` rows had).
         let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP31);
-        match host.native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)]) {
-            Err(VmError::Unsupported(why)) => assert!(why.contains("carries abilities"), "{why}"),
-            other => panic!("e01J under the checkpoint-31 caps: {other:?}"),
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("a kit of castable rows is the checkpoint-17 admission");
+        for order in ["carrionswarm", "thunderbolt"] {
+            match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from(order)), target.clone()]) {
+                Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{order}: {why}"),
+                other => panic!("{order} under the checkpoint-31 caps: {other:?}"),
+            }
         }
     }
 

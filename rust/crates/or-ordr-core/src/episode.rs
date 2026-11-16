@@ -9185,13 +9185,15 @@ mod tests {
         // parent `spd` row behind `GetUnitMoveSpeed`), `H0B4` (the stat-free `e0N6`/`e0N0` kits),
         // `H0BL`/`H0BO` (the null charge of the `on` counter), `h04F` (the stat-free `e0HQ` kit)
         // and `h04Q` (the null charge of the `st` counter) - and every one of the nine starts a
-        // timer on this lane, for 101 of the 177.
+        // timer on this lane, for 101 of the 177. Checkpoint 35 adds the two the `AHtb`
+        // `thunderbolt` cast finishes - `h01X` and `h02F`, each ordering an `e01J`/`e01T` dummy's
+        // bolt at the row - and both start a timer, for 103 of the 179.
         assert_eq!(
             with_timers,
             [
                 "H05N", "H08E", "H08J", "H08W", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
                 "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ",
-                "H0C0", "h012", "h01Q", "h01T", "h01Y", "h02E", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J",
+                "H0C0", "h012", "h01Q", "h01T", "h01X", "h01Y", "h02E", "h02F", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J",
                 "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S",
                 "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M",
                 "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD",
@@ -9221,7 +9223,9 @@ mod tests {
         // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust. Checkpoint 34 adds
         // nine: `H08J`/`H0B3`/`H0B4`/`H0B5` reach an unnamed stun, `H0B2` the same beside a `B08I`
         // frost armour, `H0BL`/`H0BO` a `Bslo` slow (0.25), `h04F` the unnamed stun beside a `B08G`
-        // frost armour, and `h04Q` a `B05Y` bloodlust (1.75) - for 80 of the 177.
+        // frost armour, and `h04Q` a `B05Y` bloodlust (1.75) - for 80 of the 177. Checkpoint 35 adds
+        // `h01X` and `h02F`: each reaches the unnamed stun its `AHtb` bolt lands on the row, for 82
+        // of the 179.
         assert_eq!(
             with_buffs,
             [
@@ -9258,10 +9262,12 @@ mod tests {
                 ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
                 ("h01Q", stun.clone()),
                 ("h01V", stun.clone()),
+                ("h01X", stun.clone()),
                 ("h02A", stun.clone()),
                 ("h02B", stun.clone()),
                 ("h02C", stun.clone()),
                 ("h02E", stun.clone()),
+                ("h02F", stun.clone()),
                 ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
                 ("h02O", stun.clone()),
                 ("h02S", stun.clone()),
