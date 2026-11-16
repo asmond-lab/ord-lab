@@ -1,0 +1,67 @@
+//! The map spell layer (`notes/SPELL_LAYER_20261115.md`, FOUNDATION checkpoint 15).
+//!
+//! The army's on-attack spell bodies are executed by [`crate::jass_vm`] exactly as the map wrote
+//! them. Dispatch is the map's own: `ILt` (`:85270-:85282`) registers `EVENT_PLAYER_UNIT_ATTACKED`
+//! for `Player(5)` (the story stage, `Z7F` `:34048`) and `Player(6)` (the lane) with the
+//! condition `tLt` (`:70779`), which evaluates `LoadTriggerHandle(b,0,GetUnitTypeId(GetAttacker()))`;
+//! `OcF` (`:4064-:4069`) stored one such trigger per army unit type during `main`. The layer runs
+//! `main` once under a permissive initialisation host, snapshots the interpreter state, and every
+//! episode clones that snapshot.
+//!
+//! A handler runs only when every world native it can reach is modelled by [`WorldHost`] and its
+//! literal arguments stay inside the modelled envelope ([`OnAttackHandler::missing`] lists why
+//! not). Unported handlers do nothing here; the audit counts them.
+//!
+//! # Layout
+//!
+//! One file per rule family. The split is mechanical: every line of the old single file
+//! lives in exactly one part, and this facade re-exports each part so every
+//! `crate::spell::X` path a caller already used still resolves.
+//!
+//! * [`natives`] - The world natives the layer models, the player-state indices, and the ability
+//!   rows (`A04M`'s damage model and its siblings).
+//! * [`caps`] - The capability envelope: what each checkpoint (`CP22`-`CP37`) added, and the
+//!   [`Caps`] struct that answers `supports`.
+//! * [`spec`] - The types a cast, morph, berserk, aura, buff, or on-attack handler is described by,
+//!   and the [`SpellLayer`] that holds them.
+//! * [`ids`] - Rawcode, type-id, and order-id conversion, including the engine order ids the map's
+//!   `String2OrderIdBJ` path needs.
+//! * [`init`] - Running the map's `main` once: the initialisation host, the interpreter snapshot
+//!   cached in `LAYER`, and the literal-envelope walk that decides reachability.
+//! * [`world`] - The world view a handler sees: [`Body`], [`WorldUnit`], [`Effect`], the
+//!   [`WorldHost`] struct, and the body/lane keys effects address units by.
+//! * [`host`] - The two faces of [`WorldHost`]: the inherent helpers, and the native
+//!   implementations every handler body reaches.
+//! * [`dispatch`] - Dispatch: the registered on-attack triggers, and the `Dispatch` surface the
+//!   episode calls.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
+use crate::jass_vm::{is_core_native, EventCtx, Exec, Expr, FnId, HandleObj, Host, Program, Stmt, Value, VmError, VmState, VmUnit};
+
+mod natives;
+mod caps;
+mod spec;
+mod ids;
+mod init;
+mod world;
+mod host;
+mod dispatch;
+
+#[cfg(test)]
+mod tests;
+
+// The public surface of the old single module, unchanged: a part's `pub` item is reachable
+// at this path exactly as before.
+pub use natives::*;
+pub use caps::*;
+pub use spec::*;
+pub use ids::*;
+pub use init::*;
+pub use world::*;
+pub use dispatch::*;
+
+/// `common.j` and `Blizzard.j` from jassdoc commit 97aa8c57c2d519eeda6cb09e34a599f76d34bcdd
+/// (registered in `docs/engine-external-evidence.md`, FOUNDATION checkpoint 15).
+pub const COMMON_J: &str = include_str!("../../vendor/common.j");
+pub const BLIZZARD_J: &str = include_str!("../../vendor/Blizzard.j");

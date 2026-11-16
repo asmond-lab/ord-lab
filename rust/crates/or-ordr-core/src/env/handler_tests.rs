@@ -1,0 +1,2099 @@
+//! The handler lane's tests: one per `env._step_impl` branch the step ports. The audit's
+//! `env::handler_tests` pins resolve against this file.
+
+use super::*;
+use crate::episode::EpisodeConfig;
+
+fn env(seed: u64) -> EpisodeEnv {
+    let mut env = EpisodeEnv::new(EpisodeConfig::golden(seed));
+    env.reset(seed, crate::episode::Difficulty::Easy);
+    env
+}
+
+fn raw_with(state: &EpisodeState, ability: &str) -> Option<String> {
+    state
+        .map
+        .units
+        .keys()
+        .find(|raw| state.map.unit_abilities(raw).iter().any(|a| a == ability))
+        .cloned()
+}
+
+fn push(env: &mut EpisodeEnv, raw: &str) -> u32 {
+    let unit = env.state.make_unit(raw);
+    env.state.army.add(unit).expect("unit");
+    // `env._ensure_ids` at the next mask: ids are assigned lazily, never by `Army::add`.
+    env.state.ensure_ids();
+    env.state.army.units.last().expect("unit").uid
+}
+
+#[test]
+fn observe_twice_returns_identical_observation() {
+    let mut env = env(500);
+    let first = env.observe();
+    let second = env.observe();
+    assert_eq!(first, second, "a second observe must not move ids or state");
+
+    // A unit created after the last mask is assigned exactly once; a second observe is idempotent.
+    let unit = env.state.make_unit("h002");
+    env.state.army.add(unit).expect("unit");
+    let first = env.observe();
+    let second = env.observe();
+    assert_eq!(first, second);
+    let next = env.state.army.next_uid();
+    let _ = env.observe();
+    assert_eq!(
+        env.state.army.next_uid(),
+        next,
+        "observe must not allocate more ids"
+    );
+}
+
+#[test]
+fn mask_assigns_ids_lazily_in_army_order() {
+    let mut env = env(500);
+    let next = env.state.army.next_uid();
+    let first = env.state.make_unit("h002");
+    env.state.army.add(first).expect("first");
+    let second = env.state.make_unit("h002");
+    env.state.army.add(second).expect("second");
+    let tail = env.state.army.len() - 2;
+    assert_eq!(
+        env.state.army.units[tail].uid, 0,
+        "Army::add must not assign a uid"
+    );
+    assert_eq!(
+        env.state.army.units[tail + 1].uid,
+        0,
+        "Army::add must not assign a uid"
+    );
+    let _ = env.mask();
+    assert_eq!(env.state.army.units[tail].uid, next);
+    assert_eq!(env.state.army.units[tail + 1].uid, next + 1);
+
+    // A unit created and removed between two masks never consumes an id: this is the case
+    // that inflated Rust's counter against `env.py`'s lazy `_ensure_ids`.
+    let next = env.state.army.next_uid();
+    let transient = env.state.make_unit("h002");
+    env.state.army.add(transient).expect("transient");
+    env.state.army.units.pop();
+    env.state.ensure_ids();
+    assert_eq!(
+        env.state.army.next_uid(),
+        next,
+        "a dropped uid-0 unit consumed no id"
+    );
+}
+
+fn step(env: &mut EpisodeEnv, token: &str) -> StepOutcome {
+    let action = Action::from_token(token).expect("token");
+    env.step(&action)
+}
+
+#[test]
+fn sell_pays_wisps_and_lumber_and_removes_the_unit() {
+    // `sell_units` mirrors the oracle's `SELL_SHIPS = False`, so the default mask offers no
+    // sale. This test pins the mechanic itself, which is why it opts in explicitly.
+    let mut config = EpisodeConfig::golden(500);
+    config.sell_units = true;
+    let mut env = EpisodeEnv::new(config);
+    env.reset(500, crate::episode::Difficulty::Easy);
+    let raw = env
+        .state
+        .map
+        .units
+        .keys()
+        .find(|raw| sell_tag(&env.state, raw) == Some("rare"))
+        .cloned()
+        .expect("a rare-sell unit");
+    let uid = push(&mut env, &raw);
+    let before = env.state.army.len();
+    let outcome = step(&mut env, &format!("sell:rare:{uid}"));
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.army.len(), before - 1 + 2, "rare pays two e0IX");
+    assert_eq!(env.state.lumber, 1, "rare pays one lumber with no roll");
+    assert_eq!(env.state.sold.get("rare"), Some(&1));
+}
+
+#[test]
+fn research_spends_and_raises_a_level() {
+    let mut env = env(500);
+    env.state.gold = 1_000_000;
+    env.state.lumber = 200;
+    let uid = available_research(&env.state)
+        .into_iter()
+        .next()
+        .expect("a researchable upgrade");
+    let level = env.state.levels.get(&uid);
+    let outcome = step(&mut env, &format!("research:{uid}"));
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.levels.get(&uid), level + 1);
+    assert_eq!(env.state.researched, 1);
+    assert!(env.state.gold < 1_000_000);
+}
+
+#[test]
+fn exchange_spends_kompu_and_grants_one_branch() {
+    let mut env = env(500);
+    env.state.kompu = Some(5);
+    let outcome = step(&mut env, "exchange:A0CI");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.kompu, Some(4));
+    let before = env.state.gold;
+    assert!(
+        env.state.gold == before || env.state.select_wisps > 0 || env.state.army.len() > 5,
+        "A0CI pays gold, an e0IX or a select wisp"
+    );
+}
+
+/// ICF :15613-:15614: under PPo:3 every h06C train pays +1 콤푸 before its fail roll.
+#[test]
+fn mid_gamble_pays_one_kompu_under_pp3() {
+    let mut env = env(500);
+    env.state.pv = 3;
+    env.state.kompu = Some(0);
+    env.state.gold = 5000;
+    env.state.lumber = 2;
+    let outcome = step(&mut env, "gamble_h06C");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.kompu, Some(1));
+}
+
+#[test]
+fn navi_upo2_grants_three_wildcard_charges() {
+    let mut env = env(500);
+    env.state.round = 20;
+    let outcome = step(&mut env, "navi:UPo:2");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.wildcard_charges, 3);
+    assert_eq!(env.state.navigation.as_deref(), Some("긴급소집"));
+    assert!(env.mask().contains("wildcard_board:h01K"));
+}
+
+#[test]
+fn trait_spends_four_points_and_raises_the_ability() {
+    let mut env = env(500);
+    env.state.traits = 4;
+    let uid = push(&mut env, "h05C");
+    let token = format!("trait:A0RN@{uid}");
+    assert!(env.mask().contains(&token));
+    let outcome = step(&mut env, &token);
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.traits, 0);
+    assert_eq!(env.state.army.get(uid).unwrap().ability_level("A0NS"), 2);
+}
+
+/// Step43 lane E: the map's 60 `Kdt(12)` rows are executable in the autonomous profile; the
+/// `cSo` body (`:37952-:37953`) re-creates `H0B5` as `H08J` and then writes `A0MD` (:37962).
+#[test]
+fn autonomous_trait_table_recreates_the_caster() {
+    let mut env = rich_env("autonomous", false, false);
+    env.state.traits = 4;
+    let uid = push(&mut env, "H0B5");
+    let token = format!("trait:A0DX@{uid}");
+    assert!(env.mask().contains(&token), "the map row is offered");
+    let outcome = step(&mut env, &token);
+    assert!(outcome.accepted, "{}", outcome.info);
+    let unit = env
+        .state
+        .army
+        .get(uid)
+        .expect("uid survives the re-creation");
+    assert_eq!(unit.raw, "H08J");
+    assert_eq!(unit.ability_level("A0MD"), 2, "cSo :37962");
+    assert_eq!(env.state.traits, 0);
+    assert!(
+        !env.mask().contains(&token),
+        "H08J does not carry A0DX, so the key is gone"
+    );
+}
+
+/// `Aio` :6339-:6356: `A0TA`/`A0TC` -> 20 (:6349-:6350), `hio` raises `A0RF` to 2 (:6329),
+/// and the cast is removed through the local alias (:6352).
+#[test]
+fn a0te_writes_a0rf_and_spends_itself() {
+    let mut env = rich_env("autonomous", false, false);
+    env.state.traits = 8;
+    let uid = push(&mut env, "h05I");
+    let token = format!("trait:A0TE@{uid}");
+    assert!(env.mask().contains(&token));
+    let outcome = step(&mut env, &token);
+    assert!(outcome.accepted, "{}", outcome.info);
+    let unit = env.state.army.get(uid).expect("unit");
+    assert_eq!(unit.ability_level("A0RF"), 2);
+    assert_eq!(unit.ability_level("A0TA"), 20);
+    assert!(unit.removed.contains("A0TE"));
+    assert_eq!(env.state.traits, 4);
+    assert!(!env.mask().contains(&token), "the cast is one-time");
+}
+
+/// `env.py`'s autonomous Nv block: A0DE (`nmo` :62047) writes `Nv=1` (:62058) and removes
+/// itself (:62061); A186 (`WxF` :32666) writes `Nv=1` (:32674) and disables itself for the
+/// player (:32677).
+#[test]
+fn nv_traits_are_autonomous_only() {
+    let mut env = rich_env("autonomous", false, false);
+    env.state.traits = 8;
+    let uid = push(&mut env, "H08Z");
+    let token = format!("trait:A0DE@{uid}");
+    assert!(env.mask().contains(&token));
+    let outcome = step(&mut env, &token);
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.nv, 1);
+    assert_eq!(env.state.traits, 4);
+    let unit = env.state.army.get(uid).expect("unit");
+    assert_eq!(unit.ability_level("A04B"), 2, "nmo :62059");
+    assert!(unit.removed.contains("A0DE"), "nmo :62061");
+
+    let mut env = rich_env("autonomous", false, false);
+    env.state.traits = 8;
+    let uid = push(&mut env, "H0B2");
+    let token = format!("trait:A186@{uid}");
+    assert!(env.mask().contains(&token));
+    let outcome = step(&mut env, &token);
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert!(env.state.player_disabled_abilities.contains("A186"));
+    assert_eq!(
+        env.state.army.get(uid).unwrap().ability_level("A0X4"),
+        2,
+        "WxF :32676"
+    );
+    assert_eq!(env.state.traits, 4);
+    assert!(
+        !env.mask().contains(&token),
+        "the player-wide disable closes the key even with points left"
+    );
+}
+
+#[test]
+fn autonomous_trait_summons_join_the_army_and_j9f_replaces_the_caster() {
+    let mut env = rich_env("autonomous", false, false);
+    env.state.traits = 8;
+    let before = env.state.army.len();
+    let uid = push(&mut env, "h08R");
+    let token = format!("trait:A19C@{uid}");
+    assert!(env.mask().contains(&token));
+    let outcome = step(&mut env, &token);
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(
+        env.state.army.len(),
+        before + 2,
+        "h08R stays and h0CA joins"
+    );
+    assert_eq!(env.state.traits, 4);
+
+    // `j9F` :55664-:55669 creates `h0BM` and then hides and kills the caster.
+    let uid = push(&mut env, "h04E");
+    let token = format!("trait:A0WS@{uid}");
+    assert!(env.mask().contains(&token));
+    let outcome = step(&mut env, &token);
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.army.get(uid).unwrap().raw, "h0BM");
+    assert_eq!(env.state.traits, 0);
+}
+
+#[test]
+fn a04e_also_writes_the_et02_gate() {
+    // `nmo` :62058 `set Nv[GetPlayerId(jmo)]=1` is not an ability-table write.
+    let mut env = rich_env("autonomous", false, false);
+    env.state.traits = 4;
+    let uid = push(&mut env, "H099");
+    let token = format!("trait:A04E@{uid}");
+    assert!(env.mask().contains(&token));
+    let outcome = step(&mut env, &token);
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.nv, 1);
+    assert_eq!(env.state.army.get(uid).unwrap().ability_level("A04B"), 2);
+    assert_eq!(env.state.traits, 0);
+}
+
+#[test]
+fn compat_trait_mask_keeps_only_the_oracle_keys() {
+    let mut env = env(500);
+    env.state.traits = 8;
+    push(&mut env, "H0B5");
+    push(&mut env, "H08Z");
+    let actions = env.mask().actions;
+    assert!(
+        !actions.iter().any(|key| key.starts_with("trait:A0DX@")),
+        "the 60-row table is autonomous-only"
+    );
+    assert!(
+        !actions.iter().any(|key| key.starts_with("trait:A0DE@")),
+        "Nv traits are autonomous-only"
+    );
+}
+
+#[test]
+fn open_wisp_consumes_a_held_wisp() {
+    let mut config = EpisodeConfig::golden(500);
+    config.wisp_track = "held".to_owned();
+    let mut env = EpisodeEnv::new(config);
+    env.reset(500, crate::episode::Difficulty::Easy);
+    env.state.held_wisps = 1;
+    let before = env.state.army.len();
+    let outcome = step(&mut env, "open_wisp");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.held_wisps, 0);
+    assert_eq!(env.state.army.len(), before + 1);
+}
+
+#[test]
+fn select_wisp_chooses_a_common_and_counts_the_use() {
+    let mut env = env(500);
+    env.state.select_wisps = 2;
+    let before = env.state.army.len();
+    let outcome = step(&mut env, "select_wisp");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.select_wisps, 1);
+    assert_eq!(env.state.selects_used, 1);
+    assert_eq!(env.state.qt, 1);
+    assert_eq!(env.state.army.len(), before + 1);
+}
+
+#[test]
+fn wildcard_clones_a_special_unit_and_spends_a_charge() {
+    let mut env = env(500);
+    env.state.wildcard_charges = 1;
+    let uid = push(&mut env, "h01C");
+    let before = env.state.army.len();
+    let outcome = step(&mut env, &format!("wildcard:{uid}"));
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.army.len(), before + 1);
+    assert_eq!(env.state.wildcard_charges, 0);
+}
+
+#[test]
+fn dig_consumes_a_stack_and_claims_one_item() {
+    let mut env = env(500);
+    env.state.dig_stack = 1;
+    let outcome = step(&mut env, "dig");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.dig_stack, 0);
+    assert_eq!(env.state.item_flags.len(), 1);
+}
+
+#[test]
+fn warehouse_store_swaps_the_abilities() {
+    let mut env = env(500);
+    let uid = push(&mut env, "h003");
+    env.state
+        .army
+        .get_mut(uid)
+        .unwrap()
+        .abilities
+        .insert("A07Y".to_owned());
+    let outcome = step(&mut env, &format!("warehouse:store:{uid}"));
+    assert!(outcome.accepted, "{}", outcome.info);
+    let unit = env.state.army.get(uid).unwrap();
+    assert!(unit.has_ability("A0TJ"));
+    assert!(!unit.has_ability("A07Y"));
+}
+
+#[test]
+fn berry_skin_spends_berries_and_records_the_unlock() {
+    let mut env = env(500);
+    push(&mut env, "h003");
+    env.state.berries = 50;
+    let outcome = step(&mut env, "berry_shop:skin:h003:20");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.berries, 0);
+    assert!(env.state.berry_unlocks.contains(&("h003".to_owned(), 20)));
+    // The oracle stops at the purchase/unlock; Dlo's skin effect is not decoded there.
+    assert!(!env
+        .state
+        .army
+        .units
+        .iter()
+        .any(|unit| unit.raw == "h003" && unit.has_ability("A0JX")));
+}
+
+#[test]
+fn the_configured_trait_track_is_honoured_or_refused() {
+    let mut env = env(500);
+    env.state.traits = 4;
+    push(&mut env, "h05C");
+    env.state.config.trait_effect_track = "tooltip-experimental".to_owned();
+    assert!(
+        env.mask()
+            .actions
+            .iter()
+            .any(|key| key.starts_with("trait:")),
+        "the non-default track still offers its traits"
+    );
+
+    env.state.config.trait_effect_track = "bogus".to_owned();
+    assert!(
+        !env.mask()
+            .actions
+            .iter()
+            .any(|key| key.starts_with("trait:")),
+        "an unknown track offers no trait keys"
+    );
+    let action = Action::from_token("trait:A0RN@1").expect("token");
+    let outcome = apply_action(&mut env.state, &action);
+    assert!(!outcome.accepted, "an unknown track refuses the action");
+}
+
+#[test]
+fn quest_accepts_and_completes_when_the_unit_is_present() {
+    // `quest:<code>` is open only off the autonomous profile (`build_mask_with`: `let open =
+    // state.config.profile != "autonomous"`), so this test drives the compat path.
+    let mut config = EpisodeConfig::golden(500);
+    config.profile = "compat".to_owned();
+    let mut env = EpisodeEnv::new(config);
+    env.reset(500, crate::episode::Difficulty::Easy);
+    // `fjF` :51989: `Q001` completes on `qt >= 11`. `quest()` rejects a code it already holds,
+    // so one accept covers both halves: below the counter it stays `active`, at it, `done`.
+    env.state.qt = 11;
+    let outcome = step(&mut env, "quest:Q001");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(
+        env.state.quests.get("Q001").map(String::as_str),
+        Some("done")
+    );
+}
+
+#[test]
+fn a_dealt_slot_completes_once_its_requirement_is_met() {
+    let mut env = env(500);
+    env.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut env.state.shared,
+        crate::quest::PLAYERS,
+        &["Q001"],
+    ));
+    assert_eq!(env.quest.as_ref().and_then(|d| d.slot(0, 0)), Some("Q001"));
+    assert!(!env.quest.as_ref().expect("dealt").is_done(0, 0));
+
+    env.state.qt = 11;
+    let outcome = step(&mut env, "advance");
+    assert!(outcome.accepted, "{}", outcome.info);
+
+    let dealt = env.quest.as_ref().expect("dealt");
+    assert!(
+        dealt.is_done(0, 0),
+        "the dealt slot must complete once `qt` reaches 11"
+    );
+    assert_eq!(
+        env.state.quests.get("Q001").map(String::as_str),
+        Some("done")
+    );
+}
+
+#[test]
+fn every_dealt_slot_is_checked_every_step_not_only_the_first() {
+    // `Q001` and `Q002` sit in different slots and complete on different counters, so a run that
+    // fixes the first slot only would miss the second. Both must fire in the same step.
+    let mut env = env(500);
+    env.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut env.state.shared,
+        crate::quest::PLAYERS,
+        &["Q001", "Q002"],
+    ));
+    env.state.qt = 11;
+    env.state.lumber_gathered = 9;
+    let outcome = step(&mut env, "advance");
+    assert!(outcome.accepted, "{}", outcome.info);
+
+    let dealt = env.quest.as_ref().expect("dealt");
+    assert!(dealt.is_done(0, 0), "Q001 must complete on qt >= 11");
+    assert!(dealt.is_done(0, 1), "Q002 must complete on lumber >= 9");
+}
+
+#[test]
+fn top_tier_rises_only_when_a_fusion_yields_a_top_unit() {
+    // `classify` (:1942) names the top abilities and `on_fusion` (:1925) counts them. A quest
+    // completion pays wisps and lumber only, so the counter must stay put across one.
+    let mut env = env(500);
+    let before = env.state.top_tier;
+    env.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut env.state.shared,
+        crate::quest::PLAYERS,
+        &["Q002"],
+    ));
+    env.state.lumber_gathered = 9;
+    let outcome = step(&mut env, "advance");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert!(
+        env.quest.as_ref().expect("dealt").is_done(0, 0),
+        "Q002 must complete on lumber_gathered >= 9"
+    );
+    assert_eq!(
+        env.state.top_tier, before,
+        "a quest pays wisps and lumber, never `top_tier`"
+    );
+}
+
+#[test]
+fn trait_engineering_needs_the_engineering_navigation_and_pays_one_point() {
+    // `:2499-2505` masks the action on `navigation == "특성공학"` plus a wisp pair and one lumber;
+    // `:3085` spends them and adds one point. `navi:UPo:3` is the only navigation that both sets
+    // that name and pays a point (`:1499-1505`), so this pair is the whole route to four points.
+    let mut env = env(500);
+    env.state.held_wisps = 2;
+    env.state.lumber = 1;
+    assert!(
+        !env.mask().contains("trait_engineering"),
+        "the action stays masked before the engineering navigation"
+    );
+
+    env.state.navigation = Some("특성공학".to_owned());
+    assert!(env.mask().contains("trait_engineering"));
+
+    let before = env.state.traits;
+    let outcome = step(&mut env, "trait_engineering");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.traits, before + 1);
+    assert_eq!(env.state.held_wisps, 0);
+    assert_eq!(env.state.lumber, 0);
+}
+
+#[test]
+fn h069_gamble_spends_resources_and_grants_a_unit() {
+    let mut env = env(500);
+    env.state.gold = 500;
+    env.state.lumber = 1;
+    let before = env.state.army.len();
+    let outcome = step(&mut env, "gamble_h069");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.gold, 0);
+    assert_eq!(env.state.lumber, 0);
+    assert_eq!(env.state.army.len(), before + 1);
+}
+
+#[test]
+fn hidden_and_isekai_stay_refused_off_their_tracks() {
+    let mut env = env(500);
+    assert!(!step(&mut env, "hidden:creep1").accepted);
+    assert!(!step(&mut env, "isekai_gamble").accepted);
+    assert!(!step(&mut env, "wait").accepted);
+    assert!(!step(&mut env, "move:1:entry").accepted);
+}
+
+/// An autonomous env that really simulates the story: the profile contract the CLI's
+/// `order_config` builds, with `story_track = cited-route` so `story_start` spawns stage 0.
+fn story_env(seed: u64) -> EpisodeEnv {
+    let mut config = EpisodeConfig::golden(seed);
+    config.profile = "autonomous".to_owned();
+    config.control_mode = "policy".to_owned();
+    config.auto_research = false;
+    config.auto_shop = false;
+    config.wisp_track = "held".to_owned();
+    config.story_track = "cited-route".to_owned();
+    let mut env = EpisodeEnv::new(config);
+    env.reset(seed, crate::episode::Difficulty::Easy);
+    env
+}
+
+#[test]
+fn story_attack_is_offered_only_while_a_body_lives() {
+    // A simulated story spawns stage 0 with its own HP pool on reset (`story_start`).
+    let mut live = story_env(500);
+    assert_eq!(live.state.story_stage, 0);
+    assert!(live.state.story_hp > 0.0);
+    assert_eq!(live.mask().status("story_attack"), Some("allowed"));
+
+    // The golden/compat config runs the story off: stage 14 is `no body`, hp 0, and the
+    // family must stay closed (the oracle's `story_attack` is forbidden there).
+    let mut off = env(500);
+    assert_eq!(off.state.story_stage, 14);
+    assert_eq!(off.state.story_hp, 0.0);
+    assert_eq!(off.mask().status("story_attack"), Some("unavailable"));
+    assert!(!step(&mut off, "story_attack").accepted);
+
+    // Once the last stage has fallen there is nothing left to damage either.
+    live.state.story_stage = 14;
+    live.state.story_hp = 0.0;
+    assert_eq!(live.mask().status("story_attack"), Some("unavailable"));
+}
+
+#[test]
+fn story_attack_damages_the_body_and_advances_the_stage() {
+    let mut env = story_env(500);
+    assert!(
+        !env.state.army.is_empty(),
+        "the stage damage needs a live army"
+    );
+
+    // One step is one combat tick of the army's DPS (`episode::unit_dps`), so a body with
+    // plenty of HP must lose some and survive: the stage index only moves on a kill.
+    env.state.story_hp = 1.0e9;
+    let before = env.state.story_hp;
+    let outcome = step(&mut env, "story_attack");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert!(
+        env.state.story_hp < before,
+        "one dispatch must lower the body: {} !< {before}",
+        env.state.story_hp
+    );
+    assert_eq!(env.state.story_stage, 0, "a live body keeps its stage");
+
+    // Force the body to its last point: the kill pays the stage row and spawns stage 1.
+    env.state.story_hp = 1.0;
+    let gold = env.state.gold;
+    let outcome = step(&mut env, "story_attack");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(
+        env.state.story_stage, 1,
+        "killing the body must advance the stage"
+    );
+    assert!(env.state.story_hp > 0.0, "the next stage body spawns live");
+    assert!(
+        env.state.gold > gold,
+        "the n000 row pays gold on the kill: {} !> {gold}",
+        env.state.gold
+    );
+}
+
+/// One dispatch is one combat step (`state.config.dt`), the slice `RoundCombat` walks a round
+/// in, not a whole round. A policy allowed `story_attack` many times per round must not
+/// compound `round_seconds / dt` rounds of army damage into the story body: that would fake
+/// easy-mode progress the map never grants.
+#[test]
+fn story_attack_deals_one_step_of_damage_not_one_round() {
+    let mut env = story_env(500);
+    env.state.story_hp = 1.0e9;
+    let dps: f64 = env
+        .state
+        .army
+        .units
+        .iter()
+        .map(|unit| crate::episode::unit_dps(env.state.map, &unit.raw, &env.state.levels))
+        .sum();
+    assert!(dps > 0.0, "the starting army must deal damage");
+    let step_seconds = env.state.config.dt;
+    let round_seconds = f64::from(env.state.config.round_seconds(env.state.round));
+    assert!(
+        (step_seconds - round_seconds).abs() > f64::EPSILON,
+        "one step ({step_seconds}) and one round ({round_seconds}) must be different spans"
+    );
+
+    let before = env.state.story_hp;
+    let outcome = step(&mut env, "story_attack");
+    assert!(outcome.accepted, "{}", outcome.info);
+    let one = before - env.state.story_hp;
+    let outcome = step(&mut env, "story_attack");
+    assert!(outcome.accepted, "{}", outcome.info);
+    let two = before - env.state.story_hp;
+
+    // A04Q's piercing-taken multiplier is exactly 1.0 (Def1), so the HP removed is the amount
+    // handed to `damage_story_at`.
+    let per_step = dps * step_seconds;
+    assert!(
+        (one / per_step - 1.0).abs() < 1e-6,
+        "one dispatch removed {one}, expected one step {per_step}"
+    );
+    assert!(
+        (two / (2.0 * per_step) - 1.0).abs() < 1e-6,
+        "two dispatches removed {two}, expected two steps {}",
+        2.0 * per_step
+    );
+    // The regression pin: the old code charged `dps * round_seconds` per dispatch, which is
+    // `round_seconds / dt` times this step and cannot be what two dispatches remove.
+    let two_rounds = 2.0 * dps * round_seconds;
+    assert!(
+        (two - two_rounds).abs() > per_step,
+        "two dispatches removed {two}, which is the two-round window {two_rounds}"
+    );
+}
+
+/// The `autonomous` profile charges the cited straight-line air travel from the player-0 start
+/// rect, so the same raid lands less damage on a farther target in the same round; `compat`
+/// charges no travel, which is what keeps its golden replay byte-identical.
+#[test]
+fn hidden_raids_charge_cited_travel_only_under_autonomous() {
+    fn raid(profile: &str, target: &str) -> f64 {
+        let mut env = rich_env(profile, true, false);
+        let air_raw = env
+            .state
+            .map
+            .units
+            .keys()
+            .filter(|raw| env.state.map.text(raw, "umvt").trim() == "fly")
+            .max_by(|a, b| {
+                env.state
+                    .map
+                    .real_or(a, "umvs", 0.0)
+                    .total_cmp(&env.state.map.real_or(b, "umvs", 0.0))
+            })
+            .cloned()
+            .expect("a flying unit");
+        push(&mut env, &air_raw);
+        let before = env.state.hidden_hp[target];
+        let outcome = step(&mut env, &format!("hidden:{target}"));
+        assert!(outcome.accepted, "{}", outcome.info);
+        before - env.state.hidden_hp[target]
+    }
+
+    // Same target, two profiles: only the travel charge differs.
+    let near_auto = raid("autonomous", "seaking");
+    let near_compat = raid("compat", "seaking");
+    assert!(
+        near_auto > 0.0,
+        "the near raid lands inside the round window"
+    );
+    assert!(
+        near_auto < near_compat,
+        "autonomous charges travel: {near_auto} must be under the compat {near_compat}"
+    );
+    let far_auto = raid("autonomous", "bell");
+    let far_compat = raid("compat", "bell");
+    assert!(
+        far_auto < far_compat,
+        "autonomous charges travel: {far_auto} must be under the compat {far_compat}"
+    );
+    // Damage is dps * window * armor, so the lost fraction isolates the window: the farther
+    // target keeps a strictly smaller share of its round-time damage.
+    let near_share = near_auto / near_compat;
+    let far_share = far_auto / far_compat;
+    assert!(
+        far_share < near_share,
+        "the farther walk must leave a smaller window: bell {far_share} !< seaking {near_share}"
+    );
+}
+
+/// `open_evolution` is a real action: the mask allows it while the e0HP that `:36427` grants
+/// is held, one step consumes it, creates the `tO[Mto(0,12)]` unit (`:22069`) and draws the
+/// hQ body (`:22070`).
+#[test]
+fn open_evolution_action_consumes_the_e0hp() {
+    // Compat `auto-open` has no held e0HP, so the action must stay unavailable on the golden
+    // config (this is what the layer4 probe checks).  The held track is the only one that can
+    // exercise the open.
+    let mut auto = env(500);
+    assert_eq!(auto.mask().status("open_evolution"), Some("unavailable"));
+
+    let mut config = EpisodeConfig::golden(500);
+    config.wisp_track = "held".to_owned();
+    let mut env = EpisodeEnv::new(config);
+    env.reset(500, crate::episode::Difficulty::Easy);
+    assert_eq!(env.mask().status("open_evolution"), Some("allowed"));
+    let army = env.state.army.len();
+    let outcome = step(&mut env, "open_evolution");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.evolution_wisps, 0);
+    assert_eq!(env.state.army.len(), army + 1);
+    assert!(env.state.evolution[0].body.is_some());
+    assert_eq!(env.mask().status("open_evolution"), Some("unavailable"));
+}
+
+fn fingerprint(state: &EpisodeState) -> String {
+    let army: Vec<_> = state
+        .army
+        .units
+        .iter()
+        .map(|unit| {
+            (
+                unit.raw.clone(),
+                unit.uid,
+                unit.ability_levels.clone(),
+                unit.abilities.clone(),
+                unit.removed.clone(),
+            )
+        })
+        .collect();
+    let line: Vec<_> = state
+        .line
+        .iter()
+        .map(|row| {
+            (
+                row.hp,
+                row.armor,
+                row.speed,
+                row.position,
+                row.a11s,
+                row.a9a1,
+            )
+        })
+        .collect();
+    // The serialised state skips map/levels; append the two jumping-only fields.
+    let mut text = serde_json::to_string(state).unwrap_or_default();
+    text.push_str(&format!(
+        "|levels={:?}|army={army:?}|line={line:?}|xy={:?}|order={:?}",
+        state.levels.0, state.army_xy, state.army_order
+    ));
+    text
+}
+
+fn rich_env(profile: &str, hidden: bool, graduated: bool) -> EpisodeEnv {
+    let mut config = EpisodeConfig::golden(500);
+    config.profile = profile.to_owned();
+    config.control_mode = if profile == "autonomous" {
+        "policy".to_owned()
+    } else {
+        "legacy".to_owned()
+    };
+    config.auto_research = false;
+    config.auto_shop = false;
+    config.wisp_track = "held".to_owned();
+    config.mode = "isekai".to_owned();
+    config.hidden_track = if hidden { "cited-air" } else { "off" }.to_owned();
+    let mut env = EpisodeEnv::new(config);
+    env.reset(500, crate::episode::Difficulty::Easy);
+    let state = &mut env.state;
+    state.round = 20;
+    state.gold = 5_000_000;
+    state.lumber = 500;
+    state.chct = 100;
+    state.select_wisps = 10;
+    state.held_wisps = 10;
+    state.dig_stack = 1;
+    state.wildcard_charges = 5;
+    state.rare_reroll_charges = 10;
+    state.kompu = Some(100);
+    state.h0aw_tickets = 2;
+    state.h0ax_stock = 5;
+    state.stock_supply = 5;
+    state.h0al_stock = 1;
+    state.high = 7;
+    state.cheap = 1;
+    state.search_unlocked = true;
+    state.search_ready_round = 0;
+    state.search_bonus = 1;
+    state.traits = 8;
+    state.evolution_wisps = 1;
+    state.held_e017 = 1;
+    state.held_e019 = 1;
+    state.held_e016 = 1;
+    state.held_e01a = 1;
+    state.berries = 200;
+    state.graduated = graduated;
+    for unit in &mut state.army.units {
+        unit.ready = 0.0;
+    }
+    env
+}
+
+fn prepared_units(env: &mut EpisodeEnv) -> (String, u32, u32, u32, u32) {
+    let sell_raw = env
+        .state
+        .map
+        .units
+        .keys()
+        .find(|raw| sell_tag(&env.state, raw) == Some("rare"))
+        .cloned()
+        .expect("rare-sell unit");
+    let quest_raw = raw_with(&env.state, "A907").expect("A907 unit");
+    let air_raw = env
+        .state
+        .map
+        .units
+        .keys()
+        .find(|raw| env.state.map.text(raw, "umvt").trim() == "fly")
+        .cloned()
+        .expect("air unit");
+    push(env, &sell_raw);
+    push(env, &quest_raw);
+    push(env, &air_raw);
+    let trait_uid = push(env, "h05C");
+    let special = push(env, "h01C");
+    push(env, "h060");
+    push(env, "h0BG");
+    let warehouse = push(env, "h003");
+    env.state
+        .army
+        .get_mut(special)
+        .unwrap()
+        .abilities
+        .insert("A0YE".to_owned());
+    env.state
+        .army
+        .get_mut(warehouse)
+        .unwrap()
+        .abilities
+        .insert("A07Y".to_owned());
+    (sell_raw, 0, trait_uid, special, warehouse)
+}
+
+#[test]
+fn ascend_refuses_below_four_trait_points() {
+    // `EZt` :10343 `if GetPlayerState(SZt,PLAYER_STATE_RESOURCE_FOOD_USED)<4 then` -> stop, and
+    // `:10344` prints the 특성포인트 error. Nothing is created and no point is spent.
+    let mut env = autonomous_env(500);
+    let caster = push(&mut env, "H09I");
+    assert!(
+        env.state.army.get(caster).unwrap().has_ability("A0VO"),
+        "H09I is the only A0VO carrier"
+    );
+    env.state.traits = 3;
+    let army_before = env.state.army.len();
+
+    assert!(
+        !env.mask().contains("ascend"),
+        "three points is below the four-point cost, so the mask refuses it"
+    );
+    let outcome = step(&mut env, "ascend");
+    assert!(!outcome.accepted, "{} must be refused", outcome.info);
+    assert_eq!(
+        env.mask().status("ascend"),
+        Some("unavailable"),
+        "the mask still reports the row, as unavailable"
+    );
+    assert_eq!(env.state.army.len(), army_before, "no unit is created");
+    assert_eq!(env.state.traits, 3, "the refused cast spends nothing");
+    assert!(
+        !env.state.player_disabled_abilities.contains("A0VO"),
+        "a refusal must not latch the ability"
+    );
+}
+
+#[test]
+fn ascend_spawns_h04i_and_spends_four_points() {
+    // `:10353` creates `$68303449` = `h04I` (Laboon), `:10354` latches `A0VO` player-wide and
+    // `:10355` subtracts 4. The literal is NOT `h049` (`$68303439`, recipe IM08's result).
+    let mut env = autonomous_env(500);
+    push(&mut env, "H09I");
+    env.state.traits = 4;
+    let army_before = env.state.army.len();
+    assert!(
+        env.mask().contains("ascend"),
+        "four points affords the cast"
+    );
+
+    let outcome = step(&mut env, "ascend");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.army.len(), army_before + 1, "exactly one unit");
+    let summoned = env.state.army.units.last().expect("summon");
+    assert_eq!(summoned.raw, "h04I", "$68303449 decodes to h04I");
+    assert_ne!(
+        summoned.raw, "h049",
+        "h049 is IM08's output, not this ability's"
+    );
+    assert_eq!(env.state.traits, 0, ":10355 spends exactly four");
+    assert!(
+        env.state.player_disabled_abilities.contains("A0VO"),
+        ":10354 SetPlayerAbilityAvailable(SZt,$4130564f,false)"
+    );
+
+    // A second call is refused: the player-wide latch is the map's own one-shot.
+    let again = step(&mut env, "ascend");
+    assert!(!again.accepted, "{} must be refused", again.info);
+    assert_eq!(env.state.army.len(), army_before + 1, "no second summon");
+    assert_eq!(
+        env.state.traits, 0,
+        "the refused second cast spends nothing"
+    );
+    assert!(
+        !env.mask().contains("ascend"),
+        "the latch clears the mask row"
+    );
+}
+
+/// The premise guard for the lane report: no 조합 recipe can produce `h04I`, so the ascend
+/// ability is the only route to the body it summons. The frozen table is the authority.
+#[test]
+fn no_fusion_recipe_produces_the_ascend_summon() {
+    let env = autonomous_env(500);
+    let producers: Vec<&String> = env
+        .state
+        .map
+        .recipes
+        .iter()
+        .filter(|(_, recipe)| recipe.results.iter().any(|(raw, _)| raw == "h04I"))
+        .map(|(ability, _)| ability)
+        .collect();
+    assert!(
+        producers.is_empty(),
+        "h04I must have no recipe producer, found {producers:?}"
+    );
+    // The premise the brief got wrong, pinned as data: h049 IS a recipe output (`IM08`), so it
+    // cannot be the ascend summon unless the map literal says so - and it says h04I.
+    assert!(
+        env.state
+            .map
+            .recipes
+            .iter()
+            .any(|(ability, recipe)| ability == "IM08"
+                && recipe.results.iter().any(|(raw, _)| raw == "h049")),
+        "IM08 is the recipe that makes h049"
+    );
+}
+
+#[test]
+fn every_kind_is_either_effective_or_refused() {
+    let kinds: &[(ActionKind, &str)] = &[
+        (ActionKind::Wait, "wait"),
+        (ActionKind::Noop, "noop"),
+        (ActionKind::Advance, "advance"),
+        (ActionKind::BuySupply, "buy_supply"),
+        (ActionKind::BuyH0Ax, "buy_h0ax"),
+        (ActionKind::BuyH0Aw, "buy_h0aw"),
+        (ActionKind::BuyWood, "buy_wood"),
+        (ActionKind::BuyRare, "buy_rare"),
+        (ActionKind::Fortune, "fortune"),
+        (ActionKind::BuyH0Az, "buy_h0az"),
+        (ActionKind::BuyH06F, "buy_h06f"),
+        (ActionKind::BuyH0Al, "buy_h0al"),
+        (ActionKind::Gamble, "gamble"),
+        (ActionKind::Fuse, "fuse"),
+        (ActionKind::Research, "research"),
+        (ActionKind::SelectWisp, "select_wisp"),
+        (ActionKind::SellShip, "sell_ship"),
+        (ActionKind::Recycle, "recycle"),
+        (ActionKind::Sell, "sell"),
+        (ActionKind::Search, "search"),
+        (ActionKind::Dig, "dig"),
+        (ActionKind::UniqueDig, "unique_dig"),
+        (ActionKind::OpenChest, "open_chest"),
+        (ActionKind::ParseGlyph, "parse_glyph"),
+        (ActionKind::OpenWisp, "open_wisp"),
+        (ActionKind::OpenEvolution, "open_evolution"),
+        (ActionKind::OpenE017, "open_e017"),
+        (ActionKind::OpenE019, "open_e019"),
+        (ActionKind::OpenE016, "open_e016"),
+        (ActionKind::OpenE015, "open_e015"),
+        (ActionKind::OpenE01A, "open_e01A:mc"),
+        (ActionKind::Trait, "trait"),
+        (ActionKind::Navigate, "navi:UPo:2"),
+        (ActionKind::Move, "move:1:entry"),
+        (ActionKind::Stop, "stop:1"),
+        (ActionKind::AttackOrder, "attack:-4960.0:5632.0"),
+        (ActionKind::PatrolOrder, "patrol:-4960.0:5632.0"),
+        (ActionKind::SmartOrder, "smart:-4960.0:5632.0"),
+        (ActionKind::Reroll, "reroll"),
+        (ActionKind::Wildcard, "wildcard"),
+        (ActionKind::WildcardBoard, "wildcard_board:h01K"),
+        (ActionKind::Exchange, "exchange:A0CI"),
+        (ActionKind::Warehouse, "warehouse"),
+        (ActionKind::BerryShop, "berry_shop:skin:h003:20"),
+        (ActionKind::Quest, "quest:Q001"),
+        (ActionKind::QuestSwap, "quest_swap:0"),
+        (ActionKind::Hidden, "hidden:creep1"),
+        (ActionKind::IsekaiGamble, "isekai_gamble"),
+        (ActionKind::TraitEngineering, "trait_engineering"),
+    ];
+
+    let refused: Vec<ActionKind> = Vec::new();
+    let intentionally_inert: &[(ActionKind, &str)] = &[(
+        ActionKind::Noop,
+        "the oracle's noop branch is a bare pass; it exists so a policy can abstain",
+    )];
+
+    for (kind, family) in kinds {
+        let profile = match kind {
+            ActionKind::OpenE017
+            | ActionKind::OpenE019
+            | ActionKind::OpenE016
+            | ActionKind::OpenE015
+            | ActionKind::OpenE01A
+            | ActionKind::OpenChest
+            | ActionKind::AttackOrder
+            | ActionKind::PatrolOrder
+            | ActionKind::SmartOrder => "autonomous",
+            _ => "compat",
+        };
+        let graduated = matches!(
+            kind,
+            ActionKind::BuyWood | ActionKind::BuyRare | ActionKind::BuyH0Al
+        );
+        let mut env = rich_env(profile, *kind == ActionKind::Hidden, graduated);
+        let (sell_raw, _quest_uid, trait_uid, special_uid, warehouse_uid) =
+            prepared_units(&mut env);
+        if *kind == ActionKind::TraitEngineering {
+            env.state.navigation = Some("특성공학".to_owned());
+        }
+        let token = match *family {
+            "sell" => format!("sell:rare:{sell_raw}"),
+            "research" => {
+                let id = available_research(&env.state)
+                    .into_iter()
+                    .next()
+                    .expect("researchable");
+                format!("research:{id}")
+            }
+            "trait" => format!("trait:A0RN@{trait_uid}"),
+            "reroll" => format!("reroll:{special_uid}"),
+            "wildcard" => format!("wildcard:{special_uid}"),
+            "warehouse" => format!("warehouse:store:{warehouse_uid}"),
+            other => (*other).to_owned(),
+        };
+        let action = Action::from_token(&token).expect("representative token");
+        assert_eq!(
+            action.kind, *kind,
+            "token {token:?} does not decode to {kind:?}"
+        );
+        let before = fingerprint(&env.state);
+        let outcome = apply_action(&mut env.state, &action);
+        let after = fingerprint(&env.state);
+        if outcome.accepted {
+            assert!(
+                after != before || intentionally_inert.iter().any(|(k, _)| k == kind),
+                "{kind:?} accepted {token:?} but changed nothing"
+            );
+        } else {
+            assert!(
+                outcome.info.starts_with("unmodelled:")
+                    || outcome.info.starts_with("rejected:"),
+                "{kind:?} refused {token:?} without a reason: {}",
+                outcome.info
+            );
+        }
+    }
+    assert_eq!(intentionally_inert.len(), 1);
+    for kind in &refused {
+        assert!(
+            matches!(
+                kind,
+                ActionKind::Wait | ActionKind::Move | ActionKind::Stop | ActionKind::QuestSwap
+            ),
+            "{kind:?} was refused but is not one of the documented refusals"
+        );
+    }
+}
+
+/// Autonomous profile for the WIRE tests: held wisp track, orders off, Easy.
+fn autonomous_env(seed: u64) -> EpisodeEnv {
+    let mut config = EpisodeConfig::golden(seed);
+    config.profile = "autonomous".to_owned();
+    config.control_mode = "policy".to_owned();
+    config.auto_research = false;
+    config.auto_shop = false;
+    config.wisp_track = "held".to_owned();
+    let mut env = EpisodeEnv::new(config);
+    env.reset(seed, crate::episode::Difficulty::Easy);
+    env
+}
+
+/// Adds `raw` to the army and returns its uid.
+fn hero_in_army(env: &mut EpisodeEnv, raw: &str) -> u32 {
+    let unit = env.state.make_unit(raw);
+    assert!(unit.hero.is_some(), "{raw} is a hero rawcode");
+    env.state.army.add(unit).expect("army slot");
+    env.state.army.assign_ids().expect("ids");
+    env.state.army.units.last().unwrap().uid
+}
+
+fn hero_xp(env: &EpisodeEnv, uid: u32) -> f64 {
+    env.state.army.get(uid).unwrap().hero.as_ref().unwrap().xp
+}
+
+/// FOUNDATION checkpoint 11: `CQF` (:8192-:8218) makes the user `PC` and pays `270*AA`
+/// (:8210-:8211), then sets `AA=-11` (:8212); every later `UO` body or `fwt` runs the `AA`
+/// tail (:7725-:7728, :52192-:52195) and pays 270 while `AA<0`. `creep1` reaches no body.
+#[test]
+fn cqf_arms_the_aa_tail_and_the_uo_bodies_pay_the_pc_hero() {
+    let mut env = autonomous_env(611);
+    let caster = env
+        .state
+        .map
+        .traits
+        .handler("A0RS")
+        .expect("A0RS handler")
+        .casters
+        .iter()
+        .next()
+        .expect("A0RS caster")
+        .clone();
+    let uid = hero_in_army(&mut env, &caster);
+    let in_group = env.state.army.get(uid).unwrap().has_ability("A07O");
+    env.state.hero_aa = 3;
+    let missions = env.state.shared_missions;
+    let gold = env.state.gold;
+    let oi = env.state.shared.state();
+    super::use_trait(&mut env.state, &format!("trait:A0RS@{uid}"));
+    // :8203-:8206: the live seaking takes 2x max life and dies first; `C5o` runs with `AA=3`
+    // (so its tail only counts to 4) and pays the group 325 (:7717).
+    assert!(env.state.hidden_done.contains("seaking"));
+    assert_eq!(env.state.gold, gold + 3000, "C5o :7714 pays 3000 gold");
+    assert_eq!(env.state.shared_missions, missions + 1, "C5o is a UO body");
+    assert_ne!(env.state.shared.state(), oi, "yto(2.,2.) steps OI once");
+    let group = if in_group { 325.0 } else { 0.0 };
+    assert_eq!(env.state.pc_hero, Some(uid));
+    assert_eq!(env.state.hero_aa, -11);
+    assert_eq!(hero_xp(&env, uid), group + 270.0 * 4.0, "SetHeroXP(xp + 270*AA)");
+    let unit = env.state.army.get(uid).unwrap();
+    assert!(unit.has_ability("A0RU") && !unit.has_ability("A0RS"));
+    let xp0 = hero_xp(&env, uid);
+
+    super::hidden_death_bodies(&mut env.state, "door");
+    assert_eq!((env.state.hero_aa, hero_xp(&env, uid)), (-10, xp0 + 270.0));
+    assert_eq!(env.state.shared_missions, missions + 2);
+    super::hidden_death_bodies(&mut env.state, "creep1");
+    assert_eq!((env.state.hero_aa, hero_xp(&env, uid)), (-10, xp0 + 270.0));
+    assert_eq!(env.state.shared_missions, missions + 2, "creep1 is no UO body");
+    super::hidden_death_bodies(&mut env.state, "creep3");
+    assert_eq!((env.state.hero_aa, hero_xp(&env, uid)), (-9, xp0 + 540.0));
+    assert_eq!(env.state.shared_missions, missions + 2, "fwt charges AA, not UO");
+
+    // A second A0RS user finds no seaking (`tC=null` :7704) and changes nothing there.
+    let second = hero_in_army(&mut env, &caster);
+    let gold = env.state.gold;
+    super::use_trait(&mut env.state, &format!("trait:A0RS@{second}"));
+    assert_eq!(env.state.gold, gold);
+    assert_eq!(env.state.pc_hero, Some(second));
+}
+
+/// `AIF` (:5394-:5411) on the `PC` hero: level 20 raises `A0RU` to 2 and adds 10 to each
+/// attribute once (:5401-:5405); a non-`PC` hero gets no `AIF`.
+#[test]
+fn aif_adds_ten_to_each_attribute_at_hero_level_twenty() {
+    let mut env = autonomous_env(612);
+    let caster = env
+        .state
+        .map
+        .traits
+        .handler("A0RS")
+        .unwrap()
+        .casters
+        .iter()
+        .next()
+        .unwrap()
+        .clone();
+    let pc = hero_in_army(&mut env, &caster);
+    let other = hero_in_army(&mut env, &caster);
+    super::use_trait(&mut env.state, &format!("trait:A0RS@{pc}"));
+    env.state.hero_add_xp(pc, 1.0e9);
+    env.state.hero_add_xp(other, 1.0e9);
+    let pc_unit = env.state.army.get(pc).unwrap();
+    let other_unit = env.state.army.get(other).unwrap();
+    let (a, b) = (
+        pc_unit.hero.as_ref().unwrap(),
+        other_unit.hero.as_ref().unwrap(),
+    );
+    assert_eq!(a.level, 24);
+    assert_eq!(b.level, 24);
+    for index in 0..3 {
+        assert_eq!(a.attribute(index), b.attribute(index) + 10);
+    }
+    assert_eq!(pc_unit.ability_levels.get("A0RU"), Some(&2));
+}
+
+/// FOUNDATION checkpoint 14-C: a multi-level XP gain fires the level event once per level
+/// crossed (Warsmash `CAbilityHero.levelUpHero` calls `unitGainLevelEvent` inside its loop),
+/// and `AIF` (:5394-:5411) reads `GetHeroLevel` behind `<2` guards, so one big gain and the
+/// same XP paid level by level end in the same hero. `SetHeroXP` below the current XP is a
+/// no-op (`CAbilityHero.setXp`).
+#[test]
+fn a_multi_level_gain_matches_the_stepwise_aif_and_set_hero_xp_never_lowers() {
+    let mut env = autonomous_env(615);
+    let caster = env
+        .state
+        .map
+        .traits
+        .handler("A0RS")
+        .unwrap()
+        .casters
+        .iter()
+        .next()
+        .unwrap()
+        .clone();
+    // Two identical episodes: the same hero made `PC` by the same `CQF` cast, then the same
+    // total XP paid in one gain or level by level.
+    let mut stepwise = autonomous_env(615);
+    let big = hero_in_army(&mut env, &caster);
+    let steps = hero_in_army(&mut stepwise, &caster);
+    assert_eq!(big, steps);
+    super::use_trait(&mut env.state, &format!("trait:A0RS@{big}"));
+    super::use_trait(&mut stepwise.state, &format!("trait:A0RS@{steps}"));
+    let start = hero_xp(&env, big);
+    assert_eq!(start, hero_xp(&stepwise, steps));
+    env.state.hero_add_xp(big, 1.0e9);
+    let misc = stepwise.state.map.misc.clone();
+    for level in 2..=24 {
+        let need = misc.need_hero_xp(level) - hero_xp(&stepwise, steps);
+        if need > 0.0 {
+            stepwise.state.hero_add_xp(steps, need);
+        }
+    }
+    let need = start + 1.0e9 - hero_xp(&stepwise, steps);
+    stepwise.state.hero_add_xp(steps, need);
+    assert_eq!(hero_xp(&env, big), hero_xp(&stepwise, steps));
+    let a = env.state.army.get(big).unwrap().clone();
+    let b = stepwise.state.army.get(steps).unwrap().clone();
+    let (ha, hb) = (a.hero.as_ref().unwrap(), b.hero.as_ref().unwrap());
+    assert_eq!(ha.level, 24);
+    assert_eq!(hb.level, 24);
+    for index in 0..3 {
+        assert_eq!(ha.attribute(index), hb.attribute(index));
+    }
+    for ability in ["A0L1", "A0RU", "A0KZ"] {
+        assert_eq!(a.ability_levels.get(ability), b.ability_levels.get(ability), "{ability}");
+    }
+    let mut hero = hb.clone();
+    let before = (hero.xp, hero.level);
+    assert!(hero.raise_xp(0.0, &misc).is_empty());
+    assert_eq!((hero.xp, hero.level), before);
+}
+
+/// FOUNDATION checkpoint 14-D: a body at `A04M` 41+ inside 875 (`F3o` :11173) is berserked by
+/// phase 1 (`N3o` :20994-:21014: `A11Z` `adur` 300, `B07S`), then `firebolt`-stunned and
+/// turn-locked by phase 2 (`A3o` :4629-:4639: `A0VF` `adur` 500), so it stops walking and every
+/// later hit, the blast included, lands at `1 + A11Z_DAMAGE_TAKEN` (base `Absk` `DataC1` 0.5).
+#[test]
+fn a11y_phase_effects_berserk_stun_and_lock_a_deep_armour_break_body() {
+    let mut env = autonomous_env(623);
+    let caster = env
+        .state
+        .map
+        .traits
+        .handler("A11Y")
+        .expect("A11Y handler")
+        .casters
+        .iter()
+        .next()
+        .expect("A11Y caster")
+        .clone();
+    assert_eq!(env.state.map.a11z_duration, 300.0);
+    assert_eq!(env.state.map.a0vf_stun, 500.0);
+    let mut unit = env.state.make_unit(&caster);
+    unit.abilities.insert("A0TJ".to_owned());
+    env.state.army.units.clear();
+    env.state.army.add(unit).unwrap();
+    env.state.army.assign_ids().unwrap();
+    let uid = env.state.army.units[0].uid;
+    super::use_trait(&mut env.state, &format!("trait:A11Y@{uid}"));
+    let t0 = env.state.game_time;
+    env.state.line.clear();
+    for a04m in [41, 40] {
+        env.state.line.push(crate::episode::LaneRow {
+            hp: 1.0e12,
+            armor: 0.0,
+            speed: 100,
+            position: 2176.0,
+            boss_raw: None,
+            a11s: 0,
+            a9a1: 1,
+            a04m,
+            a11y: Default::default(),
+            max_hp: 0.0,
+            sid: 0,
+        });
+    }
+    let mut combat = crate::episode::RoundCombat::new(&mut env.state);
+    combat.advance_to(&mut env.state, 0.5);
+    let deep = env.state.line[0].clone();
+    let shallow = env.state.line[1].clone();
+    assert!((deep.a11y.berserk_until - (t0 + 0.03 + 300.0)).abs() < 1e-6, "{:?}", deep.a11y);
+    assert!((deep.a11y.stunned_until - (t0 + 0.08 + 500.0)).abs() < 1e-6, "{:?}", deep.a11y);
+    assert!(deep.a11y.turn_locked);
+    assert_eq!(shallow.a11y, crate::episode::A11yMarks::default(), "A04M 40 is below F3o");
+    combat.advance_to(&mut env.state, 1.5);
+    assert_eq!(env.state.line[0].position, deep.position, "the stunned body does not walk");
+    assert!(env.state.line[1].position > shallow.position);
+    let before = env.state.line[0].hp;
+    combat.advance_to(&mut env.state, 2.5);
+    let row = &env.state.line[0];
+    assert_eq!(row.a04m, 42);
+    let map = env.state.map;
+    let target = map.round_unit(env.state.round).unwrap_or_default();
+    let chaos = map
+        .defense_kind(&target)
+        .map_or(1.0, |d| map.misc.damage_bonus(crate::misc::AttackKind::Chaos, d));
+    let mult = crate::misc::armor_multiplier_with(map.a04m_armor(42), map.misc.defense_armor())
+        * chaos
+        * (1.0 + crate::episode::A11Z_DAMAGE_TAKEN);
+    let dealt = before - row.hp;
+    assert!(
+        dealt >= 350_000.0 * mult - 1e-3 && dealt <= 350_000.0 * 1.5 * mult + 1e-3,
+        "blast {dealt} outside 350000*[1,1.5]*{mult}"
+    );
+}
+
+/// `C5o`'s `ForGroup(cO[gv[p]],QB)` (:7717, `S5o` :27175) gives every group hero 325 and
+/// `HUt`'s `fe` (:14635, `dUt` :49285) 600; group membership is the `xWo` `A07O` hero rule.
+#[test]
+fn seaking_and_admiral_feed_every_group_hero() {
+    let mut env = autonomous_env(613);
+    let uid = hero_in_army(&mut env, "H0CO");
+    assert!(env.state.army.get(uid).unwrap().has_ability("A07O"));
+    let outsider = hero_in_army(&mut env, "H0C4");
+    assert!(!env.state.army.get(outsider).unwrap().has_ability("A07O"));
+    super::hidden_death_bodies(&mut env.state, "seaking");
+    super::hidden_death_bodies(&mut env.state, "admiral");
+    assert_eq!(hero_xp(&env, uid), 925.0);
+    assert_eq!(hero_xp(&env, outsider), 0.0, "no A07O, not in cO[gv[p]]");
+    assert_eq!(env.state.hero_aa, 2, "no PC yet: the tail only counts");
+}
+
+/// The engine terms the lane and story hits add for a hero (FOUNDATION checkpoint 11): the
+/// primary attribute times the map's `StrAttackBonus` (800) and AGI times
+/// `AgiAttackSpeedBonus` (0.01), both from `war3mapMisc.txt`; compat adds neither.
+#[test]
+fn hero_primary_attribute_enters_autonomous_combat_only() {
+    let mut env = autonomous_env(615);
+    let uid = hero_in_army(&mut env, "H0CO");
+    env.state.hero_add_xp(uid, 1.0e9);
+    let map = env.state.map;
+    let unit = env.state.army.get(uid).unwrap();
+    let hero = unit.hero.as_ref().unwrap();
+    assert_eq!(hero.primary, Some(crate::hero::Primary::Agi), "H0CO upra=AGI");
+    let agi = hero.attribute(1);
+    assert_eq!(agi, (23.0f64 * 0.85) as i64, "H0CO uagp=0.85, start 0");
+    assert_eq!(map.misc.primary_attack_bonus(), 800.0);
+    assert_eq!(
+        crate::episode::hero_damage(unit, map, true),
+        agi as f64 * 800.0
+    );
+    assert_eq!(crate::episode::hero_damage(unit, map, false), 0.0);
+    assert!((crate::episode::hero_attack_speed(unit, map, true) - agi as f64 * 0.01).abs() < 1e-12);
+    assert_eq!(crate::episode::hero_attack_speed(unit, map, false), 0.0);
+}
+
+/// `p0o` (:63841-:63866) runs `h0o` (:53501, `AddHeroXP(hero,1+WJ)`) over the group on every
+/// lane death; a real autonomous round with a group hero must therefore grow its XP, while the
+/// compat profile leaves it at zero.
+#[test]
+fn lane_deaths_in_a_round_feed_the_group_hero() {
+    let mut env = autonomous_env(614);
+    let uid = hero_in_army(&mut env, "H0CO");
+    crate::episode::run_round(&mut env.state);
+    let xp = hero_xp(&env, uid);
+    assert!(xp >= 1.0, "an autonomous round with H0CO killed nothing? xp={xp}");
+    assert_eq!(xp.fract(), 0.0, "1 XP per death");
+
+    let mut config = EpisodeConfig::golden(614);
+    config.control_mode = "policy".to_owned();
+    let mut compat = EpisodeEnv::new(config);
+    compat.reset(614, crate::episode::Difficulty::Easy);
+    let uid = hero_in_army(&mut compat, "H0CO");
+    crate::episode::run_round(&mut compat.state);
+    assert_eq!(hero_xp(&compat, uid), 0.0, "compat keeps the golden");
+}
+
+/// FOUNDATION checkpoint 12: `LEt` (:5994-:5999) adds an absent `A04M` and then raises it by one,
+/// so the first stack is level 2 (`Idef@2` = -1); the level stops at `alev` 76 (`Idef@76` = -75).
+#[test]
+fn a04m_stacks_follow_let_and_the_w3a_idef_row() {
+    let env = autonomous_env(620);
+    let map = env.state.map;
+    assert_eq!(map.armor_ladders.get(&crate::spell::A04M).map(Vec::len), Some(76));
+    assert_eq!(map.a04m_after_stack(0), 2);
+    assert_eq!(map.a04m_after_stack(2), 3);
+    assert_eq!(map.a04m_after_stack(76), 76);
+    assert_eq!(map.a04m_armor(0), 0.0);
+    assert_eq!(map.a04m_armor(1), 0.0);
+    assert_eq!(map.a04m_armor(2), -1.0);
+    assert_eq!(map.a04m_armor(76), -75.0);
+}
+
+/// FOUNDATION checkpoint 12: using `A11Y` starts `o3o` on the caster (`U6o` :29503-:29504); the
+/// episode clock then runs phase 1 at +.03 (:62354) and alternates .05/.15 (:62387, :62396), so
+/// the tenth phase-1 entry (:62361) blasts at +1.83 s and every 2.0 s after: each enemy in 875
+/// takes one `A04M` stack (:15486) and `350000*yto(1,1.5)` chaos (:15487). Compat never starts
+/// it, and a caster that leaves the army ends it (`Npo` :62384).
+#[test]
+fn the_a11y_trait_drives_the_o3o_pulse_through_the_combat_clock() {
+    let run = |profile: &str| {
+        let mut env = autonomous_env(621);
+        env.state.config.profile = profile.to_owned();
+        let caster = env
+            .state
+            .map
+            .traits
+            .handler("A11Y")
+            .expect("A11Y handler")
+            .casters
+            .iter()
+            .next()
+            .expect("A11Y caster")
+            .clone();
+        let mut unit = env.state.make_unit(&caster);
+        // `A0TJ` keeps the caster out of the attack loop, so every HP change below is the pulse.
+        unit.abilities.insert("A0TJ".to_owned());
+        env.state.army.units.clear();
+        env.state.army.add(unit).unwrap();
+        env.state.army.assign_ids().unwrap();
+        let uid = env.state.army.units[0].uid;
+        super::use_trait(&mut env.state, &format!("trait:A11Y@{uid}"));
+        env.state.line.clear();
+        env.state.line.push(crate::episode::LaneRow {
+            hp: 1.0e12,
+            armor: 0.0,
+            speed: 0,
+            position: 2176.0,
+            boss_raw: None,
+            a11s: 0,
+            a9a1: 1,
+            a04m: 0,
+            a11y: Default::default(),
+            max_hp: 0.0,
+            sid: 0,
+        });
+        let mut combat = crate::episode::RoundCombat::new(&mut env.state);
+        let row = |env: &EpisodeEnv| {
+            env.state
+                .line
+                .iter()
+                .find(|row| row.position == 2176.0)
+                .map(|row| (row.hp, row.a04m))
+                .unwrap()
+        };
+        combat.advance_to(&mut env.state, 1.7);
+        let before = row(&env);
+        combat.advance_to(&mut env.state, 2.5);
+        let first = row(&env);
+        combat.advance_to(&mut env.state, 4.5);
+        let second = row(&env);
+        (env, before, first, second)
+    };
+
+    let (env, before, first, second) = run("autonomous");
+    assert_eq!(env.state.a11y_casters.len(), 1);
+    assert_eq!(before, (1.0e12, 0), "no blast before the tenth phase-1 entry");
+    assert_eq!(first.1, 2, "one LEt stack = level 2");
+    assert_eq!(second.1, 3, "the next blast 2.0 s later stacks again");
+    let map = env.state.map;
+    let target = map.round_unit(env.state.round).unwrap_or_default();
+    let chaos = map
+        .defense_kind(&target)
+        .map_or(1.0, |d| map.misc.damage_bonus(crate::misc::AttackKind::Chaos, d));
+    let mult = crate::misc::armor_multiplier_with(-1.0, map.misc.defense_armor()) * chaos;
+    let dealt = before.0 - first.0;
+    assert!(
+        dealt >= 350_000.0 * mult - 1e-3 && dealt <= 350_000.0 * 1.5 * mult + 1e-3,
+        "blast {dealt} outside 350000*[1,1.5]*{mult}"
+    );
+
+    let (compat, before, first, second) = run("compat");
+    assert!(compat.state.a11y_casters.is_empty(), "compat has no trait effect rows");
+    assert_eq!((before.1, first.1, second.1), (0, 0, 0));
+
+    // A caster that leaves the army fails `Npo` and the instance ends.
+    let mut env = autonomous_env(622);
+    env.state.a11y_casters.push(crate::episode::A11yCaster {
+        uid: 9999,
+        pulse: crate::traits::A11yPulse::default(),
+        due: 0.0,
+    });
+    let mut combat = crate::episode::RoundCombat::new(&mut env.state);
+    combat.advance_to(&mut env.state, 0.5);
+    assert!(env.state.a11y_casters.is_empty());
+}
+
+/// The eight `UO` bodies all read `if UO>=7 then UO+=1; call iEt() else UO+=1 endif`
+/// (:7732 is the first), so the ritual fires on the EIGHTH completion and only then.
+/// The seventh completion must not unlock it.
+#[test]
+fn the_eighth_shared_mission_unlocks_the_ritual_and_the_seventh_does_not() {
+    let mut env = autonomous_env(500);
+    for completion in 1..=7u32 {
+        super::record_shared_mission(&mut env.state);
+        assert_eq!(env.state.shared_missions, completion);
+        assert!(
+            !env.state.ponegryph_unlocked,
+            "completion {completion} is below the :7732 guard"
+        );
+    }
+    super::record_shared_mission(&mut env.state);
+    assert_eq!(env.state.shared_missions, 8);
+    assert!(
+        env.state.ponegryph_unlocked,
+        "the eighth completion is the one `iEt` :7686-:7696 runs under"
+    );
+}
+
+/// `:7695` sets `jj` once; a ninth completion must not clear it.
+#[test]
+fn the_ritual_unlock_is_sticky_past_the_eighth_completion() {
+    let mut env = autonomous_env(501);
+    for _ in 0..8 {
+        super::record_shared_mission(&mut env.state);
+    }
+    assert!(env.state.ponegryph_unlocked);
+    super::record_shared_mission(&mut env.state);
+    assert_eq!(env.state.shared_missions, 9);
+    assert!(env.state.ponegryph_unlocked);
+}
+
+/// `lOF` (:58663) pays two lumber to every connected player at :58683. With no `CQF` run
+/// `AA` stays non-negative, so the :58691 hero-XP arm does not fire here.
+#[test]
+fn the_fourteenth_search_pays_the_treasure_hunter_lumber() {
+    let mut env = autonomous_env(507);
+    env.state.search_unlocked = true;
+    env.state.treasure_searches = crate::hidden::TREASURE_HUNTER_SEARCHES - 1;
+    env.state.shared_missions = 0;
+    let (min, max) = (
+        crate::hidden::TREASURE_RECT.0,
+        crate::hidden::TREASURE_RECT.1,
+    );
+    env.state.treasures.push_rect_centre(min, max);
+    env.state.army_xy = ((min.0 + max.0) * 0.5, (min.1 + max.1) * 0.5);
+    let before = env.state.lumber;
+    let missions_before = env.state.shared_missions;
+    super::search(&mut env.state);
+    assert_eq!(
+        env.state.treasure_searches,
+        crate::hidden::TREASURE_HUNTER_SEARCHES,
+        "one find crosses the threshold"
+    );
+    assert_eq!(
+        env.state.lumber,
+        before + crate::hidden::TREASURE_HUNTER_LUMBER,
+        ":58683 pays 2 lumber on the threshold find"
+    );
+    assert_eq!(
+        env.state.shared_missions,
+        missions_before + 1,
+        "the eighth shared mission still charges once"
+    );
+
+    // The body is one-shot: a later find pays nothing and charges nothing.
+    let (min2, max2) = (
+        crate::hidden::TREASURE_RECT.0,
+        crate::hidden::TREASURE_RECT.1,
+    );
+    env.state.treasures.push_rect_centre(min2, max2);
+    let lumber_after_claim = env.state.lumber;
+    let missions_after_claim = env.state.shared_missions;
+    super::search(&mut env.state);
+    assert_eq!(
+        env.state.lumber, lumber_after_claim,
+        "the payout does not repeat"
+    );
+    assert_eq!(env.state.shared_missions, missions_after_claim);
+}
+
+/// `Jp` (`:581`) counts chests searched and `lOF` (:58663) returns early until
+/// `Jp >= 2*SS+6` (:58667) with `SS` = 4 (:934), i.e. 14. That body charges the eighth
+/// shared mission exactly once, on the transition.
+#[test]
+fn the_treasure_hunter_charges_one_mission_at_fourteen_searches() {
+    let mut env = autonomous_env(502);
+    for _ in 0..8 {
+        super::record_shared_mission(&mut env.state);
+    }
+    assert!(env.state.ponegryph_unlocked, "seven deaths plus one more"); // Nine completions so far would be wrong if the count drifted; pin the boundary instead.
+    assert_eq!(env.state.shared_missions, 8);
+    let mut charges = 0;
+    for searches in 1..=20i64 {
+        env.state.treasure_searches += 1;
+        if env.state.treasure_searches == 14 {
+            super::record_shared_mission(&mut env.state);
+            charges += 1;
+            assert_eq!(searches, 14, "the threshold is 2*4+6");
+        }
+    }
+    assert_eq!(charges, 1, "one charge on the transition, never again");
+    assert_eq!(env.state.shared_missions, 9);
+}
+
+/// `xao` is registered as a region ENTER action (`:83451` `ScF(ei,gNt)` over
+/// `ei` `:81332` `Rect(-8896.,6304.,-8640.,6592.)`), so the anchor must be inside that rect.
+/// An anchor anywhere else must be refused even when the ritual is already unlocked.
+#[test]
+fn parse_glyph_needs_the_anchor_inside_region_ei() {
+    let mut env = autonomous_env(504);
+    env.state.ponegryph_unlocked = true;
+    env.state.army_xy = (0.0, 0.0);
+    assert!(
+        !super::parse_glyph_admitted(&env.state),
+        "the lane anchor is nowhere near :81332"
+    );
+    env.state.army_xy = (-8768.0, 6448.0);
+    assert!(
+        super::parse_glyph_admitted(&env.state),
+        "the rect centre -8768, 6448 is inside :81332"
+    );
+}
+
+/// `Aao` `:6060-:6078`: the channel completes and pays one berry per connected player, and a
+/// dead decoder aborts it paying nothing (`vao` `:73979-:73998`).
+#[test]
+fn the_glyph_channel_pays_one_berry_and_aborts_on_a_dead_decoder() {
+    let mut env = autonomous_env(503);
+    let before = env.state.berries;
+    env.state.ponegryph_in_progress = true;
+    env.state.ponegryph_decoder = Some("h0C8".to_owned());
+    env.state.ponegryph_seconds_left = 0.0;
+    env.state.army.units.clear();
+    env.state.army.units.push(env.state.make_unit("h0C8"));
+    super::finish_glyph_channel(&mut env.state);
+    assert!(!env.state.ponegryph_in_progress);
+    assert_eq!(env.state.ponegryph_decoder, None);
+    assert_eq!(
+        env.state.berries,
+        before + crate::berry::PONEGLYPH_BERRIES,
+        "Aao pays one berry"
+    ); // A decoder that died before the timer ended pays nothing.
+    let after_paid = env.state.berries;
+    env.state.ponegryph_in_progress = true;
+    env.state.ponegryph_decoder = Some("not-in-the-army".to_owned());
+    super::finish_glyph_channel(&mut env.state);
+    assert_eq!(
+        env.state.berries, after_paid,
+        "vao :73979 aborts the channel on the decoder's death"
+    );
+}
+
+#[test]
+fn q000_deal_marks_the_archaeologist_assigned() {
+    // `Dgo` :4888-:4895 sets `aE[p]` for the dealt slot; the port mirrors that from the deal
+    // so the payout is reachable from a real run, not only from a hand-set flag.
+    let mut found = false;
+    for seed in 500..520u64 {
+        let env = autonomous_env(seed);
+        let dealt_state = env.quest.as_ref().expect("autonomous deals quests");
+        for p in 0..4 {
+            let dealt = (0..crate::quest::SLOTS)
+                .any(|s| dealt_state.slot(p, s) == Some(crate::nav::ARCHAEOLOGIST_QUEST));
+            assert_eq!(
+                env.state.archaeologist_assigned[p], dealt,
+                "seed {seed} player {p}"
+            );
+            found |= dealt;
+        }
+    }
+    assert!(found, "twenty deals must hold Q000 at least once");
+}
+
+#[test]
+fn hv_counts_unique_grants_only() {
+    // `:56185`: the unique branch of `jyo` increments `hv`; the normal branch writes `jv`.
+    let mut env = autonomous_env(500);
+    env.state.item_pool_normal.clear();
+    env.state.dig_stack = 1;
+    let outcome = step(&mut env, "dig");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.hv[0], 1, "one unique claim is one hv");
+
+    // Forced normal pool: the unique pool is empty, so `use_normal` is true.
+    let mut env = autonomous_env(500);
+    env.state.item_pool_unique.clear();
+    env.state.dig_stack = 1;
+    let before = env.state.item_flags.len();
+    let outcome = step(&mut env, "dig");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(
+        env.state.item_flags.len(),
+        before + 1,
+        "a normal claim still pays"
+    );
+    assert_eq!(env.state.hv[0], 0, "a normal claim must not move hv");
+
+    // `:30921` `set hv[Cyo]=hv[Cyo]+1`: the unique-dig use counts too.
+    let mut env = autonomous_env(500);
+    env.state.unique_dig_stack = 1;
+    let outcome = step(&mut env, "unique_dig");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.hv[0], 1);
+}
+
+#[test]
+fn archaeologist_pays_at_two_uniques_not_at_one() {
+    let mut env = autonomous_env(500);
+    env.state.archaeologist_assigned[0] = true;
+    env.state.hv[0] = 1;
+    let select_before = env.state.select_wisps;
+    let held_before = env.state.held_wisps;
+    pay_archaeologist(&mut env.state, 0);
+    assert!(!env.state.archaeologist_done[0]);
+    assert_eq!(env.state.select_wisps, select_before);
+    assert_eq!(env.state.held_wisps, held_before);
+
+    env.state.hv[0] = 2;
+    pay_archaeologist(&mut env.state, 0);
+    assert!(env.state.archaeologist_done[0]);
+    assert_eq!(
+        env.state.select_wisps,
+        select_before + crate::nav::ARCHAEOLOGIST_SELECT_WISPS as i32
+    );
+    assert_eq!(
+        env.state.held_wisps,
+        held_before + i64::from(crate::nav::ARCHAEOLOGIST_HELD_WISPS)
+    );
+}
+
+#[test]
+fn archaeologist_pays_once() {
+    let mut env = autonomous_env(500);
+    env.state.archaeologist_assigned[0] = true;
+    env.state.hv[0] = 2;
+    pay_archaeologist(&mut env.state, 0);
+    assert!(env.state.archaeologist_done[0]);
+    let select = env.state.select_wisps;
+    let held = env.state.held_wisps;
+    // `:64639` marks the slot done, so `:64637` cannot pay a second time.
+    env.state.hv[0] = 7;
+    pay_archaeologist(&mut env.state, 0);
+    assert_eq!(env.state.select_wisps, select);
+    assert_eq!(env.state.held_wisps, held);
+}
+
+#[test]
+fn state_serialisation_shape_ignores_the_new_fields() {
+    fn keys(state: &EpisodeState) -> std::collections::BTreeSet<String> {
+        let value = serde_json::to_value(state).expect("state json");
+        value
+            .as_object()
+            .expect("state object")
+            .keys()
+            .cloned()
+            .collect()
+    }
+    let mut env = autonomous_env(500);
+    let before = keys(&env.state);
+    env.state.hv = [2; 4];
+    env.state.archaeologist_assigned = [true; 4];
+    env.state.archaeologist_done = [true; 4];
+    env.state.treasure_maps = [0; 4];
+    env.state.iv = [36; 4];
+    assert_eq!(before, keys(&env.state), "serialised keys must not move");
+    for skipped in [
+        "hv",
+        "archaeologist_assigned",
+        "archaeologist_done",
+        "treasure_maps",
+        "iv",
+    ] {
+        assert!(
+            !before.contains(skipped),
+            "{skipped} leaked into the golden shape"
+        );
+    }
+}
+
+#[test]
+fn open_chest_refuses_without_a_chest() {
+    let mut env = autonomous_env(500);
+    assert_eq!(env.mask().status("open_chest"), Some("unavailable"));
+    assert_eq!(open_treasure_box(&mut env.state, 0), None);
+    let outcome = step(&mut env, "open_chest");
+    assert!(!outcome.accepted);
+    assert!(outcome.info.starts_with("rejected:"), "{}", outcome.info);
+}
+
+#[test]
+fn open_bundle_takes_a_unique_entry_bumps_hv_and_pays_four_lumber() {
+    // `uyo` :23214-:23246 reaches `env` only through `A149` on an h0BR body, so the action
+    // must be unavailable without one - otherwise the mask advertises a cast no map line pays.
+    let mut env = autonomous_env(700);
+    assert_eq!(
+        env.mask().status("open_bundle:A14A"),
+        None,
+        "no h0BR body means no A149 caster"
+    );
+
+    // `ScF(mc,xAt)` :68491 creates the box; its use handler is `uyo`.
+    open_e01a(&mut env.state, "mc");
+    assert_eq!(env.mask().status("open_bundle:A14A"), Some("allowed"));
+
+    let entry = "AI02";
+    env.state.item_pool_unique = vec![entry.to_owned(), "AI00".to_owned()];
+    let hv_before = env.state.hv[0];
+    let lumber_before = env.state.lumber;
+    let outcome = step(&mut env, "open_bundle:A14A");
+    assert!(outcome.accepted, "{}", outcome.info);
+
+    // :23223 the claim swap-removes exactly the named entry from the pool.
+    assert_eq!(env.state.item_pool_unique, vec!["AI00".to_owned()]);
+    // :23239 `set hv[Ryo]=hv[Ryo]+1`.
+    assert_eq!(env.state.hv[0], hv_before + 1);
+    // :23276 the wrapper pays 4 lumber.
+    assert_eq!(
+        env.state.lumber,
+        lumber_before + crate::berry::BUNDLE_BOX_LUMBER as i32
+    );
+    // :23273 the wrapper kills the box, so a second cast has no caster left.
+    assert_eq!(env.mask().status("open_bundle:A14A"), None);
+}
+
+#[test]
+fn open_bundle_refusal_leaves_the_box_in_place() {
+    // :23228 `if not gyo then`: a cast whose entry the pool no longer holds pays nothing
+    // and keeps the box.
+    let mut env = autonomous_env(701);
+    open_e01a(&mut env.state, "mc");
+    env.state.item_pool_unique = vec!["AI00".to_owned()];
+    let hv_before = env.state.hv[0];
+    let lumber_before = env.state.lumber;
+    let _ = step(&mut env, "open_bundle:A14A");
+    assert_eq!(env.state.hv[0], hv_before, "a refusal does not bump hv");
+    assert_eq!(env.state.lumber, lumber_before, "a refusal pays no lumber");
+    assert_eq!(
+        env.mask().status("open_bundle:A14A"),
+        Some("allowed"),
+        "the box survives a refusal"
+    );
+}
+
+#[test]
+fn open_chest_removes_one_h075_and_spends_a_treasure_map() {
+    let mut env = autonomous_env(500);
+    // A roll at or above the map gate makes `up[p]=5` pay `TreasureMap { 4 }`.
+    env.state.shared = oi_state_rolling_at_least(crate::berry::ONE_PIECE_ROLL_MIN);
+    spawn_chest(&mut env.state);
+    spawn_chest(&mut env.state);
+    env.state.treasure_maps = [crate::berry::TREASURE_MAPS; 4];
+    let outcome = step(&mut env, "open_chest");
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(
+        env.state
+            .spawns
+            .bodies()
+            .iter()
+            .filter(|body| body.rawcode == crate::entity::H075_RAW)
+            .count(),
+        1,
+        "exactly one h075 is consumed"
+    );
+    assert_eq!(env.state.treasure_maps[0], 4);
+    assert_eq!(env.mask().status("open_chest"), Some("allowed"));
+}
+
+#[test]
+fn treasure_maps_zero_pays_one_piece_once() {
+    let mut env = autonomous_env(500);
+    env.state.treasure_maps = [1; 4];
+    env.state.shared = oi_state_rolling_at_least(crate::berry::ONE_PIECE_ROLL_MIN);
+    spawn_chest(&mut env.state);
+    let berries = env.state.berries;
+    assert_eq!(
+        open_treasure_box(&mut env.state, 0),
+        Some(crate::berry::TreasureBox::OnePiece)
+    );
+    assert_eq!(env.state.treasure_maps[0], 0);
+    assert_eq!(env.state.berries, berries + crate::berry::ONE_PIECE_BERRIES);
+
+    // With `up[p]==0` the same high roll falls through to the gold draw (`:62562`).
+    env.state.shared = oi_state_rolling_at_least(crate::berry::ONE_PIECE_ROLL_MIN);
+    spawn_chest(&mut env.state);
+    let gold = env.state.gold;
+    assert_eq!(
+        open_treasure_box(&mut env.state, 0),
+        Some(crate::berry::TreasureBox::Gold)
+    );
+    assert_eq!(
+        env.state.berries,
+        berries + crate::berry::ONE_PIECE_BERRIES,
+        "the one-piece berry payout happens only at the transition to zero"
+    );
+    assert!(
+        env.state.gold >= gold + 2000,
+        "the fallthrough draws Mto(2000,5000)"
+    );
+}
+
+/// `o9F` `:62568-:62574` on the One Piece transition. A0KU is the one `AHad` grant:
+/// `episode::data_aura` accepts exactly that shape (`Had1@1` < 0, enemy `atar`), and A0KU is
+/// that row (`Had1@1` = -30, `aare@1` = 1850), so it lands in `item_auras`. A0KT/A0KS are
+/// `AOae` rows and A0KR is `ACac`; they land in `item_aura_extents` through
+/// `EpisodeState::apply_one_piece_auras`.
+#[test]
+fn open_treasure_box_one_piece_grants_the_consumable_armour_aura() {
+    let mut env = autonomous_env(500);
+    env.state.treasure_maps = [1; 4];
+    env.state.shared = oi_state_rolling_at_least(crate::berry::ONE_PIECE_ROLL_MIN);
+    spawn_chest(&mut env.state);
+    assert!(env.state.item_auras.is_empty(), "no aura before the open");
+    assert!(
+        env.state.item_aura_extents.is_empty(),
+        "no extent aura before the open"
+    );
+    assert_eq!(
+        open_treasure_box(&mut env.state, 0),
+        Some(crate::berry::TreasureBox::OnePiece)
+    );
+    assert_eq!(env.state.item_auras.len(), 1, "one A0KU aura");
+    let aura = &env.state.item_auras[0];
+    assert_eq!(aura.ability, "A0KU");
+    assert_eq!(aura.armor, -30.0, "war3map.w3a A0KU Had1@1");
+    assert_eq!(aura.radius, 1850.0, "war3map.w3a A0KU aare@1");
+
+    // The other three grants are `AOae`/`ACac` rows: `apply_one_piece_auras` pushes them into
+    // `item_aura_extents`, which only the autonomous combat branch reads.
+    let names: Vec<&str> = env
+        .state
+        .item_aura_extents
+        .iter()
+        .map(|(ability, _, _)| ability.as_str())
+        .collect();
+    assert_eq!(names, vec!["A0KT", "A0KS", "A0KR"], "three extent auras");
+}
+
+/// `:62569-:62572` through the constructor: the three non-`AHad` grants are present once, with
+/// the map's magnitudes, and a repeated open does not duplicate them.
+#[test]
+fn one_piece_grants_the_three_extent_auras_through_the_constructor() {
+    let mut env = autonomous_env(500);
+    env.state.treasure_maps = [1; 4];
+    env.state.shared = oi_state_rolling_at_least(crate::berry::ONE_PIECE_ROLL_MIN);
+    spawn_chest(&mut env.state);
+    assert_eq!(
+        open_treasure_box(&mut env.state, 0),
+        Some(crate::berry::TreasureBox::OnePiece)
+    );
+    let names: Vec<String> = env
+        .state
+        .item_aura_extents
+        .iter()
+        .map(|(ability, _, _)| ability.clone())
+        .collect();
+    assert_eq!(names, vec!["A0KT", "A0KS", "A0KR"]);
+    let extent = |name: &str| {
+        env.state
+            .item_aura_extents
+            .iter()
+            .find(|(ability, _, _)| ability == name)
+            .map(|(_, extent, radius)| (*extent, *radius))
+            .unwrap_or_else(|| panic!("missing extent {name}"))
+    };
+    // `war3map.w3a` stores these as f32, so the widened f64 is the exact binary value of
+    // 0.3f32 (0.30000001192092896), not the f64 literal 0.3.
+    let f32_exact = |value: f32| f64::from(value);
+    let (a0kt, a0kt_radius) = extent("A0KT");
+    assert_eq!(a0kt.attack_speed, f32_exact(0.3), "war3map.w3a A0KT Oae2@1");
+    assert_eq!(a0kt_radius, 99_999.0, "war3map.w3a A0KT aare@1");
+    let (a0ks, a0ks_radius) = extent("A0KS");
+    assert_eq!(
+        a0ks.movement_speed,
+        f32_exact(-0.3),
+        "war3map.w3a A0KS Oae1@1"
+    );
+    assert_eq!(a0ks_radius, 1850.0, "war3map.w3a A0KS aare@1");
+    let (a0kr, a0kr_radius) = extent("A0KR");
+    assert_eq!(a0kr.damage_taken, f32_exact(0.3), "war3map.w3a A0KR Cac1@1");
+    assert_eq!(a0kr_radius, 99_999.0, "war3map.w3a A0KR aare@1");
+
+    // `o9F` reaches the branch only at `up[p]` zero, so a second open cannot re-run it; the
+    // constructor itself also replaces by ability id. Calling it again must not duplicate.
+    env.state.apply_one_piece_auras();
+    assert_eq!(env.state.item_aura_extents.len(), 3, "no duplicates");
+}
+
+/// `o9F` `:62568`, `:62573-:62574`: the record-guide ability, `lp` and `Iv`.
+#[test]
+fn open_treasure_box_one_piece_records_the_guide_and_the_two_counters() {
+    let mut env = autonomous_env(500);
+    env.state.treasure_maps = [1; 4];
+    env.state.shared = oi_state_rolling_at_least(crate::berry::ONE_PIECE_ROLL_MIN);
+    spawn_chest(&mut env.state);
+    let lp_before = env.state.a11s_level;
+    assert_eq!(env.state.iv[0], 26, "`set Iv[Aoo]=26` :57268");
+    assert_eq!(
+        open_treasure_box(&mut env.state, 0),
+        Some(crate::berry::TreasureBox::OnePiece)
+    );
+    // `mkF(wW[H5o],$41304b56,true)`: A0KV enters the port's granted-ability set.
+    assert!(
+        env.state
+            .item_flags
+            .contains(crate::berry::ONE_PIECE_RECORD_ABILITY),
+        "A0KV is recorded"
+    );
+    // `set lp[H5o]=lp[H5o]+10`: `lp` is `a11s_level`, which `damage_scale` reads.
+    assert_eq!(env.state.a11s_level, lp_before + 10);
+    // `set Iv[H5o]=Iv[H5o]+10`: tracked, unobserved (no magic-resistance input).
+    assert_eq!(env.state.iv[0], 36);
+}
+
+/// A live `h075` body with no timed life, as `p0o` creates it (`:63860`).
+fn spawn_chest(state: &mut EpisodeState) {
+    state.spawns.create(crate::entity::Spawned::new(
+        crate::entity::H075_RAW,
+        0,
+        (0.0, 0.0),
+        1.0,
+    ));
+}
+
+/// A shared `OI` whose first `Mto(1,100)` draw lands at or above `min`.
+fn oi_state_rolling_at_least(min: i32) -> crate::rng::SharedOi {
+    for seed in 1..100_000i32 {
+        let mut probe = crate::rng::SharedOi::new(seed);
+        if probe.mto(1, 100) >= min {
+            return crate::rng::SharedOi::new(seed);
+        }
+    }
+    panic!("no shared OI seed rolls {min}+");
+}

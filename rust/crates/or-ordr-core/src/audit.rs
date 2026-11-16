@@ -1041,7 +1041,10 @@ mod pin_registry_tests {
             "story_combat",
             include_str!("../tests/scenarios/story_combat.rs"),
         ),
-        ("env::handler_tests", include_str!("env.rs")),
+        (
+            "env::handler_tests",
+            include_str!("env/handler_tests.rs"),
+        ),
     ];
 
     /// The registry is only worth a `pinned by` gate if every name in it is a real test.

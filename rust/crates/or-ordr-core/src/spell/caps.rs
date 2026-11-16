@@ -1,0 +1,1081 @@
+//! The capability envelope: what each checkpoint (`CP22`-`CP37`) added, and the [`Caps`]
+//! struct that answers `supports`.
+
+use super::*;
+
+/// FOUNDATION checkpoint 22: the natives [`WorldHost`] answers only when the layer's [`Caps`] say
+/// so. They are listed apart from [`WORLD_NATIVES`] on purpose: `WORLD_NATIVES` is the set the
+/// 400-dispatch sample behind [`SAMPLED_CLEAN`] was historically measured under, so keeping the two
+/// lists apart is what let the checkpoint-22 natives be implemented, compiled and tested while the
+/// pins still described the old configuration. Checkpoint 22 then measured the sample under them and
+/// flipped [`LAYER_CAPS`]; checkpoint 23 kept the same split for its own natives
+/// ([`CP23_NATIVES`], one [`Caps`] field each) and now closes with the flip to [`Caps::CP23`], which
+/// was measured the same way.
+///
+/// Citations for each: `TriggerRegisterUnitEvent` common.j :15715, `GetEventDamage` :15724,
+/// `GetEventDamageSource` :15731, `GetIssuedOrderId` :15185, `GetOrderTargetUnit` :15296,
+/// `GetOrderPointX`/`GetOrderPointY` :15203, `GetOrderedUnit` :15068 ("Same as `GetTriggerUnit` in
+/// this context"), `SetUnitX`/`SetUnitY` :16905/:16920, `SetUnitUserData` :19417-:19426 ("This
+/// value is not used by any standard mechanisms in Warcraft III nor in the blizzard.j"),
+/// `GetUnitUserData` :19414, `GetUnitMoveSpeed` :18439, `GetUnitCurrentOrder` :19184.
+pub const CP22_NATIVES: &[&str] = &[
+    "TriggerRegisterUnitEvent",
+    "GetEventDamage",
+    "GetEventDamageSource",
+    "GetIssuedOrderId",
+    "GetOrderTargetUnit",
+    "GetOrderPointX",
+    "GetOrderPointY",
+    "GetOrderedUnit",
+    "SetUnitX",
+    "SetUnitY",
+    "SetUnitUserData",
+    "GetUnitMoveSpeed",
+    "GetUnitCurrentOrder",
+];
+
+/// [`WORLD_NATIVES`] with the checkpoint-22 natives added (reporting only; see
+/// [`CP22_NATIVES`]). `SetUnitUserData` and `GetUnitCurrentOrder` are already in
+/// [`WORLD_NATIVES`] - their *pinned* answer exists but refuses a world body, so checkpoint 22
+/// widens them instead of adding them.
+pub fn world_natives_cp22() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = WORLD_NATIVES.to_vec();
+    for name in CP22_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 23: the natives that a dispatch can answer from an object the port already
+/// owns, or that the map cannot read a number back from. Each group is listed with what stands
+/// behind it; the [`Caps`] field that switches it on is named in brackets.
+///
+/// * A **script dummy's lifecycle** (`dummy_lifecycle`): `KillUnit` :16810, `RemoveUnit` :16820,
+///   `ShowUnit` :16825, `PauseUnit` :17887 and `BlzPauseUnitEx` :28729. The port creates those
+///   dummies itself (check point 17), so killing, removing, pausing or hiding one changes nothing an
+///   episode number is read from: a dummy's death is read through `IsUnitType(UNIT_TYPE_DEAD)`
+///   (`Npo` :5220), and the script holds no `IsUnitPaused`/`IsUnitHidden` call at all, so a paused or
+///   hidden dummy has no reader. common.j's two observable consequences of a pause ("Buffs/effects
+///   are suspended", "Orders are stored when paused and fired on unpause" :17879-:17884) have
+///   nothing to act on in the port: a dummy carries no buff or effect state, and its cast is
+///   instantaneous. A **world body** stays refused for all five: killing a lane row or the stage is
+///   the episode's own death path, pausing one is a freeze the port does not model, and hiding one
+///   would take a simulated body out of the world.
+/// * **Ownership** (`ownership`): `IsUnitOwnedByPlayer` :18556 is
+///   `GetOwningPlayer(whichUnit) == whichPlayer`, both of which the port already answers.
+/// * **Camera and queued animation** (`presentation`): `CameraSetTargetNoise` :23900,
+///   `CameraSetSourceNoise` :23914, `CameraSetTargetNoiseEx` :23933, `CameraSetSourceNoiseEx` :23946
+///   and `QueueUnitAnimation` :17237. The camera calls are the client's own view - common.j says the
+///   source noise "will not affect the camera's target coordinates" (:23911) and Blizzard.j wraps
+///   every one of them in `if GetLocalPlayer() == whichPlayer` to keep them off the wire
+///   (`CameraSetSourceNoiseForPlayer` :4045-:4052) - and `QueueUnitAnimation` is the queued form of
+///   the `SetUnitAnimation` already accepted as presentation. No site reads a camera or animation
+///   value back (the script holds no `GetCamera*` and no `GetUnitAnimation*` native).
+/// * **A dummy's fly height** (`fly_height`): `GetUnitFlyHeight` :17084. The port already accepts the
+///   matching `SetUnitFlyHeight` as presentation; carrying the value the script writes lets a
+///   script's `SetUnitFlyHeight(u, GetUnitFlyHeight(u) - k, 0)` arc (`:13743`) read back what it
+///   wrote. A world body keeps refusing the read (its height is the episode's).
+/// * **The trigger object** (`trigger_edit`, a *VM-level* change, so no [`Caps`] field switches it):
+///   `TriggerRemoveAction` :15849, `TriggerRemoveCondition` :15814 and `DestroyTrigger` :13959, with
+///   `TriggerAddAction` returning its `triggeraction` and `TriggerAddCondition` its `triggercondition`
+///   (:15839/:15809; the map stores both: `triggeraction array br` :1515 with
+///   `set br[..]=TriggerAddAction(..)`, and `triggercondition array uP` :1307 with
+///   `set uP[..]=TriggerAddCondition(..)`). The trigger is the VM's own object, so removing an action
+///   or condition is exact. Map sites: :70256 removes a trigger's action, :36622-:36625 adds,
+///   evaluates and removes a one-shot condition, :25155-:25156 removes a dead unit's condition and
+///   destroys its trigger.
+pub const CP23_NATIVES: &[&str] = &[
+    "KillUnit",
+    "RemoveUnit",
+    "PauseUnit",
+    "BlzPauseUnitEx",
+    "ShowUnit",
+    "IsUnitOwnedByPlayer",
+    "CameraSetSourceNoise",
+    "CameraSetTargetNoise",
+    "CameraSetSourceNoiseEx",
+    "CameraSetTargetNoiseEx",
+    "QueueUnitAnimation",
+    "GetUnitFlyHeight",
+];
+
+/// [`world_natives_cp22`] with the checkpoint-23 natives added (reporting only; see
+/// [`CP23_NATIVES`]).
+pub fn world_natives_cp23() -> Vec<&'static str> {
+    let mut out = world_natives_cp22();
+    for name in CP23_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// [`world_natives_cp23`] with the checkpoint-24 natives added (reporting only; see
+/// [`CP24_NATIVES`]).
+pub fn world_natives_cp24() -> Vec<&'static str> {
+    let mut out = world_natives_cp23();
+    for name in CP24_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// [`world_natives_cp24`] with the checkpoint-25 natives added (reporting only; see
+/// [`CP25_NATIVES`]).
+pub fn world_natives_cp25() -> Vec<&'static str> {
+    let mut out = world_natives_cp24();
+    for name in CP25_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 25: the order-id family (`Caps::order_ids`).
+///
+/// [`order_id`] has answered since checkpoint 21, but only the *initialisation* host did: a
+/// dispatch that reached `OrderId` rolled back as an unmodelled native, because the runtime arm
+/// was missing. That is what these arms close. Sources:
+///
+/// * `OrderId` (common.j :1749): "Returns an internal ID for the unit order string", with the
+///   engine-table example `OrderId("humanbuild") == 851995`. The encoding and its injectivity
+///   argument are [`order_id`]'s (checkpoint 21).
+/// * `String2OrderIdBJ` (`Blizzard.j` :7636-:7653): the order id, else the unit id, else 0
+///   ([`string2_order_id`]).
+/// * `UnitId` (common.j :1777): the FourCC encoding, which `UnitId2String(FourCC("hfoo")) -->
+///   "footman"` documents.
+/// * `OrderId2String` (:1772) and `UnitId2String` (:1790): both carry
+///   `@bug Always returns null after the game is loaded/if the game is a replay`, and
+///   `OrderId2String`'s body adds "Not all order IDs have a corresponding text string. Returns
+///   empty string in this case." The port runs after the map is loaded, so the documented post-load
+///   answer is the empty string, which is also what the map reads if it reads at all (no site
+///   does; they are admitted so an incident closure does not stay blocked on a native that cannot
+///   change a number).
+/// * `IssueImmediateOrderById` (:19053), `IssuePointOrderById` (:19083) and
+///   `IssueTargetOrderById` (:19103): the engine looks the order up by id. The port is what produced
+///   every id the script can compute, so it decodes them back: the six engine orders from the
+///   registered table ([`order_name`]) and every other id the script writes as a string literal
+///   ([`order_names`], which is what makes `IssueTargetOrderById(dummy,OrderId("frostarmor"),t)`
+///   name the cast the port models). An id neither names - the unit-id form the
+///   `IssueImmediateOrderById` doc example uses with `FourCC("hfoo")`, or a value read back from
+///   the engine - is unmodelled and rolls back rather than guessing an order name.
+///   `IssueTargetOrderById` then runs the checkpoint-17 target cast path with the decoded string
+///   ([`WorldHost::order`]), and the other two forms stay unmodelled there as their string
+///   counterparts already are.
+pub const CP25_NATIVES: &[&str] = &[
+    "OrderId",
+    "String2OrderIdBJ",
+    "OrderId2String",
+    "UnitId",
+    "UnitId2String",
+    "IssueTargetOrderById",
+    "IssuePointOrderById",
+    "IssueImmediateOrderById",
+];
+
+/// FOUNDATION checkpoint 24: the natives the stage-script batch needs. The batch's other two
+/// halves are not new natives but new *answers* for natives the port already lists: `CreateUnit`
+/// of a stage body (`Caps::stage_script`, see [`SpellLayer::run_stage_spawn`]) and
+/// `UnitAddAbility`/`SetUnitAbilityLevel` of [`A904`]/[`A04Q`] on a stage body.
+///
+/// * `GetPlayerController` (`Caps::player_controller`, common.j :18690, `MAP_CONTROL_USER` 0 /
+///   `MAP_CONTROL_COMPUTER` 1). The stage body's damage meter `b7F` (`:36289`) branches on
+///   `GetPlayerController(GetOwningPlayer(GetEventDamageSource()))`, so the first handler that can
+///   be reached *because the map registered it* needs this answer. The value is the map's own
+///   `SetPlayerController` write from `config` (:84125-:84134), carried on [`VmState`].
+pub const CP24_NATIVES: &[&str] = &["GetPlayerController"];
+
+/// FOUNDATION checkpoint 26: the one native name this checkpoint adds. `GetUnitCurrentOrder` and
+/// `IssueImmediateOrder` are already in [`WORLD_NATIVES`] (their pinned answers refuse a world
+/// body), so [`Caps::body_order`] widens them; the acquisition range is a new name, because `fPt`
+/// (`:5228`) reads it immediately after the order and answering only the order would leave the same
+/// handlers rolling back one native later.
+pub const CP26_NATIVES: &[&str] = &["GetUnitAcquireRange"];
+
+/// [`world_natives_cp25`] with the checkpoint-26 natives added (reporting only; see
+/// [`CP26_NATIVES`]).
+pub fn world_natives_cp26() -> Vec<&'static str> {
+    let mut out = world_natives_cp25();
+    for name in CP26_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 27: no new native name. The metamorphosis cast is
+/// `IssueImmediateOrder(u,"metamorphosis")` / `IssueImmediateOrderById(u,OrderId("metamorphosis"))`,
+/// and both natives are already listed - `IssueImmediateOrder` in [`WORLD_NATIVES`] and
+/// `IssueImmediateOrderById` in [`CP25_NATIVES`]. What the checkpoint adds is an *answer* for one
+/// order string on a world body ([`Caps::body_metamorphosis`]), the same kind of widening as
+/// checkpoint 26's `Caps::body_order`. So this list is empty and [`world_natives_cp27`] is
+/// [`world_natives_cp26`]; it exists so the chain test keeps one link per checkpoint.
+pub const CP27_NATIVES: &[&str] = &[];
+
+/// [`world_natives_cp26`] with the checkpoint-27 natives added (reporting only; see
+/// [`CP27_NATIVES`]).
+pub fn world_natives_cp27() -> Vec<&'static str> {
+    let mut out = world_natives_cp26();
+    for name in CP27_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 28: the prop-window pair (`Caps::prop_window`).
+///
+/// * `GetUnitPropWindow` (common.j :17073-:17079: "Returns a unit's propulsion window angle in
+///   radians") is the map's own busy flag: all 8 reads are `GetUnitPropWindow(u)*bj_RADTODEG != 64.`
+///   (`:7749`, `:17235`, `:27600`, `:31079`, `:32920`, `:74553`, `:77516`, `:77572`), three of them
+///   on the body being attacked (`GetTriggerUnit()`), i.e. a lane row or the stage.
+/// * `SetUnitPropWindow` (:17014-:17037) is written only through Blizzard.j `SetUnitPropWindowBJ`
+///   (:8380-:8390), which clamps its argument to [1, 359] and multiplies by `bj_DEGTORAD`; every
+///   one of the map's 8 writes is `SetUnitPropWindowBJ(u,64.)` on the next line of such a guard.
+///
+/// The value comes from the type's own `war3map.w3u` `uprw` (degrees) or its parent's `propWin`
+/// ([`crate::unit::BASE_PROP_WINDOW_ROWS`]), and is carried in radians, the native's own unit.
+pub const CP28_NATIVES: &[&str] = &["GetUnitPropWindow", "SetUnitPropWindow"];
+
+/// [`world_natives_cp27`] with the checkpoint-28 natives added (reporting only; see
+/// [`CP28_NATIVES`]).
+pub fn world_natives_cp28() -> Vec<&'static str> {
+    let mut out = world_natives_cp27();
+    for name in CP28_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 29: the default-value pair (`Caps::default_values`).
+///
+/// * `GetUnitDefaultAcquireRange` (common.j :17090, no doc comment) is the acquisition range the
+///   **unit type** carries, as against `GetUnitAcquireRange` (:17065), which answers the unit's
+///   current one. The `GetUnitDefault*` family is otherwise documented as the type's own value that
+///   a reset returns: `GetUnitDefaultPropWindow` (:17098-:17108) is "a unit's default propulsion
+///   window angle in degrees" and its note spells the reset out (`SetUnitPropWindow(u,
+///   GetUnitDefaultPropWindow(u) * bj_DEGTORAD)`), and `GetUnitDefaultMoveSpeed` (:18444) is a
+///   `constant native` - immune to `SetUnitMoveSpeed`/slows by construction. The Hive "Unit"
+///   snippet collects the three in one `run` method as "constant unit data". The map's two reads
+///   (`:36777` `R2I(TJt)-2`, `:74648` `R2I(vJt)-Mto(3,5)`) feed a spawn-row/level index, so the value
+///   has to be the type's `uacq` in the same units as `GetUnitAcquireRange` - which is what
+///   [`WorldUnit::acquire_range`] already holds. The port models no `SetUnitAcquireRange` (the
+///   script holds none), so a body's current and default range are the same number here, and the
+///   answer says so rather than guessing a difference.
+/// * `GetUnitDefaultPropWindow` (:17109) is the same row in **degrees** - the odd unit of the prop
+///   window API, which [`CP28_NATIVES`] recorded. Nothing in this script reads it; it is answered
+///   from the row the checkpoint-28 pair already resolves (`uprw`, else the parent's `propWin`) so
+///   the family is not left half-modelled.
+pub const CP29_NATIVES: &[&str] = &["GetUnitDefaultAcquireRange", "GetUnitDefaultPropWindow"];
+
+/// [`world_natives_cp28`] with the checkpoint-29 natives added (reporting only; see
+/// [`CP29_NATIVES`]). The checkpoint's other two answers add no native name: `UnitAddAbility`/
+/// `SetUnitAbilityLevel` are in [`WORLD_NATIVES`] and `PauseUnit`/`BlzPauseUnitEx` in
+/// [`CP23_NATIVES`], and checkpoint 29 widens both pairs instead of listing them again.
+pub fn world_natives_cp29() -> Vec<&'static str> {
+    let mut out = world_natives_cp28();
+    for name in CP29_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// [`world_natives_cp29`] with the checkpoint-30 natives added (reporting only; see
+/// [`CP30_NATIVES`]).
+pub fn world_natives_cp30() -> Vec<&'static str> {
+    let mut out = world_natives_cp29();
+    for name in CP30_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// [`world_natives_cp30`] with the checkpoint-32 natives added (reporting only; see
+/// [`CP32_NATIVES`]). Checkpoint 31 named no new native ([`CP31_NATIVES`] is empty), so this is the
+/// chain that carries the one name checkpoint 32 adds.
+pub fn world_natives_cp32() -> Vec<&'static str> {
+    let mut out = world_natives_cp30();
+    for name in CP32_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 30: the two level natives the hero handlers use (`Caps::ability_rows`).
+///
+/// * `UnitRemoveAbility` (common.j :18739): the `A0V2`/`A0V3` pair's second half; see the arm for
+///   what the port claims and the two documented engine exceptions it does not.
+/// * `IncUnitAbilityLevel` (common.j :17785): `:13908` raises `A0V8` by one level.
+///
+/// The checkpoint's other answer adds no native name: the `AUin` cast is a point order
+/// (`IssuePointOrder`/`IssuePointOrderLoc`, both already in [`WORLD_NATIVES`]), so `Caps::inferno`
+/// widens an existing pair the way checkpoints 26 and 27 widened theirs.
+pub const CP30_NATIVES: &[&str] = &["UnitRemoveAbility", "IncUnitAbilityLevel"];
+
+/// FOUNDATION checkpoint 22 (extended at checkpoint 23 and 24): which of the newer world natives
+/// [`WorldHost`] answers.
+///
+/// The switch exists because of how the layer is gated: which handlers may run is fixed by an
+/// exact sample (`SAMPLED_CLEAN`), and any native that newly lets a path finish changes that
+/// sample's outcome. The authoring host has no Rust toolchain, so the sample cannot be re-measured
+/// there, and shipping a native into the measured configuration blind would either fail the pin or
+/// silently shrink it. So the natives were implemented behind [`Caps::PINNED`] (the configuration
+/// every existing pin was measured under), the extended sample was measured through CI, and
+/// [`LAYER_CAPS`] then selected the extended configuration with the refreshed [`SAMPLED_CLEAN`]:
+/// [`Caps::CP22`] at checkpoint 22, [`Caps::CP23`] at checkpoint 23.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Caps {
+    /// `TriggerRegisterUnitEvent` and the event-data reads (`GetEventDamage`,
+    /// `GetEventDamageSource`, `GetIssuedOrderId`, `GetOrderTargetUnit`, `GetOrderPointX/Y`,
+    /// `GetOrderedUnit`).
+    pub unit_events: bool,
+    /// `SetUnitUserData` on a world body (the value is carried back as [`Effect::UserData`]).
+    pub user_data: bool,
+    /// `SetUnitX`/`SetUnitY` on a script dummy (a world body's position belongs to the episode).
+    pub unit_position: bool,
+    /// `GetUnitCurrentOrder` on a script dummy.
+    pub current_order: bool,
+    /// `GetUnitMoveSpeed` on a world body.
+    pub move_speed: bool,
+    /// FOUNDATION checkpoint 23: a script dummy's `KillUnit`/`RemoveUnit`/`PauseUnit`/
+    /// `BlzPauseUnitEx`/`ShowUnit` (a world body keeps refusing all five).
+    pub dummy_lifecycle: bool,
+    /// `IsUnitOwnedByPlayer` of any unit.
+    pub ownership: bool,
+    /// The camera-noise natives and `QueueUnitAnimation` (presentation; nothing reads them back).
+    pub presentation: bool,
+    /// `GetUnitFlyHeight` of a script dummy (a world body keeps refusing the read).
+    pub fly_height: bool,
+    /// FOUNDATION checkpoint 24: the script's own stage-spawn functions create the stage body.
+    /// `CreateUnit(Player(5),<stage type>,…)` adopts the episode's live stage body (returning its
+    /// handle) and `UnitAddAbility`/`SetUnitAbilityLevel` of [`A904`]/[`A04Q`] are answered on a
+    /// stage body. See [`SpellLayer::run_stage_spawn`].
+    pub stage_script: bool,
+    /// `GetPlayerController` (:18690) from the `config` writes; the stage damage meter `b7F`
+    /// (:36289) reads it.
+    pub player_controller: bool,
+    /// FOUNDATION checkpoint 25: the order-id family ([`CP25_NATIVES`]): `OrderId`,
+    /// `String2OrderIdBJ`, `UnitId`, the two `*2String` string reads, and the three
+    /// `Issue*OrderById` forms (decoded only through [`ENGINE_ORDER_IDS`]).
+    pub order_ids: bool,
+    /// FOUNDATION checkpoint 26: a **world body's** current order - `GetUnitCurrentOrder` of an
+    /// army body or the stage answers the order the script itself wrote to it (0 when it wrote
+    /// none), and `IssueImmediateOrder(body,"holdposition")` is recorded instead of refused. No
+    /// native name is added by this checkpoint: both natives are already in [`WORLD_NATIVES`] with
+    /// a dummy-only answer, so this is a widening, like the checkpoint-22 `SetUnitUserData` and
+    /// `GetUnitCurrentOrder` pair. See [`WorldUnit::order`] for what the port can and cannot claim.
+    pub body_order: bool,
+    /// FOUNDATION checkpoint 26: `GetUnitAcquireRange` (:17065) of a world body, from the type's
+    /// own `uacq` or the base weapon row of its `w3u` parent ([`WorldUnit::acquire_range`]). This
+    /// is [`CP26_NATIVES`]' one new native name; `fPt` (:5228) reads it one line after the order
+    /// read, so [`Caps::body_order`] alone would only move the rollback one native later.
+    pub acquire_range: bool,
+    /// FOUNDATION checkpoint 27: `IssueImmediateOrder(body,"metamorphosis")` on a world body whose
+    /// own abilities carry an `AEme` row. The cast swaps the body's type to the other form of that
+    /// row's pair for the row's `ahdu` seconds (0 = until it is used again), pays the row's `amcs`
+    /// mana, and is reported as [`Effect::Morph`]. See [`WorldHost::metamorphosis`]. No native name
+    /// is added ([`CP27_NATIVES`] is empty): `IssueImmediateOrder` and `IssueImmediateOrderById` are
+    /// already listed, so this is a widening like checkpoint 26's [`Caps::body_order`].
+    pub body_metamorphosis: bool,
+    /// FOUNDATION checkpoint 28: the prop-window pair ([`CP28_NATIVES`]) on a world body. The value
+    /// is the type's `uprw` (degrees) or its parent's `propWin`
+    /// ([`crate::unit::BASE_PROP_WINDOW_ROWS`]), held in radians; a write during a dispatch comes
+    /// back as [`Effect::PropWindow`] and a later read answers it. See [`WorldUnit::prop_window`].
+    pub prop_window: bool,
+    /// FOUNDATION checkpoint 29: the default-value pair ([`CP29_NATIVES`]) on a world body. The
+    /// acquisition range is the type's own (the port models no `SetUnitAcquireRange`, so current and
+    /// default agree), and the default prop window is that row in degrees. See
+    /// [`WorldUnit::prop_window_default`].
+    pub default_values: bool,
+    /// FOUNDATION checkpoint 29: `UnitAddAbility`/`SetUnitAbilityLevel` of [`A04P`], [`A04R`] and
+    /// [`A11S`] on a **world body**. Each is a level the script reads back and computes with; the
+    /// write lands on the body ([`Effect::Level`]) and the episode keeps it
+    /// (`EpisodeState::spell_ability_levels`), so a later read answers the level the script wrote.
+    /// See the `UnitAddAbility` arm for what the port does *not* claim about each row's own effect.
+    pub body_ability_write: bool,
+    /// FOUNDATION checkpoint 29: `PauseUnit`/`BlzPauseUnitEx` of a **world body**. The call is
+    /// accepted and changes nothing the port holds: no body has an activity gate to switch off
+    /// (the same residual [`Caps::prop_window`] recorded), and no script site reads a body's pause
+    /// state, so nothing is stored - which is also why a mid-machine rollback cannot leave a body
+    /// frozen. See the `PauseUnit` arm.
+    pub body_pause: bool,
+    /// FOUNDATION checkpoint 30: the four script-owned ability rows [`A0V2`], [`A0V3`], [`A0V9`] and
+    /// [`A0A1`] on a **world body** (each one's script role is its level), plus the two level natives
+    /// the same handlers use: `UnitRemoveAbility` (a row becomes absent, level 0) and
+    /// `IncUnitAbilityLevel` (one level up, clamped to the row's `alev`). A removal of a row the
+    /// episode's damage model reads ([`DAMAGE_MODEL_ROWS`]) stays unmodelled. See the
+    /// `UnitRemoveAbility`/`IncUnitAbilityLevel` arms.
+    pub ability_rows: bool,
+    /// FOUNDATION checkpoint 30: [`CastKind::Inferno`] - an `AUin` point cast from a script dummy
+    /// (`IssuePointOrder(d,"dreadlordinferno",x,y)` / `IssuePointOrderById`). The cast lands a stun
+    /// in the row's `aare` and a summon of the row's `UnitID` with its `DataB` timed life; a nonzero
+    /// impact damage or impact delay stays unmodelled. See [`WorldHost::inferno`].
+    pub inferno: bool,
+    /// FOUNDATION checkpoint 30: `SetUnitFacing`/`SetUnitFacingTimed` of a **script dummy** - the
+    /// facing the port's own dummy then answers to `GetUnitFacing`. A world body keeps refusing the
+    /// write (its facing is the episode's geometry), the same split checkpoint 23 made for a dummy's
+    /// fly height. The `duration` argument is a turn interpolation the port does not animate.
+    pub facing: bool,
+    /// FOUNDATION checkpoint 31: `IssueImmediateOrder(body,"berserk")` on a world body that carries
+    /// an [`BERSERK_BASE`] row. The cast lands the row's buff on the body for `adur` (`ahdu` on a
+    /// hero) with the row's `bsk3` damage-taken increase; a row with a movement or attack-speed
+    /// delta stays unmodelled (every map row is 0 on both). See [`WorldHost::berserk`].
+    pub body_berserk: bool,
+    /// FOUNDATION checkpoint 31: an [`AURA_BASE`] row a **script dummy** carries. The write is
+    /// admitted and the aura becomes an [`AuraSource`](crate::spell::AuraSource) for the dummy's
+    /// timed life, read by the lane walk for whatever is inside its radius while it lasts. A row
+    /// that is not an enemy movement slow stays unmodelled. See [`WorldHost::collect_auras`].
+    pub dummy_aura: bool,
+    /// FOUNDATION checkpoint 31: `IssueImmediateOrder(u,"stop")` on any unit. The engine's order
+    /// is "stop current action" (`docs/engine-external-evidence.md`
+    /// `engine-external:jassdoc-order-ids`: `Stop current action aka "stop", 851972`), so a script
+    /// dummy that carries no movement order has nothing to cancel but the order a script wrote - the
+    /// port clears it and answers true. A world body's recorded order is cleared the same way
+    /// ([`Effect::Order`] with id 0). No native name is added.
+    pub stop_order: bool,
+    /// FOUNDATION checkpoint 32: `IsUnitInRangeLoc(u, loc, distance)` - true when the unit's origin
+    /// is within `distance` **plus the unit's own collision size** of the location. The collision
+    /// term is the engine rule these natives exist for (Hive "Disparity between AoE", 311344, Dr
+    /// Super Good: "The unit in range of point function does factor in the passed unit's collision
+    /// size when performing the test"; "[Trigger] Range Indicator!", 347895: `IsUnitInRangeLoc` is
+    /// called with `aoe + source collision`); the radius is the type's `ucol`
+    /// ([`crate::unit::BASE_COLLISION_ROWS`] for a parent). A unit whose type the map does not
+    /// define and whose parent is not one of the 16 bases rolls back instead of guessing a radius.
+    pub unit_range: bool,
+    /// FOUNDATION checkpoint 32: `GetHeroStr`/`GetHeroAgi`/`GetHeroInt` with `includeBonuses` true.
+    /// The engine adds the attribute bonuses of the hero's items, abilities and buffs to the base
+    /// attribute ([`WorldUnit::hero`]); this map holds no such source (no `war3map.w3a` row on an
+    /// attribute-bonus base, no `war3map.w3t` row with an attribute field, and no script
+    /// `SetHeroStr`/`AddHeroStat` - pinned by
+    /// `spell::tests::no_source_in_the_map_adds_a_hero_attribute_bonus`), so the answer is the base
+    /// and a later item/ability bonus stays a residual.
+    pub hero_bonus: bool,
+    /// FOUNDATION checkpoint 32: a script dummy whose kit is castable rows, an admitted aura row or
+    /// an [`ORDER_ONLY_BASES`] row (`MapData::spell_order_only_kits`) may be created, and an order
+    /// naming one of those order-only rows is **refused** (rather than answered `false`, which would
+    /// tell the script a cast happened). See the `CreateUnit*` and `order` arms.
+    pub dummy_order_only: bool,
+    /// FOUNDATION checkpoint 33: `GetPlayerState`/`SetPlayerState` of the two money counters
+    /// ([`PLAYER_STATE_RESOURCE_GOLD`], [`PLAYER_STATE_RESOURCE_LUMBER`]) over the VM's player-state
+    /// store ([`VmState::player_states`]). A write comes back as [`Effect::PlayerState`] so the
+    /// episode can mirror it on the purse it owns (`Player(0)`), and a read answers the episode's own
+    /// number because the episode presents its purse into the store before every dispatch. Every
+    /// other `playerstate` (notably `PLAYER_STATE_RESOURCE_FOOD_USED`) keeps refusing.
+    pub player_state: bool,
+    /// FOUNDATION checkpoint 33: `UnitAddAbility` of an [`ORDER_ONLY_BASES`] row on a script dummy -
+    /// the runtime-added form of checkpoint 32's kit (`jko` :21551 gives the map's per-player helper
+    /// `h068` an `Ainf` row, an `AUfa` row, an `Arej` row and two more). The row stays inert until it
+    /// is ordered, and [`Self::dummy_order_only`] already refuses every order that names one.
+    pub dummy_order_add: bool,
+    /// FOUNDATION checkpoint 34: `GetUnitMoveSpeed` of a world body whose type leaves `umvs` alone
+    /// answers the **parent's** `UnitBalance.slk` `spd` row ([`crate::unit::BASE_SPEED_ROWS`],
+    /// [`WorldHost::speeds`]) - Hive thread 256128: "base: spd value in the object editor",
+    /// "`GetUnitMoveSpeed` returns ms" over that base with no bonuses applied. A type whose parent
+    /// is not one of the 16 bases still rolls back.
+    pub speed_base: bool,
+    /// FOUNDATION checkpoint 34: `SetUnitMoveSpeed` of a **script dummy**. All five map sites
+    /// (`CFF` :7955-:7991) write the effect dummies they created lines earlier, and no site reads a
+    /// dummy's speed back (all nine `GetUnitMoveSpeed` sites read a world body - pinned by
+    /// `spell::tests::every_move_speed_read_site_targets_a_world_body`), so the write is accepted
+    /// and read by nothing, the shape checkpoint 29's body pause took. A world body keeps refusing
+    /// the write: its speed is the episode's geometry and no map site names one.
+    pub speed_write: bool,
+    /// FOUNDATION checkpoint 34: `GetItemCharges`/`SetItemCharges` over the VM's items. The map's
+    /// counters are per-player **items** (`st`/`on`/`KN`/`mn`/`Yp`, `CreateItem` in the exchange
+    /// handlers), and every read a sampled dispatch makes finds the global still null - no creation
+    /// site is dispatched - so the answer is the engine's null reading: Hive "Zero Item Charges"
+    /// (thread 352363), Nichilus: "will be evaluated as '(Charges remaining in (No item))' which
+    /// will evaluate as 0". A write to a null item is a no-op. A read or write of an item the VM
+    /// holds refuses (`CreateItem` is not a dispatch answer, so no sampled path holds one yet).
+    pub item_charges: bool,
+    /// FOUNDATION checkpoint 34: a script dummy whose kit carries **stat-free** rows
+    /// (`MapData::spell_noop_kits` - an `AId1` row whose every level's `Idef` is 0, the attachment
+    /// art the visual dummies hang on themselves) may be created, its rows recorded and read by
+    /// nothing. A row with no number in it does not change the unit, so the admission invents no
+    /// value. A kit that carries any row with a data field (an `AIsx` attack-speed row, an `AHbz`
+    /// Blizzard row - the map's `A097` is a zero-damage visual, but the row still names an active)
+    /// stays refused.
+    pub dummy_noop_kit: bool,
+    /// FOUNDATION checkpoint 35: the tech pair - `GetPlayerTechCount` (common.j :19733) and
+    /// `GetPlayerTechResearched` (:19698) - over the VM's per-player tech store
+    /// ([`VmState::player_techs`]), plus `SetPlayerTechResearched` (:19692) to write it. The engine's
+    /// answer for an upgrade is the player's level in it, "or 0 if the player has not researched the
+    /// upgrade at all" (common.j :19703), and the script is the only thing that grants one
+    /// (`b9o` :36400-:36530 gives every player their 30 starting upgrades; `MSF` :20434-:20465 raises
+    /// one and its cascade children on a research; the difficulty block at `:5009`-`:5120` sets
+    /// `Player(5)`/`Player(6)`'s). A read of a rawcode the map's `war3map.w3q` does not define keeps
+    /// refusing: for a **unit type** the same native counts the units a player owns (common.j
+    /// :19704), which the port does not hold. See the checkpoint-35 note in
+    /// `rust/notes/SPELL_LAYER_20261115.md`.
+    pub tech_reads: bool,
+    /// FOUNDATION checkpoint 35: an `AHtb` unit-target cast from a script dummy
+    /// (`IssueTargetOrder(d,"thunderbolt",u)`) - the zero-damage stun [`CastKind::Thunderbolt`] the
+    /// `Awfb` arm already knows, for the rows the map leaves a zero `Htb1` (all of them: `A0MN`, `A0MO`,
+    /// `A0EU`, `A0SI`, `A0UE`). See the `order` arm.
+    pub thunderbolt: bool,
+    /// FOUNDATION checkpoint 35: an `AUcs` point cast from a script dummy
+    /// (`IssuePointOrderLoc(d,"carrionswarm",loc)`) whose row leaves `Ucs1` (its per-target damage)
+    /// at **0** - `A0SI` (0/0) and `A0H1` (0 with a 70,000,000 cap) are the map's two. A wave that
+    /// deals no damage lands nothing (no `abuf` on any row, no other payload), so the cast answers
+    /// true and changes nothing. A row with any damage refuses: the wave's channel geometry (a
+    /// widening line, `aare` 250 to `Ucs4` 375 over `Ucs3` 1,050) and its damage typing have no
+    /// registered source. See [`CastKind::CarrionSwarm`].
+    pub carrion_wave: bool,
+    /// FOUNDATION checkpoint 36: `CreateUnitAtLoc(p, id, null, face)` - a creation whose location
+    /// handle holds no object. The engine still creates the unit and puts it at the map's centre
+    /// rather than aborting the thread (Hive thread 352045, Uncle: "when you attempt to create a
+    /// Unit at a Point that doesn't exist ... it'll instead default to the center of the map. This
+    /// is a safety precaution that ensures that you always Create the unit"; Hive thread 274152,
+    /// Dr Super Good: "most natives treat null as a location of (0,0) which is usually the middle
+    /// of the playfield"). The port answers the same point its null-location *reads* already use, the
+    /// origin (checkpoint 33), and records the residual that the engine's fallback point is named as
+    /// "the centre of the map" rather than as a coordinate. See
+    /// `docs/engine-external-evidence.md` `engine-external:null-location-is-origin`.
+    pub null_create: bool,
+    /// FOUNDATION checkpoint 36: `ShowUnit(u, false)` of a **world body**. The map's phase machines
+    /// pause a body and hide it while a spell's animation owns it (`:54367`-`:54368`, and the two
+    /// others the census names), which is the call checkpoint 29 already accepts for a pause. The
+    /// port holds no visibility state for any unit and the script never asks for one (a pinned test
+    /// holds that no site calls `IsUnitHidden`/`IsUnitDetected`/`IsUnitVisible`), so the call is
+    /// accepted and stores nothing - the shape [`Self::body_pause`] took. What the port does *not*
+    /// claim: the engine's own consequences of hiding (a hidden unit is not seen, not selected and
+    /// not attacked; the map kills or re-shows every body it hides) are outside the model.
+    pub body_show: bool,
+    /// FOUNDATION checkpoint 36: `SetUnitFacing`/`SetUnitFacingTimed` of a **world body**. The write
+    /// is carried like [`Self::prop_window`]: it answers the rest of the dispatch from the host's own
+    /// table and comes back as [`Effect::Facing`], so the episode keeps it per body key and a later
+    /// `GetUnitFacing` reads what the script wrote. The `duration` argument is the engine's turn
+    /// interpolation, which the port does not animate: the write lands at once, the same reading
+    /// checkpoint 30 took for a dummy's `SetUnitFacingTimed`.
+    pub body_facing: bool,
+    /// FOUNDATION checkpoint 37: `SetUnitX`/`SetUnitY` of a **world body**, which checkpoint 36 left
+    /// refusing with "a carried write would fight the lane model". The census's sites write the body
+    /// the script attacks or animates with - `cFo` :37719 moves the attacker 200 units behind its
+    /// target, `OZt` :22994 and `cgo` :38081 walk one toward a point on a timer, `rTt` :68534 steps
+    /// its attacker 300 units off its target and re-orders the attack - so the write is real motion,
+    /// not presentation, and the answer splits by what the port holds for that body:
+    ///
+    /// * an **army body** has a two-number coordinate ([`crate::unit::Attacker::position`], the
+    ///   station the player's order walks and the point `spell_world` presents), so the write lands
+    ///   there ([`Effect::Position`]) and the body is presented at it from the next dispatch on;
+    /// * a **lane row** walks a one-number track (`LaneRow::position` -> `pos_at`), which cannot hold
+    ///   an arbitrary (x, y) - recovering a track coordinate from one would be a guess - so it keeps
+    ///   refusing;
+    /// * the **stage body** stands at the layer's fixed stage point (`SpellLayer::stage_xy`), so it
+    ///   keeps refusing too.
+    ///
+    /// No native name is added: `SetUnitX`/`SetUnitY` are already in [`WORLD_NATIVES`], the shape
+    /// checkpoints 26, 27, 31 and 36 used.
+    pub body_motion: bool,
+    /// FOUNDATION checkpoint 37: `BlzSetUnitFacingEx` (common.j :28738) - "Same as `SetUnitFacing`,
+    /// but turns the unit around immediately" (:16945). The map's `cFo` (`:37721`, `:37734`) and
+    /// `vUo` (:73960) write it to the body they just moved, and the body is turned the same way
+    /// checkpoint 36 turns one: the host's own table answers the rest of the dispatch, the write
+    /// comes back as [`Effect::Facing`], and a dummy's facing is the VM's own value. No native name
+    /// outside [`CP37_NATIVES`].
+    pub facing_ex: bool,
+    /// FOUNDATION checkpoint 37: `SetUnitLookAt` (common.j :17447) - the bone-orientation call the
+    /// map's two sites (`:54712`, `:68364`) use to aim a machine's head at its target while an
+    /// animation runs - with its partner `ResetUnitLookAt` (:17456), which "unlocks the bone".
+    /// Neither carries a number: common.j's own note on the pair is that the pose follows "animation
+    /// speed and blend time", and the script holds no reader of it, so both are accepted and store
+    /// nothing - the shape checkpoint 36's `ShowUnit` took.
+    pub unit_look: bool,
+    /// FOUNDATION checkpoint 37: `UnitAddAbility`/`SetUnitAbilityLevel` of [`A04N`], [`A04O`] and
+    /// [`A04Q`] on a world body, with every row's own numbers landing in the lane damage model.
+    ///
+    /// Checkpoint 29 admitted [`A04P`], [`A04R`] and [`A11S`] as *levels only* and recorded their
+    /// ladders as residuals. These three are the same shape of write (`lEt` :9947, `HEt` :12233 and
+    /// `OUt` :8512 are copies of one helper), but their numbers now have a term, so admitting the
+    /// write without them would be the one thing a body admission must never do - drop a real value:
+    ///
+    /// * [`A04N`] (`AId1`, `alev` 11) and [`A04O`] (`AId1`, `alev` 11) are the lane row's **second
+    ///   and third armour ladders** (`Idef` 0,-3,...-30 and 0,-70,...-125), so the row's armour is
+    ///   `row.armor + Idef(A04M) + Idef(A04N) + Idef(A04O) + Idef(A04P)`.
+    /// * [`A04Q`] (`Aegr`, `alev` 41) is the row's **damage-taken row** - the same `Def1`/`Def5`
+    ///   columns the stage body carries ([`crate::story::a04q_damage_scale`]).
+    ///
+    /// The same batch moves the two rows checkpoint 29 left out of the model into it: [`A04P`]'s
+    /// `Idef` joins the armour sum above, and [`A04R`]'s `isr2` (a magic damage-taken delta) joins
+    /// `A04Q`'s column, so the lane row's damage-taken rows are one mechanism rather than four
+    /// exceptions. [`A11S`] stays out of it deliberately: its `war3map.w3a` row writes `Idef` only
+    /// at level 1 (= 0), so the *engine* row has no effect at all - the `0.79+0.01*level` reading is
+    /// the map's own script arithmetic ([`crate::episode::damage_scale`]), which the abstract lane
+    /// model already applies where the script applies it.
+    pub lane_stacks: bool,
+}
+
+impl Caps {
+    /// The configuration [`SAMPLED_CLEAN`] and the static sets were measured under: every
+    /// checkpoint-22 native keeps answering `Unsupported`, exactly as before checkpoint 22.
+    pub const PINNED: Caps = Caps {
+        unit_events: false,
+        user_data: false,
+        unit_position: false,
+        current_order: false,
+        move_speed: false,
+        dummy_lifecycle: false,
+        ownership: false,
+        presentation: false,
+        fly_height: false,
+        stage_script: false,
+        player_controller: false,
+        order_ids: false,
+        body_order: false,
+        acquire_range: false,
+        body_metamorphosis: false,
+        prop_window: false,
+        default_values: false,
+        body_ability_write: false,
+        body_pause: false,
+        ability_rows: false,
+        inferno: false,
+        facing: false,
+        body_berserk: false,
+        dummy_aura: false,
+        stop_order: false,
+        unit_range: false,
+        hero_bonus: false,
+        dummy_order_only: false,
+        player_state: false,
+        dummy_order_add: false,
+        speed_base: false,
+        speed_write: false,
+        item_charges: false,
+        dummy_noop_kit: false,
+        tech_reads: false,
+        thunderbolt: false,
+        carrion_wave: false,
+        null_create: false,
+        body_show: false,
+        body_facing: false,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
+    };
+    /// Every checkpoint-22 native on, no checkpoint-23 native.
+    pub const CP22: Caps = Caps {
+        unit_events: true,
+        user_data: true,
+        unit_position: true,
+        current_order: true,
+        move_speed: true,
+        dummy_lifecycle: false,
+        ownership: false,
+        presentation: false,
+        fly_height: false,
+        stage_script: false,
+        player_controller: false,
+        order_ids: false,
+        body_order: false,
+        acquire_range: false,
+        body_metamorphosis: false,
+        prop_window: false,
+        default_values: false,
+        body_ability_write: false,
+        body_pause: false,
+        ability_rows: false,
+        inferno: false,
+        facing: false,
+        body_berserk: false,
+        dummy_aura: false,
+        stop_order: false,
+        unit_range: false,
+        hero_bonus: false,
+        dummy_order_only: false,
+        player_state: false,
+        dummy_order_add: false,
+        speed_base: false,
+        speed_write: false,
+        item_charges: false,
+        dummy_noop_kit: false,
+        tech_reads: false,
+        thunderbolt: false,
+        carrion_wave: false,
+        null_create: false,
+        body_show: false,
+        body_facing: false,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
+    };
+    /// Every checkpoint-22 and checkpoint-23 native on.
+    pub const CP23: Caps = Caps {
+        unit_events: true,
+        user_data: true,
+        unit_position: true,
+        current_order: true,
+        move_speed: true,
+        dummy_lifecycle: true,
+        ownership: true,
+        presentation: true,
+        fly_height: true,
+        stage_script: false,
+        player_controller: false,
+        order_ids: false,
+        body_order: false,
+        acquire_range: false,
+        body_metamorphosis: false,
+        prop_window: false,
+        default_values: false,
+        body_ability_write: false,
+        body_pause: false,
+        ability_rows: false,
+        inferno: false,
+        facing: false,
+        body_berserk: false,
+        dummy_aura: false,
+        stop_order: false,
+        unit_range: false,
+        hero_bonus: false,
+        dummy_order_only: false,
+        player_state: false,
+        dummy_order_add: false,
+        speed_base: false,
+        speed_write: false,
+        item_charges: false,
+        dummy_noop_kit: false,
+        tech_reads: false,
+        thunderbolt: false,
+        carrion_wave: false,
+        null_create: false,
+        body_show: false,
+        body_facing: false,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
+    };
+    /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
+    /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
+    /// controller.
+    pub const CP24: Caps = Caps {
+        unit_events: true,
+        user_data: true,
+        unit_position: true,
+        current_order: true,
+        move_speed: true,
+        dummy_lifecycle: true,
+        ownership: true,
+        presentation: true,
+        fly_height: true,
+        stage_script: true,
+        player_controller: true,
+        order_ids: false,
+        body_order: false,
+        acquire_range: false,
+        body_metamorphosis: false,
+        prop_window: false,
+        default_values: false,
+        body_ability_write: false,
+        body_pause: false,
+        ability_rows: false,
+        inferno: false,
+        facing: false,
+        body_berserk: false,
+        dummy_aura: false,
+        stop_order: false,
+        unit_range: false,
+        hero_bonus: false,
+        dummy_order_only: false,
+        player_state: false,
+        dummy_order_add: false,
+        speed_base: false,
+        speed_write: false,
+        item_charges: false,
+        dummy_noop_kit: false,
+        tech_reads: false,
+        thunderbolt: false,
+        carrion_wave: false,
+        null_create: false,
+        body_show: false,
+        body_facing: false,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
+    };
+    /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
+    pub const CP25: Caps = Caps {
+        order_ids: true,
+        ..Caps::CP24
+    };
+    /// FOUNDATION checkpoint 26: the checkpoint-25 answers, plus a world body's order
+    /// (`Caps::body_order`) and its acquisition range (`Caps::acquire_range`).
+    pub const CP26: Caps = Caps {
+        body_order: true,
+        acquire_range: true,
+        ..Caps::CP25
+    };
+    /// FOUNDATION checkpoint 27: the checkpoint-26 answers, plus a world body's
+    /// `metamorphosis` cast (`Caps::body_metamorphosis`).
+    pub const CP27: Caps = Caps {
+        body_metamorphosis: true,
+        ..Caps::CP26
+    };
+    /// FOUNDATION checkpoint 28: the checkpoint-27 answers, plus the prop-window pair
+    /// (`Caps::prop_window`).
+    pub const CP28: Caps = Caps {
+        prop_window: true,
+        ..Caps::CP27
+    };
+    /// FOUNDATION checkpoint 29: the checkpoint-28 answers, plus the default-value pair
+    /// (`Caps::default_values`), the three body ability writes (`Caps::body_ability_write`) and a
+    /// body's pause (`Caps::body_pause`).
+    pub const CP29: Caps = Caps {
+        default_values: true,
+        body_ability_write: true,
+        body_pause: true,
+        ..Caps::CP28
+    };
+    /// FOUNDATION checkpoint 30: the checkpoint-29 answers, plus the four script-owned ability rows
+    /// ([`A0V2`], [`A0V3`], [`A0V9`], [`A0A1`]) with `UnitRemoveAbility`/`IncUnitAbilityLevel`
+    /// (`Caps::ability_rows`), the `AUin` point cast (`Caps::inferno`), and a script dummy's
+    /// `SetUnitFacing`/`SetUnitFacingTimed` (`Caps::facing`).
+    pub const CP30: Caps = Caps {
+        ability_rows: true,
+        inferno: true,
+        facing: true,
+        ..Caps::CP29
+    };
+    /// FOUNDATION checkpoint 31: the checkpoint-30 answers, plus a world body's `berserk` cast
+    /// (`Caps::body_berserk`) and an `AOae` aura row on a script dummy (`Caps::dummy_aura`). Neither
+    /// adds a native name: `IssueImmediateOrder` and `UnitAddAbility` are already listed, so this is
+    /// a widening like checkpoint 26's `body_order` (and like checkpoint 27, [`CP31_NATIVES`] is
+    /// empty).
+    pub const CP31: Caps = Caps {
+        body_berserk: true,
+        dummy_aura: true,
+        stop_order: true,
+        ..Caps::CP30
+    };
+    /// FOUNDATION checkpoint 32: the checkpoint-31 answers, plus `IsUnitInRangeLoc`
+    /// (`Caps::unit_range`), the hero attribute reads with `includeBonuses` (`Caps::hero_bonus`) and
+    /// a dummy whose kit carries an order-only active (`Caps::dummy_order_only`).
+    pub const CP32: Caps = Caps {
+        unit_range: true,
+        hero_bonus: true,
+        dummy_order_only: true,
+        ..Caps::CP31
+    };
+    /// FOUNDATION checkpoint 33: the checkpoint-32 answers, plus the two money counters of the
+    /// player-state store (`Caps::player_state`) and a runtime-added order-only row on a dummy
+    /// (`Caps::dummy_order_add`).
+    pub const CP33: Caps = Caps {
+        player_state: true,
+        dummy_order_add: true,
+        ..Caps::CP32
+    };
+    /// FOUNDATION checkpoint 34: the checkpoint-33 answers, plus the parent `spd` row behind
+    /// `GetUnitMoveSpeed` (`Caps::speed_base`), `SetUnitMoveSpeed` of a script dummy
+    /// (`Caps::speed_write`), the item-charges pair (`Caps::item_charges`) and a dummy whose kit
+    /// is stat-free rows (`Caps::dummy_noop_kit`).
+    pub const CP34: Caps = Caps {
+        speed_base: true,
+        speed_write: true,
+        item_charges: true,
+        dummy_noop_kit: true,
+        ..Caps::CP33
+    };
+    /// FOUNDATION checkpoint 35: the checkpoint-34 answers, plus the tech pair over the VM's
+    /// per-player tech store (`Caps::tech_reads`) and an `AHtb` `thunderbolt` cast
+    /// (`Caps::thunderbolt`).
+    pub const CP35: Caps = Caps {
+        tech_reads: true,
+        thunderbolt: true,
+        carrion_wave: true,
+        ..Caps::CP34
+    };
+    /// FOUNDATION checkpoint 36: the checkpoint-35 answers, plus the null-location creation
+    /// (`Caps::null_create`), a world body's `ShowUnit` (`Caps::body_show`) and a world body's facing
+    /// write (`Caps::body_facing`). None of the three adds a native name: all three widen natives
+    /// [`WORLD_NATIVES`] already lists, the shape checkpoints 26, 27 and 31 used.
+    pub const CP36: Caps = Caps {
+        null_create: true,
+        body_show: true,
+        body_facing: true,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
+        ..Caps::CP35
+    };
+    /// FOUNDATION checkpoint 37: the checkpoint-36 answers, plus `SetUnitX`/`SetUnitY` of an **army
+    /// body** (`Caps::body_motion`). The batch's other two answers widen fields it already has (an
+    /// `AHad` armour aura on a dummy under `Caps::dummy_aura`, the stage's `A04Q` row on any body
+    /// under `Caps::body_ability_write`), so this is the checkpoint's only new field.
+    pub const CP37: Caps = Caps {
+        body_motion: true,
+        lane_stacks: true,
+        facing_ex: true,
+        unit_look: true,
+        ..Caps::CP36
+    };
+}
+
+/// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
+/// [`WORLD_NATIVES`] already lists - `IssueImmediateOrder` (a body's `berserk`) and `UnitAddAbility`
+/// (an `AOae` row on a dummy) - the shape checkpoint 27's `metamorphosis` had.
+pub const CP31_NATIVES: &[&str] = &[];
+
+/// FOUNDATION checkpoint 32: one new native name, `IsUnitInRangeLoc` (the two `Fht`/`Interp` sites
+/// that chase a flying dummy to within 60 of its target point). The checkpoint's other two answers
+/// widen natives already listed, the shape checkpoint 27 had: `GetHeroStr`/`GetHeroAgi`/
+/// `GetHeroInt` with `includeBonuses`, and the `CreateUnit*`/`Issue*Order` pair the order-only kit
+/// reads ([`Caps::unit_range`], [`Caps::hero_bonus`], [`Caps::dummy_order_only`]).
+pub const CP32_NATIVES: &[&str] = &["IsUnitInRangeLoc"];
+
+/// FOUNDATION checkpoint 33: the two native names this checkpoint adds, both over one store.
+///
+/// * `GetPlayerState` (common.j :18665) and `SetPlayerState` (:18679) are the engine's per-player
+///   counters; `ConvertPlayerState` is an identity (:13008), so the constants in common.j are the
+///   integers the script passes.
+///
+/// The checkpoint's other answer adds no native name: a runtime `UnitAddAbility` of an order-only
+/// row ([`Caps::dummy_order_add`]) is a widening of a native [`WORLD_NATIVES`] already lists, the
+/// shape checkpoints 26, 27 and 32 used.
+pub const CP33_NATIVES: &[&str] = &["GetPlayerState", "SetPlayerState"];
+
+/// FOUNDATION checkpoint 34: the native names this checkpoint adds.
+///
+/// * `GetItemCharges` (common.j :16634) and `SetItemCharges` (:16641) read and write an item's
+///   charge count - which the map uses as its per-player counters (`st`/`on`/`KN`/`mn`/`Yp`).
+/// * `SetUnitMoveSpeed` (common.j :17006) had no arm before this checkpoint, so its first answer
+///   (a script dummy's write) is a new name, like checkpoint 33's pair was.
+///
+/// The checkpoint's other two answers add no native name: the `GetUnitMoveSpeed` base row is a
+/// widening of a native [`WORLD_NATIVES`] already lists, and the stat-free dummy kit is a widening
+/// of `CreateUnit*` - the shape checkpoints 26, 27, 31 and 32 used.
+pub const CP34_NATIVES: &[&str] = &["GetItemCharges", "SetItemCharges", "SetUnitMoveSpeed"];
+
+/// FOUNDATION checkpoint 35: the native names this checkpoint adds.
+///
+/// * `GetPlayerTechCount` (common.j :19733) and `GetPlayerTechResearched` (:19698) read a player's
+///   level in an upgrade - "returns player's upgrade level, or 0 if the player has not researched the
+///   upgrade at all" (:19703) - and `GetPlayerTechResearched` answers the same lookup as a boolean
+///   (Blizzard.j `InitSummonableCaps` :725-:735 uses it as "has this upgrade"; `open-realm`'
+///   `t_jass_map.c` asserts the pair over one store: a level of 2 answers true, a level set back to 0
+///   answers false).
+/// * `SetPlayerTechResearched` (:19692) is the script's write over that store; `main`'s own
+///   difficulty block (`:5009`-`:5120`) and `b9o` (:36400-:36530) are where the map grants levels
+///   before any dispatch runs.
+///
+/// The checkpoint's other two answers add no native name: an `AHtb` `thunderbolt` cast is a widening
+/// of `IssueTargetOrder`/`IssueTargetOrderById`, and an `AUcs` `carrionswarm` cast one of
+/// `IssuePointOrder`/`IssuePointOrderLoc` - all four [`WORLD_NATIVES`] already lists, the shape
+/// checkpoints 26, 27, 31 and 32 used.
+pub const CP35_NATIVES: &[&str] = &["GetPlayerTechCount", "GetPlayerTechResearched", "SetPlayerTechResearched"];
+
+/// FOUNDATION checkpoint 36: no new native name. The three answers this checkpoint adds widen
+/// natives [`WORLD_NATIVES`] already lists - `CreateUnitAtLoc` (a null location), `ShowUnit` of a
+/// world body and `SetUnitFacing`/`SetUnitFacingTimed` of one - so [`CP36_NATIVES`] is empty, the
+/// shape checkpoints 27 and 31 had.
+pub const CP36_NATIVES: &[&str] = &[];
+
+/// FOUNDATION checkpoint 37: two new native names, both presentation.
+///
+/// * `BlzSetUnitFacingEx` (common.j :28738, `@patch 1.32.0.14481`) - "Same as `SetUnitFacing`, but
+///   turns the unit around immediately": the facing write checkpoint 36 answers for a world body,
+///   without the turn interpolation.
+/// * `SetUnitLookAt` (common.j :17447) - a bone orientation ("affected by animation speed and blend
+///   time"), read by nothing in the script - with `ResetUnitLookAt` (:17456), its unlock partner.
+///
+/// The checkpoint's other three answers add no name - `SetUnitX`/`SetUnitY` and
+/// `UnitAddAbility`/`SetUnitAbilityLevel` are all in [`WORLD_NATIVES`], the shape checkpoints 26,
+/// 27, 31, 32 and 36 used.
+pub const CP37_NATIVES: &[&str] = &["BlzSetUnitFacingEx", "SetUnitLookAt", "ResetUnitLookAt"];
+
+/// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
+/// [`CP33_NATIVES`]).
+pub fn world_natives_cp33() -> Vec<&'static str> {
+    let mut out = world_natives_cp32();
+    for name in CP33_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// [`world_natives_cp33`] with the checkpoint-34 natives added (reporting only; see
+/// [`CP34_NATIVES`]).
+pub fn world_natives_cp34() -> Vec<&'static str> {
+    let mut out = world_natives_cp33();
+    for name in CP34_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// [`world_natives_cp34`] with the checkpoint-35 natives added (reporting only; see
+/// [`CP35_NATIVES`]).
+pub fn world_natives_cp35() -> Vec<&'static str> {
+    let mut out = world_natives_cp34();
+    for name in CP35_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 32: the ability bases whose only effect is an *order*, so a unit carrying
+/// one is inert until it is ordered (`MapData::spell_order_only_kits`).
+///
+/// Both are the engine's own actives, named by the CASC 3.0.1.24371 `AbilityData.slk` comment column
+/// (`scratch/cp31/AbilityData.slk`): `AHtb` "Mountain King - Thunder Bolt" and `AUcs` "Dreadlord -
+/// Carrion Swarm". Neither is passive or auto-cast: `Cast1` 0 (instant), no `aaut`-style behaviour,
+/// and the row's whole payload is its blast (`Htb1` damage + `Dur`/`HeroDur` stun; `Ucs1` damage in
+/// `aare` over `Ucs3` distance). The dummies that carry them (`e01J`, `e01H`, `e0EU`, `e0HU`) are
+/// ordered in ten places - `carrionswarm` at `:16806`, `:19376`, `:26269`, `:49303` and `:55348`
+/// (`ioF`), `thunderbolt` at `:21310`, `:21397`, `:27458`, `:38415` and `:49664` - and the port
+/// refuses every one of those orders rather than answering `false`, which would drop the blast while
+/// telling the script the cast happened (`docs/engine-external-evidence.md`
+/// `engine-external:order-only-ability`).
+///
+/// The second element is the base's own order string, used only to *name* the refusal.
+pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
+    ("AHtb", "thunderbolt"),
+    ("AUcs", "carrionswarm"),
+    // FOUNDATION checkpoint 33: the two targeted `buff` actives the map's own helper unit and its
+    // "테소로"/trapper machines carry. `Ainf` is the engine's "Inner Fire" (CASC 3.0.1.24371
+    // `AbilityData.slk` comment column `X3`: "Inner Fire"), a unit-target cast whose payload is the
+    // row's agreement/armour buff for `adur`/`ahdu`; `Arej` is "Rejuvination" (same column), a
+    // unit-target heal over time. Neither is passive or auto-cast (`X11` 1 = "normal" target, and
+    // no auto-cast field), so a unit carrying one does nothing until it is ordered, and the map
+    // does order them: `innerfire` at `:25368`, `:50956`, `:50959`, `:50962`, `:64675` and
+    // `rejuvination` at `:35980`, `:35983`, `:35986`, `:77391`. The port refuses those orders (the
+    // damage/armour terms they would land are not modelled); admitting the row is what lets the
+    // creating and ability-writing handlers run.
+    ("Ainf", "innerfire"),
+    ("Arej", "rejuvination"),
+];
+
+/// The configuration the layer dispatches with. It is [`Caps::CP37`] as of checkpoint 37, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-37 note in
+/// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
+/// describes. Reverting to [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
+/// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
+/// behaviour; the sample must be re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP37;

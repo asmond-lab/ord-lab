@@ -1,0 +1,663 @@
+//! The spell layer's whole integration with the round: the world snapshot, effect
+//! application, on-attack dispatch, the layer timers, and the stage hooks.
+
+use super::*;
+
+impl RoundCombat {
+    /// FOUNDATION checkpoints 15-16: the bodies the spell layer sees. With an attacker, `units[0]`
+    /// is that unit (standing at the stage on the story path, facing its target); then the rest of
+    /// the army (`Player(0)`), every lane row (`Player(6)`) and the stage body (`Player(5)`)
+    /// while it stands. Without one (timer callbacks) every army unit stands at its position.
+    pub(crate) fn spell_world(
+        &self,
+        state: &EpisodeState,
+        attack: Option<(usize, crate::spell::Body)>,
+        layer: &crate::spell::SpellLayer,
+        now: f64,
+    ) -> Vec<crate::spell::WorldUnit> {
+        use crate::spell::{body_key, lane_key, type_id, Body, WorldUnit};
+        let map = self.map;
+        let stage_xy = (f64::from(layer.stage_xy.0), f64::from(layer.stage_xy.1));
+        let stage_up = state.story_enabled() && (0..14).contains(&state.story_stage) && state.story_pending < 0;
+        let army_unit = |index: usize, at: (f64, f64), facing: f64| {
+            let unit = &state.army.units[index];
+            // FOUNDATION checkpoint 27: a live `metamorphosis` form replaces the body's own type for
+            // every script-visible read - the type id, its abilities and classes, its pools, speed
+            // and acquisition range (and the on-attack handler the caller looks up).
+            let key = body_key(Body::Army(unit.uid));
+            let form = state.spell_morph_now(key, now);
+            let raw = state.spell_morph_raw(key, &unit.raw, now);
+            let mut classes = map.spell_classes(&raw);
+            if unit.hero.is_some() {
+                classes.insert("hero".to_owned());
+            }
+            let life = state.spell_life_now(map, unit.uid, &raw, now);
+            let buffs = state.spell_buffs_now(key, now);
+            let mut abilities: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
+                // A form's own `uabi` at level 1: what a unit of that type starts with.
+                Some(form_abilities) => form_abilities.clone(),
+                // FOUNDATION checkpoint 30: a body of its own type starts with its type's own `uabi`
+                // at level 1, the same rule. Checkpoint 30 needs it because `H0BX`/`H0BY`'s handlers
+                // read `GetUnitAbilityLevel(u,$41305638)==2` and `IncUnitAbilityLevel` the row: with
+                // the type's list presented, the level starts at the engine's 1 and the increment
+                // makes it 2. The sample harness has always presented the attacker's `uabi` this way
+                // (`spell::tests::sample_world`), so this makes the episode match its own pin.
+                None => map.spell_uabi(&raw),
+            };
+            abilities.extend(unit.ability_levels.iter().map(|(id, level)| (type_id(id), *level as i32)));
+            abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+            // FOUNDATION checkpoint 29: the levels a dispatch wrote to this body (`A04P`, `A04R`,
+            // `A11S`) win over what the type starts with, exactly as the engine keeps them on the
+            // unit; the VM handle of the attacking dispatch already saw the write in its own unit.
+            if let Some(levels) = state.spell_ability_levels.get(&key) {
+                abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
+            }
+            WorldUnit {
+                body: Body::Army(unit.uid),
+                key,
+                type_id: type_id(&raw),
+                owner: 0,
+                x: at.0 as f32,
+                y: at.1 as f32,
+                facing: facing as f32,
+                life: life.map_or(1.0, |l| l.0),
+                max_life: life.map_or(1.0, |l| l.1),
+                life_known: life.is_some(),
+                abilities,
+                classes,
+                mana: state.spell_mana_now(map, unit.uid, &raw, now, unit.hero.as_ref().map(|h| h.attribute(2))),
+                buffs,
+                hero: unit.hero.as_ref().map(|h| (h.level as i32, [h.attribute(0), h.attribute(1), h.attribute(2)])),
+                user_data: state.spell_user_data.get(&key).copied().unwrap_or(0),
+                // FOUNDATION checkpoint 26: the body's current order. The port issues no order to
+                // its army - a lane attack is the engine's auto-acquired attack, which answers 0 -
+                // so the only order it can report is the one the script wrote (`fPt`'s
+                // `holdposition`). While the episode walks the army under the player's own order
+                // that order's id would be the answer, which the port does not hold (`None`).
+                order: if state.army_order.is_none() {
+                    Some(state.spell_body_orders.get(&key).copied().unwrap_or(0))
+                } else {
+                    None
+                },
+                move_speed: map.spell_move_speed(&raw),
+                acquire_range: map.spell_acquire_range(&raw),
+                prop_window: state.spell_prop_now(map, key, &raw),
+                // FOUNDATION checkpoint 29: the default window is the row's own value, with no
+                // script write applied (`GetUnitDefaultPropWindow`).
+                prop_window_default: map.spell_prop_window_degrees(&raw),
+            }
+        };
+        let mut units = Vec::new();
+        if let Some((army_index, target)) = attack {
+            let attacker = &state.army.units[army_index];
+            let at = match target {
+                Body::Stage => stage_xy,
+                _ => attacker.position,
+            };
+            let aim = match target {
+                Body::Lane(i) => state.line.get(i).map(|row| pos_at(row.position)).unwrap_or(at),
+                _ => stage_xy,
+            };
+            let facing = (aim.1 - at.1).atan2(aim.0 - at.0).to_degrees();
+            units.push(army_unit(army_index, at, facing));
+        }
+        for index in 0..state.army.units.len() {
+            if attack.map(|(a, _)| a) == Some(index) {
+                continue;
+            }
+            units.push(army_unit(index, state.army.units[index].position, 0.0));
+        }
+        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        for (index, row) in state.line.iter().enumerate() {
+            let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
+            let (x, y) = pos_at(row.position);
+            let mut abilities = BTreeMap::new();
+            // `:8592-:8593` A901 = lane tag, `:57269`-stamped A11S, `:52245-:52247` A902 on the
+            // boss, and the `LEt` stack.
+            abilities.insert(type_id("A901"), i32::from(row.a9a1));
+            if row.a11s > 0 {
+                abilities.insert(type_id("A11S"), effective_a11s_level(row.a11s) as i32);
+            }
+            if row.boss_raw.is_some() {
+                abilities.insert(type_id("A902"), i32::from(row.a9a1));
+            }
+            if row.a04m > 0 {
+                abilities.insert(crate::spell::A04M, row.a04m as i32);
+            }
+            let buffs = state.spell_buffs_now(lane_key(index, row.sid), now);
+            abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+            // FOUNDATION checkpoint 29: a level the script wrote to this row (`A04P`, `A04R`,
+            // `A11S`) is part of the row's abilities from then on.
+            if let Some(levels) = state.spell_ability_levels.get(&lane_key(index, row.sid)) {
+                abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
+            }
+            units.push(WorldUnit {
+                body: Body::Lane(index),
+                key: lane_key(index, row.sid),
+                type_id: type_id(&raw),
+                owner: 6,
+                x: x as f32,
+                y: y as f32,
+                facing: 0.0,
+                life: row.hp as f32,
+                life_known: true,
+                max_life: if row.max_hp > 0.0 { row.max_hp } else { row.hp } as f32,
+                abilities,
+                classes: map.spell_classes(&raw),
+                mana: None,
+                buffs,
+                hero: None,
+                user_data: state.spell_user_data.get(&lane_key(index, row.sid)).copied().unwrap_or(0),
+                // A lane row walks under the lane model, not under an order: no claim.
+                order: None,
+                move_speed: map.spell_move_speed(&raw),
+                acquire_range: map.spell_acquire_range(&raw),
+                prop_window: state.spell_prop_now(map, lane_key(index, row.sid), &raw),
+                prop_window_default: map.spell_prop_window_degrees(&raw),
+            });
+        }
+        if stage_up {
+            let index = state.story_stage as usize;
+            let raw = crate::story::STAGES[index].unit;
+            let mut abilities = BTreeMap::new();
+            // `Z7F` `:34050-:34051`: A904, then A04Q at `Rv`.
+            abilities.insert(type_id("A904"), 1);
+            abilities.insert(type_id("A04Q"), crate::story::rv_level(state.config.difficulty) as i32);
+            let buffs = state.spell_buffs_now(crate::spell::stage_body_key(index), now);
+            abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+            if let Some(levels) = state.spell_ability_levels.get(&crate::spell::stage_body_key(index)) {
+                abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
+            }
+            units.push(WorldUnit {
+                body: Body::Stage,
+                // One key per stage body: a later stage is a new unit (`Z7F` creates each).
+                key: crate::spell::stage_body_key(index),
+                type_id: type_id(raw),
+                owner: 5,
+                x: stage_xy.0 as f32,
+                y: stage_xy.1 as f32,
+                facing: 0.0,
+                life: state.story_hp as f32,
+                life_known: true,
+                max_life: state.story_stats(index).0 as f32,
+                abilities,
+                classes: map.spell_classes(raw),
+                mana: None,
+                buffs,
+                hero: None,
+                user_data: state.spell_user_data.get(&crate::spell::stage_body_key(index)).copied().unwrap_or(0),
+                // The stage body never moves, so "no order" is the whole claim.
+                order: Some(state.spell_body_orders.get(&crate::spell::stage_body_key(index)).copied().unwrap_or(0)),
+                move_speed: map.spell_move_speed(raw),
+                acquire_range: map.spell_acquire_range(raw),
+                prop_window: state.spell_prop_now(map, crate::spell::stage_body_key(index), raw),
+                prop_window_default: map.spell_prop_window_degrees(raw),
+            });
+        }
+        // FOUNDATION checkpoint 36: a facing the script wrote to a body wins over the geometry the
+        // lists above give it (`SetUnitFacing`/`SetUnitFacingTimed`, `Effect::Facing`).
+        for unit in units.iter_mut() {
+            if let Some(facing) = state.spell_facings.get(&unit.key) {
+                unit.facing = *facing;
+            }
+        }
+        units
+    }
+
+    /// Apply a dispatch's effects: lane damage joins `lane` (the caller lands it), stage damage
+    /// goes through `damage_story_at` (Def5 for spells/magic, Def1 for pierce), `A04M` writes land
+    /// on the row.
+    pub(crate) fn spell_apply(&self, state: &mut EpisodeState, effects: Vec<crate::spell::Effect>, lane: &mut BTreeMap<usize, f64>, now: f64, label: &str, source: Option<usize>) {
+        use crate::spell::{Body, Effect};
+        let map = self.map;
+        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        for effect in effects {
+            match effect {
+                Effect::Damage { target: Body::Lane(index), amount, attack, damage } => {
+                    if let Some(row) = state.line.get(index) {
+                        let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
+                        let key = crate::spell::lane_key(index, row.sid);
+                        // FOUNDATION checkpoint 37: the two ladders `lEt` (`:9947`) and `OUt`
+                        // (`:8512`) stack on this row when a dispatch writes them. `A04N` is a
+                        // second armour ladder (0, -3, ... -30), so it joins the `A04M` term the
+                        // row already carries; `A04Q` is the `Aegr` damage-taken row the stage
+                        // carries (`story::a04q_damage_scale`), and a row that does not carry it
+                        // (level 0) takes the hit unscaled. `Def1` is 1.0 at every level, so the
+                        // piercing multiplier it names is a no-op and only `Def5` moves a number.
+                        let level_of = |id: i32| {
+                            state.spell_ability_levels.get(&key).and_then(|m| m.get(&id)).copied().unwrap_or(0).max(0) as u32
+                        };
+                        let armor = row.armor
+                            + map.ladder_armor(crate::spell::A04M, row.a04m)
+                            + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
+                            + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
+                            + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P));
+                        // FOUNDATION checkpoint 37: the two damage-taken rows. `A04Q` is the `Aegr`
+                        // row the stage carries (`Def1` for a piercing hit, `Def5` for a spells/magic
+                        // one), `A04R` the `isr2` magic reduction `oUt` stacks; a row that carries
+                        // neither (level 0 on both) takes the hit unscaled.
+                        let a04q = level_of(crate::spell::A04Q);
+                        let incoming = spell_incoming(attack);
+                        let mut taken = if a04q == 0 { 1.0 } else { crate::story::a04q_damage_scale(a04q, incoming) };
+                        if incoming == crate::story::IncomingAttack::Magic {
+                            taken *= 1.0 + map.a04r_taken(level_of(crate::spell::A04R));
+                        }
+                        // FOUNDATION checkpoint 31: a body's own `berserk` buff raises what it
+                        // takes, the way the A11Y machine's `A11Z` mark does for the same base.
+                        let scale = 1.0 + state.spell_damage_increase(key, now);
+                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, &raw, armor) * scale * taken;
+                    }
+                }
+                Effect::Damage { target: Body::Stage, amount, attack, damage } => {
+                    if (0..14).contains(&state.story_stage) {
+                        let raw = crate::story::STAGES[state.story_stage as usize].unit;
+                        let key = crate::spell::stage_body_key(state.story_stage as usize);
+                        let scale = 1.0 + state.spell_damage_increase(key, now);
+                        let dealt = spell_damage(map, amount, attack, damage, raw, state.story_armor) * scale;
+                        // `ATTACK_TYPE_NORMAL` is the spell type and `ATTACK_TYPE_MAGIC` magic:
+                        // both take `Def5`; `ATTACK_TYPE_PIERCE` takes `Def1`.
+                        let incoming = match spell_attack_kind(attack) {
+                            Some(crate::misc::AttackKind::Spells | crate::misc::AttackKind::Magic) => crate::story::IncomingAttack::Magic,
+                            Some(crate::misc::AttackKind::Pierce) => crate::story::IncomingAttack::Piercing,
+                            _ => crate::story::IncomingAttack::Other,
+                        };
+                        // FOUNDATION checkpoint 24: the damage event comes first (the body's own
+                        // script subscription), with the raw dispatched amount.
+                        self.spell_stage_damaged(state, source, f64::from(amount), now);
+                        state.damage_story_at(dealt, incoming, now);
+                    }
+                }
+                Effect::Life { target: Body::Lane(index), value } => {
+                    if let Some(row) = state.line.get_mut(index) {
+                        row.hp = f64::from(value);
+                        // A zero entry routes the row through the caller's death handling.
+                        lane.entry(index).or_insert(0.0);
+                    }
+                }
+                Effect::Life { target: Body::Army(uid), value } => {
+                    state.spell_life.insert(uid, (f64::from(value), now));
+                }
+                Effect::Mana { target: Body::Army(uid), value } => {
+                    state.spell_mana.insert(uid, (f64::from(value), now));
+                }
+                // FOUNDATION checkpoint 17: a dummy cast's buff, active from its landing time. A
+                // stun or slow on a lane row is read by the walk (`spell_stunned`/`spell_move_slow`).
+                Effect::Buff { key, id, buff, .. } => {
+                    state.spell_buffs.entry(key).or_default().insert(id, buff);
+                }
+                // FOUNDATION checkpoint 31: a script dummy's aura. The dummy is not a body, so what
+                // the episode keeps is the area (`spell_auras`, keyed by the dummy's identity) and
+                // the lane walk reads it for whatever is inside it while it lasts.
+                Effect::Aura { unit, source } => {
+                    state.spell_auras.insert(unit, source);
+                }
+                // FOUNDATION checkpoint 33: a `SetPlayerState` write to a money counter. The purse
+                // the episode owns is `Player(0)`'s ([`Body::Army`]'s owner), which is what
+                // [`Self::spell_on_attack`] presents into the VM before the dispatch; a write to any
+                // other player is the map's own computer player's purse and no episode number reads
+                // it. Gold is the episode's `gold`; lumber its `lumber`.
+                Effect::PlayerState { player: 0, state: slot, value } => match slot {
+                    crate::spell::PLAYER_STATE_RESOURCE_GOLD => state.gold = value,
+                    crate::spell::PLAYER_STATE_RESOURCE_LUMBER => state.lumber = value,
+                    _ => {}
+                },
+                // Every other player's purse is the map's own.
+                Effect::PlayerState { .. } => {}
+                // FOUNDATION checkpoint 35: `SetPlayerTechResearched` on `Player(0)` - the episode's
+                // own upgrade levels, the table its attack-damage bonus reads
+                // (`map.upgrades.bonus(raw, levels)`). A write to any other player's table is the
+                // map's own (the stage's and the lane's starting techs).
+                Effect::Tech { player: 0, upgrade, level } => {
+                    state.levels.0.insert(crate::spell::rawcode(upgrade), i64::from(level));
+                }
+                Effect::Tech { .. } => {}
+                // FOUNDATION checkpoint 22: `SetUnitUserData` on a world body. The slot changes no
+                // unit number (common.j :19417); the map keeps per-player tallies in `oM[...]`
+                // indexed by it (the 13 damage meters of checkpoint 20).
+                Effect::UserData { key, value, .. } => {
+                    state.spell_user_data.insert(key, value);
+                }
+                // FOUNDATION checkpoint 26: `IssueImmediateOrder(body,"holdposition")` from `fPt`
+                // (`:5224`). The engine keeps it as the body's current order; the port records it
+                // per body so a later `GetUnitCurrentOrder` answers it (`spell_body_orders`).
+                Effect::Order { key, id, .. } => {
+                    state.spell_body_orders.insert(key, id);
+                }
+                // FOUNDATION checkpoint 28: `SetUnitPropWindow(u, radians)` on a world body. The
+                // map's only write is 64° (`SetUnitPropWindowBJ(u,64.)`, `:7755` and 7 more) as its
+                // own busy flag; the episode keeps the value so the next attack's guard reads it.
+                Effect::PropWindow { key, value, .. } => {
+                    state.spell_prop_windows.insert(key, value);
+                }
+                // FOUNDATION checkpoint 36: `SetUnitFacing`/`SetUnitFacingTimed` on a world body. The
+                // map turns a body toward a spell's own direction while the animation runs, so the
+                // value is kept per body and `spell_world` presents it to the next dispatch.
+                Effect::Facing { key, value, .. } => {
+                    state.spell_facings.insert(key, value);
+                }
+                // FOUNDATION checkpoint 37: `SetUnitX`/`SetUnitY` on an army body. The engine moves
+                // the unit (`common.j` :16905: "This is a low level call and ignores all pathing"),
+                // so the episode moves the unit's own station - the coordinate `spell_world` presents
+                // and the point its walk continues from - instead of keeping a presentation value
+                // beside it. The write is refused for a lane row and the stage ([`Caps::body_motion`]),
+                // whose positions are the lane track and the stage point.
+                Effect::Position { target: Body::Army(uid), x, y, .. } => {
+                    if let Some(unit) = state.army.get_mut(uid) {
+                        unit.position = (f64::from(x), f64::from(y));
+                    }
+                }
+                // FOUNDATION checkpoint 24: the stage body's two ability writes are its own spawn
+                // function's (`Z7F` `:34051-:34052`), and the body is already presented with them
+                // (`spell_world`: `A904` 1, `A04Q` `story::rv_level`), so the write is answered and
+                // changes nothing: the map's `Rv` (the `A04Q` level, 21 or 16 on nightmare) is the
+                // level the body already carries. FOUNDATION checkpoint 25 checked the premise: the
+                // map's `rv` (:640) is the spawn counter and a *different* global, so `set
+                // rv=rv+1` at the end of each spawn function does not move `Rv`. See
+                // `engine-external:jass-case-sensitive`.
+                Effect::Level { target: Body::Stage, ability, .. } if ability == crate::spell::A904 || ability == crate::spell::A04Q => {}
+                // FOUNDATION checkpoint 29: an ability level written on a world body. The level is
+                // kept per body key so a later `GetUnitAbilityLevel` answers it, and the two rows the
+                // lane model reads land on their row field as well: `A04M`'s armour ladder (`LEt`,
+                // checkpoint 12) and `A11S`, the row's damage-taken ability (`damage_scale`). `A04P`
+                // and `A04R` keep only the level: their own engine effects (a second armour ladder,
+                // the `isr2` magic-damage ladder) are residuals of this checkpoint, recorded in the
+                // notes, not terms of the lane model.
+                Effect::Level { target, key, ability, level } => {
+                    state.spell_ability_levels.entry(key).or_default().insert(ability, level);
+                    if let Body::Lane(index) = target {
+                        if let Some(row) = state.line.get_mut(index) {
+                            if ability == crate::spell::A04M {
+                                row.a04m = level.max(0) as u32;
+                            } else if ability == crate::spell::A11S {
+                                row.a11s = i64::from(level).max(0);
+                            }
+                        }
+                    }
+                }
+                // FOUNDATION checkpoint 27: a `metamorphosis` cast swapped the body's type. The
+                // episode keeps the form and presents it until it expires (or for good, when the
+                // row's `ahdu` is 0 - `MorphForm::until` is then `None`).
+                Effect::Morph { key, from, to, until, .. } => {
+                    state.spell_morphs.insert(key, crate::spell::MorphForm { type_id: to, back_to: from, until });
+                }
+                // `UnitRemoveBuffs(u, false, true)`: the landed negative buffs go, a lane row's
+                // `A0VF` stun with them; a bolt still in flight lands afterwards.
+                Effect::Unbuff { target, key, negative: true, .. } => {
+                    if let Some(m) = state.spell_buffs.get_mut(&key) {
+                        m.retain(|_, b| !(b.kind.negative() && b.from <= now));
+                    }
+                    if let Body::Lane(index) = target {
+                        if let Some(row) = state.line.get_mut(index) {
+                            row.a11y.stunned_until = row.a11y.stunned_until.min(now);
+                        }
+                    }
+                }
+                other => state.spell_errors.push(format!("{label}: unapplied {other:?}")),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoints 15-16: run the attacker type's own on-attack handler (`tLt`
+    /// `:70779` via `ILt` `:85273-:85278`) in the map interpreter. Returns true when the handler
+    /// ran to completion on modelled natives, so the caller skips the fixed `SKILL_ROWS` proc; a
+    /// path that reaches an unmodelled native is rolled back (counted in `spell_rollbacks`) and
+    /// the fixed proc runs as before.
+    pub(crate) fn spell_on_attack(
+        &mut self,
+        state: &mut EpisodeState,
+        army_index: usize,
+        target: crate::spell::Body,
+        hits: &mut BTreeMap<usize, f64>,
+        now: f64,
+    ) -> bool {
+        use crate::spell::Effect;
+        if state.config.profile != "autonomous" {
+            return false;
+        }
+        let map = self.map;
+        let Ok(layer) = map.spell_layer() else {
+            return false;
+        };
+        let raw = state.army.units[army_index].raw.clone();
+        // FOUNDATION checkpoint 27: an attacker in a live `metamorphosis` form is that form's type,
+        // so the map's own `tLt` lookup (`:70779`, by the attacker's type id) answers the form's
+        // handler.
+        let key = crate::spell::body_key(crate::spell::Body::Army(state.army.units[army_index].uid));
+        let raw = state.spell_morph_raw(key, &raw, now);
+        let Some(handler) = layer.handlers.get(&raw) else {
+            return false;
+        };
+        if !layer.enabled(&raw) {
+            return false;
+        }
+        // `Mto` (`:4114`) would draw the engine's `GetRandomInt` on OI == 0; not modelled.
+        if state.shared.state() == 0 {
+            return false;
+        }
+        state.spell_mana_init(map, now);
+        state.spell_life_init(map, now);
+        let units = self.spell_world(state, Some((army_index, target)), layer, now);
+        let max_level = layer.body_ability_levels.clone();
+        let mut oi = state.shared.state();
+        let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
+        // FOUNDATION checkpoint 33: the purse a dispatch reads is the episode's own. The map's player
+        // 0 is the army's owner (`spell_world` presents it that way), so `GetPlayerState(Player(0),…)`
+        // must answer the episode's gold and lumber, and `SetPlayerState`'s write lands back on them
+        // through [`Effect::PlayerState`] in `spell_apply`.
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
+        // FOUNDATION checkpoint 35: the same presentation for the tech table. The levels the episode
+        // owns (`LevelState`: the map's own start-level function's grants plus every research the
+        // episode ran) are what `GetPlayerTechCount(Player(0), id, flag)` must answer, and a write
+        // comes back through [`Effect::Tech`].
+        for (id, level) in &state.levels.0 {
+            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        }
+        let rng = &mut state.rng;
+        let mut draw = || rng.random();
+        let dispatch = layer.on_attack(vm, &units, target, &max_level, &mut oi, now, &mut draw);
+        state.spell_dispatches += 1;
+        if let Some(native) = dispatch.unsupported {
+            *state.spell_rollbacks.entry(native).or_insert(0) += 1;
+            return false;
+        }
+        state.shared = SharedOi::new(oi);
+        if let Some(error) = dispatch.error {
+            state.spell_errors.push(format!("{raw} {} :{}: {error}", handler.name, handler.line));
+            return false;
+        }
+        if dispatch.effects.iter().any(|e| matches!(e, Effect::Damage { .. })) {
+            state.procs += 1;
+        }
+        let label = format!("{raw} {}", handler.name);
+        self.spell_apply(state, dispatch.effects, hits, now, &label, Some(army_index));
+        true
+    }
+
+    /// FOUNDATION checkpoint 16: fire the spell layer's timers and delayed point damage due by
+    /// game time `self.round_game_t0 + t`, then land their lane damage (row deaths handled as in
+    /// the attack loop). Runs before the lane attacks of the tick.
+    pub(crate) fn spell_timers(&mut self, state: &mut EpisodeState, t: f64) {
+        if state.config.profile != "autonomous" {
+            return;
+        }
+        match state.spell_vm.as_deref() {
+            Some(vm) if crate::spell::SpellLayer::pending(vm) => {}
+            _ => return,
+        }
+        let map = self.map;
+        let Ok(layer) = map.spell_layer() else {
+            return;
+        };
+        let now = self.round_game_t0 + t;
+        state.spell_mana_init(map, now);
+        state.spell_life_init(map, now);
+        let units = self.spell_world(state, None, layer, now);
+        let max_level = layer.body_ability_levels.clone();
+        let mut oi = state.shared.state();
+        let Some(arc) = state.spell_vm.as_mut() else { return };
+        let vm = std::sync::Arc::make_mut(arc);
+        // FOUNDATION checkpoint 33: the same presentation a dispatch gets (see `spell_on_attack`).
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
+        // FOUNDATION checkpoint 35: and the same tech presentation.
+        for (id, level) in &state.levels.0 {
+            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        }
+        let rng = &mut state.rng;
+        let mut draw = || rng.random();
+        let dispatch = layer.run_timers(vm, &units, now, &max_level, &mut oi, &mut draw);
+        state.shared = SharedOi::new(oi);
+        state.spell_timer_fires += u64::from(dispatch.fired);
+        for native in dispatch.rolled_back {
+            *state.spell_rollbacks.entry(format!("timer:{native}")).or_insert(0) += 1;
+        }
+        if let Some(error) = dispatch.error {
+            state.spell_errors.push(format!("timer: {error}"));
+        }
+        let mut lane = BTreeMap::new();
+        self.spell_apply(state, dispatch.effects, &mut lane, now, "timer", None);
+        let mut indices: Vec<usize> = lane.keys().copied().collect();
+        indices.sort_unstable_by(|a, b| b.cmp(a));
+        for index in indices {
+            let amount = lane[&index] * state.line[index].a11y.damage_taken(now);
+            state.combat_log.push(crate::lane::CombatHit { attacker: 0, target: index as u32, damage: amount as f32 });
+            state.line[index].hp -= amount;
+            if state.line[index].hp <= 0.0 {
+                let dead = state.line.remove(index);
+                self.lane_row_died(state, &dead, t);
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 24: run the map's own stage-spawn function for the body the episode
+    /// just brought up (`STAGES[index].spawn_fn`, `Z7F` :34047 for `n000`). `story_spawn` cannot do
+    /// it (no game clock, no VM at reset), so it leaves `spell_stage_script` and the first combat
+    /// tick spends it here - before that tick's lane attacks, so the body's script-created
+    /// `EVENT_UNIT_DAMAGED` subscription exists before any hit can land on it.
+    pub(crate) fn spell_stage_spawn(&self, state: &mut EpisodeState, t: f64) {
+        if state.config.profile != "autonomous" {
+            return;
+        }
+        let Some(index) = state.spell_stage_script else {
+            return;
+        };
+        if !(0..14).contains(&state.story_stage) || state.story_stage as usize != index || state.story_pending >= 0 {
+            return;
+        }
+        let map = self.map;
+        let Ok(layer) = map.spell_layer() else {
+            return;
+        };
+        state.spell_stage_script = None;
+        let now = self.round_game_t0 + t;
+        state.spell_mana_init(map, now);
+        state.spell_life_init(map, now);
+        let units = self.spell_world(state, None, layer, now);
+        let max_level = {
+            let mut m = layer.body_ability_levels.clone();
+            m.insert(crate::spell::A04Q, crate::story::A04Q_LEVELS as i32);
+            m
+        };
+        let mut oi = state.shared.state();
+        let Some(arc) = state.spell_vm.as_mut() else {
+            return;
+        };
+        let vm = std::sync::Arc::make_mut(arc);
+        let rng = &mut state.rng;
+        let mut draw = || rng.random();
+        let dispatch = layer.run_stage_spawn(layer.caps, vm, &units, &max_level, index, &mut oi, now, &mut draw);
+        state.shared = SharedOi::new(oi);
+        if let Some(native) = dispatch.unsupported {
+            *state.spell_rollbacks.entry(format!("stage-spawn:{native}")).or_insert(0) += 1;
+            return;
+        }
+        if let Some(error) = dispatch.error {
+            state.spell_errors.push(format!("stage {index} spawn: {error}"));
+            return;
+        }
+        let mut lane = BTreeMap::new();
+        self.spell_apply(state, dispatch.effects, &mut lane, now, "stage spawn", None);
+        if !lane.is_empty() {
+            state.spell_errors.push(format!("stage {index} spawn: damage to the lane"));
+        }
+        // Did the script actually register a damage subscription on the body it created?
+        let key = crate::spell::stage_body_key(index);
+        let mut subscribed = false;
+        if let Some(vm) = state.spell_vm.as_deref() {
+            if let Some(&handle) = vm.host_units.get(&key) {
+                subscribed = !crate::jass_vm::Exec::unit_triggers(vm, handle, layer.damaged).is_empty();
+            }
+        }
+        state.spell_stage_subscribed = subscribed;
+    }
+
+    /// FOUNDATION checkpoint 24: fire the live stage body's `EVENT_UNIT_DAMAGED` subscription - the
+    /// one its own spawn function registered on that exact handle (`Z7F` :34055,
+    /// `TriggerRegisterUnitEvent` :4166-) - with the hit's amount and the attacking army unit as the
+    /// damage source. It runs before the hit is applied, the way the engine's damage event does.
+    ///
+    /// A dispatch that reaches an unmodelled native is rolled back as always and counted under
+    /// `stage:<native>`; its effects are applied through `spell_apply`, and a damage they deal to the
+    /// stage does not open a second event (`spell_stage_event_open`).
+    pub(crate) fn spell_stage_damaged(&self, state: &mut EpisodeState, source: Option<usize>, amount: f64, now: f64) {
+        if state.config.profile != "autonomous" || state.spell_stage_event_open || !state.spell_stage_subscribed {
+            return;
+        }
+        if !(0..14).contains(&state.story_stage) || state.story_pending >= 0 {
+            return;
+        }
+        let map = self.map;
+        let Ok(layer) = map.spell_layer() else {
+            return;
+        };
+        let index = state.story_stage as usize;
+        let attacker = source.and_then(|i| state.army.units.get(i).map(|u| u.uid));
+        state.spell_mana_init(map, now);
+        state.spell_life_init(map, now);
+        let units = self.spell_world(state, None, layer, now);
+        let max_level = {
+            let mut m = layer.body_ability_levels.clone();
+            m.insert(crate::spell::A04Q, crate::story::A04Q_LEVELS as i32);
+            m
+        };
+        let mut oi = state.shared.state();
+        let Some(arc) = state.spell_vm.as_mut() else {
+            return;
+        };
+        let vm = std::sync::Arc::make_mut(arc);
+        let rng = &mut state.rng;
+        let mut draw = || rng.random();
+        let Some(stage) = crate::spell::SpellLayer::body_handle(vm, &units, crate::spell::stage_body_key(index)) else {
+            return;
+        };
+        let mut attacker_handle = None;
+        if let Some(uid) = attacker {
+            attacker_handle = crate::spell::SpellLayer::body_handle(vm, &units, crate::spell::body_key(crate::spell::Body::Army(uid)));
+        }
+        let ctx = crate::jass_vm::EventCtx {
+            trigger_unit: Some(stage),
+            damage: amount as f32,
+            damage_source: attacker_handle,
+            ..Default::default()
+        };
+        let dispatch = layer.on_unit_event(layer.caps, vm, &units, &max_level, stage, layer.damaged, ctx, &mut oi, now, &mut draw);
+        state.shared = SharedOi::new(oi);
+        state.spell_stage_events += 1;
+        if let Some(native) = dispatch.unsupported {
+            *state.spell_rollbacks.entry(format!("stage:{native}")).or_insert(0) += 1;
+            return;
+        }
+        if let Some(error) = dispatch.error {
+            state.spell_errors.push(format!("stage damage event: {error}"));
+            return;
+        }
+        state.spell_stage_event_open = true;
+        let mut lane = BTreeMap::new();
+        self.spell_apply(state, dispatch.effects, &mut lane, now, "stage event", source);
+        state.spell_stage_event_open = false;
+        if !lane.is_empty() {
+            state.spell_errors.push("stage damage event: damage to the lane".to_owned());
+        }
+    }
+}

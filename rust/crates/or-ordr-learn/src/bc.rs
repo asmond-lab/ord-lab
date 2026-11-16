@@ -387,7 +387,7 @@ impl TimelineBuckets {
 
 /// Maps a replay order rawcode to a simulator action token.
 ///
-/// The table is the shop the map itself gates (`or-ordr-core/src/env.rs::build_mask_with`): the
+/// The table is the shop the map itself gates (`or-ordr-core/src/env/mask.rs::build_mask_with`): the
 /// cheap gamble item `h06F` is `buy_h06f`, the four gamble tiers are `gamble_h06B`/`h06C`/`h06D`/
 /// `h069`, the high shop is `buy_h0az`, the ticket `h0AW` is `buy_h0aw`, the trait purchase is
 /// `buy_h0al`, and any research id `R###` is `research:R###`.

@@ -1,0 +1,448 @@
+//! The world view a handler sees: [`Body`], [`WorldUnit`], [`Effect`], the [`WorldHost`]
+//! struct, and the body/lane keys effects address units by.
+
+use super::*;
+
+/// Which simulated body a world unit is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Body {
+    Army(u32),
+    Lane(usize),
+    Stage,
+}
+
+/// One unit as the episode presents it to a handler.
+#[derive(Debug, Clone)]
+pub struct WorldUnit {
+    pub body: Body,
+    /// Stable VM identity (see [`body_key`]; lane rows key by their spawn id).
+    pub key: u64,
+    pub type_id: i32,
+    pub owner: i32,
+    pub x: f32,
+    pub y: f32,
+    pub facing: f32,
+    pub life: f32,
+    pub max_life: f32,
+    /// Whether `life`/`max_life` are modelled (lane rows, the stage, non-hero army units with a
+    /// known pool); a life read of any other unit is unmodelled.
+    pub life_known: bool,
+    pub abilities: BTreeMap<i32, i32>,
+    /// `utyp` classification words (`ancient`, `mechanical`, ...) plus `hero` for hero types.
+    pub classes: BTreeSet<String>,
+    /// Current and maximum mana when the episode models this body's pool (non-hero army units),
+    /// `None` otherwise (a read is then unmodelled).
+    pub mana: Option<(f32, f32)>,
+    /// Dummy-cast buffs active on this body, by buff id (0 = a stun with no `abuf`). Readable ids
+    /// are also in `abilities`.
+    pub buffs: BTreeMap<i32, Buff>,
+    /// FOUNDATION checkpoint 18: a hero body's level and current STR/AGI/INT (the level's natural
+    /// attribute plus permanent script changes, `hero::HeroStats::attribute`); `None` otherwise.
+    pub hero: Option<(i32, [i64; 3])>,
+    /// FOUNDATION checkpoint 26: the body's current order as the port can claim it
+    /// (`GetUnitCurrentOrder`, common.j :19184).
+    ///
+    /// `Some(id)` is the order the engine holds for this body *as far as the port can establish it*:
+    /// the last order the script itself wrote to it (851993 `holdposition`), or 0 when it has
+    /// written none. 0 is not a placeholder: the port issues no attack order to a body - its lane
+    /// and stage attacks are the engine's auto-acquired attack - and the engine answers 0 for a unit
+    /// attacking on acquisition (`engine-external:hive-getunitcurrentorder`: the thread's own test
+    /// prints `GetUnitCurrentOrder(GetAttacker())` inside `EVENT_PLAYER_UNIT_ATTACKED` and gets 0;
+    /// the same thread, and Hive 84533, also give 0 for a unit with no order at all).
+    ///
+    /// `None` means the port cannot claim one: an army body the episode is walking under the
+    /// player's own order (the engine would answer that order's id, `move` 851986 or `smart`
+    /// 851971), or a lane row, whose walk is the lane model rather than an order. A read of such a
+    /// body stays unmodelled instead of answering a value the port does not hold.
+    pub order: Option<i32>,
+    /// FOUNDATION checkpoint 22: the unit's `SetUnitUserData` slot (common.j :19417: "This value is
+    /// not used by any standard mechanisms in Warcraft III nor in the blizzard.j"), as the episode
+    /// last saw it. A write during a dispatch comes back as [`Effect::UserData`].
+    pub user_data: i32,
+    /// FOUNDATION checkpoint 26: the body's acquisition range (`GetUnitAcquireRange`, common.j
+    /// :17065), the type's own `uacq` or its base weapon row ([`crate::episode::MapData::spell_acquire_range`]).
+    /// `None` when neither carries it (a weaponless base such as `ewsp`, which is what every script
+    /// dummy is), so the read stays unmodelled instead of guessing.
+    pub acquire_range: Option<f32>,
+    /// FOUNDATION checkpoint 22: the type's own `umvs` movement speed (`war3map.w3u"), `None`
+    /// when the type does not override it - then the base SLK row the .w3x does not carry decides
+    /// the speed. Checkpoint 34 carries that row ([`SpellLayer::speeds`], the parent's
+    /// `UnitBalance.slk` `spd`) and answers it under [`Caps::speed_base`]; a parent outside the 16
+    /// base rows still rolls back instead of guessing.
+    pub move_speed: Option<f32>,
+    /// FOUNDATION checkpoint 28: the body's propulsion window in **radians**, the unit of
+    /// `GetUnitPropWindow` (common.j :17073-:17079). It is the type's own `war3map.w3u` `uprw`
+    /// (degrees) or its parent's `propWin` ([`crate::unit::BASE_PROP_WINDOW_ROWS`]) - both degrees,
+    /// converted at the read - and the episode's last `SetUnitPropWindow` write wins over it
+    /// ([`Effect::PropWindow`]). The map itself uses the value as a per-unit busy flag: it writes
+    /// 64° while a scripted animation runs and tests `*bj_RADTODEG != 64.` before starting one.
+    pub prop_window: Option<f32>,
+    /// FOUNDATION checkpoint 29: the body's **default** propulsion window in **degrees**, the unit
+    /// `GetUnitDefaultPropWindow` (common.j :17098-:17108) answers: the type's own `uprw`, else the
+    /// parent's `propWin`, with no script write applied (that is [`WorldUnit::prop_window`]).
+    /// Nothing in this script reads it; it is carried so the native answers the row instead of
+    /// staying half-modelled. See [`Caps::default_values`].
+    pub prop_window_default: Option<f32>,
+}
+
+/// Handlers whose dispatch never reached an unmodelled native over the sample
+/// (`tests::sampled_dispatch_is_clean_for_exactly_these_handlers`: 100 attacks on a lane row and 100
+/// on the stage, each at initial and at full army mana, timers run 30 s after each), measured under
+/// [`LAYER_CAPS`]. With the statically complete handlers these are the handlers the episode
+/// dispatches. A handler outside the set keeps its fixed `SKILL_ROWS` proc for every attack: falling
+/// back only on the attacks whose path rolled back would make the fallback conditional on the
+/// handler's own draws (a proc branch that rolls back re-rolls the fixed proc, squaring its chance).
+///
+/// Checkpoint 16 measured this set under `Caps::PINNED` (54). Checkpoint 22 measured it again under
+/// `Caps::CP22` and found 73: the 19 added by the unit-event and body-state natives are `h01Y`,
+/// `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04I`, `h04U`, `h05D`, `h077`, `h07I`, `h07R`,
+/// `h08I`, `h09X`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`. Checkpoint 23 measured it under `Caps::CP23`
+/// (which the layer dispatched with up to checkpoint 24) and found 78: `H093`, `H0BV`, `h08P`,
+/// `h09Q` and `h0CM` are the five the trigger-object answers and `IsUnitOwnedByPlayer` added.
+/// Checkpoint 24 re-measured under `Caps::CP24` and found the same 78: the stage-script answers
+/// (`CreateUnit` of a stage body, `A904`/`A04Q` on one, `GetPlayerController`) are not on any
+/// on-attack handler's path, so the batch's value is the stage body's real subscription, not more
+/// dispatched handlers. Checkpoint 25 re-measured under `Caps::CP25` and found **80**: the order-id
+/// arms close every `OrderId` rollback the sample used to hit, and the by-id decoder (which now
+/// names the ids the script itself computed, not just the six registered engine orders) lets two
+/// more handlers finish - `H0CL` and `h00U`, both of which ride the `frostarmor`/`bloodlust` by-id
+/// casts the port already models. Every other handler that names a checkpoint-25 native still
+/// reaches a native the port does not model (`GetUnitCurrentOrder` of a body, an attribute-bonus
+/// read, an unmodelled dummy base), so it stays out. Checkpoint 26 re-measured under `Caps::CP26`
+/// and found **81**: the body's current order (`GetUnitCurrentOrder` of an army body) and its
+/// acquisition range (`GetUnitAcquireRange`, the read on the next line of `fPt` :5224) close every
+/// rollback of that pair - `h09V` is the one handler they finish. The eleven handlers that name the
+/// pair but still roll back (the metamorphosis family) move far further than before - `F0t` :11068
+/// from 0 to 360 of 400, `sGo` from 0 to 336, `Lbt` :19433 and `Lit` from 0 to 200 - and stop at the
+/// next real model: the body's own `IssueImmediateOrder(u,"metamorphosis")`, a unit replacement.
+/// Checkpoint 27 modelled that replacement (the `AEme` row's other form, its `ahdu` duration and
+/// its `amcs` cost) and re-measured under `Caps::CP27`, finding **82**: `H091` (`Lbt` :19433) is the
+/// one handler the cast finishes - its every rollback was `IssueImmediateOrder metamorphosis`.
+/// Every other handler that named the cast moves deeper but still stops on something else: `H09E`
+/// (`Qat` :25178) 140 -> 280 on `GetHeroStr with bonuses` and `UnitAddAbility A0CH on a dummy`,
+/// `H0B2` (`UxF` :30838) 176 -> 193 on a timer's `GetUnitMoveSpeed`/null location, `H0BL` (`g6o`
+/// :52419) now runs its cast branch and stops on `GetItemCharges`, and the four `xPF` :76810 bodies
+/// (`H0BD`/`H0BE`/`H0BZ`/`H0C0`) reach their post-cast `TriggerExecute` machine, whose timers hit
+/// `BlzPauseUnitEx of a world unit` and `UnitAddAbility A16L on a dummy`. The census no longer
+/// names the metamorphosis order at all. Checkpoint 28 answered two natives and re-measured under
+/// `Caps::CP28`, finding **84**: `H05N` and `H0A5` (one `lWF` :58764 body, whose only rollback was
+/// `MathRound of an exact half` in a timer) are the two the `MathRound` tie finishes. Two things
+/// left the census without finishing a handler - the prop window (H090 0 -> 270, h02U 0 -> 310,
+/// h03L 0 -> 360, h0CI 0 -> 284) and the tie itself (h032, h040, h09Y stop on a dummy base they had
+/// never reached) - which is the same *depth* shape the earlier checkpoints recorded. Checkpoint 29
+/// answered the default-value pair, the three level-carrying row writes on a body (`A04P`, `A04R`,
+/// `A11S`) and a body's `PauseUnit`/`BlzPauseUnitEx`, and re-measured under `Caps::CP29`, finding
+/// **92**: `h012`, `h058`, `h07Z` (their only stop was a body's pause), `h06T` (`A04R`), `h07L`
+/// (`A04R`), `h07J` and `h08G` (`A11S`), and `h0BF` are the eight. Nothing dropped.
+/// Checkpoint 30 answered the hero base's `targType` (`Hvwd`), the bear-form pair's two level natives
+/// (`UnitRemoveAbility`, `IncUnitAbilityLevel`) with the four rows they level, and the `AUin` point
+/// cast, and re-measured under `Caps::CP30`, finding **146**: `H08E`, `H097`, `H098`, `H09B`, `H09I`,
+/// `H0B1`, `H0BD`, `H0BE`, `H0BK`, `H0BX`, `H0BY`, `H0BZ`, `H0C0`, `h01V`, `h02A`, `h02B`, `h02C`,
+/// `h02W`, `h02Z`, `h030`, `h035`, `h03A`, `h03L`, `h03O`, `h03V`, `h041`, `h047`, `h048`, `h04G`,
+/// `h059`, `h05C`, `h05F`, `h06U`, `h06V`, `h081`, `h08F`, `h09J`, `h09U`, `h0A1`, `h0BB`, `h0BM` are the
+/// 41 the batch finishes, and nothing dropped; the dummy-facing lever (§4) then adds `h087` and
+/// `h0B7`, for **148** (probe run 43730492143). The checkpoint-29 column of the same run reads 105,
+/// not checkpoint 29's 92: the ability tables (`casts`, `dummy_kits`, the presented `uabi`) are not
+/// behind a [`Caps`] field - the shape checkpoint 17's four bases also had - so the 34 dummy types
+/// whose only ability is an `AUin` row open under every configuration, and the 13 handlers that
+/// column gains (`H08Y`, `H09G`, `H09H`, `h01Q`, `h032`, `h046`, `h04E`, `h08Q`, `h09Y`, `h0A0`,
+/// `h0A3`, `h0CD`, `h0CK`) are the ones whose dummy the table now admits. The set is pinned exactly because that is a measurement, not an assumption.
+/// Checkpoint 31 answered a world body's `berserk` cast (`Absk`), an `AOae` aura row on a script
+/// dummy (an area the lane walk reads) and the `stop` order, and re-measured under `Caps::CP31`,
+/// finding **153**: `h03B` (`CBt` :7739, `A06N`), `h03Z` (`tht` :70912, `A0GF`), `h09M` (`t1o`
+/// :70129) and `h0CE` (`F1o` :11114) (both `A109`) are the four the aura finishes, and `h02E`
+/// (`Mjo` :20743) is the one `stop` finishes. Nothing dropped. The handlers the same levers moved
+/// deeper rather than finishing are the depth shape every checkpoint since 25 recorded: `h02U`
+/// (`wAF` :74534) 346 -> 346 but its 54 failures are now the timer's `SetUnitX of a world unit`
+/// instead of the berserk order, `H090` (`xpF` :77495) 306 -> 346 likewise, `h0AV` (`XHt` :32906)
+/// 174 -> 200 on `dreadlordinferno out of range`, `H095` (`Eht` :10670) 166 -> 364 on
+/// `IsUnitInRangeLoc`, `H09E` (`Qat` :25178) 280 -> 348 on `GetHeroStr with bonuses`, and `h03N`
+/// (`p6o` :64034) 180 -> 200 on `A0GN`, the `AHad` armour aura the dummy still carries. Two aura
+/// carriers stay refused for a reason this checkpoint could not close: `h00P` (`OYo` :22944,
+/// `e00K`) and `h02P` (`oYo` :63034, `e03Y`) create the carrier with **no timed life**, and the
+/// script can still remove such a unit later (57 `RemoveUnit` sites, several on stored handles), so
+/// the port refuses instead of giving it an unbounded area.
+/// Checkpoint 32 answered `IsUnitInRangeLoc` (the collision term included), the three hero attribute
+/// reads with `includeBonuses`, and the creation of a dummy whose kit carries an order-only active
+/// (`e01J`'s `AHtb`/`AUcs`), and re-measured under `Caps::CP32`, finding **166**: `H095` (`Eht`
+/// :10670) is the one `IsUnitInRangeLoc` finishes (its 36 rollbacks were the flying dummy's 60-unit
+/// test); `H09A`/`H0AY` (`XOo` :33047, a timer), `H09D` (`vat` :74001), `H09E` (`Qat` :25178),
+/// `H0AB` (`gJF` :52632) and `H0AE` (`PJF` :24130) are the six hero-bonus reads; and `h03M` (`J4o`
+/// :16644), `h03Y`/`h076` (`fvo` :52165), `h05I` (`Oio` :23399), `h0A6` (`tmF` :71034) and `h0BC`
+/// (`nAF` :61401) are the six handlers whose only rollback was the `e01J` creation. `h029` (`ioF`
+/// :55337) does **not** finish: it is one of the two `e01J` sites that order the dummy, and its
+/// `carrionswarm` is now refused at the order (`timer:IssuePointOrderLoc carrionswarm on an ability
+/// the port does not model`), which is the honest place to stop rather than dropping a 6000-damage
+/// wave. Nothing dropped, and the checkpoint-31 column of the same run still reads 153, so every new
+/// answer is behind its own [`Caps`] field.
+/// Checkpoint 33 answered the player-state pair (`GetPlayerState`/`SetPlayerState` over the two money
+/// counters), a runtime `UnitAddAbility` of an order-only row on a dummy, and made a null location
+/// read as the map origin, and re-measured under `Caps::CP33`, finding **168**: `h0AC` (`Gso` :14248)
+/// is the one handler whose only rollback was `GetPlayerState` (:14264, the attacker's lumber), and
+/// `H08Z` (`KtF` :18790) the one whose dummy is given `A0UE` - an `AHtb` row, already an order-only
+/// base, but written by `UnitAddAbility` instead of carried in `uabi`, which is the write this
+/// checkpoint admits. Nothing dropped. The other handlers the three answers move are the depth shape
+/// every checkpoint since 25 recorded: `h04Q` (`oGt` :62764) now stops at `GetItemCharges` (:61557),
+/// `H0B2`/`H0B3` (`UxF` :30838, `cxF` :38588) at a `GetUnitMoveSpeed` of a type with no `umvs`,
+/// `h04B` (`FFF` :11827) at `SetUnitMoveSpeed` and the `h0BH` dummy, and `h06A` (`typF` :78547) at the
+/// `e0MB` dummy its timer creates.
+/// Checkpoint 37 answered `SetUnitX`/`SetUnitY` of an **army body** (`Caps::body_motion`), the two
+/// ladder rows `lEt`/`HEt` stack and the `Aegr` row `OUt` stacks (`Caps::lane_stacks`), and two
+/// presentation natives (`BlzSetUnitFacingEx`, `SetUnitLookAt`/`ResetUnitLookAt`,
+/// `Caps::facing_ex`/`Caps::unit_look`), and re-measured under `Caps::CP37`, finding **194**:
+/// `h09N` (`lgt` :58959), `h09W` (`Ogo` :23368), `h0A2` (`X3o` :32699) and `h0CB` (`vFo` :73681) are
+/// the four the body's move finishes (the first three were 308/396/368 of 400 and `h0CB` 0, each
+/// stopping on that one native), `h031` (`kWo` :56723), `h03X` (`gRo` :52948), `h05E` (`DBt` :9015),
+/// `h07M`/`h0BW` (`Qko` :25346) and `h0AD` (`pko` :64648) the six the `A04N`/`A04O`/`A04Q` writes
+/// finish, and `h057` (`AiF` :6263) the one the bone-look pair finishes. Nothing dropped. The
+/// handlers the same levers moved deeper rather than finishing are the depth shape every checkpoint
+/// since 25 recorded: `h06H` (`rTt` :68504) 0 -> 0, now on `IssueTargetOrder attack to a world unit`
+/// and `KillUnit of a world unit` instead of the move; `h067` (`vUF` :73878) 274 -> 356 and `h0AF`
+/// 275 -> 357 on the `h04O`/`h088` dummies their timers create; and `H090` (`xpF` :77495) /
+/// `h02U` (`wAF` :74534) still 346, their 54 rollbacks now the same timer's `SetUnitX on a lane
+/// body` (a lane row walks a one-number track, so the write stays refused).
+pub const SAMPLED_CLEAN: [&str; 194] = [
+    "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09G",
+    "H09H", "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX",
+    "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h025", "h026",
+    "h028", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
+    "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03O",
+    "h03S", "h03U", "h03V", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E", "h04F", "h04G", "h04H", "h04I",
+    "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D", "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N",
+    "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N", "h07R", "h07Z", "h081", "h085",
+    "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U", "h09V", "h09W",
+    "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI",
+    "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CA", "h0CB", "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM", "h0CP",
+];
+
+/// What a handler did to the simulated world, in call order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Raw `UnitDamageTarget`/`UnitDamagePoint` amount with its JASS attack and damage types
+    /// (`ConvertAttackType(n)` / `ConvertDamageType(n)`).
+    Damage { target: Body, amount: f32, attack: i32, damage: i32 },
+    /// A world unit's ability level after an `UnitAddAbility`/`SetUnitAbilityLevel`. `key` is the
+    /// body's world key, so the episode can keep the level per body
+    /// (`EpisodeState::spell_ability_levels`) and present it to a later read; the lane-row arms
+    /// additionally land it on the row's own field where the row has one (`A04M` `a04m`, `A11S`
+    /// `a11s`). FOUNDATION checkpoint 29 widened this from `A04M` alone.
+    Level { target: Body, key: u64, ability: i32, level: i32 },
+    /// A world unit's mana after `SetUnitState(u, UNIT_STATE_MANA, v)` (clamped to [0, max]).
+    Mana { target: Body, value: f32 },
+    /// A lane body's life after `SetUnitState(u, UNIT_STATE_LIFE, v)` (not damage: no armour, no
+    /// damage-taken factor; clamped to [0, max life]).
+    Life { target: Body, value: f32 },
+    /// A dummy cast landed a buff (FOUNDATION checkpoint 17); `id` 0 is an unnamed stun.
+    Buff { target: Body, key: u64, id: i32, buff: Buff },
+    /// `UnitRemoveBuffs(u, positive, negative)`.
+    Unbuff { target: Body, key: u64, positive: bool, negative: bool },
+    /// FOUNDATION checkpoint 26: `IssueImmediateOrder(u,"holdposition")` on a world body. The
+    /// order becomes the body's current order (that is what `fPt` :5224 then reads back, and why a
+    /// body that has been held answers `holdposition` to a later `GetUnitCurrentOrder`). It changes
+    /// no number the episode simulates: the port models no chase for a body, and a body holding
+    /// position still attacks a target in range, which is the lane attack the port already runs.
+    Order { target: Body, key: u64, id: i32 },
+    /// FOUNDATION checkpoint 27: `IssueImmediateOrder(u,"metamorphosis")` on a world body swapped
+    /// the body's type to `to` (an `AEme` level's other form) until `until` (`None` = until the
+    /// ability is used again). The episode keeps it as [`MorphForm`] and presents that type - its
+    /// abilities, classes, pools, speed, acquisition range and on-attack handler - while it is live.
+    Morph { target: Body, key: u64, from: i32, to: i32, until: Option<f64> },
+    /// FOUNDATION checkpoint 22: `SetUnitUserData(u, value)` on a world body. It changes no unit
+    /// number (common.j :19417), but the map uses the slot as an array index (the 13 damage meters
+    /// of checkpoint 20), so the episode keeps it per body key.
+    UserData { target: Body, key: u64, value: i32 },
+    /// FOUNDATION checkpoint 28: `SetUnitPropWindow(u, radians)` on a world body. The engine keeps
+    /// the value as the unit's own propulsion window, so the episode keeps it per body key and a
+    /// later `GetUnitPropWindow` answers it. The map writes 64° through `SetUnitPropWindowBJ` as a
+    /// busy flag (`:7755` and 7 more).
+    PropWindow { target: Body, key: u64, value: f32 },
+    /// FOUNDATION checkpoint 31: a script dummy carrying an [`AURA_BASE`] row. The dummy stands at
+    /// `source`'s point for its timed life, so the episode keeps the area and lands its movement
+    /// delta on whatever is inside it while it lasts. `unit` is the dummy's identity (its index in
+    /// the VM's append-only unit list), so a later presentation of the same dummy replaces it.
+    Aura { unit: u64, source: AuraSource },
+    /// FOUNDATION checkpoint 33: `SetPlayerState(player, state, value)` on one of the two money
+    /// counters. The VM's store already holds the write (`VmState::player_states`), so later reads in
+    /// the same dispatch see it; this carries it to the episode, which mirrors it on the purse it
+    /// owns (`Player(0)`, [`Body::Army`]'s owner) and ignores a write to any other player's purse
+    /// (the map's own computer players, whose gold no episode number reads).
+    PlayerState { player: i32, state: i32, value: i32 },
+    /// FOUNDATION checkpoint 36: `SetUnitFacing`/`SetUnitFacingTimed` on a world body - the body's
+    /// facing in degrees (`Effect::PropWindow`'s sibling). The host's own table already answers the
+    /// rest of the dispatch; this carries the write to the episode, which keeps it per body key so a
+    /// later dispatch presents the body facing what the script set.
+    Facing { target: Body, key: u64, value: f32 },
+    /// FOUNDATION checkpoint 37: `SetUnitX`/`SetUnitY` on an **army body** - the body's coordinate
+    /// after the write (`x` and `y` are both carried, because each native writes one number and the
+    /// other is the body's own). The map's effect machines move the unit they attack or animate with
+    /// (`cFo` :37719 steps the attacker 200 units behind its target, `OZf`-family timers walk it, and
+    /// `rTt` :68534 moves it 300 units off its target before re-ordering the attack), which is real
+    /// motion in the engine: the episode moves the unit's own station, so the next dispatch presents
+    /// and reads the body where the script put it. A lane row and the stage keep refusing the write
+    /// ([`Caps::body_motion`]).
+    Position { target: Body, key: u64, x: f32, y: f32 },
+    /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write - the player's level in an
+    /// upgrade. The VM's store already holds it (`VmState::player_techs`), so a later read in the same
+    /// dispatch sees it; this carries it to the episode, which mirrors a write to `Player(0)` (the
+    /// army's owner, whose upgrade levels the episode already tracks as the attack-damage table it
+    /// owns - `EpisodeState::levels`) and ignores a write to any other player's table (the map's own
+    /// stage and lane players).
+    Tech { player: i32, upgrade: i32, level: i32 },
+}
+
+/// The episode side of the bridge.
+pub struct WorldHost<'w> {
+    pub units: &'w [WorldUnit],
+    /// Max level per ability a handler may write (`alev`).
+    pub max_level: &'w BTreeMap<i32, i32>,
+    pub effects: Vec<Effect>,
+    /// Point-damage hits on army units: the port has no army hit points.
+    pub dropped_army_hits: u32,
+    /// `IsUnitType` enum values (`UNIT_TYPE_*` globals) to classification words.
+    pub unit_types: &'w BTreeMap<i32, &'static str>,
+    /// Dummy types a handler may create (inert: see `MapData::spell_inert`).
+    pub inert: &'w BTreeSet<i32>,
+    /// The engine's own random stream (`GetRandomReal`), a uniform draw in [0, 1).
+    pub rng: &'w mut dyn FnMut() -> f64,
+    /// Mana written during this dispatch, by unit key (later reads see it).
+    pub mana_set: BTreeMap<u64, f32>,
+    /// Lane life written during this dispatch, by unit key.
+    pub life_set: BTreeMap<u64, f32>,
+    /// Castable dummy abilities (`SpellLayer::casts`).
+    pub casts: &'w BTreeMap<i32, CastSpec>,
+    /// Dummy types that come with castable abilities (`SpellLayer::dummy_kits`).
+    pub kits: &'w BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 27: the `AEme` rows a body's own abilities can name
+    /// (`SpellLayer::morphs`).
+    pub morphs: &'w BTreeMap<i32, MorphSpec>,
+    /// FOUNDATION checkpoint 31: the `Absk` rows a body's own abilities can name
+    /// (`SpellLayer::berserks`).
+    pub berserks: &'w BTreeMap<i32, BerserkSpec>,
+    /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
+    /// (`SpellLayer::auras`).
+    pub auras: &'w BTreeMap<i32, AuraSpec>,
+    /// FOUNDATION checkpoint 32: every unit type's collision size in game units
+    /// (`SpellLayer::collisions`), the radius `IsUnitInRangeLoc` adds to its distance test.
+    pub collisions: &'w BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 34: every unit type's movement speed (`SpellLayer::speeds`), the
+    /// type's own `umvs` or its parent's `UnitBalance.slk` `spd` row, the base
+    /// `GetUnitMoveSpeed` answers under [`Caps::speed_base`].
+    pub speeds: &'w BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
+    /// (`SpellLayer::order_only_kits`), and which may therefore be created without the port
+    /// being able to cast their rows ([`Caps::dummy_order_only`]).
+    pub order_only_kits: &'w BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// ([`SpellLayer::noop_kits`]), which may be created under [`Caps::dummy_noop_kit`].
+    pub noop_kits: &'w BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 32: the order string each order-only row answers
+    /// (`SpellLayer::order_only_rows`); an order naming one is refused, not answered `false`.
+    pub order_only_rows: &'w BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 35: the rawcodes the map defines as upgrades
+    /// (`SpellLayer::upgrades`). A tech read or write naming one of these is answered from the VM's
+    /// tech store; anything else keeps refusing (for a unit type the native counts units, which the
+    /// port does not hold).
+    pub upgrades: &'w BTreeSet<i32>,
+    /// FOUNDATION checkpoint 27: the own `uabi` of each morph form type, at level 1
+    /// (`SpellLayer::forms`).
+    pub forms: &'w BTreeMap<i32, BTreeMap<i32, i32>>,
+    /// Buffs landed (`Some`) or stripped (`None`) during this dispatch, by unit key and id.
+    pub buff_set: BTreeMap<u64, BTreeMap<i32, Option<Buff>>>,
+    /// FOUNDATION checkpoint 28: the value a dispatch wrote with `SetUnitPropWindow`, by unit key
+    /// (a later read in the same dispatch sees it, like `mana_set`/`life_set`).
+    pub prop_window_set: BTreeMap<u64, f32>,
+    /// FOUNDATION checkpoint 36: each world body's `SetUnitFacing`/`SetUnitFacingTimed` value, in
+    /// degrees, by world key ([`Caps::body_facing`]). The host answers the rest of the dispatch from
+    /// it and the write comes back as [`Effect::Facing`] for the next one.
+    pub facing_set: BTreeMap<u64, f32>,
+    /// FOUNDATION checkpoint 22: the `Caps` this dispatch answers under ([`LAYER_CAPS`] wins in
+    /// the episode; the checkpoint-22 tests pass [`Caps::CP22`]).
+    pub caps: Caps,
+    /// FOUNDATION checkpoint 24: the stage body whose spawn function is running. While it is
+    /// `Some(k)`, `CreateUnit(Player(5),<STAGES[k].unit>,…)` is the script creating that body and
+    /// adopts the presented one ([`stage_body_key`]) instead of making a dummy.
+    pub stage_index: Option<usize>,
+    /// FOUNDATION checkpoint 25: the ids the script can compute, decoded to their order strings
+    /// ([`SpellLayer::order_names`]).
+    pub order_names: &'w BTreeMap<i32, String>,
+}
+
+/// Targets allowed (Hive "Targets Allowed - Categorized", thread 370653) of `flags` for `t`, cast
+/// by a unit of `caster_owner` (never `t` itself: a dummy is never a world unit). `ally` is the
+/// caster owner's alliance toward `t`'s owner. Err when a flag or a class of `t` is unknown.
+pub fn targets_allow(flags: &[String], caster_owner: i32, t: &WorldUnit, ally: bool, alive: bool) -> Result<bool, String> {
+    let mut set: BTreeSet<&str> = BTreeSet::new();
+    for f in flags {
+        let f = f.trim();
+        let canon = match f {
+            "" | "_" => continue,
+            "enemy" | "enemies" => "enemy",
+            "allies" | "allied" => "allied",
+            "friend" => {
+                set.insert("allied");
+                "player"
+            }
+            "notself" => {
+                set.extend(["enemy", "neutral", "allied"]);
+                "player"
+            }
+            "air" | "ground" | "structure" | "ward" | "item" | "tree" | "wall" | "debris" | "decoration" | "bridge" | "self" | "player" | "neutral"
+            | "vulnerable" | "invulnerable" | "hero" | "nonhero" | "alive" | "dead" | "organic" | "mechanical" | "sapper" | "nonsapper" | "ancient"
+            | "nonancient" => f,
+            other => return Err(format!("targets allowed word {other}")),
+        };
+        set.insert(canon);
+    }
+    let category = |words: &[&'static str], default: &[&'static str], have: &dyn Fn(&str) -> bool| {
+        let chosen: Vec<&str> = words.iter().copied().filter(|w| set.contains(w)).collect();
+        let chosen = if chosen.is_empty() { default.to_vec() } else { chosen };
+        chosen.into_iter().any(have)
+    };
+    let targ: BTreeSet<&str> = t.classes.iter().filter_map(|c| c.strip_prefix("targ:")).collect();
+    if targ.is_empty() {
+        return Err("target's targeted-as is unknown".into());
+    }
+    let relation = if t.owner == caster_owner {
+        "player"
+    } else if ally {
+        "allied"
+    } else if (12..=15).contains(&t.owner) {
+        "neutral"
+    } else {
+        "enemy"
+    };
+    let class = |c: &str| t.classes.contains(c);
+    Ok(category(&["air", "ground", "structure", "ward", "item", "tree", "wall", "debris", "decoration", "bridge"], &["ground", "air", "structure"], &|w| targ.contains(w))
+        && category(&["self", "player", "allied", "neutral", "enemy"], &["self", "player", "allied", "neutral", "enemy"], &|w| w == relation)
+        && category(&["vulnerable", "invulnerable"], &["vulnerable"], &|w| (w == "invulnerable") == class("invulnerable"))
+        && category(&["hero", "nonhero"], &["hero", "nonhero"], &|w| (w == "hero") == class("hero"))
+        && category(&["alive", "dead"], &["alive"], &|w| (w == "alive") == alive)
+        && category(&["organic", "mechanical"], &["organic", "mechanical"], &|w| (w == "mechanical") == class("mechanical"))
+        && category(&["sapper", "nonsapper"], &["sapper", "nonsapper"], &|w| (w == "sapper") == class("sapper"))
+        && category(&["ancient", "nonancient"], &["ancient", "nonancient"], &|w| (w == "ancient") == class("ancient")))
+}
+
+/// The handle every world unit gets in the VM, keyed by its body.
+pub fn body_key(body: Body) -> u64 {
+    match body {
+        Body::Army(uid) => (1 << 40) | u64::from(uid),
+        Body::Lane(i) => (2 << 40) | i as u64,
+        Body::Stage => 3 << 40,
+    }
+}
+
+/// One stage body's key: each spawn is a new unit (`Z7F` creates one, `A1F` the next), so the
+/// index is part of the identity (FOUNDATION checkpoint 24: `CreateUnit` in the script's own spawn
+/// function interns this key).
+pub fn stage_body_key(index: usize) -> u64 {
+    body_key(Body::Stage) | index as u64
+}
+
+/// A lane row's key: its spawn id when it has one (`LaneRow::sid`), else its index.
+pub fn lane_key(index: usize, sid: u64) -> u64 {
+    if sid > 0 {
+        (4 << 40) | sid
+    } else {
+        body_key(Body::Lane(index))
+    }
+}

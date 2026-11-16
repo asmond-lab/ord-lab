@@ -1,0 +1,783 @@
+//! Reading the unpack: the id maps, the indexed rawcodes, the recipe order, the w3a parser,
+//! and the spell-spec builders that turn the ability table into `crate::spell` specs.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+// map parsing helpers
+// ---------------------------------------------------------------------------
+
+pub(crate) fn find_unpack_dir() -> Option<PathBuf> {
+    let mut starts: Vec<PathBuf> = Vec::new();
+    starts.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
+    }
+    for start in starts {
+        let mut here = start;
+        loop {
+            let candidate = here.join("waves/ordr-2331-rules/unpack");
+            if candidate.join("war3map.w3u").is_file() {
+                return Some(candidate);
+            }
+            if !here.pop() {
+                break;
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn read_id_map(script: &str, prefix: &str) -> Result<BTreeMap<u32, String>, EpisodeError> {
+    let mut out = BTreeMap::new();
+    let mut index = 0;
+    while let Some(at) = script[index..].find(prefix) {
+        let start = index + at;
+        let end = script[start..]
+            .find('\n')
+            .map(|offset| start + offset)
+            .unwrap_or(script.len());
+        let line = &script[start..end];
+        index = start + prefix.len();
+        let Some((left, right)) = line.split_once('=') else {
+            continue;
+        };
+        if !right.contains('$') {
+            continue;
+        }
+        let round: u32 = left
+            .split_once('[')
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .and_then(|(value, _)| value.trim().parse().ok())
+            .ok_or_else(|| EpisodeError::Script(format!("bad id line {line:?}")))?;
+        let hex = right.trim().trim_start_matches('$');
+        let value = u32::from_str_radix(hex, 16)
+            .map_err(|_| EpisodeError::Script(format!("bad rawcode {right:?}")))?;
+        out.insert(round, crate::unpack::jass_rawcode(value));
+    }
+    Ok(out)
+}
+
+/// Read a map array written as set name[i]=$HEX, in index order.
+pub(crate) fn read_indexed_rawcodes(script: &str, prefix: &str) -> Result<Vec<String>, EpisodeError> {
+    let mut found: BTreeMap<usize, String> = BTreeMap::new();
+    let mut index = 0;
+    while let Some(at) = script[index..].find(prefix) {
+        let start = index + at;
+        let end = script[start..]
+            .find('\n')
+            .map(|offset| start + offset)
+            .unwrap_or(script.len());
+        let line = &script[start..end];
+        index = start + prefix.len();
+        let Some((left, right)) = line.split_once('=') else {
+            continue;
+        };
+        let Some(position) = left
+            .split_once('[')
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .and_then(|(value, _)| value.trim().parse::<usize>().ok())
+        else {
+            continue;
+        };
+        let hex = right.trim().trim_start_matches('$');
+        let Ok(value) = u32::from_str_radix(hex, 16) else {
+            continue;
+        };
+        found.insert(position, crate::unpack::jass_rawcode(value));
+    }
+    Ok(found.into_values().collect())
+}
+
+pub(crate) fn recipe_script_order(script: &str) -> Result<Vec<String>, EpisodeError> {
+    let needle = "call SaveBoolean(ok,$";
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut index = 0;
+    while let Some(at) = script[index..].find(needle) {
+        let start = index + at + needle.len();
+        let rest = &script[start..];
+        let hex: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .take(8)
+            .collect();
+        index = start;
+        if hex.len() != 8 {
+            continue;
+        }
+        let ability = latin1_rawcode(&hex);
+        if seen.insert(ability.clone()) {
+            out.push(ability);
+        }
+    }
+    if out.is_empty() {
+        return Err(EpisodeError::Script("no recipe markers".to_owned()));
+    }
+    Ok(out)
+}
+
+pub(crate) type AbilTable = BTreeMap<String, (String, BTreeMap<(String, i32), AbilValue>)>;
+
+/// Highest ability level any `AHad` row in this map uses. `A0QJ` registers eleven `Had1` rows
+/// (`:85020` scales `-5 * (level - 1)` up to level 11, `:53643` caps it at 11).
+pub(crate) const MAX_ABILITY_LEVEL: i32 = 16;
+
+/// `data_skills.read_w3a`: same container as w3u plus the level word.
+pub(crate) fn parse_w3a(data: &[u8]) -> Result<AbilTable, String> {
+    let mut pos = 4usize;
+    let mut out = AbilTable::new();
+    let read_i32 = |pos: &mut usize| -> Result<i32, String> {
+        if *pos + 4 > data.len() {
+            return Err("w3a truncated".to_owned());
+        }
+        let value = i32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap());
+        *pos += 4;
+        Ok(value)
+    };
+    for _ in 0..2 {
+        let count = read_i32(&mut pos)?;
+        for _ in 0..count {
+            if pos + 8 > data.len() {
+                return Err("w3a truncated".to_owned());
+            }
+            let original = String::from_utf8_lossy(&data[pos..pos + 4]).into_owned();
+            let custom = String::from_utf8_lossy(&data[pos + 4..pos + 8])
+                .trim_end_matches('\0')
+                .to_owned();
+            pos += 8;
+            let mods = read_i32(&mut pos)?;
+            let mut fields = BTreeMap::new();
+            for _ in 0..mods {
+                if pos + 4 > data.len() {
+                    return Err("w3a truncated".to_owned());
+                }
+                let field_id = String::from_utf8_lossy(&data[pos..pos + 4]).into_owned();
+                pos += 4;
+                let kind = read_i32(&mut pos)?;
+                let level = read_i32(&mut pos)?;
+                let _unused = read_i32(&mut pos)?;
+                let value = match kind {
+                    0 => AbilValue::Int(read_i32(&mut pos)?),
+                    1 | 2 => {
+                        if pos + 4 > data.len() {
+                            return Err("w3a truncated".to_owned());
+                        }
+                        let value = f32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
+                        pos += 4;
+                        AbilValue::Real(value)
+                    }
+                    _ => {
+                        let end = data[pos..]
+                            .iter()
+                            .position(|&byte| byte == 0)
+                            .map(|offset| pos + offset)
+                            .ok_or_else(|| "w3a unterminated string".to_owned())?;
+                        let value = String::from_utf8_lossy(&data[pos..end]).into_owned();
+                        pos = end + 1;
+                        AbilValue::Str(value)
+                    }
+                };
+                pos += 4;
+                fields.insert((field_id, level), value);
+            }
+            let key = if custom.is_empty() {
+                original.clone()
+            } else {
+                custom
+            };
+            out.insert(key, (original, fields));
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn abil_value<'a>(
+    table: &'a AbilTable,
+    ability: &str,
+    field: &str,
+    level: i32,
+) -> Option<&'a AbilValue> {
+    table.get(ability)?.1.get(&(field.to_owned(), level))
+}
+
+/// FOUNDATION checkpoint 17: the castable dummy abilities (`crate::spell::CastKind`) of
+/// `war3map.w3a`. Field ids per CASC `AbilityMetaData.slk`: `Htb1` = `Awfb` `DataA`, `Ufa1`/`Ufa2`
+/// = `AUfa` `DataA`/`DataB`, `Blo1`/`Blo2` = `Ablo` `DataA`/`DataB`, `adur` `Dur`, `ahdu`
+/// `HeroDur`, `amcs` `Cost`, `aran` `Rng`, `atar` `targs`, `abuf` `BuffID`, `alev` `levels`,
+/// `aord` the order string, `amsp` the missile speed. A field the map leaves alone takes the CASC
+/// 3.0.1.24371 `AbilityData.slk` base value (`scratch/step43/wc3data/base/base_abilities.json`).
+/// FOUNDATION checkpoint 18: dummy parents whose base unit has its attacks off (CASC 3.0.1.24371
+/// `Units/UnitWeapons.slk` `weapsOn` 0, `scratch/step43/wc3data/base/base_units.json` `uaen` 0):
+/// `ewsp` (already used since checkpoint 15), `hhou`, `hbla`, `hvlt`, `ncp2`. A child with no own
+/// `uaen` keeps them off, e.g. the A11Y phase-2 dummy `h04V` (`hhou`, `uabi` `Avul,Aloc`).
+pub(crate) const UNARMED_PARENTS: [&str; 5] = ["ewsp", "hhou", "hbla", "hvlt", "ncp2"];
+pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
+    use crate::spell::{type_id, CastKind, CastLevel, CastSpec};
+    // (levels, DataA by level, DataB by level, Dur, HeroDur, Cost, Rng, targs, BuffID, Area)
+    type Base = (i32, &'static [f32], &'static [f32], f32, f32, f32, f32, &'static str, &'static str, f32);
+    const AWFB: Base = (1, &[100.0], &[0.0], 2.0, 2.0, 75.0, 800.0, "air,ground,organic,enemy,neutral", "", 0.0);
+    const AUFA: Base = (3, &[45.0], &[3.0, 5.0, 7.0, 7.0], 5.0, 5.0, 40.0, 800.0, "air,ground,friend,self,neutral", "BUfa", 0.0);
+    const ABLO: Base = (1, &[0.4], &[0.25], 60.0, 60.0, 40.0, 600.0, "air,ground,friend,organic,self,neutral", "Bblo", 0.0);
+    const ASLO: Base = (1, &[0.6], &[0.25], 60.0, 10.0, 50.0, 700.0, "air,ground,enemy", "Bslo", 0.0);
+    // FOUNDATION checkpoint 30: `AUin` (the TFT Dreadlord's Inferno) from the CASC 3.0.1.24371
+    // `AbilityData.slk` row (column set `targs`, `Cost`, `Rng`, `Area`, `Dur`/`HeroDur`, `DataA`/
+    // `DataB`/`DataC`/`UnitID`, `BuffID`), read through `docs/engine-external-evidence.md`
+    // `engine-external:inferno`: stock `ANin`/`AUin` L1 is damage 50, summon life 180, impact delay
+    // 1, stun 4 (hero 2), area 250, range 900, cost 175. The buff column is the infernal's
+    // presentation buff (`BNin`), not the stun, so the port does not read it as a buff id at all.
+    const AUIN: Base = (1, &[50.0], &[180.0], 4.0, 2.0, 175.0, 900.0, "ground,structure,debris,enemy,neutral", "", 250.0);
+    // FOUNDATION checkpoint 35: `AHtb` ("Mountain King - Thunder Bolt") from the same sheet: stock L1
+    // is damage 100, stun 5 (hero 3), cost 75, range 600, targets "air,ground,debris,enemy,neutral,
+    // organic", area `-` (0). The buff column is `BPSE`, a stock buff this map never defines and the
+    // script never names, so - like `AUin`'s `abuf` - it is not read as a buff id: the cast lands the
+    // unnamed stun (id 0) that `Awfb` lands.
+    const AHTB: Base = (3, &[100.0], &[0.0], 5.0, 3.0, 75.0, 600.0, "air,ground,debris,enemy,neutral,organic", "", 0.0);
+    // FOUNDATION checkpoint 35: `AUcs` ("Dreadlord - Carrion Swarm") from the same sheet: stock L1 is
+    // `DataA1` 75 damage, `DataB1` 300 (the maximum total), `aare` 100 widening to 300 over 800,
+    // cost 110, range 700, targets "ground,air,organic", buff `BUcs` (again a stock buff the map does
+    // not define, and no map row writes an `abuf`). Only the rows whose `Ucs1` is 0 are admitted by
+    // the host (they land nothing); the rest refuse on their damage.
+    const AUCS: Base = (1, &[75.0], &[0.0], 0.0, 0.0, 110.0, 700.0, "ground,air,organic", "", 100.0);
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        let Some(kind) = CastKind::from_base(original) else { continue };
+        let (base, fa, fb) = match kind {
+            CastKind::Firebolt => (AWFB, "Htb1", ""),
+            CastKind::FrostArmor => (AUFA, "Ufa1", "Ufa2"),
+            CastKind::Bloodlust => (ABLO, "Blo1", "Blo2"),
+            CastKind::Slow => (ASLO, "Slo1", "Slo2"),
+            CastKind::Inferno => (AUIN, "Uin1", "Uin2"),
+            CastKind::Thunderbolt => (AHTB, "Htb1", ""),
+            CastKind::CarrionSwarm => (AUCS, "Ucs1", ""),
+        };
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        let pick = |v: &[f32], l: i32| v[((l - 1).max(0) as usize).min(v.len() - 1)];
+        let levels = get("alev", 0).and_then(AbilValue::as_f64).map_or(base.0, |v| v as i32).max(1);
+        let order = get("aord", 0).map(AbilValue::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| kind.order().to_owned());
+        let missile_speed = get("amsp", 0).and_then(AbilValue::as_f64).map(|v| v as f32);
+        let levels = (1..=levels)
+            .map(|l| {
+                let targets = get("atar", l).map(AbilValue::as_str).unwrap_or_else(|| base.7.to_owned());
+                let buff = get("abuf", l).map(AbilValue::as_str).unwrap_or_else(|| base.8.to_owned());
+                let buff = buff.split(',').next().unwrap_or("").trim().to_owned();
+                let summon = get("Uin4", l)
+                    .map(AbilValue::as_str)
+                    .map(|text| text.trim().to_owned())
+                    .filter(|text| text.len() == 4)
+                    .map(|text| type_id(&text))
+                    .unwrap_or(0);
+                CastLevel {
+                    data_a: num(fa, l, pick(base.1, l)),
+                    data_b: if fb.is_empty() { 0.0 } else { num(fb, l, pick(base.2, l)) },
+                    dur: num("adur", l, base.3),
+                    hero_dur: num("ahdu", l, base.4),
+                    cost: num("amcs", l, base.5),
+                    range: num("aran", l, base.6),
+                    targets: targets.split(',').map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()).collect(),
+                    buff: if buff.len() == 4 { type_id(&buff) } else { 0 },
+                    area: num("aare", l, base.9),
+                    impact_delay: num("Uin3", l, 0.0),
+                    summon,
+                }
+            })
+            .collect();
+        out.insert(type_id(id), CastSpec { kind, order, missile_speed, levels });
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 27: every `war3map.w3a` row on the `AEme` base (`crate::spell::MORPH_BASE`),
+/// by ability id, as the layer's [`crate::spell::MorphSpec`].
+///
+/// The two forms are `Eme1@level`/`Emeu@level` (the object editor's "Data - Alternate Form Unit"/"Data
+/// - Normal Form Unit" pair), the duration is `ahdu@level` ("Duration - Hero", 0 = until re-used),
+/// the take-off hold is `adur@level` ("Duration - Normal": how long the unit stands before the swap,
+/// not how long the morph lasts) and the cost is `amcs@level`. See the checkpoint-27 block in
+/// `docs/engine-external-evidence.md`.
+pub(crate) fn spell_morphs(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::MorphSpec> {
+    use crate::spell::{type_id, MorphLevel, MorphSpec, MORPH_BASE, MORPH_ORDER};
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != MORPH_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        let level_count = get("alev", 0).and_then(AbilValue::as_f64).map_or(1, |v| v as i32).max(1);
+        let order = get("aord", 0).map(AbilValue::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| MORPH_ORDER.to_owned());
+        let levels = (1..=level_count)
+            .map(|l| {
+                // A form field is a four-character unit rawcode; anything else is 0 (no form) and the
+                // layer refuses the cast rather than guessing a type.
+                let form = |f: &str| {
+                    get(f, l)
+                        .map(AbilValue::as_str)
+                        .map(|text| text.trim().to_owned())
+                        .filter(|text| text.len() == 4)
+                        .map(|text| type_id(&text))
+                        .unwrap_or(0)
+                };
+                MorphLevel {
+                    normal: form("Eme1"),
+                    alternate: form("Emeu"),
+                    duration: num("ahdu", l, 0.0),
+                    take_off: num("adur", l, 0.0),
+                    cost: num("amcs", l, 0.0),
+                }
+            })
+            .collect();
+        out.insert(type_id(id), MorphSpec { order, levels });
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 27: the own `uabi` of every unit type an `AEme` row names, at level 1 -
+/// what a unit of that type starts with (`spell::tests::sample_world` reads a type the same way).
+/// A type the map's `war3map.w3u` does not define is left out, so a morph to it is unmodelled.
+pub(crate) fn spell_morph_forms(units: &UnitFields, morphs: &BTreeMap<i32, crate::spell::MorphSpec>) -> BTreeMap<i32, BTreeMap<i32, i32>> {
+    use crate::spell::{rawcode, type_id};
+    let mut out: BTreeMap<i32, BTreeMap<i32, i32>> = BTreeMap::new();
+    for spec in morphs.values() {
+        for level in &spec.levels {
+            for form in [level.normal, level.alternate] {
+                if form == 0 || out.contains_key(&form) {
+                    continue;
+                }
+                let Some(fields) = units.get(&rawcode(form)) else { continue };
+                let Some(FieldValue::Str(text)) = fields.get("uabi") else { continue };
+                let abilities = text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(|entry| (type_id(entry), 1))
+                    .collect();
+                out.insert(form, abilities);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) type DataSkillTables = (
+    BTreeMap<String, Vec<DataHit>>,
+    BTreeMap<String, Vec<DataAura>>,
+    BTreeMap<String, Vec<(String, DataAuraExtent, f64)>>,
+    BTreeMap<String, (i64, f64)>,
+);
+
+/// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row (the engine's Berserk), by id.
+///
+/// Field ids are `bsk1` (movement speed), `bsk2` (attack speed) and `bsk3` (damage taken); the
+/// vendored 1.31 JASS hints name all three (`ABILITY_RLF_MOVEMENT_SPEED_INCREASE_BSK1`,
+/// `..._ATTACK_SPEED_INCREASE_BSK2`, `..._DAMAGE_TAKEN_INCREASE`), and the base row's numbers are
+/// `AbilityData.slk` `Absk` `DataA1` 0.2, `DataB1` 0.5, `DataC1` 0.5 with `Dur1`/`HeroDur1` 12 and
+/// `BuffID1` `Bbsk` (the public mirror `theQuazz/wc3-devkit@d1d0ba87` this repository already cites,
+/// fetched 2026-11-16). A map row that leaves a field alone takes the base value; every map row
+/// that can be cast here writes `bsk1` and `bsk2` itself, so the base pair is a fallback rather than
+/// a live path.
+pub(crate) fn spell_berserks(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::BerserkSpec> {
+    use crate::spell::{type_id, BerserkLevel, BerserkSpec, BERSERK_BASE, BERSERK_ORDER};
+    // (levels, Dur, HeroDur, bsk1, bsk2, bsk3, BuffID)
+    const BASE: (i32, f32, f32, f32, f32, f32, &str) = (1, 12.0, 12.0, 0.2, 0.5, 0.5, "Bbsk");
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != BERSERK_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        let levels = get("alev", 0).and_then(AbilValue::as_f64).map_or(BASE.0, |v| v as i32).max(1);
+        let order = get("aord", 0).map(AbilValue::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| BERSERK_ORDER.to_owned());
+        let buff = get("abuf", 1)
+            .map(AbilValue::as_str)
+            .map(|text| text.split(',').next().unwrap_or("").trim().to_owned())
+            .map(|text| if text.len() == 4 { type_id(&text) } else { 0 })
+            .unwrap_or_else(|| type_id(BASE.6));
+        let rows = (1..=levels)
+            .map(|l| BerserkLevel {
+                move_speed: num("bsk1", l, BASE.3),
+                attack_speed: num("bsk2", l, BASE.4),
+                damage_taken: num("bsk3", l, BASE.5),
+                dur: num("adur", l, BASE.1),
+                hero_dur: num("ahdu", l, BASE.2),
+            })
+            .collect();
+        out.insert(type_id(id), BerserkSpec { order, buff, levels: rows });
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 31: the `AOae` rows a script dummy may carry as an aura, by id.
+///
+/// The map builds its aura carriers out of `AOae` rows: a `h0F5` dummy at a point, an `AOae` row
+/// written onto it, then a `UnitApplyTimedLife` (`:23556-:23558` `A0SK`, `:25216-:25218` `A0CH`,
+/// `:20659-:20661` `A0IA`, `:35187-:35189` `A14Z`, `:12759-:12762` `A0GF`, `:55213-:55215` `A0BN`,
+/// `:7766-:7768` `A06N`, `:64055-:64058` and `:64069-:64072` `A0GL`, `:23485-:23487` `A141`). What
+/// such a row is, is `AOae` (Endurance Aura): `Oae1` movement speed, `Oae2` attack speed (the
+/// wurstlang object-editing ref this repository already cites for the pair) and `aare` its area.
+/// The map's carriers are all `Oae1`-negative rows targeting enemies (`atar` `air,enemies,ground`),
+/// i.e. an area movement slow.
+///
+/// Admission is therefore narrow, and what it refuses stays refused rather than approximated:
+///
+/// * the base must be `AOae` - `AHad` (armour) and `ACac` (command) auras on a dummy stay
+///   unmodelled, because the port has no per-dummy armour/damage area term;
+/// * `Oae1` must be negative: a *buff* aura (`Oae2` positive, friends) would need the attack-speed
+///   term the lane model does not carry;
+/// * `Oae2` must be 0 (every admitted row writes it): its value is an attack-speed delta the port
+///   cannot apply;
+/// * `atar` must name `enemies` - a friendly aura is not this model.
+///
+/// The radius is `aare` at level 1, else the base row's `Area1` 900 (four of the map's carrier rows
+/// leave `aare` alone). The buff id is `abuf`, else the base `BOae`.
+pub(crate) fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraSpec> {
+    use crate::spell::{type_id, AuraSpec, AURA_BASE};
+    const BASE_AREA: f32 = 900.0;
+    const BASE_MOVE: f32 = 0.1;
+    const BASE_BUFF: &str = "BOae";
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != AURA_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        let move_speed = num("Oae1", 1, BASE_MOVE);
+        let attack_speed = num("Oae2", 1, 0.0);
+        if move_speed >= 0.0 || attack_speed != 0.0 {
+            continue;
+        }
+        let targets = get("atar", 1).map(AbilValue::as_str).unwrap_or_default();
+        if !targets.contains("enemies") {
+            continue;
+        }
+        let buff = get("abuf", 1)
+            .map(AbilValue::as_str)
+            .map(|text| text.split(',').next().unwrap_or("").trim().to_owned())
+            .map(|text| if text.len() == 4 { type_id(&text) } else { type_id(BASE_BUFF) })
+            .unwrap_or_else(|| type_id(BASE_BUFF));
+        out.insert(
+            type_id(id),
+            AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff },
+        );
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 34: dummy types whose kit carries only **stat-free** rows - type -> the
+/// rows, at level 1.
+///
+/// The map's visual-effect dummies carry an `AId1` row (the stock "Item Defense Bonus" item skill,
+/// CASC 3.0.1.24371 `AbilityData.slk` Y617: one level, `DataA1` the defense bonus) whose every
+/// level's `Idef` is **0** and whose remaining fields are attachment art (`atat` the model path,
+/// `ata0`/`ata1` the attachment points, `atac` the count). A row with no number in it does not
+/// change the unit: its only effect field is the defense bonus, and that is the stock value. The
+/// row exists to hang the art on the dummy, which is why the dummies carry it (`e0N6`'s `A106`
+/// names `AZ-Ice-Zhendi3.mdx`, `e0EB`'s `A0X5` `YellowBolt.mdx`). A type whose kit is otherwise the
+/// trivial pair (`Aloc`/`Avul`/`Amrf`) may be created with the rows recorded and read by nothing -
+/// the same no-op reading the port's inert dummies get, with the art the port does not draw.
+pub(crate) fn spell_noop_kits(
+    units: &UnitFields,
+    abilities: &AbilTable,
+    parent_of: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<i32, Vec<i32>> {
+    use crate::spell::type_id;
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
+        let parent = parent_of(raw);
+        let attacks_off = parent.as_deref().is_some_and(|p| match fields.get("uaen") {
+            Some(FieldValue::Int(0)) => true,
+            None => UNARMED_PARENTS.contains(&p),
+            _ => false,
+        });
+        if !attacks_off {
+            continue;
+        }
+        let mut kit = Vec::new();
+        let mut rows = 0;
+        let mut ok = true;
+        for ability in uabi.split(',').map(str::trim) {
+            match ability {
+                "" | "Aloc" | "Avul" | "Amrf" => {}
+                a => match abilities.get(a) {
+                    Some((base, levels)) if base == "AId1" && levels.iter().all(|((field, _), value)| field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0))) => {
+                        kit.push(type_id(a));
+                        rows += 1;
+                    }
+                    _ => ok = false,
+                },
+            }
+        }
+        if ok && rows > 0 {
+            out.insert(type_id(raw), kit);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 32: dummy types a handler may place even though their kit carries an
+/// **order-only** active the port does not model (`crate::spell::ORDER_ONLY_BASES`): type -> the
+/// rows, at level 1.
+///
+/// The map's `e01J` is the shape: `war3map.w3u` `uabi` `A0MN,A0TP,Aloc,Avul`, i.e. `A0MN` (an `AHtb`
+/// storm bolt: `Htb1` 0 damage, `adur` 2.0/`ahdu` 1.0 stun) and `A0TP` (an `AUcs` carrion swarm:
+/// `Ucs1` 6000 in `aare` 250, 1,050 long). Eight of the ten on-attack handlers that create it only
+/// put it on the screen (`SetUnitScale`, `SetUnitFlyHeight`, `UnitApplyTimedLife`); `ioF` :55337 is
+/// the one of them that orders it (`carrionswarm`, :55348).
+///
+/// A unit carrying an active does nothing until it is ordered - the shape checkpoint 31's `Amrf`
+/// note already relies on - so the creation of one changes no number, and the *order* is what the
+/// port must answer: every order for one of these rows is refused at the order arm instead of being
+/// answered `false` (a cast the script would then believe had happened). Passive rows, and every
+/// base outside [`crate::spell::ORDER_ONLY_BASES`], stay out of this table: an `AId1` armour bonus,
+/// an `AIsx` attack-speed item or an `AHad` aura changes a number on creation.
+pub(crate) fn spell_order_only_kits(
+    units: &UnitFields,
+    abilities: &AbilTable,
+    casts: &BTreeMap<i32, crate::spell::CastSpec>,
+    auras: &BTreeMap<i32, crate::spell::AuraSpec>,
+    parent_of: &dyn Fn(&str) -> Option<String>,
+) -> BTreeMap<i32, Vec<i32>> {
+    use crate::spell::{type_id, ORDER_ONLY_BASES};
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
+        let parent = parent_of(raw);
+        let attacks_off = parent.as_deref().is_some_and(|p| match fields.get("uaen") {
+            Some(FieldValue::Int(0)) => true,
+            None => UNARMED_PARENTS.contains(&p),
+            _ => false,
+        });
+        if !attacks_off {
+            continue;
+        }
+        let mut kit = Vec::new();
+        let mut ok = true;
+        let mut order_only = false;
+        for ability in uabi.split(',').map(str::trim) {
+            match ability {
+                "" | "Aloc" | "Avul" | "Amrf" => {}
+                a if casts.contains_key(&type_id(a)) || auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                a if abilities.get(a).is_some_and(|(base, _)| ORDER_ONLY_BASES.iter().any(|pair| pair.0 == base.as_str())) => {
+                    kit.push(type_id(a));
+                    order_only = true;
+                }
+                _ => ok = false,
+            }
+        }
+        if ok && order_only {
+            out.insert(type_id(raw), kit);
+        }
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 32: the order string of every [`crate::spell::ORDER_ONLY_BASES`] row the
+/// map defines, by ability id.
+///
+/// The row's own `aord` when it writes one, else the base's order (`thunderbolt` for `AHtb`,
+/// `carrionswarm` for `AUcs`, both [`crate::spell::ORDER_ONLY_BASES`]'s second element). Only the
+/// order name is taken: what the cast would do is exactly what the port refuses to model, so a name
+/// this map cannot produce by either route stays out and the order keeps the ordinary `false`.
+pub(crate) fn spell_order_only_rows(abilities: &AbilTable) -> BTreeMap<i32, String> {
+    use crate::spell::{type_id, ORDER_ONLY_BASES};
+    let mut out = BTreeMap::new();
+    for (id, (base, rows)) in abilities {
+        let Some((_, order)) = ORDER_ONLY_BASES.iter().find(|pair| pair.0 == base.as_str()) else { continue };
+        let name = rows
+            .get(&("aord".to_owned(), 0))
+            .map(AbilValue::as_str)
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| (*order).to_owned());
+        out.insert(type_id(id), name);
+    }
+    out
+}
+
+pub(crate) fn build_data_skills(units: &UnitFields, abilities: &AbilTable) -> DataSkillTables {
+    let mut hits = BTreeMap::new();
+    let mut auras = BTreeMap::new();
+    let mut extents = BTreeMap::new();
+    let mut multis: BTreeMap<String, (i64, f64)> = BTreeMap::new();
+    for (raw, fields) in units {
+        let abis = match fields.get("uabi") {
+            Some(FieldValue::Str(text)) => text.clone(),
+            Some(FieldValue::Int(value)) => value.to_string(),
+            Some(FieldValue::Float(value)) => format!("{}", f64::from(*value)),
+            None => String::new(),
+        };
+        let mut unit_hits = Vec::new();
+        let mut unit_auras = Vec::new();
+        let mut unit_extents = Vec::new();
+        let mut unit_multis = Vec::new();
+        for ability in abis.split(',').filter(|entry| !entry.is_empty()) {
+            if let Some(hit) = data_hit(abilities, ability) {
+                unit_hits.push(hit);
+            }
+            if let Some(aura) = data_aura(abilities, ability) {
+                unit_auras.push(aura);
+            }
+            if let Some(extent) = data_aura_ext(abilities, ability) {
+                unit_extents.push((ability.to_owned(), extent.0, extent.1));
+            }
+            if let Some(multi) = data_multi(abilities, ability) {
+                unit_multis.push(multi);
+            }
+        }
+        if !unit_hits.is_empty() {
+            hits.insert(raw.clone(), unit_hits);
+        }
+        if !unit_auras.is_empty() {
+            auras.insert(raw.clone(), unit_auras);
+        }
+        if !unit_extents.is_empty() {
+            extents.insert(raw.clone(), unit_extents);
+        }
+        // Python's `max(mu, key=...)` returns the FIRST maximal row.
+        let mut best: Option<(i64, f64)> = None;
+        for candidate in unit_multis {
+            if best.is_none_or(|current| candidate.0 > current.0) {
+                best = Some(candidate);
+            }
+        }
+        if let Some(best) = best {
+            multis.insert(raw.clone(), best);
+        }
+    }
+    (hits, auras, extents, multis)
+}
+
+pub(crate) fn data_hit(abilities: &AbilTable, ability: &str) -> Option<DataHit> {
+    let (original, _) = abilities.get(ability)?;
+    let (chance_field, mult_field, bonus_field) = match original.as_str() {
+        "AHbh" => ("Hbh1", "Hbh2", "Hbh3"),
+        "AOcr" => ("Ocr1", "Ocr2", "Ocr3"),
+        _ => return None,
+    };
+    let chance = abil_value(abilities, ability, chance_field, 1)?.as_f64()?;
+    let mult = abil_value(abilities, ability, mult_field, 1).and_then(AbilValue::as_f64);
+    let bonus = abil_value(abilities, ability, bonus_field, 1).and_then(AbilValue::as_f64);
+    if chance.is_nan() || (mult.unwrap_or(0.0) == 0.0 && bonus.unwrap_or(0.0) == 0.0) {
+        return None;
+    }
+    Some(DataHit {
+        chance: chance / 100.0,
+        mult: if mult.is_some_and(|value| value > 1.0) {
+            mult.unwrap()
+        } else {
+            1.0
+        },
+        bonus: bonus.unwrap_or(0.0),
+    })
+}
+
+/// The armour delta an `AHad` aura applies at the carrier's current ability level.
+pub(crate) fn aura_level_value(aura: &DataAura, level: u32) -> f64 {
+    if aura.armor_levels.is_empty() {
+        return aura.armor;
+    }
+    let index = (level as usize).saturating_sub(1).min(aura.armor_levels.len() - 1);
+    aura.armor_levels[index]
+}
+
+pub(crate) fn data_aura(abilities: &AbilTable, ability: &str) -> Option<DataAura> {
+    let (original, rows) = abilities.get(ability)?;
+    if original != "AHad" {
+        return None;
+    }
+    let mut armor_levels: Vec<f64> = Vec::new();
+    let mut radius_levels: Vec<f64> = Vec::new();
+    for level in 1..=MAX_ABILITY_LEVEL {
+        let Some(value) = rows.get(&("Had1".to_owned(), level)) else {
+            continue;
+        };
+        let Some(armor) = value.as_f64() else { continue };
+        armor_levels.push(armor);
+        radius_levels.push(
+            rows.get(&("aare".to_owned(), level))
+                .and_then(AbilValue::as_f64)
+                .unwrap_or(0.0),
+        );
+    }
+    let armor = *armor_levels.first()?;
+    if armor >= 0.0 || !data_aura_targets_enemies(abilities, ability) {
+        return None;
+    }
+    let radius = *radius_levels.first().unwrap_or(&0.0);
+    Some(DataAura {
+        ability: ability.to_owned(),
+        armor,
+        radius,
+        armor_levels,
+        radius_levels,
+    })
+}
+
+pub(crate) fn data_aura_targets_enemies(abilities: &AbilTable, ability: &str) -> bool {
+    let Some((_, rows)) = abilities.get(ability) else {
+        return false;
+    };
+    (1..=MAX_ABILITY_LEVEL).any(|level| {
+        rows.get(&("atar".to_owned(), level))
+            .map(AbilValue::as_str)
+            .is_some_and(|target| target.contains("enemies"))
+    })
+}
+
+/// `AOae` / `ACac` rows: the deltas [`DataAura`] has no field for. `AHad` rows stay in
+/// [`data_aura`], which keeps the armour-only table the compat armour sum reads byte-identical.
+pub(crate) fn data_aura_ext(abilities: &AbilTable, ability: &str) -> Option<(DataAuraExtent, f64)> {
+    let (original, _) = abilities.get(ability)?;
+    if original != "AOae" && original != "ACac" {
+        return None;
+    }
+    let attack_speed = abil_value(abilities, ability, "Oae2", 1)
+        .and_then(AbilValue::as_f64)
+        .unwrap_or(0.0);
+    let movement_speed = abil_value(abilities, ability, "Oae1", 1)
+        .and_then(AbilValue::as_f64)
+        .unwrap_or(0.0);
+    let damage_taken = abil_value(abilities, ability, "Cac1", 1)
+        .and_then(AbilValue::as_f64)
+        .unwrap_or(0.0);
+    if attack_speed == 0.0 && movement_speed == 0.0 && damage_taken == 0.0 {
+        return None;
+    }
+    // A negative delta is a debuff, so the row must target enemies. The buffs target allies
+    // (`player` / `friend` in `atar`), which is why A0KT and A0KR carry no `enemies`.
+    let debuff = attack_speed < 0.0 || movement_speed < 0.0 || damage_taken < 0.0;
+    let target = abil_value(abilities, ability, "atar", 1)
+        .map(AbilValue::as_str)
+        .unwrap_or_default();
+    if debuff && !target.contains("enemies") {
+        return None;
+    }
+    let radius = abil_value(abilities, ability, "aare", 1)
+        .and_then(AbilValue::as_f64)
+        .unwrap_or(0.0);
+    Some((
+        DataAuraExtent {
+            movement_speed,
+            attack_speed,
+            damage_taken,
+        },
+        radius,
+    ))
+}
+
+pub(crate) fn data_multi(abilities: &AbilTable, ability: &str) -> Option<(i64, f64)> {
+    let (original, _) = abilities.get(ability)?;
+    if original != "Aroc" {
+        return None;
+    }
+    let targets = abil_value(abilities, ability, "Efk3", 1)?.as_f64()? as i64;
+    let radius = abil_value(abilities, ability, "aare", 1)?.as_f64()?;
+    if targets <= 0 || radius <= 0.0 {
+        return None;
+    }
+    Some((targets, radius))
+}

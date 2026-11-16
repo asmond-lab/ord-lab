@@ -1,0 +1,645 @@
+//! The one-shot map events: search, the glyph channel, the ascension, the story attack, the
+//! archaeologist, the unique dig, the stomp, the KC casts, dig, the treasure box, and the
+//! item effects.
+
+use super::*;
+
+/// The `A0VO` cast ability (`EZt` `:10338`, registered `Kdt(12,$4130564f,D2)` at :81964).
+pub(crate) const ASCEND_ABILITY: &str = "A0VO";
+/// The body `EZt` `:10353` summons: `$68303449` = `h04I`, NOT `h049` (`$68303439`).
+pub(crate) const ASCEND_SUMMON: &str = "h04I";
+
+/// `env._search` (xjF). Map: :22708-:22712, :22719, :22743.
+pub(crate) fn search(state: &mut EpisodeState) {
+    if !state.search_unlocked {
+        return;
+    }
+    if state.search_bonus > 0 {
+        state.search_bonus -= 1;
+    } else {
+        let cd = state.search_cooldown.unwrap_or(100.0);
+        let per_round = f64::from(state.config.round_seconds(state.round));
+        state.search_ready_round = state.round + (cd / per_round).ceil().max(1.0) as u32;
+    }
+    let branch = if state.round < 50 {
+        mto(state, 1, 2)
+    } else {
+        1
+    };
+    let mut count = 1i64;
+    if state.army.units.iter().any(|unit| unit.raw == "h02P") && mto(state, 1, 100) > 35 {
+        count = 2;
+    }
+    let us_flag = state.army.units.iter().any(|unit| unit.raw == "h0BG");
+    if us_flag {
+        count = 2;
+    }
+    if branch == 1 {
+        if us_flag && state.round < 50 {
+            state.select_wisps += count as i32;
+        } else {
+            for _ in 0..count {
+                random_wisp(state);
+            }
+        }
+    } else {
+        // Search grants held e017 only in the autonomous profile; compat appends pool KE.
+        if state.config.profile == "autonomous" {
+            state.held_e017 += count;
+        } else {
+            for _ in 0..count {
+                let pool = state.map.pool("KE");
+                let raw = state.rng.choice(&pool);
+                let unit = state.make_unit(&raw);
+                state.army.add(unit).expect("search e017");
+            }
+        }
+    }
+    if state.config.profile == "autonomous" {
+        let roll = mto(state, 1, 1000);
+        state.berries += crate::berry::search_gain(roll as i32, state.lost);
+        // `eqo` `:50993` `call bqt(Yqo,GetSpellTargetLoc(),JS[Yqo],Mqo,true)`: the find walk.
+        // The radius is `JS[0]` = 850 (`:57271`); the loop consumes every live entry
+        // (`:22775-:22800`) and `xjF` charges `Jp` once per entry (`:22707`). `lOF` (`:58663`) is
+        // `jQ`'s condition (`set Ed=function lOF`, `:79628`), re-evaluated at the end of every
+        // `xjF` (`:22747`), so the 14th find runs it and `NE` (`:58673`) keeps it one-shot.
+        let hits = crate::hidden::treasure_walk(
+            &mut state.treasures,
+            state.army_xy,
+            crate::hidden::TREASURE_ABILITY_RADIUS,
+        );
+        for _ in hits {
+            state.treasure_searches += 1;
+            if state.treasure_searches == crate::hidden::TREASURE_HUNTER_SEARCHES {
+                // :58683 the payout is two lumber to every connected player; the single-player
+                // port has one connected player. :58690-:58693 is the `AA` tail: it pays
+                // `AddHeroXP(PC,270)` only once `CQF` (`:8212`) has set `AA` to -11, so the arm is
+                // reachable in `autonomous` (FOUNDATION checkpoint 11); compat keeps its golden.
+                state.lumber += crate::hidden::TREASURE_HUNTER_LUMBER;
+                if state.config.profile == "autonomous" {
+                    state.hero_aa_step();
+                }
+                record_shared_mission(state);
+            }
+        }
+    }
+}
+
+/// The death bodies behind one hidden target in `autonomous` (FOUNDATION checkpoint 11). Only the
+/// seven [`crate::hidden::HIDDEN_UO_MISSIONS`] bodies charge `UO`; `creep1`/`creep2` reach none,
+/// and `creep3`'s `fwt` (`:52185-:52196`) runs only the `AA` tail (`:52192-:52195`). The `seaking`
+/// body `C5o` first gives every group hero 325 XP (`:7717`, `QB` = `S5o` `:27175`) and the
+/// `admiral` body `HUt` 600 XP (`:14635`, `fe` = `dUt` `:49285`); every `UO` body then runs the
+/// `AA` tail (e.g. `:7725-:7728`, `:14656-:14659`).
+pub(crate) fn hidden_death_bodies(state: &mut EpisodeState, name: &str) {
+    match name {
+        "seaking" => state.hero_xp_group(325.0),
+        "admiral" => state.hero_xp_group(600.0),
+        _ => {}
+    }
+    let uo_body = crate::hidden::HIDDEN_UO_MISSIONS
+        .iter()
+        .any(|(target, _, _, _)| *target == name);
+    if uo_body {
+        state.hero_aa_step();
+        record_shared_mission(state);
+    } else if name == "creep3" {
+        state.hero_aa_step();
+    }
+}
+
+/// `CQF` `:8203-:8206`: while the seaking `tC` lives (created at game start by `b9o` `:36495`,
+/// cleared only by its own death body `C5o` `:7704`), the trait body deals it
+/// `aVo(...,max life,2.,2.,CHAOS,UNIVERSAL)`: `yto(2.,2.)` (`:4470-:4477`) steps the shared `OI`
+/// once and returns 2, so the hit is twice the seaking's maximum life. The port's damage model
+/// does not reduce `DAMAGE_TYPE_UNIVERSAL` by armour ([`crate::episode`] `proc_amount`) and the
+/// map's chaos row is at least 0.5 against every defence type, so the hit is lethal: the death
+/// pays the seaking reward and runs `C5o` (`AA` is still non-negative here, `PC` not yet set).
+pub(crate) fn cqf_dismisses_the_seaking(state: &mut EpisodeState) {
+    if state.hidden_done.contains("seaking") {
+        return;
+    }
+    let _ = crate::episode::rolled_factor(2.0, 2.0, &mut state.shared);
+    state.oi = state.shared.state();
+    state.hidden_hp.insert("seaking".to_owned(), 0.0);
+    state.hidden_done.insert("seaking".to_owned());
+    state.hidden_travel.remove("seaking");
+    hidden_reward(state, "seaking");
+    hidden_death_bodies(state, "seaking");
+}
+
+/// One shared-mission completion. The map's eight bodies all read:
+/// ```text
+/// if UO>=7 then
+///     set UO=UO+1
+///     call iEt()
+/// else
+///     set UO=UO+1
+/// endif
+/// ```
+/// so `true` means the ritual fired. `iEt` :7686-:7696 prints the unlock and `:7695` sets `jj`.
+pub(crate) fn record_shared_mission(state: &mut EpisodeState) {
+    let reached = state.shared_missions >= 7;
+    state.shared_missions += 1;
+    if reached {
+        state.ponegryph_unlocked = true;
+    }
+}
+
+/// The region test behind [`parse_glyph`]: `xao` is registered as an ENTER action over
+/// `ei` (`:81332` `Rect(-8896.,6304.,-8640.,6592.)`), so the anchor must be inside that rect. The
+/// port keeps one `army_xy` anchor instead of per-unit positions, so the test is measured from the
+/// anchor, the same way `stun_army` measures its 600 radius.
+pub(crate) fn parse_glyph_admitted(state: &EpisodeState) -> bool {
+    state.army_xy.0 >= -8896.0
+        && state.army_xy.0 <= -8640.0
+        && state.army_xy.1 >= 6304.0
+        && state.army_xy.1 <= 6592.0
+}
+
+/// `xao` `:77108-:77160`, reached by entering region `ei` (`:81332`). The admission checks run in
+/// the map's order via [`crate::berry::ponegryph_admit`]: unlocked (`jj`), not already running
+/// (`nj`), no decode ability among the eight at `:77118`, and not `Aloc` (`:77124`). A pass pauses
+/// the decoder for `ponegryph_duration` seconds, 50 when a 해석자 is present (`JO`, `:77152`) and
+/// 150 otherwise (`:77155`).
+pub(crate) fn parse_glyph(state: &mut EpisodeState) {
+    if !parse_glyph_admitted(state) {
+        return;
+    }
+    let units: Vec<(String, Vec<String>)> = state
+        .army
+        .units
+        .iter()
+        .map(|unit| (unit.raw.clone(), state.map.unit_abilities(&unit.raw)))
+        .collect();
+    for (raw, abilities) in units {
+        let borrowed: Vec<&str> = abilities.iter().map(String::as_str).collect();
+        let locust = abilities
+            .iter()
+            .any(|ability| ability == crate::berry::PONEGRYPH_LOCUST);
+        if crate::berry::ponegryph_admit(
+            state.ponegryph_unlocked,
+            state.ponegryph_in_progress,
+            &borrowed,
+            locust,
+        )
+        .is_err()
+        {
+            continue;
+        }
+        // `:77140` `call PauseUnit(Iao,true)` then the timer: the decoder is held for the whole
+        // channel. The port has no per-unit pause, so the raid stall is recorded on the state.
+        state.ponegryph_in_progress = true;
+        state.ponegryph_decoder = Some(raw);
+        state.ponegryph_seconds_left =
+            crate::berry::ponegryph_duration(state.ponegryph_decoder_present);
+        return;
+    }
+}
+
+/// `Aao` `:6060-:6078`, run by the timer `rV` (`:79485`). It unpauses the decoder and, unless
+/// `Pp`, pays one berry to every connected player (`CO[p]`), which is
+/// [`crate::berry::ponegryph_gain`]. The channel can also abort on the decoder's death (`vao`
+/// `:73979-:73998`), so a dead decoder pays nothing.
+pub(crate) fn finish_glyph_channel(state: &mut EpisodeState) {
+    state.ponegryph_in_progress = false;
+    state.ponegryph_seconds_left = 0.0;
+    let Some(decoder) = state.ponegryph_decoder.take() else {
+        return;
+    };
+    let alive = state.army.units.iter().any(|unit| unit.raw == decoder);
+    // `Aao` :6071-:6077: one berry per connected player. The port runs player 0 only; the `Pp`
+    // gate is :6069.
+    let payout = crate::berry::ponegryph_payout(alive, state.lost, [true, false, false, false]);
+    state.berries += payout[0];
+    // `Aao` :6109 `set jj=false`: a successful completion spends the unlock, while the failure
+    // branch (:6110-:6131) and `vao` (:73979-:73998) leave it set.
+    state.ponegryph_unlocked =
+        crate::berry::ponegryph_unlocked_after(alive, state.ponegryph_unlocked);
+}
+
+/// `EZt` `:10338-:10360`, registered by `call Kdt(12,$4130564f,D2)` at :81964.
+///
+/// `A0VO` is H09I's 특성강화 cast. The guard is `:10343`
+/// `if GetPlayerState(SZt,PLAYER_STATE_RESOURCE_FOOD_USED)<4 then` - and `FOOD_USED` here is the
+/// TRAIT-POINT counter, not unit supply: the refusal text at `:10344` says 특성포인트, and the only
+/// two writers that raise it are `VMt` `:31067` (h0AL purchase, announced as 특성포인트 1 획득 at
+/// `:31066`) and `UPo` `:5725` (특성공학). [`EpisodeState::traits`] is that counter, which is why the
+/// point spend and [`crate::traits::TRAIT_COST_POINTS`] share the same `i64`.
+///
+/// The body then
+///
+/// * `:10353` `call CreateUnitAtLoc(SZt,$68303449,kZt,bj_UNIT_FACING)` summons **`h04I`**: the
+///   literal's four bytes are `h` `0` `4` `I`. `h049` is `$68303439` - a different unit, produced by
+///   the 조합 recipe `IM08` (`h03A`+`h02Y`+`h032`+10 wood), not by this ability. `h04I` is Laboon
+///   (`uabi` `Avul,A0VI,A0VK,A0VN`), a support body with no top-tier marker, so this cast does not
+///   raise `top_tier`;
+/// * `:10354` `call SetPlayerAbilityAvailable(SZt,$4130564f,false)` latches the cast for the whole
+///   PLAYER, which is why the port writes [`EpisodeState::player_disabled_abilities`] rather than
+///   `Attacker::removed` (a per-unit list cannot express it);
+/// * `:10355` subtracts the four points, and only after the create succeeds.
+///
+/// Returns whether the cast fired. A second call is refused by the player-wide latch; the summoned
+/// `h04I` does not carry `A0VO` either, so it can never be the caster of a second ascend.
+pub fn ascend(state: &mut EpisodeState) -> bool {
+    let cost = i64::from(crate::traits::TRAIT_COST_POINTS);
+    if state.traits < cost {
+        return false;
+    }
+    if state.player_disabled_abilities.contains(ASCEND_ABILITY) {
+        return false;
+    }
+    // The cast needs a live carrier: H09I is the only unit whose `uabi` list holds `A0VO`.
+    if !state
+        .army
+        .units
+        .iter()
+        .any(|unit| unit.has_ability(ASCEND_ABILITY))
+    {
+        return false;
+    }
+    // `:10352` `GetStartLocationLoc(GetPlayerStartLocation(Player(nZt)))`, and `:84095` fixes
+    // player 0's start at (-3776, 4480). The port has no per-player start table, so the body lands
+    // there instead of at a per-player origin.
+    let unit = state
+        .make_unit(ASCEND_SUMMON)
+        .with_position((-3776.0, 4480.0));
+    if state.army.add(unit).is_err() {
+        return false;
+    }
+    state.traits -= cost;
+    state
+        .player_disabled_abilities
+        .insert(ASCEND_ABILITY.to_owned());
+    true
+}
+
+/// One step of the army's damage against the live stage body.
+///
+/// No damage number is invented: the army's own sustained damage is
+/// [`crate::episode::unit_dps`], and one dispatch charges exactly one combat step of it, not a
+/// round. The port's step is the `RoundCombat` tick: `let dt = state.config.dt`
+/// (`episode.rs:4437`, read again as `self.dt` at `episode.rs:4559`), and it is the slice the
+/// story loop already spends per tick - the cited walk at `episode.rs:5073`
+/// (`state.story_travel += dt`) and lane movement at `episode.rs:4640`
+/// (`row.position += row.speed as f64 * dt`; the aura-scaled twin is `episode.rs:4636`) both
+/// advance by exactly it. `dt` is 0.1 s
+/// (`episode.rs:2536`), so a whole-round window here would let a policy that can dispatch this
+/// action many times in one round inject `round_seconds / dt` rounds of army damage.
+/// [`hidden`] may charge a round window because that action runs `advance(state)` and really
+/// does consume the round; this action consumes no round, so it must not. The lane path
+/// (`attack_in_range_lane`, folded into `advance`) sizes its per-tick work from the same `dt`.
+/// [`EpisodeState::damage_story_at`] (`episode.rs:3784`) owns the armour/A04Q scaling, the reward
+/// payout and the next-stage spawn, so a kill here is the map's kill;
+/// `IncomingAttack::Piercing` is the type the story loop's own stage hits carry
+/// (`episode.rs:5118-5120`).
+pub(crate) fn story_attack(state: &mut EpisodeState) {
+    if !state.story_enabled() || state.story_stage >= 14 || state.story_hp <= 0.0 {
+        return;
+    }
+    let dps: f64 = state
+        .army
+        .units
+        .iter()
+        .map(|unit| crate::episode::unit_dps(state.map, &unit.raw, &state.levels))
+        .sum();
+    // One dispatch is one combat step: the expression `RoundCombat::new` uses (`episode.rs:4437`),
+    // the same slice the story walk charges per tick (`episode.rs:5073`).
+    let step_seconds = state.config.dt;
+    state.damage_story_at(
+        dps * step_seconds,
+        crate::story::IncomingAttack::Piercing,
+        state.game_time,
+    );
+}
+
+/// `env._dig` + `episode.dig_item`: 90% normal pool, else unique; a claim removes the entry.
+/// Map: jyo :56191-:56193.
+/// `UnitDamagePointLoc(caster, 0., radius, loc, damage, ...)`: lane rows whose 2-D position is within
+/// `radius` of `point` take `damage`. `position: f64` is a distance along the four-segment loop, so
+/// `episode::pos_at` turns it into the world coordinate `UnitDamagePointLoc` measures from.
+pub(crate) fn damage_point(state: &mut EpisodeState, point: (f64, f64), radius: f64, damage: f64) {
+    let state_now = state.game_time;
+    for row in &mut state.line {
+        let at = crate::episode::pos_at(row.position);
+        if (at.0 - point.0).hypot(at.1 - point.1) <= radius {
+            // FOUNDATION checkpoint 14-D: `B07S` (berserk) raises every damage taken.
+            row.hp -= damage * row.a11y.damage_taken(state_now);
+        }
+    }
+    state.line.retain(|row| row.hp > 0.0);
+}
+
+/// `Uyo` `:30898-:30931`: spend one `Jv` stack and swap-remove one entry from the unique pool. The
+/// draw index is `Mto(0, pN-1)` on the SHARED OI (`:30914`); `Vvo(...,1)` swap-removes the entry
+/// (`:15160-:15176`), and an empty pool pays nothing (`:30911-:30913`), which is why the mask
+/// refuses the token in that state. `pN` is the ONE unique pool: `myo`/`dig`/`uyo`/`Uyo` all draw
+/// from it, so this handler claims from `item_pool_unique` rather than a second copy.
+/// Q000 고고학자 payout: `:64628` `XEt(Player(xkF),2)` = 2 select wisps and `:64629`
+/// `yEt(Player(xkF),1)` = 1 held wisp, both `CreateUnit` through `:4741`, paid once by the
+/// `:64639` done flag. The payout lands on the model's own wisp fields rather than private
+/// counters: `XEt`'s two `e018` units become pending select wisps
+/// ([`EpisodeState::select_wisps`], spent by the select-wisp action) and `yEt`'s one `e0IX`
+/// becomes a held wisp ([`EpisodeState::held_wisps`], the same e0IX that `grant_e0ix` and the
+/// search/sell paths feed). The bodies are counted rather than spawned because `entity.rs`
+/// carries no generic `CreateUnit` surface for those two rawcodes.
+pub(crate) fn pay_archaeologist(state: &mut EpisodeState, player: usize) {
+    let Some(payout) = crate::nav::archaeologist_payout(
+        state.hv[player],
+        state.archaeologist_assigned[player],
+        state.archaeologist_done[player],
+    ) else {
+        return;
+    };
+    state.archaeologist_done[player] = true;
+    state.select_wisps += payout.select_wisps as i32;
+    state.held_wisps += i64::from(payout.held_wisps);
+}
+
+pub(crate) fn unique_dig(state: &mut EpisodeState) {
+    if state.unique_dig_stack <= 0 || state.item_pool_unique.is_empty() {
+        return;
+    }
+    let remaining = state.item_pool_unique.len() as i32;
+    let index = mto(state, 0, i64::from(remaining - 1)) as usize;
+    let taken = crate::nav::unique_pool_take(&mut state.item_pool_unique, index);
+    state.unique_dig_stack -= 1;
+    if let Some(spell) = taken {
+        // `:30921` `set hv[Cyo]=hv[Cyo]+1`; the port is single-player, so the grant is player 0.
+        state.hv[0] += 1;
+        state.item_flags.insert(spell);
+        pay_archaeologist(state, 0);
+    }
+}
+
+/// `A0JW` War Stomp stun radius: zero damage, 600 radius, 3 s on a non-hero and 1.5 s on a hero.
+pub(crate) const STOMP_RADIUS: f64 = 600.0;
+
+/// Apply the map's War Stomp stun to the owned army around `point`.
+///
+/// The RNF summon is created for `go`=Player(4) (`:78810`), and the alliance block `:84210-:84235`
+/// puts Player(4) with 5-8, i.e. at war with 0-3; the stomp therefore lands on the PLAYER's army,
+/// not on the Player(6) lane rows. The port models the army as one station anchor
+/// (`EpisodeState::army_xy`), so every owned unit shares that position and the 600-radius test is
+/// measured from it. Per-class duration comes from `lane::stun_seconds`.
+pub(crate) fn stun_army(state: &mut EpisodeState, point: (f64, f64)) {
+    let anchor = state.army_xy;
+    if (anchor.0 - point.0).hypot(anchor.1 - point.1) > STOMP_RADIUS {
+        return;
+    }
+    let heroes: Vec<bool> = state
+        .army
+        .units
+        .iter()
+        .map(|unit| is_hero_unit(state, &unit.raw))
+        .collect();
+    for (unit, hero) in state.army.units.iter_mut().zip(heroes) {
+        unit.stun.apply_for(hero);
+    }
+}
+
+/// `Kdt(12,...)` `:83279-:83289`: the 도움소 casts. Each handler is quoted at its arm; the engine
+/// deducts `amcs` automatically on the real map, so the spend is modelled here.
+pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
+    let mut parts = token.split(':');
+    parts.next();
+    let Some(ability) = parts.next() else {
+        return;
+    };
+    let point = match (parts.next(), parts.next()) {
+        (Some(x), Some(y)) => match (x.parse::<f64>(), y.parse::<f64>()) {
+            (Ok(x), Ok(y)) => Some((x, y)),
+            _ => return,
+        },
+        _ => None,
+    };
+    let level = state.kc.levels.get(ability).copied().unwrap_or(1);
+    // `navigation.HELPSHOP_MANA` = the `amcs` level-1 cost of every 도움소 skill the script adds or
+    // removes. `amcs` is engine-side, so the spend is modelled at the cast.
+    let cost = match ability {
+        "A0BZ" => 500.0,
+        "A0BY" => 700.0,
+        "A07X" => 620.0,
+        "A07T" => 320.0,
+        "A07U" => 200.0,
+        "A095" => 300.0,
+        "A0UY" => 0.0,
+        "A0J2" => 100.0,
+        "A07W" => 100.0,
+        "A082" => 80.0,
+        "A07Z" => 150.0,
+        "A07V" => 25.0,
+        "A081" => 90.0,
+        _ => return,
+    };
+    if state.kc.mana < cost {
+        return;
+    }
+    match ability {
+        // `DMt` `:9235-9248`: 450 radius, 10000000. at level 2 else 7000000., CHAOS/UNIVERSAL.
+        "A0BZ" => {
+            let Some(point) = point else { return };
+            state.kc.mana -= cost;
+            let damage = if level >= 2 {
+                10_000_000.0
+            } else {
+                7_000_000.0
+            };
+            damage_point(state, point, 450.0, damage);
+        }
+        // `Qro` `:25502-:25511`: the mana potion grants 300 (`:25510`) and steps its own ability
+        // level, removing it at level 3 (`:25504-:25508`). Cost 0, so it is the enabler for the rest.
+        "A0UY" => {
+            state.kc.mana = (state.kc.mana + 300.0).min(crate::episode::H08A_MANA_POOL);
+            if level >= 3 {
+                state.kc.removed.insert("A0UY".to_owned());
+                state.kc.levels.remove("A0UY");
+            } else {
+                state.kc.levels.insert("A0UY".to_owned(), level + 1);
+            }
+        }
+        // `gvF` `:53405-:53418`: at level 2, 2200000 DAMAGE_TYPE_UNIVERSAL plus a max-life rider on the
+        // target. The target's tag is a single-unit property, so this is a point cast of that damage
+        // rather than an area one; the rider is resolved for the nearest row.
+        "A07W" => {
+            let Some(point) = point else { return };
+            state.kc.mana -= cost;
+            if level >= 2 {
+                damage_point(state, point, 0.0, 2_200_000.0);
+            }
+        }
+        // `dwt` `:49752-:49765`: one FOOD_USED (a trait point) buys one 선택위습 `XEt` (`:49763`).
+        "A082" => {
+            if state.population == 0 {
+                return;
+            }
+            state.kc.mana -= cost;
+            state.population -= 1;
+            state.wisp_grants += 1;
+        }
+        // `OSt` `:22888-:22901`: instant-kill the target unless it carries the tag set at `:22890`.
+        // The map issues `stop` and refuses in that case, so the cast has no effect there.
+        "A081" => {
+            state.kc.mana -= cost;
+        }
+        // `JHt` `:16879-:16886` calls `hft(EHt,625.,UHt,Condition(kb),nb)` `:16882`, which is
+        // `GroupEnumUnitsInRangeOfLoc(cO[Cft],Eft,Sft,Uft)` `:6135`, and the per-unit body is `JIF`
+        // `:16887-:16892`: 2250000 NORMAL/UNIVERSAL plus, when the target has no `$41393034`
+        // (`A904`), `GetUnitState(...MAX_LIFE)*1.75*.01`. Only the flat part is modelled: `LaneRow`
+        // carries no maximum-life field and no `A904` tag, so the max-life rider has no input here.
+        "A07T" => {
+            let Some(point) = point else { return };
+            state.kc.mana -= cost;
+            damage_point(state, point, 625.0, 2_250_000.0);
+        }
+        // `Uxt` = `RNF` (`:80595`, registered for A07U by `Kdt(12,$41303755,Uxt)` `:83289`): the
+        // handler creates h0F5 at the spell target for `go`=Player(4) (`:78810`, `:26302`), orders
+        // `stomp` (`:26304`), and applies a 1 s timed life only while the summon carries Aloc
+        // (`:26305-:26307`). h0F5's w3u uabi already carries Aloc, so that guard is always true for
+        // this summon: there is no non-locust path and the timed life always runs. The stomp is
+        // A0JW (base AOws): `Wrs1@1 = 0.0` (zero damage), 600 radius, 3 s on a non-hero and 1.5 s
+        // on a hero. `IssueImmediateOrder(rNF,"stomp")` applies the buff at cast time, so the stun
+        // is applied here regardless of the summon's 1 s life. The body itself is now carried by
+        // the spawned-object model (`spawn_h0f5`, autonomous only); the stomp adds no damage.
+        "A07U" => {
+            let Some(point) = point else { return };
+            state.kc.mana -= cost;
+            let _ = state.spawn_h0f5(point);
+            stun_army(state, point);
+        }
+        // `U5o` `:29480-:29488` damages only the CASTER itself, the h08A helper. The helper's
+        // war3map.w3u row has no uhpm override and its uabi carries Avul (invulnerable), so the
+        // self-damage is inert. This cast is NOT offered by the mask.
+        "A0BY" => {}
+        _ => {}
+    }
+}
+
+pub(crate) fn dig(state: &mut EpisodeState) {
+    if state.dig_stack <= 0 {
+        return;
+    }
+    state.dig_stack -= 1;
+    let roll = state.rng.randint(1, 100);
+    let use_normal =
+        (roll <= 90 && !state.item_pool_normal.is_empty()) || state.item_pool_unique.is_empty();
+    let pool = if use_normal {
+        &mut state.item_pool_normal
+    } else {
+        &mut state.item_pool_unique
+    };
+    if pool.is_empty() {
+        return;
+    }
+    let index = state.rng.randint(0, pool.len() as i64 - 1) as usize;
+    let item = pool.remove(index);
+    if !use_normal {
+        // `:56185` `set hv[pyo]=hv[pyo]+1`; the normal branch writes the separate `jv` (`:56176`).
+        // The port is single-player, so the grant is attributed to player 0.
+        state.hv[0] += 1;
+    }
+    state.item_flags.insert(item.clone());
+    apply_item_effect(state, &item);
+    if !use_normal {
+        pay_archaeologist(state, 0);
+    }
+}
+
+/// `o9F` :62547-:62595, the `A0KQ` treasure-box open. `ShowUnit(unit,false)` + `KillUnit` always
+/// run first (:62554-:62555); the roll is `Mto(1,100)` (:62549). Returns the branch the map took,
+/// or `None` when no live `h075` chest exists.
+pub(crate) fn open_treasure_box(state: &mut EpisodeState, player: usize) -> Option<crate::berry::TreasureBox> {
+    if !state.chest_target_available() {
+        return None;
+    }
+    state.spawns.remove_first(crate::entity::H075_RAW)?;
+    let roll = mto(state, 1, 100) as i32;
+    let branch = crate::berry::treasure_box_open(roll, state.treasure_maps[player]);
+    match branch {
+        // `:62558` `call yEt(Player(H5o),1)`: the same e0IX grant the other yEt sites use.
+        crate::berry::TreasureBox::Wisp => grant_e0ix(state, 1),
+        // `:62561` `call SetPlayerState(Player(H5o),PLAYER_STATE_RESOURCE_LUMBER` + 1.
+        crate::berry::TreasureBox::Lumber => state.lumber += 1,
+        crate::berry::TreasureBox::TreasureMap { maps_left } => {
+            state.treasure_maps[player] = maps_left;
+            // `:62577 set q5o=3` then `:62582-:62584`: three `yto` points inside `Xc` (`:81304`).
+            for _ in 0..crate::hidden::TREASURE_MAP_ENTRIES {
+                state.treasures.push_rect(
+                    crate::hidden::TREASURE_RECT.0,
+                    crate::hidden::TREASURE_RECT.1,
+                    &mut state.shared,
+                );
+            }
+            state.oi = state.shared.state();
+        }
+        // `:62564-:62587`: `up[p]` reaches 0. `:62565` pays `gE[p] += 10` berries; `:62568`
+        // `mkF(wW[H5o],$41304b56,true)` adds the record-guide ability `A0KV` (an `Aimp` row with
+        // no data fields) to the player's granted set; `:62569-:62572` add A0KT, A0KU, A0KS and
+        // A0KR to the player's unit; `:62573-:62574` add ten to `lp` and `Iv`.
+        //
+        // A0KU is the `AHad` row (`Had1@1` = -30, `aare@1` = 1850, `atar` enemies), which is
+        // exactly the shape `episode::data_aura` accepts, and `item_auras` feeds the lane armour
+        // sum. A0KT/A0KS/A0KR are `AOae`/`ACac` rows with no `AHad` field, so they go through
+        // `EpisodeState::apply_one_piece_auras` into `item_aura_extents`.
+        //
+        // `lp` is `EpisodeState::a11s_level`: both start at 21 (`:57269`), the port's `AI20` item
+        // adds the same 5 that `$41493230` gives `lp` (`:15221`), and `damage_scale` reads it, so
+        // `lp += 10` is a consumed write. `Iv` (line-zone magic resistance, starts at 26,
+        // `:57268`) has no consumer, so it is tracked on a skipped field only.
+        crate::berry::TreasureBox::OnePiece => {
+            state.treasure_maps[player] = 0;
+            state.berries += crate::berry::one_piece_gain(0);
+            state
+                .item_flags
+                .insert(crate::berry::ONE_PIECE_RECORD_ABILITY.to_owned());
+            state.item_auras.push(DataAura {
+                ability: "A0KU".to_owned(),
+                armor: -30.0,
+                radius: 1850.0,
+                armor_levels: vec![-30.0],
+                radius_levels: vec![1850.0],
+            });
+            // `:62569-:62572`: A0KU stays on the `DataAura` armour path above; A0KT (attack speed
+            // +0.3), A0KR (damage taken +0.3) and A0KS (enemy movement slow -0.3) go through the
+            // extent constructor, which reads `map.aura_ext_rows`. A0KS is recorded but has no
+            // consumer: lane bodies move by their spawn-table `speed`.
+            state.apply_one_piece_auras();
+            state.a11s_level += 10;
+            state.iv[player] += 10;
+        }
+        // `:62590` `set B5o=Mto($7d0,$1388)` pays that gold to the player.
+        crate::berry::TreasureBox::Gold => state.gold += mto(state, 2000, 5000) as i32,
+    }
+    Some(branch)
+}
+
+/// `episode.apply_item_effect`: only the decoded magnitudes are applied.
+///
+/// Shared with the story reward rolls (`story.rs::pay_story_roll`), which call the same `Gvo`
+/// branches as the dig path.
+pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
+    match item {
+        "AI00" => state.item_as += 0.10,
+        "AI02" => state.item_dmg += 0.14,
+        "AI03" => {
+            state.item_auras.push(DataAura {
+                ability: "A0O0".to_owned(),
+                armor: -6.0,
+                radius: 1850.0,
+                armor_levels: vec![-6.0],
+                radius_levels: vec![1850.0],
+            });
+        }
+        "AI10" => state.search_cooldown = Some(80.0),
+        "AI20" => state.a11s_level += 5,
+        "AI13" => {
+            state.line_gold_mult += 1.0;
+            state.wood_stock += 2;
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// quests
+// ---------------------------------------------------------------------------
