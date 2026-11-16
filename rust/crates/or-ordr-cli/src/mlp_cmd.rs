@@ -333,6 +333,11 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
         request.as_str(),
         resolved.as_str()
     );
+    // The adapter, when there is one, exactly as `train-mlp` names it: an eval that says only
+    // `resolved gpu` cannot be told from a WARP run in a report either.
+    if let or_ordr_mlp::ResolvedDevice::Gpu { adapter } = &resolved {
+        eprintln!("gpu: {adapter}");
+    }
     let spec = MlpEvalSpec {
         difficulty,
         seed_start,
