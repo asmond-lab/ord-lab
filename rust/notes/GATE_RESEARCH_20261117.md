@@ -78,7 +78,11 @@ reading, not the map's.
    :28832-:28835, `Cqt` :8764-:8785 (`AA+1`, which scales `CQF`'s `270*AA` payout).
 2. Proc/rider damage carries no attack-type × defence-type factor even where its call site names
    one; a proc row whose call site states no damage type keeps the fail-closed armour reduction;
-   the hidden-target raid still uses the stock 0.06 curve and no typing.
+   the hidden-target raid still uses the stock 0.06 curve and no typing; and the raid's air DPS
+   comes from `episode::unit_dps`, which still reads the compat sentinel for a row that leaves
+   `ua1b`/`ua1r` to its parent (the lane bodies the same unit would attack with now read the parent
+   chain, so a raid projection and a lane hit can disagree on such a unit - the next batch should
+   thread the policy through `unit_dps`).
 3. 46 of the 70 `H`-rows carry no `ustr`/`uagi`/`uint` over a non-hero parent (`hrif`/`hfoo`), so
    they start at 0/0/0 with no primary: that is what the base row's `-` hero columns say, but no
    registered source states it for a non-hero parent.
