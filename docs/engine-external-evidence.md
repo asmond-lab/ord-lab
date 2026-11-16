@@ -1336,3 +1336,67 @@ The same shape covers a body's facing write (`Caps::body_facing`, `Effect::Facin
 is common.j :16963 and `SetUnitFacingTimed` :17001, and the value the engine keeps is the one the port
 now carries per body key - no new citation is needed because the native's own answer is the value
 written, which `GetUnitFacing` (:18434) reads back.
+
+### engine-external:unit-motion — `SetUnitX`/`SetUnitY` of a body (checkpoint 37)
+
+- common.j :16905 `native SetUnitX takes unit whichUnit, real newX returns nothing`, whose block
+  (:16843-:16845) reads "Sets unit's X map coordinate. This is a low level call and ignores all
+  pathing (until unit moves again or is issued a movement order)." :16920 is the same for `newY`, and
+  the block's own note (:16852) separates it from the pathing-aware sibling: "This does not cancel
+  orders of the unit. `SetUnitPosition` does cancel orders."
+- Established: the unit is at the new coordinate afterwards - "ignores all pathing (until unit moves
+  again or is issued a movement order)" describes a placement, not a walk - so the write is motion,
+  not presentation, and the port's own walk continues from the new point.
+- What the port does with it (checkpoint 37, `Caps::body_motion`): an **army body**'s coordinate is
+  a two-number station the port already owns (`crate::unit::Attacker::position`, the point
+  `spell_world` presents and the walk continues from), so the write lands there and comes back as
+  `Effect::Position`; the episode moves the station and the next dispatch presents it. A **lane
+  row**'s position is a one-number track (`LaneRow::position` -> `pos_at`), and the **stage body**
+  stands at the layer's own point, so neither takes an arbitrary (x, y): both keep refusing, and the
+  refusal names which body it was. Nothing outside common.j is claimed, and the port models no
+  pathing or collision, so the block's "until unit moves again" is the engine's own resume point
+  rather than a number the port holds.
+
+### engine-external:unit-facing-immediate — `BlzSetUnitFacingEx` (checkpoint 37)
+
+- common.j :28738 `native BlzSetUnitFacingEx takes unit whichUnit, real facingAngle returns nothing`,
+  `@patch 1.32.0.14481`, documented as "Same as `SetUnitFacing`, but turns the unit around
+  immediately"; :16945 (the `SetUnitFacing` block) says the same from the other side ("To make the
+  unit turn immediately, use `BlzSetUnitFacingEx`").
+- Established: it is the facing write with no turn interpolation. That is exactly the answer
+  checkpoint 36's `body_facing` already gives (`Effect::Facing`, read back by `GetUnitFacing`
+  :18434), so the native adds no number - only the name. `SetUnitFacing`/`SetUnitFacingTimed`'s own
+  `duration` argument was already recorded as unmodelled for the same reason.
+
+### engine-external:unit-look-at — `SetUnitLookAt` / `ResetUnitLookAt` (checkpoint 37)
+
+- common.j :17447 `native SetUnitLookAt takes unit whichUnit, string whichBone, unit lookAtTarget,
+  real offsetX, real offsetY, real offsetZ returns nothing`: aims a bone of `whichUnit` at a point
+  relative to `lookAtTarget`; ":17439 @note SetUnitLookAt is affected by animation speed and blend
+  time." :17456 `ResetUnitLookAt` "unlocks the bone oriented by `SetUnitLookAt`, allowing it to move
+  in accordance to the unit's regular animations."
+- Established: both orient a bone for an animation; neither carries a game number.
+- The two are answered with nothing stored (`Caps::unit_look`), the shape checkpoint 36's `ShowUnit`
+  took: the port holds no bone state and the script holds no reader of one (the two sites are
+  :54712/:68364 with the unlocks at :54724/:68384, and no `ResetUnitLookAt`-and-query sequence
+  exists). What is **not** claimed is the pose itself - the engine's bone matching (the token rules
+  common.j spells out at :17426-:17438) is animation, not simulation state.
+
+### engine-external:lane-damage-ladders — the rows a lane row stacks (checkpoint 37)
+
+No new external source: the numbers are `war3map.w3a` and the base behaviour is CASC 3.0.1.24371
+`AbilityData.slk`'s, the same table checkpoints 12, 13 and 29 read.
+
+- `A04N` / `A04O` / `A04P` are `AId1` (`DefenseBonus`, stock `AIde`): each level's `Idef` is the
+  armour the bearer gains, so a negative `Idef` is armour taken away. The rows' ladders are written
+  per level in the map's own file: `A04N` 0, -3, ... -30 (11 levels), `A04O` 0, -70, -75, ... -115
+  (11), `A04P` 0, -1, ... -40 (41), joining `A04M`'s 0, -1, ... -75 (76, checkpoint 12).
+- `A04R` is `AIsr` (`Runed Bracers`, stock `AIrd`): `isr2` per level is the **magic** damage taken
+  delta, 0, -0.01, ... -0.25 over 26 levels.
+- `A04Q` is `Aegr` (`Elune's Grace`, checkpoint 13): `Def1` 1.0 flat for piercing attacks, `Def5`
+  0.75 -> 1.15 over 41 levels for spells/magic.
+- What the port claims: the lane row's armour is the sum of its own `udef`-derived number and every
+  `Idef` ladder at the level a dispatch wrote, and a spells/magic hit is scaled by `Def5` and
+  `1 + isr2`. What it does not claim: `A11S` - its row writes `Idef` only at level 1 (= 0), so the
+  engine row has no effect at all; the `damage_scale` reading of its level is the map's own script
+  arithmetic, applied where the script applies it.

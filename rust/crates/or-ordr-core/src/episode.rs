@@ -1705,12 +1705,19 @@ pub struct MapData {
     /// `war3mapMisc.txt` gameplay constants over the engine defaults (FOUNDATION checkpoint 11,
     /// `crate::misc`). Read by the autonomous profile only; compat keeps the oracle's stock constants.
     pub misc: crate::misc::GameplayConstants,
-    /// `A04M` `Idef@1..` from `war3map.w3a` (FOUNDATION checkpoint 12): the armour bonus per level.
-    pub a04m_idef: Vec<f64>,
+    /// FOUNDATION checkpoint 37: the `Idef` ladder of every `AId1` armour row a lane row can carry,
+    /// by rawcode - `A04M` (0, -1, ... -75 over 76 levels), `A04N` (0, -3, ... -30 over 11),
+    /// `A04O` (0, -70, ... -115 over 11) and `A04P` (0, -1, ... -40 over 41). Each row's level is the
+    /// number of stacks a script helper has put on the body, and its armour at that level is
+    /// `Idef@level`; [`Self::ladder_armor`] is the one reader.
+    pub armor_ladders: BTreeMap<i32, Vec<f64>>,
+    /// FOUNDATION checkpoint 37: `A04R`'s `isr2` ladder (0, -0.01, ... -0.25 over 26 levels) - the
+    /// `AIsr` ``Runed Bracers'' row `oUt` (`:8094`) stacks, a **magic** damage-taken multiplier.
+    pub a04r_isr2: Vec<f64>,
     /// FOUNDATION checkpoint 29: the ability rows a dispatch may level on a world body, with the
-    /// `alev` each one declares in `war3map.w3a` - `A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46. It is
-    /// the clamp `SetUnitAbilityLevel` applies, so every host builds its `max_level` from it
-    /// ([`Self::body_ability_levels`]).
+    /// `alev` each one declares in `war3map.w3a` - `A04M` 76, `A04N` 11, `A04O` 11, `A04P` 41,
+    /// `A04Q` 41, `A04R` 26, `A11S` 46. It is the clamp `SetUnitAbilityLevel` applies, so every host
+    /// builds its `max_level` from it ([`Self::body_ability_levels`]).
     body_ability_levels: BTreeMap<i32, i32>,
     /// FOUNDATION checkpoint 32: dummy types a handler may place even though their kit carries an
     /// **order-only** active the port does not model (`crate::spell::ORDER_ONLY_BASES`): type -> the
@@ -1800,18 +1807,29 @@ impl MapData {
             }
         }
         let traits = TraitBook::from_entries(&script, &entries);
-        let a04m_idef: Vec<f64> = abilities
-            .get("A04M")
-            .map(|(_, fields)| {
-                (1..)
-                    .map_while(|level| {
-                        fields
-                            .get(&("Idef".to_owned(), level))
-                            .and_then(AbilValue::as_f64)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        // FOUNDATION checkpoint 37: every `AId1` armour ladder a lane row can carry, plus `A04R`'s
+        // `isr2` magic-taken ladder. Same shape as the `A04M` table checkpoint 12 built, one reader
+        // ([`Self::ladder_armor`]).
+        let ladder = |ability: &str, field: &str| -> Vec<f64> {
+            abilities
+                .get(ability)
+                .map(|(_, fields)| {
+                    (1..)
+                        .map_while(|level| fields.get(&(field.to_owned(), level)).and_then(AbilValue::as_f64))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let armor_ladders: BTreeMap<i32, Vec<f64>> = [
+            crate::spell::A04M,
+            crate::spell::A04N,
+            crate::spell::A04O,
+            crate::spell::A04P,
+        ]
+        .into_iter()
+        .map(|id| (id, ladder(&crate::spell::rawcode(id), "Idef")))
+        .collect();
+        let a04r_isr2 = ladder("A04R", "isr2");
         let level_one = |ability: &str, field: &str| {
             abilities
                 .get(ability)
@@ -1830,9 +1848,12 @@ impl MapData {
         let mut body_ability_levels = BTreeMap::new();
         for (raw, id) in [
             ("A04M", crate::spell::A04M),
+            ("A04N", crate::spell::A04N),
+            ("A04O", crate::spell::A04O),
             ("A04P", crate::spell::A04P),
             ("A04R", crate::spell::A04R),
             ("A11S", crate::spell::A11S),
+            ("A04Q", crate::spell::A04Q),
             ("A0V2", crate::spell::A0V2),
             ("A0V3", crate::spell::A0V3),
             ("A0V8", crate::spell::A0V8),
@@ -1959,7 +1980,8 @@ impl MapData {
             h0aw_pool,
             pools: Mutex::new(BTreeMap::new()),
             misc: crate::misc::GameplayConstants::load(unpack),
-            a04m_idef,
+            armor_ladders,
+            a04r_isr2,
             body_ability_levels,
             a11z_duration,
             a0vf_stun,
@@ -2430,11 +2452,30 @@ impl MapData {
 
     /// `A04M` (`AId1`) armour at `level`: `Idef@level` from `war3map.w3a`, 0 when absent.
     pub fn a04m_armor(&self, level: u32) -> f64 {
+        self.ladder_armor(crate::spell::A04M, level)
+    }
+
+    /// FOUNDATION checkpoint 37: the armour an `AId1` ladder row (`A04M`/`A04N`/`A04O`/`A04P`) adds
+    /// at `level`, 0 when the row does not carry it or the level is 0. `Idef` is written at every
+    /// level of all four rows, so a missing level is a row the map does not define.
+    pub fn ladder_armor(&self, ability: i32, level: u32) -> f64 {
         if level == 0 {
             return 0.0;
         }
-        let index = (level as usize - 1).min(self.a04m_idef.len().saturating_sub(1));
-        self.a04m_idef.get(index).copied().unwrap_or(0.0)
+        let Some(values) = self.armor_ladders.get(&ability) else { return 0.0 };
+        let index = (level as usize - 1).min(values.len().saturating_sub(1));
+        values.get(index).copied().unwrap_or(0.0)
+    }
+
+    /// FOUNDATION checkpoint 37: `A04R`'s `isr2` at `level` - the magic damage-taken delta `oUt`
+    /// (`:8094`) stacks, 0 when the row does not carry it. The engine adds it to the 1.0 a magic hit
+    /// already takes (a negative number is a reduction).
+    pub fn a04r_taken(&self, level: u32) -> f64 {
+        if level == 0 {
+            return 0.0;
+        }
+        let index = (level as usize - 1).min(self.a04r_isr2.len().saturating_sub(1));
+        self.a04r_isr2.get(index).copied().unwrap_or(0.0)
     }
 
     /// `LEt(unit, 1)` (`:5994-:5999`) on a unit at `A04M` level `level`: an absent ability is added
@@ -2442,7 +2483,8 @@ impl MapData {
     /// the row's `alev` (the length of `Idef`).
     pub fn a04m_after_stack(&self, level: u32) -> u32 {
         let next = level.max(1) + 1;
-        next.min(self.a04m_idef.len().max(1) as u32)
+        let levels = self.armor_ladders.get(&crate::spell::A04M).map_or(0, Vec::len);
+        next.min(levels.max(1) as u32)
     }
 
     /// `str(f.get(field, ""))` for the string fields the simulator reads.
@@ -6330,6 +6372,18 @@ fn spell_attack_kind(attack: i32) -> Option<crate::misc::AttackKind> {
 /// magic). FOUNDATION checkpoint 15.
 const SPELL_DAMAGE_TYPE_NORMAL: i32 = 4;
 
+/// FOUNDATION checkpoint 37: the `Aegr` row a JASS attack type takes - the same mapping the stage
+/// body uses (`spell_damage`'s stage branch), so a lane row carrying `A04Q` is scaled by the same
+/// `Def1`/`Def5` columns (base ability text: "damage taken from Piercing attacks ... and spells and
+/// Magic attacks").
+fn spell_incoming(attack: i32) -> crate::story::IncomingAttack {
+    match spell_attack_kind(attack) {
+        Some(crate::misc::AttackKind::Spells | crate::misc::AttackKind::Magic) => crate::story::IncomingAttack::Magic,
+        Some(crate::misc::AttackKind::Pierce) => crate::story::IncomingAttack::Piercing,
+        _ => crate::story::IncomingAttack::Other,
+    }
+}
+
 /// Triggered damage before the target's own damage-taken modifiers: the attack type against the
 /// defence type (`DamageBonus*`), then armour when the damage type is `DAMAGE_TYPE_NORMAL`.
 fn spell_damage(map: &MapData, amount: f32, attack: i32, damage: i32, target_raw: &str, armor: f64) -> f64 {
@@ -6558,12 +6612,36 @@ impl RoundCombat {
                 Effect::Damage { target: Body::Lane(index), amount, attack, damage } => {
                     if let Some(row) = state.line.get(index) {
                         let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
-                        let armor = row.armor + map.a04m_armor(row.a04m);
+                        let key = crate::spell::lane_key(index, row.sid);
+                        // FOUNDATION checkpoint 37: the two ladders `lEt` (`:9947`) and `OUt`
+                        // (`:8512`) stack on this row when a dispatch writes them. `A04N` is a
+                        // second armour ladder (0, -3, ... -30), so it joins the `A04M` term the
+                        // row already carries; `A04Q` is the `Aegr` damage-taken row the stage
+                        // carries (`story::a04q_damage_scale`), and a row that does not carry it
+                        // (level 0) takes the hit unscaled. `Def1` is 1.0 at every level, so the
+                        // piercing multiplier it names is a no-op and only `Def5` moves a number.
+                        let level_of = |id: i32| {
+                            state.spell_ability_levels.get(&key).and_then(|m| m.get(&id)).copied().unwrap_or(0).max(0) as u32
+                        };
+                        let armor = row.armor
+                            + map.ladder_armor(crate::spell::A04M, row.a04m)
+                            + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
+                            + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
+                            + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P));
+                        // FOUNDATION checkpoint 37: the two damage-taken rows. `A04Q` is the `Aegr`
+                        // row the stage carries (`Def1` for a piercing hit, `Def5` for a spells/magic
+                        // one), `A04R` the `isr2` magic reduction `oUt` stacks; a row that carries
+                        // neither (level 0 on both) takes the hit unscaled.
+                        let a04q = level_of(crate::spell::A04Q);
+                        let incoming = spell_incoming(attack);
+                        let mut taken = if a04q == 0 { 1.0 } else { crate::story::a04q_damage_scale(a04q, incoming) };
+                        if incoming == crate::story::IncomingAttack::Magic {
+                            taken *= 1.0 + map.a04r_taken(level_of(crate::spell::A04R));
+                        }
                         // FOUNDATION checkpoint 31: a body's own `berserk` buff raises what it
                         // takes, the way the A11Y machine's `A11Z` mark does for the same base.
-                        let key = crate::spell::lane_key(index, row.sid);
                         let scale = 1.0 + state.spell_damage_increase(key, now);
-                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, &raw, armor) * scale;
+                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, &raw, armor) * scale * taken;
                     }
                 }
                 Effect::Damage { target: Body::Stage, amount, attack, damage } => {
@@ -6652,6 +6730,17 @@ impl RoundCombat {
                 // value is kept per body and `spell_world` presents it to the next dispatch.
                 Effect::Facing { key, value, .. } => {
                     state.spell_facings.insert(key, value);
+                }
+                // FOUNDATION checkpoint 37: `SetUnitX`/`SetUnitY` on an army body. The engine moves
+                // the unit (`common.j` :16905: "This is a low level call and ignores all pathing"),
+                // so the episode moves the unit's own station - the coordinate `spell_world` presents
+                // and the point its walk continues from - instead of keeping a presentation value
+                // beside it. The write is refused for a lane row and the stage ([`Caps::body_motion`]),
+                // whose positions are the lane track and the stage point.
+                Effect::Position { target: Body::Army(uid), x, y, .. } => {
+                    if let Some(unit) = state.army.get_mut(uid) {
+                        unit.position = (f64::from(x), f64::from(y));
+                    }
                 }
                 // FOUNDATION checkpoint 24: the stage body's two ability writes are its own spawn
                 // function's (`Z7F` `:34051-:34052`), and the body is already presented with them
@@ -9177,8 +9266,15 @@ mod tests {
         // `h0A1`'s timer no longer rolls back there; the write it still cannot make is `A04Q` on a
         // body that is not the stage (a row whose `Def5` this batch did not take up), 44 of the
         // 600 ticks instead of 56.
+        // FOUNDATION checkpoint 37: `h0A1`'s 44 `A04Q` rollbacks are gone - the row is admitted on a
+        // world body now and its `Def5` is a term of the lane's damage. The 600-tick run reaches two
+        // different ones instead: `h0AD` (`pko` :64648), whose machine gets through its `A04O` write
+        // to `IssueTargetOrder(Mo,"innerfire",u)` (`:12079`) on an `Ainf` row the port refuses at the
+        // order, and `h0CB` (`vFo` :73681), whose dash machine ends by killing the body it moved
+        // (`KillUnit` of a world unit) - a death the port has no army path for.
         let expected: std::collections::BTreeMap<(String, String), u64> = [
-            (("h0A1".to_owned(), "UnitAddAbility A04Q on a world unit".to_owned()), 44),
+            (("h0AD".to_owned(), "IssueTargetOrder innerfire on an ability the port does not model".to_owned()), 45),
+            (("h0CB".to_owned(), "KillUnit of a world unit".to_owned()), 290),
         ]
         .into_iter()
         .collect();
@@ -9210,16 +9306,19 @@ mod tests {
         // bolt at the row - and both start a timer, for 103 of the 179. Checkpoint 36 adds the three
         // of its four that start a timer here - `H08X` (a body's `SetUnitFacingTimed`), `h09R` and
         // `h0CJ` (the null-location creation; `H09C`, the same native's other site, runs no timer on
-        // this lane) - for 106 of the 183.
+        // this lane) - for 106 of the 183. Checkpoint 37 adds nine: `h057` (the bone-look pair),
+        // `h05E`/`h07M`/`h0AD`/`h0BW` (the `A04Q`/`A04O` writes), `h09N`/`h09W`/`h0A2` (a body's
+        // move) and `h0CB` (the move and then the immediate turn), for 115 of the 194; `h031` and
+        // `h03X`, the other two the `A04Q` write finishes, run no timer on this lane.
         assert_eq!(
             with_timers,
             [
-                "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
-                "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ",
-                "H0C0", "h012", "h01Q", "h01T", "h01X", "h01Y", "h02E", "h02F", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J",
-                "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S",
-                "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M",
-                "h09Q", "h09R", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8",
+                "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AE",
+                "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
+                "h01T", "h01X", "h01Y", "h02E", "h02F", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043",
+                "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
+                "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
+                "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CB",
                 "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM", "h0CP",
             ]
         );
@@ -9250,6 +9349,9 @@ mod tests {
         // `h01X` and `h02F`: each reaches the unnamed stun its `AHtb` bolt lands on the row, for 82
         // of the 179. Checkpoint 36 adds `h0CJ`, whose `S8o` body - once the null-location creation
         // stops rolling it back - casts its `B09B` frost armour on the row, for 83 of the 183.
+        // Checkpoint 37 adds eight: `h031`/`h07M`/`h09W`/`h0A2`/`h0AD`/`h0BW` reach an unnamed stun,
+        // `h03X` a `Bslo` slow (0.3) and `h057` an unnamed stun beside a `B03P` frost armour, for 91
+        // of the 194 (`h09N`, `h05E` and `h0CB` land no buff on this lane).
         assert_eq!(
             with_buffs,
             [
@@ -9298,12 +9400,14 @@ mod tests {
                 ("h02W", stun.clone()),
                 ("h02Z", stun.clone()),
                 ("h030", stun.clone()),
+                ("h031", stun.clone()),
                 ("h032", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
                 ("h035", stun.clone()),
                 ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
                 ("h03L", stun.clone()),
                 ("h03O", stun.clone()),
                 ("h03V", stun.clone()),
+                ("h03X", "Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
                 ("h03Y", stun.clone()),
                 ("h03Z", stun.clone()),
                 ("h041", stun.clone()),
@@ -9312,6 +9416,7 @@ mod tests {
                 ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
                 ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
+                ("h057", "\0\0\0\0:Stun,B03P:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
                 ("h05F", stun.clone()),
@@ -9322,17 +9427,22 @@ mod tests {
                 ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
                 ("h076", stun.clone()),
                 ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
+                ("h07M", stun.clone()),
                 ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h09M", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h09U", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+                ("h09W", stun.clone()),
                 ("h09Y", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
                 ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
+                ("h0A2", stun.clone()),
                 ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h0AC", "B02X:Bloodlust { attack_speed: 5.0 }".to_owned()),
+                ("h0AD", stun.clone()),
                 ("h0BB", stun.clone()),
                 ("h0BC", stun.clone()),
                 ("h0BM", stun.clone()),
+                ("h0BW", stun.clone()),
                 ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
                 ("h0CJ", "B09B:FrostArmor { armor: 0.0 }".to_owned()),
@@ -9360,6 +9470,72 @@ mod tests {
         assert_eq!(state.spell_morph_raw(key, "H091", 100.0), "H091");
         let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 100.0);
         assert_eq!(units[0].type_id, type_id("H091"));
+    }
+
+    /// FOUNDATION checkpoint 37: the two episode-side numbers this checkpoint adds. An army body's
+    /// `SetUnitX`/`SetUnitY` moves its own station, so the next dispatch presents (and reads) it
+    /// where the script put it; a lane row's `A04N`/`A04O` ladder joins its armour and its `A04Q`
+    /// level scales a spells/magic hit by the same `Def5` column the stage body uses.
+    #[test]
+    fn a_moved_body_and_a_lane_rows_ladders_reach_the_episode() {
+        use crate::spell::{body_key, lane_key, Effect, Body, A04N, A04O};
+        let mut state = aura_state("h013");
+        lane_at(&mut state, 2176.0);
+        let combat = RoundCombat::new(&mut state);
+        let layer = state.map.spell_layer().expect("layer");
+        let uid = state.army.units[0].uid;
+        let key = body_key(Body::Army(uid));
+        // A move lands on the unit's own station, which is what `spell_world` presents.
+        combat.spell_apply(
+            &mut state,
+            vec![Effect::Position { target: Body::Army(uid), key, x: -3100.0, y: 77.0 }],
+            &mut BTreeMap::new(),
+            10.0,
+            "test",
+            None,
+        );
+        assert_eq!(state.army.units[0].position, (-3100.0, 77.0));
+        let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+        assert_eq!((units[0].x, units[0].y), (-3100.0, 77.0), "the presentation follows the station");
+        // A lane row's armour ladders: `A04N` -3 a level, `A04O` -70 at level 2.
+        let lane = lane_key(0, state.line[0].sid);
+        // `DAMAGE_TYPE_NORMAL` (4) is the one type armour reduces.
+        let hit = || vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 0, damage: 4 }];
+        let mut plain = BTreeMap::new();
+        combat.spell_apply(&mut state, hit(), &mut plain, 10.0, "test", None);
+        for (ability, level) in [(A04N, 2), (A04O, 2)] {
+            combat.spell_apply(
+                &mut state,
+                vec![Effect::Level { target: Body::Lane(0), key: lane, ability, level }],
+                &mut BTreeMap::new(),
+                10.0,
+                "test",
+                None,
+            );
+        }
+        let mut stacked = BTreeMap::new();
+        combat.spell_apply(&mut state, hit(), &mut stacked, 10.0, "test", None);
+        assert!(stacked[&0] > plain[&0], "-73 armour takes more: {:?} vs {:?}", plain, stacked);
+        // `A04Q` at level 1 is `Def5` 0.75 for a spells hit (attack type 0) and `Def1` 1.0 for a
+        // piercing one (attack type 2).
+        let mut spell = BTreeMap::new();
+        combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 0, damage: 0 }], &mut spell, 10.0, "test", None);
+        let mut pierce = BTreeMap::new();
+        combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 2, damage: 0 }], &mut pierce, 10.0, "test", None);
+        combat.spell_apply(
+            &mut state,
+            vec![Effect::Level { target: Body::Lane(0), key: lane, ability: crate::spell::A04Q, level: 1 }],
+            &mut BTreeMap::new(),
+            10.0,
+            "test",
+            None,
+        );
+        let mut spell_q = BTreeMap::new();
+        combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 0, damage: 0 }], &mut spell_q, 10.0, "test", None);
+        let mut pierce_q = BTreeMap::new();
+        combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 2, damage: 0 }], &mut pierce_q, 10.0, "test", None);
+        assert!((spell_q[&0] - spell[&0] * 0.75).abs() < 1e-3, "Def5 0.75 at level 1: {:?} vs {:?}", spell, spell_q);
+        assert_eq!(pierce_q[&0], pierce[&0], "Def1 is 1.0 at every level");
     }
 
     /// FOUNDATION checkpoint 31: the two numbers this checkpoint adds reach the episode. A body's

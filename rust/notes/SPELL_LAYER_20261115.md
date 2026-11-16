@@ -2359,3 +2359,166 @@ its next stop is a body's `SetUnitX`, which stays refused.
     `SetUnitAbilityLevel AIsr`, `BlzGetUnitArmor`, `CreateTextTag`, `IsUnitType 17`,
     `dreadlordinferno out of range`, `thunderbolt damage`, `carrionswarm damage` and
     `UnitCountBuffsEx` keep the reasons checkpoints 30, 32, 34 and 35 recorded.
+
+## Checkpoint 37 (2026-11-16): a body the script moves, and the rows a lane row stacks
+
+### The levers this batch was aimed at
+
+Checkpoint 36 closed with three named blockers: `SetUnitX`/`SetUnitY` of a world body (which it had
+refused with "a carried write would fight the lane model"), the 30 dummy cast kits with their 21
+`UnitAddAbility <base> on a dummy` bases, and `UnitAddAbility A04Q`/`KillUnit` of a world unit. This
+checkpoint takes the first and the third where a citation closes them, and records what the second
+still needs.
+
+### 1. `SetUnitX` / `SetUnitY` of an **army body**: the write is motion, and the split is by body
+
+**What the engine does.** common.j :16905/:16920: "This is a low level call and ignores all pathing" -
+the unit is *at* the new point for every later read, and its own walk continues from there.
+
+**What the map does with it.** The script holds 137 `SetUnitX`/`SetUnitY` calls, nearly all in the
+`KR`/`ZR` effect machines, whose slot 0 is the unit the machine animates. The sites the sample
+actually reaches move the attacker: `cFo` :37719-:37720 steps it to a point 200 units behind its
+target (`jBF(as,2,PolarProjectionBJ(loc_1,-200.,GetRandomReal(0.,360.)))`, :37718), `OZt` :22994-:22995
+walks it 15 units + `YR..+1`/7.25 along a heading on every phase, `cgo` :38081-:38082 and
+:38095-:38096 do the same at 300, and `rTt` :68534-:68535 ("the boss's flicker") moves it 300 units
+off its target and then re-orders the attack (`IssueTargetOrderById(JTt,OrderId("attack"),hTt)`,
+:68540). None of them is presentation: the body really stands somewhere else afterwards.
+
+**What the port claims.** Under `Caps::body_motion` the write lands where the port holds a two-number
+coordinate - an **army body**'s station (`crate::unit::Attacker::position`, the point `spell_world`
+presents and the point its walk continues from) - and comes back as [`Effect::Position`]; the episode
+moves that station, so the next dispatch presents and reads the body where the script put it. The
+other coordinate of the pair is the body's *current* one, which may itself be a write earlier in the
+same dispatch (`cFo` writes X at :37719 and Y at :37720).
+
+**What it does not claim.** A **lane row**'s position is a one-number track (`LaneRow::position` ->
+`pos_at`), so an arbitrary (x, y) has no representation there, and recovering track coordinate from a
+point is a guess; the **stage body** stands at the layer's own stage point. Both keep refusing, and
+each refusal names the body so the census can tell the three cases apart. The two handlers the census
+still shows are exactly that case: `H090` (`xpF` :77495) and `h02U` (`wAF` :74534) are the same
+machine family, and their timer moves the *victim* - `wAF` reads `GetUnitPropWindow(eAF)` of
+`eAF=GetTriggerUnit()` (the lane row) at :74553 and runs `TriggerExecute(gS)` (:74560), whose machine
+nudges that row. 54 of 400 dispatches each stay rolled back there.
+
+**What it moved.** `h09N` (`lgt` :58959) **308 -> 400**, `h09W` (`Ogo` :23368) **396 -> 400**,
+`h0A2` (`X3o` :32699) **368 -> 400** and `h0CB` (`vFo` :73681) **0 -> 400** (with §2's facing call);
+`h06H` (`rTt` :68504) moves off the write to `IssueTargetOrder attack to a world unit` and the
+`KillUnit` of its own mana-20 branch (below), and `h057` (`AiF` :6263) - whose `SetUnitX` was already
+an army body's - moves to `SetUnitLookAt`.
+
+### 2. `BlzSetUnitFacingEx`, and the `SetUnitLookAt`/`ResetUnitLookAt` pair: two presentation natives
+
+`cFo` writes the attacker's facing one line after moving it (`BlzSetUnitFacingEx`, :37721 and :37734),
+`vUo` does the same (:73960), and two machines aim a bone at a target (`SetUnitLookAt`, :54712,
+:68364) and later unlock it (`ResetUnitLookAt`, :54724, :68384).
+
+* common.j :28738 `BlzSetUnitFacingEx` - "Same as `SetUnitFacing`, but turns the unit around
+  immediately" (:16945). That is exactly the write checkpoint 36 carries: the value answers the rest
+  of the dispatch, comes back as [`Effect::Facing`], and the episode presents it. A dummy's facing is
+  the VM's own value, as before. No turn interpolation is claimed (`Ex` has none to interpolate).
+* common.j :17447 `SetUnitLookAt` / :17456 `ResetUnitLookAt` - a bone orientation whose own note is
+  that it "is affected by animation speed and blend time". The port holds no bone state and the script
+  holds no reader of one, so both are accepted and store nothing - the shape checkpoint 36's
+  `ShowUnit` took.
+
+**What it moved.** `h0CB`'s last 400 rollbacks were this pair (its 600-tick lane run still reaches a
+`KillUnit` of the body it moved, see §4), and `h057` **200 -> 400**.
+
+### 3. `A04N` / `A04O` / `A04Q` on a lane row: the ladders the shop's helpers stack
+
+The map's armour-break and damage-taken writes are four copies of one helper - `LEt` (:5994,
+`A04M`), `lEt` (:9948, `A04N`), `HEt` (:12234, `A04O`) and `OUt` (:8513, `A04Q`) - each of the shape
+`if amount>0 and GetUnitAbilityLevel(u,row)==0 then UnitAddAbility(u,row) endif; SetUnitAbilityLevel(u,row,GetUnitAbilityLevel(u,row)+amount)`.
+Every call site enumerates the attacker's enemies (`DuF` :9954, `CWo` :8519, `DsF` :9944), so the
+body they land on is a lane row. What each row *is* is `war3map.w3a`:
+
+| row | base | `alev` | ladder |
+|-----|------|--------|--------|
+| `A04M` | `AId1` | 76 | `Idef` 0, -1, ... -75 (checkpoint 12) |
+| `A04N` | `AId1` | 11 | `Idef` 0, -3, ... -30 |
+| `A04O` | `AId1` | 11 | `Idef` 0, -70, -75, ... -115 |
+| `A04P` | `AId1` | 41 | `Idef` 0, -1, ... -40 |
+| `A04R` | `AIsr` | 26 | `isr2` 0, -0.01, ... -0.25 |
+| `A04Q` | `Aegr` | 41 | `Def1` 1.0 flat, `Def5` 0.75, 0.76, ... 1.15 |
+
+`A04Q` is the row the **stage body** already carries (`story::a04q_damage_scale`, checkpoint 13): a
+piercing hit is scaled by `Def1` and a spells/magic hit by `Def5`.
+
+**What the port claims.** Under `Caps::lane_stacks` the write of any of the three rows this batch
+admits (`A04N`, `A04O`, `A04Q`) lands as the level it is ([`Effect::Level`], kept per body key and
+presented to the next dispatch), and the lane's damage model reads the rows' own numbers:
+
+* armour = `row.armor + Idef(A04M, row.a04m) + Idef(A04N) + Idef(A04O) + Idef(A04P)`;
+* a spells/magic hit is scaled by `A04Q`'s `Def5` at that level and by `1 + isr2(A04R)`;
+* a piercing hit is scaled by `A04Q`'s `Def1` (1.0 at every level, i.e. no change).
+
+The same batch therefore moves checkpoint 29's two residual rows (`A04P`'s ladder, `A04R`'s `isr2`)
+into the model: they are the same shape of write, and leaving them out while reading `A04N`/`A04O`
+would be a silent drop of the same number. `A11S` stays out deliberately: its row writes `Idef` only
+at level 1 (= 0), so the *engine* row has no effect at all, and the `0.79+0.01*level` reading is the
+map's own script arithmetic (`damage_scale`), which the abstract lane model already applies where the
+script does.
+
+**What it moved.** `h031` (`kWo` :56723) 370 -> 400, `h03X` (`gRo` :52948) 300 -> 400, `h05E` (`DBt`
+:9015) 300 -> 400 (`A04Q`); `h07M`/`h0BW` (`Qko` :25346) and `h0AD` (`pko` :64648) 0 -> 400 (`A04O`);
+`h09W` finishes as well (its last rollback was one `A04Q`). `h067` (`vUF` :73878) 274 -> 356 and
+`h0AF` 275 -> 357, both now on the `h04O`/`h088` dummies their timers create.
+
+### 4. `KillUnit` of a world body: still refused, with the sites named
+
+The census names three handlers (`h06H`, `h088`, `h040`) and the sites are `rTt` :68515 - the mana-20
+branch **kills the attacker it is animating** and spawns three units in its place - and the
+`tso` helper (:5239-:5242, `ShowUnit(fIo,false)` then `KillUnit(fIo)`) called with the machine's own
+slot 0 at :12481 and :12944. Every one of them kills an *army* body, and the port has no army-death
+path: `Effect::Life` exists for a lane row, `spell_life` holds an army body's life value for a read,
+but nothing removes a unit from `Army`, reports the death to the mask or runs the death handling the
+map's own `EVENT_UNIT_DEATH` triggers would. Answering the call with a life of 0 would leave a dead
+body in the army that keeps attacking - a lie in the other direction - so it stays refused until the
+army's own death path exists. The 600-tick lane run of `h0CB` reaches the same refusal (290 of its
+ticks), which is the honest place for that machine to stop after its move and its turn.
+
+### The measurement (probe `spell_cp37_report`)
+
+* The 400-dispatch sample goes **183 -> 194** under `Caps::CP37`: `added = ["h031", "h03X", "h057",
+  "h05E", "h07M", "h09N", "h09W", "h0A2", "h0AD", "h0BW", "h0CB"]`, `dropped = []`. The additions
+  were measured over the 93 handlers the checkpoint-36 set does not hold (the probe's
+  `CP37_SHORT_ONLY` slice, deterministic like the whole run) and attributed one answer at a time
+  (`CP37_ATTR`): the body's move finishes `h09N`, `h09W`, `h0A2` and `h0CB`; the three stack rows
+  finish `h031`, `h03X`, `h05E`, `h07M`, `h0AD` and `h0BW`; the facing/bone pair finishes `h057` and
+  `h0CB`. The full sample is re-measured by the pin itself on CI.
+* The lane-tick pins moved honestly: `with_timers` 106 -> **115** and `with_buffs` 83 -> **91**. The
+  pinned rollback map changed in both directions: `h0A1`'s 44 `UnitAddAbility A04Q on a world unit`
+  are gone (the write is admitted), and two deeper stops appear in their place - `h0AD`'s 45
+  `IssueTargetOrder innerfire on an ability the port does not model` (:64675, an `Ainf` row) and
+  `h0CB`'s 290 `KillUnit of a world unit` (its machine's last act).
+* [`LAYER_CAPS`] is `Caps::CP37` and [`SAMPLED_CLEAN`] the measured 194.
+* Four new tests: the body's move (with the lane and stage refusals and a dummy unchanged), the
+  immediate turn with the bone-look pair, the three stack rows' levels and ladders against
+  `war3map.w3a`, and the episode side (a moved station presented to the next dispatch, the two
+  armour ladders raising a hit, `Def5` 0.75 at `A04Q` level 1 against `Def1` 1.0 for a piercing one).
+* Windows note: per the 2026-11-16 decision the self-hosted `Fast Test` runner is reserved for the
+  training lane; every measurement and the final gate in this checkpoint ran on the Ubuntu `CI`
+  workflow alone.
+
+### Inside an episode
+
+* A hero whose spell steps it 200-300 units off its target really is there for the next dispatch: the
+  range tests and the stored points its machine computes answer from the new station, and the army
+  walks on from it.
+* A lane row the shop's helpers stack takes 3 or 70 more armour break per stack and 1% more magic
+  damage per `A04Q` level - the same numbers the stage body's `Def5` already carried.
+
+### Residuals recorded
+
+* A **lane row** moved by `SetUnitX`/`SetUnitY` stays refused (2 handlers, 54 of 400 dispatches
+  each): the row's coordinate is the lane's one-number track, and a point-to-track conversion is not
+  cited. A **stage body**'s write stays refused for the same reason (it stands at the layer's point);
+  no site reaches one.
+* `KillUnit`/`RemoveUnit` of a world body keeps refusing (§4): the army has no death path.
+  `IssueTargetOrder(body,"attack",u)` - `rTt` :68540's re-order after its move - keeps refusing too:
+  checkpoint 26 admits only `holdposition`, and the port models no per-body chase to record.
+* The dummy kits (30 types) and the runtime `UnitAddAbility <base> on a dummy` writes (21 bases) keep
+  checkpoint 36's reason: each is a cast kit whose payload needs a cast model per base. This batch's
+  new census shows how deep they now run - `h067`'s timer stops on `h04O`/`h088` (an `ANab`/`AHad`
+  kit), `h0CI` on an `A0H9` write - and the next batch should take one base the way checkpoint 35 took
+  `AHtb`.

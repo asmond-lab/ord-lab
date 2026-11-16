@@ -157,6 +157,27 @@ pub const A04R: i32 = 0x4130_3452;
 /// See [`A04P`]: `A11S`, the lane row's damage-taken ability `qEt` (`:13056`) stacks.
 pub const A11S: i32 = 0x4131_3153;
 
+/// FOUNDATION checkpoint 37: `A04N` `0x4130344e`, the second armour ladder - `lEt` (`:9947-:9953`)
+/// adds it at level 1 and then stacks it `+DEt`, exactly the shape [`A04M`]'s `LEt` has and the shape
+/// `OUt` (`:8512-:8518`) has for [`A04Q`].
+///
+/// `war3map.w3a` row `A04N` on the `AId1` base (the engine's `DefenseBonus`, stock `AIde`), `alev`
+/// 11, `Idef` written 0, -3, -6, ... -30: each level removes three armour. The two sites that stack
+/// it (`DuF` :9955-:9963, `IIt`-family) enumerate the enemies of the attacker around a point, so the
+/// body it lands on is a lane row, and the row's armour is a term of the lane damage model
+/// ([`crate::episode::RoundCombat`]'s `Effect::Damage` arm) - which is why the port lands the ladder
+/// there instead of keeping the level alone the way checkpoint 29 kept [`A04P`]'s.
+pub const A04N: i32 = 0x4130_344e;
+
+/// FOUNDATION checkpoint 37: `A04O` `0x4130344f`, the third `AId1` armour ladder - the same helper
+/// shape one letter on (`HEt` `:12233-:12239`: add at level 1, then `SetUnitAbilityLevel` to
+/// `current + VEt`).
+///
+/// `war3map.w3a` `A04O` on `AId1`, `alev` 11, `Idef` 0, -70, -75, ... -125: a much steeper ladder
+/// than [`A04N`]'s, and it lands on the same bodies (the helpers are all called from a `ForGroup`
+/// over the attacker's enemies), so it is the same armour term.
+pub const A04O: i32 = 0x4130_344f;
+
 /// FOUNDATION checkpoint 30: the bear-form pair `lXt` (`:58822-:58823`) and `Fgt` (`:12620-:12621`)
 /// add and remove in the same breath.
 ///
@@ -200,10 +221,10 @@ pub const A0V9: i32 = 0x4130_5639;
 pub const A0A1: i32 = 0x4130_4131;
 
 /// The rows a world body's removal is refused for: the abilities the episode's damage model reads
-/// (`A04M`'s armour ladder, `A11S`'s damage-taken scale, the stage's `A04Q`, the lane tags `A901`/
-/// `A902` and the stage's `A904`). `UnitRemoveAbility` of any other row is the level 0 the engine
-/// leaves ([`Effect::Level`]).
-pub const DAMAGE_MODEL_ROWS: [i32; 6] = [A04M, A11S, A04Q, 0x4139_3031, 0x4139_3032, A904];
+/// (`A04M`'s armour ladder, `A04N`'s second one, `A11S`'s damage-taken scale, the stage's `A04Q`,
+/// the lane tags `A901`/`A902` and the stage's `A904`). `UnitRemoveAbility` of any other row is the
+/// level 0 the engine leaves ([`Effect::Level`]).
+pub const DAMAGE_MODEL_ROWS: [i32; 7] = [A04M, A04N, A11S, A04Q, 0x4139_3031, 0x4139_3032, A904];
 
 /// `A904`, one of the two abilities every stage body carries: `Z7F` `:34051`
 /// `call UnitAddAbility(R7F,$41393034)` (the other spawn bodies repeat it at `:4170`, `:7510`,
@@ -779,6 +800,61 @@ pub struct Caps {
     /// interpolation, which the port does not animate: the write lands at once, the same reading
     /// checkpoint 30 took for a dummy's `SetUnitFacingTimed`.
     pub body_facing: bool,
+    /// FOUNDATION checkpoint 37: `SetUnitX`/`SetUnitY` of a **world body**, which checkpoint 36 left
+    /// refusing with "a carried write would fight the lane model". The census's sites write the body
+    /// the script attacks or animates with - `cFo` :37719 moves the attacker 200 units behind its
+    /// target, `OZt` :22994 and `cgo` :38081 walk one toward a point on a timer, `rTt` :68534 steps
+    /// its attacker 300 units off its target and re-orders the attack - so the write is real motion,
+    /// not presentation, and the answer splits by what the port holds for that body:
+    ///
+    /// * an **army body** has a two-number coordinate ([`crate::unit::Attacker::position`], the
+    ///   station the player's order walks and the point `spell_world` presents), so the write lands
+    ///   there ([`Effect::Position`]) and the body is presented at it from the next dispatch on;
+    /// * a **lane row** walks a one-number track (`LaneRow::position` -> `pos_at`), which cannot hold
+    ///   an arbitrary (x, y) - recovering a track coordinate from one would be a guess - so it keeps
+    ///   refusing;
+    /// * the **stage body** stands at the layer's fixed stage point (`SpellLayer::stage_xy`), so it
+    ///   keeps refusing too.
+    ///
+    /// No native name is added: `SetUnitX`/`SetUnitY` are already in [`WORLD_NATIVES`], the shape
+    /// checkpoints 26, 27, 31 and 36 used.
+    pub body_motion: bool,
+    /// FOUNDATION checkpoint 37: `BlzSetUnitFacingEx` (common.j :28738) - "Same as `SetUnitFacing`,
+    /// but turns the unit around immediately" (:16945). The map's `cFo` (`:37721`, `:37734`) and
+    /// `vUo` (:73960) write it to the body they just moved, and the body is turned the same way
+    /// checkpoint 36 turns one: the host's own table answers the rest of the dispatch, the write
+    /// comes back as [`Effect::Facing`], and a dummy's facing is the VM's own value. No native name
+    /// outside [`CP37_NATIVES`].
+    pub facing_ex: bool,
+    /// FOUNDATION checkpoint 37: `SetUnitLookAt` (common.j :17447) - the bone-orientation call the
+    /// map's two sites (`:54712`, `:68364`) use to aim a machine's head at its target while an
+    /// animation runs - with its partner `ResetUnitLookAt` (:17456), which "unlocks the bone".
+    /// Neither carries a number: common.j's own note on the pair is that the pose follows "animation
+    /// speed and blend time", and the script holds no reader of it, so both are accepted and store
+    /// nothing - the shape checkpoint 36's `ShowUnit` took.
+    pub unit_look: bool,
+    /// FOUNDATION checkpoint 37: `UnitAddAbility`/`SetUnitAbilityLevel` of [`A04N`], [`A04O`] and
+    /// [`A04Q`] on a world body, with every row's own numbers landing in the lane damage model.
+    ///
+    /// Checkpoint 29 admitted [`A04P`], [`A04R`] and [`A11S`] as *levels only* and recorded their
+    /// ladders as residuals. These three are the same shape of write (`lEt` :9947, `HEt` :12233 and
+    /// `OUt` :8512 are copies of one helper), but their numbers now have a term, so admitting the
+    /// write without them would be the one thing a body admission must never do - drop a real value:
+    ///
+    /// * [`A04N`] (`AId1`, `alev` 11) and [`A04O`] (`AId1`, `alev` 11) are the lane row's **second
+    ///   and third armour ladders** (`Idef` 0,-3,...-30 and 0,-70,...-125), so the row's armour is
+    ///   `row.armor + Idef(A04M) + Idef(A04N) + Idef(A04O) + Idef(A04P)`.
+    /// * [`A04Q`] (`Aegr`, `alev` 41) is the row's **damage-taken row** - the same `Def1`/`Def5`
+    ///   columns the stage body carries ([`crate::story::a04q_damage_scale`]).
+    ///
+    /// The same batch moves the two rows checkpoint 29 left out of the model into it: [`A04P`]'s
+    /// `Idef` joins the armour sum above, and [`A04R`]'s `isr2` (a magic damage-taken delta) joins
+    /// `A04Q`'s column, so the lane row's damage-taken rows are one mechanism rather than four
+    /// exceptions. [`A11S`] stays out of it deliberately: its `war3map.w3a` row writes `Idef` only
+    /// at level 1 (= 0), so the *engine* row has no effect at all - the `0.79+0.01*level` reading is
+    /// the map's own script arithmetic ([`crate::episode::damage_scale`]), which the abstract lane
+    /// model already applies where the script applies it.
+    pub lane_stacks: bool,
 }
 
 impl Caps {
@@ -825,6 +901,10 @@ impl Caps {
         null_create: false,
         body_show: false,
         body_facing: false,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -868,6 +948,10 @@ impl Caps {
         null_create: false,
         body_show: false,
         body_facing: false,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -911,6 +995,10 @@ impl Caps {
         null_create: false,
         body_show: false,
         body_facing: false,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -956,6 +1044,10 @@ impl Caps {
         null_create: false,
         body_show: false,
         body_facing: false,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1056,7 +1148,22 @@ impl Caps {
         null_create: true,
         body_show: true,
         body_facing: true,
+        body_motion: false,
+        lane_stacks: false,
+        facing_ex: false,
+        unit_look: false,
         ..Caps::CP35
+    };
+    /// FOUNDATION checkpoint 37: the checkpoint-36 answers, plus `SetUnitX`/`SetUnitY` of an **army
+    /// body** (`Caps::body_motion`). The batch's other two answers widen fields it already has (an
+    /// `AHad` armour aura on a dummy under `Caps::dummy_aura`, the stage's `A04Q` row on any body
+    /// under `Caps::body_ability_write`), so this is the checkpoint's only new field.
+    pub const CP37: Caps = Caps {
+        body_motion: true,
+        lane_stacks: true,
+        facing_ex: true,
+        unit_look: true,
+        ..Caps::CP36
     };
 }
 
@@ -1118,6 +1225,19 @@ pub const CP35_NATIVES: &[&str] = &["GetPlayerTechCount", "GetPlayerTechResearch
 /// world body and `SetUnitFacing`/`SetUnitFacingTimed` of one - so [`CP36_NATIVES`] is empty, the
 /// shape checkpoints 27 and 31 had.
 pub const CP36_NATIVES: &[&str] = &[];
+
+/// FOUNDATION checkpoint 37: two new native names, both presentation.
+///
+/// * `BlzSetUnitFacingEx` (common.j :28738, `@patch 1.32.0.14481`) - "Same as `SetUnitFacing`, but
+///   turns the unit around immediately": the facing write checkpoint 36 answers for a world body,
+///   without the turn interpolation.
+/// * `SetUnitLookAt` (common.j :17447) - a bone orientation ("affected by animation speed and blend
+///   time"), read by nothing in the script - with `ResetUnitLookAt` (:17456), its unlock partner.
+///
+/// The checkpoint's other three answers add no name - `SetUnitX`/`SetUnitY` and
+/// `UnitAddAbility`/`SetUnitAbilityLevel` are all in [`WORLD_NATIVES`], the shape checkpoints 26,
+/// 27, 31, 32 and 36 used.
+pub const CP37_NATIVES: &[&str] = &["BlzSetUnitFacingEx", "SetUnitLookAt", "ResetUnitLookAt"];
 
 /// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
 /// [`CP33_NATIVES`]).
@@ -1187,14 +1307,14 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("Arej", "rejuvination"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP36`] as of checkpoint 36, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-36 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP37`] as of checkpoint 37, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-37 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`], [`Caps::CP30`],
-/// [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`],
-/// [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier behaviour; the sample
-/// must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP36;
+/// describes. Reverting to [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
+/// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
+/// behaviour; the sample must be re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP37;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -1602,7 +1722,7 @@ pub struct SpellLayer {
     /// `CreateUnit` of that type starts with them.
     pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
     /// FOUNDATION checkpoint 29: the `alev` of every ability a dispatch may level on a world body
-    /// (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46), from `war3map.w3a` via [`LayerTables`]. It is
+    /// (`A04M` 76, `A04N` 11, `A04O` 11, `A04P` 41, `A04Q` 41, `A04R` 26, `A11S` 46), from `war3map.w3a` via [`LayerTables`]. It is
     /// the `max_level` every host clamps a `SetUnitAbilityLevel` to.
     pub body_ability_levels: BTreeMap<i32, i32>,
     /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row by ability id
@@ -1887,7 +2007,7 @@ pub struct LayerTables {
     pub morphs: BTreeMap<i32, MorphSpec>,
     pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
     /// FOUNDATION checkpoint 29: the `alev` of each ability a dispatch may level on a world body
-    /// (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46), i.e. the clamp every host's `max_level` uses.
+    /// (`A04M` 76, `A04N` 11, `A04O` 11, `A04P` 41, `A04Q` 41, `A04R` 26, `A11S` 46), i.e. the clamp every host's `max_level` uses.
     pub body_ability_levels: BTreeMap<i32, i32>,
     /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row (`MapData::spell_berserks`).
     pub berserks: BTreeMap<i32, BerserkSpec>,
@@ -2295,19 +2415,33 @@ pub struct WorldUnit {
 /// `H0B2`/`H0B3` (`UxF` :30838, `cxF` :38588) at a `GetUnitMoveSpeed` of a type with no `umvs`,
 /// `h04B` (`FFF` :11827) at `SetUnitMoveSpeed` and the `h0BH` dummy, and `h06A` (`typF` :78547) at the
 /// `e0MB` dummy its timer creates.
-pub const SAMPLED_CLEAN: [&str; 183] = [
+/// Checkpoint 37 answered `SetUnitX`/`SetUnitY` of an **army body** (`Caps::body_motion`), the two
+/// ladder rows `lEt`/`HEt` stack and the `Aegr` row `OUt` stacks (`Caps::lane_stacks`), and two
+/// presentation natives (`BlzSetUnitFacingEx`, `SetUnitLookAt`/`ResetUnitLookAt`,
+/// `Caps::facing_ex`/`Caps::unit_look`), and re-measured under `Caps::CP37`, finding **194**:
+/// `h09N` (`lgt` :58959), `h09W` (`Ogo` :23368), `h0A2` (`X3o` :32699) and `h0CB` (`vFo` :73681) are
+/// the four the body's move finishes (the first three were 308/396/368 of 400 and `h0CB` 0, each
+/// stopping on that one native), `h031` (`kWo` :56723), `h03X` (`gRo` :52948), `h05E` (`DBt` :9015),
+/// `h07M`/`h0BW` (`Qko` :25346) and `h0AD` (`pko` :64648) the six the `A04N`/`A04O`/`A04Q` writes
+/// finish, and `h057` (`AiF` :6263) the one the bone-look pair finishes. Nothing dropped. The
+/// handlers the same levers moved deeper rather than finishing are the depth shape every checkpoint
+/// since 25 recorded: `h06H` (`rTt` :68504) 0 -> 0, now on `IssueTargetOrder attack to a world unit`
+/// and `KillUnit of a world unit` instead of the move; `h067` (`vUF` :73878) 274 -> 356 and `h0AF`
+/// 275 -> 357 on the `h04O`/`h088` dummies their timers create; and `H090` (`xpF` :77495) /
+/// `h02U` (`wAF` :74534) still 346, their 54 rollbacks now the same timer's `SetUnitX on a lane
+/// body` (a lane row walks a one-number track, so the write stays refused).
+pub const SAMPLED_CLEAN: [&str; 194] = [
     "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09G",
-    "H09H", "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO",
-    "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W",
-    "h01X", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q",
-    "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I",
-    "h03J", "h03K", "h03L", "h03M", "h03O", "h03S", "h03U", "h03V", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047",
-    "h048", "h04E", "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
-    "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I",
-    "h07J", "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J",
-    "h09K", "h09L", "h09M", "h09Q", "h09R", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC",
-    "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM",
-    "h0CP",
+    "H09H", "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX",
+    "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h025", "h026",
+    "h028", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R", "h02S", "h02T", "h02W",
+    "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035", "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03O",
+    "h03S", "h03U", "h03V", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E", "h04F", "h04G", "h04H", "h04I",
+    "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D", "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N",
+    "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N", "h07R", "h07Z", "h081", "h085",
+    "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U", "h09V", "h09W",
+    "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI",
+    "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CA", "h0CB", "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -2367,6 +2501,15 @@ pub enum Effect {
     /// rest of the dispatch; this carries the write to the episode, which keeps it per body key so a
     /// later dispatch presents the body facing what the script set.
     Facing { target: Body, key: u64, value: f32 },
+    /// FOUNDATION checkpoint 37: `SetUnitX`/`SetUnitY` on an **army body** - the body's coordinate
+    /// after the write (`x` and `y` are both carried, because each native writes one number and the
+    /// other is the body's own). The map's effect machines move the unit they attack or animate with
+    /// (`cFo` :37719 steps the attacker 200 units behind its target, `OZf`-family timers walk it, and
+    /// `rTt` :68534 moves it 300 units off its target before re-ordering the attack), which is real
+    /// motion in the engine: the episode moves the unit's own station, so the next dispatch presents
+    /// and reads the body where the script put it. A lane row and the stage keep refusing the write
+    /// ([`Caps::body_motion`]).
+    Position { target: Body, key: u64, x: f32, y: f32 },
     /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write - the player's level in an
     /// upgrade. The VM's store already holds it (`VmState::player_techs`), so a later read in the same
     /// dispatch sees it; this carries it to the episode, which mirrors a write to `Player(0)` (the
@@ -3221,7 +3364,9 @@ impl Host for WorldHost<'_> {
                 None => Value::Null,
             },
             "GetUnitTypeId" => Value::Int(st.unit(&arg(0)).map(|u| u.type_id).unwrap_or(0)),
-            "SetUnitFacing" | "SetUnitFacingTimed" => {
+            "SetUnitFacing" | "SetUnitFacingTimed" | "BlzSetUnitFacingEx"
+                if self.caps.unit_position && (name != "BlzSetUnitFacingEx" || self.caps.facing_ex) =>
+            {
                 let target = arg(0);
                 match st.unit(&target).map(|u| u.host_key) {
                     // FOUNDATION checkpoint 30: a **script dummy's** facing is the VM's own value, the
@@ -3262,6 +3407,17 @@ impl Host for WorldHost<'_> {
                 Value::Null
             }
             "GetUnitAbilityLevel" => Value::Int(st.unit(&arg(0)).and_then(|u| u.abilities.get(&n(1)).copied()).unwrap_or(0)),
+            // FOUNDATION checkpoint 37: `SetUnitLookAt` (common.j :17447) aims a bone of the unit at a
+            // target (`whichBone`, `lookAtTarget`, an offset); common.j's own note is that the result
+            // follows "animation speed and blend time", and the script holds no reader of it, so the
+            // call is accepted and stores nothing - no `Effect`, no per-unit field, the shape
+            // checkpoint 36's `ShowUnit` took. A null unit is the no-op the same arm takes.
+            "SetUnitLookAt" | "ResetUnitLookAt" if self.caps.unit_look => {
+                if st.unit(&arg(0)).is_none() && !matches!(arg(0), Value::Null) {
+                    return Err(st.rt("unit read of a non-unit"));
+                }
+                Value::Null
+            }
             "UnitAddAbility" | "SetUnitAbilityLevel" => {
                 let (ability, unit) = (n(1), arg(0));
                 let Some(u) = st.unit(&unit) else { return Ok(Value::Bool(false)) };
@@ -3292,6 +3448,7 @@ impl Host for WorldHost<'_> {
                 // episode's abstract lane model, which still reads only the `A04M` ladder and the round
                 // stamp (checkpoint 29 residuals); A04R's `isr2` magic-damage ladder has no term at all.
                 let body_level = (host && self.caps.body_ability_write && matches!(ability, A04P | A04R | A11S))
+                    || (host && self.caps.lane_stacks && matches!(ability, A04N | A04O | A04Q))
                     || (host && self.caps.ability_rows && matches!(ability, A0V2 | A0V3 | A0V8 | A0V9 | A0A1));
                 // FOUNDATION checkpoint 31: an `AOae` aura row on a **script dummy** - the marker the
                 // map's aura carriers are built from (`UnitAddAbility(d,A0SK)` and 11 more rows). The
@@ -3666,9 +3823,37 @@ impl Host for WorldHost<'_> {
                 let target = arg(0);
                 match st.unit(&target).map(|u| u.host_key) {
                     // common.j :16905 `SetUnitX`/`:16920 `SetUnitY`: "This is a low level call and
-                    // ignores all pathing". A world body's position is the episode's
-                    // (`spell_world`), so a script write to it would fight the lane model and stays
-                    // unmodelled; a script dummy's position is the VM's own, so the write is exact.
+                    // ignores all pathing". A script dummy's position is the VM's own, so the write
+                    // is exact. A world body's is the episode's, and the FOUNDATION checkpoint-37
+                    // answer splits by body (see [`Caps::body_motion`]): an army body's coordinate is
+                    // a two-number station the episode owns, so the write lands there; a lane row
+                    // walks a one-number track ([`crate::spell::Body::Lane`] -> `pos_at`) and the
+                    // stage stands at the layer's own point, so neither can hold an arbitrary (x, y)
+                    // and both keep refusing rather than being moved to a guessed station.
+                    Some(Some(key)) if self.caps.body_motion => {
+                        let Some((body, x, y)) = self
+                            .units
+                            .iter()
+                            .find(|u| u.key == key)
+                            .map(|u| (u.body, u.x, u.y))
+                        else {
+                            return Err(VmError::Unsupported(format!("{name} on a world unit")));
+                        };
+                        if !matches!(body, Body::Army(_)) {
+                            let what = if matches!(body, Body::Lane(_)) { "lane body" } else { "stage body" };
+                            return Err(VmError::Unsupported(format!("{name} on a {what}")));
+                        }
+                        // The other coordinate is the body's *current* one, which may be a write
+                        // earlier in this dispatch (the world list still holds the episode's own).
+                        let current = st.unit(&target).map(|u| (u.x, u.y)).unwrap_or((x, y));
+                        let value = r(1);
+                        let (nx, ny) = if name == "SetUnitY" { (current.0, value) } else { (value, current.1) };
+                        if let Some(u) = st.unit_mut(&target) {
+                            u.x = nx;
+                            u.y = ny;
+                        }
+                        self.effects.push(Effect::Position { target: body, key, x: nx, y: ny });
+                    }
                     Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} on a world unit"))),
                     Some(None) => {
                         let value = r(1);
@@ -4756,7 +4941,7 @@ mod tests {
     /// handler at the length checkpoint 32 used.
     pub(super) fn sample_handler_window(layer: &SpellLayer, caps: Caps, unit: &str, n: u32, window: f64) -> (u32, BTreeMap<String, u32>, Vec<String>) {
         // FOUNDATION checkpoint 29: the clamp each row's `SetUnitAbilityLevel` uses comes from
-        // `war3map.w3a` (`A04M` 76, `A04P` 41, `A04R` 26, `A11S` 46) rather than a literal here, so the
+        // `war3map.w3a` (`A04M` 76, `A04N` 11, `A04O` 11, `A04P` 41, `A04Q` 41, `A04R` 26, `A11S` 46) rather than a literal here, so the
         // sample and the episode clamp alike.
         let max_level = layer.body_ability_levels.clone();
         let mut clean = 0;
@@ -5133,7 +5318,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP36);
+        assert_eq!(LAYER_CAPS, Caps::CP37);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -6732,6 +6917,114 @@ mod tests {
         print!("{lines}");
     }
 
+    /// FOUNDATION checkpoint 37 report: the 400-dispatch sample under [`Caps::CP37`] next to
+    /// [`Caps::CP36`], the census of the rollbacks that remain, the JASS line each remaining handler
+    /// stops at, and - for each handler the configuration newly finishes - which answer it needed.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp37_report -- --ignored --nocapture
+    /// ```
+    ///
+    /// The knobs are the checkpoint-36 probe's, under its own prefix: `CP37_SHORT_ONLY=1` visits only
+    /// the handlers [`SAMPLED_CLEAN`] does not already hold, `CP37_FROM`/`CP37_TO` bound the visited
+    /// handlers by index and `CP37_ATTR=1` adds the per-answer attribution. With no knob set the run
+    /// is the whole sample.
+    #[test]
+    #[ignore]
+    fn spell_cp37_report() {
+        let layer = layer_for_tests();
+        let max_level = layer.body_ability_levels.clone();
+        let mut seed = 0x2545_f491u64;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let env_num = |name: &str, default: usize| {
+            std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+        };
+        let (from, to) = (env_num("CP37_FROM", 0), env_num("CP37_TO", usize::MAX));
+        let short_only = std::env::var("CP37_SHORT_ONLY").is_ok();
+        let clean_only = std::env::var("CP37_CLEAN_ONLY").is_ok();
+        let one_column = std::env::var("CP37_ONE").is_ok();
+        let attr = std::env::var("CP37_ATTR").is_ok();
+        let whole = from == 0 && to == usize::MAX && !short_only;
+        let mut clean36: Vec<&str> = Vec::new();
+        let mut clean37: Vec<&str> = Vec::new();
+        let mut added: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut index = 0usize;
+        for h in layer.handlers.values() {
+            if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+                continue;
+            }
+            if clean_only && !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+                continue;
+            }
+            if index < from || index >= to {
+                index += 1;
+                continue;
+            }
+            index += 1;
+            let cp36 = if one_column { 0 } else { sample_handler_with(layer, Caps::CP36, &h.unit, 100).0 };            let (cp37, rolled, errors) = sample_handler_with(layer, Caps::CP37, &h.unit, 100);
+            if cp36 == 400 {
+                clean36.push(h.unit.as_str());
+            }
+            if cp37 == 400 {
+                clean37.push(h.unit.as_str());
+                if cp36 != 400 {
+                    added.push(h.unit.as_str());
+                    println!("SPELLCP37ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp36, cp37);
+                    if attr {
+                        for (label, caps) in [
+                            ("motion", Caps { body_motion: false, ..Caps::CP37 }),
+                            ("stacks", Caps { lane_stacks: false, ..Caps::CP37 }),
+                            ("facing", Caps { facing_ex: false, unit_look: false, ..Caps::CP37 }),
+                            ("none", Caps::CP36),
+                        ] {
+                            let (n, _, _) = sample_handler_with(layer, caps, &h.unit, 100);
+                            println!("SPELLCP37ATTR\t{}\t{}\t{}", h.unit, label, n);
+                        }
+                    }
+                }
+                continue;
+            }
+            for key in rolled.keys() {
+                *census.entry(key.clone()).or_insert(0) += 1;
+            }
+            let units = sample_world(layer, &h.unit, false);
+            let mut vm = (*layer.init).clone();
+            let mut oi = 1;
+            let d = layer.on_attack_with(Caps::CP37, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+            let (mut where_, mut line) = ("attack", vm.line);
+            if d.unsupported.is_none() && d.error.is_none() {
+                let mut tt = 0.0;
+                while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                    tt += 0.1;
+                    let td = layer.run_timers_with(Caps::CP37, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                    if td.rolled_back.first().is_some() {
+                        where_ = "timer";
+                        line = vm.line;
+                        break;
+                    }
+                }
+            }
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            println!("SPELLCP37\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp36, cp37, where_, line, errors.first(), rolled.join(";"));
+        }
+        if whole {
+            let dropped: Vec<&str> = clean36.iter().copied().filter(|u| !clean37.contains(u)).collect();
+            let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+            println!(
+                "SPELLCP37ALL clean36={} clean37={} added={added:?} dropped={dropped:?} census={}",
+                clean36.len(),
+                clean37.len(),
+                census.join(" | ")
+            );
+        } else {
+            println!("SPELLCP37SLICE from={from} to={to} short_only={short_only} clean37={} added={added:?} census={census:?}", clean37.len());
+        }
+    }
+
     /// FOUNDATION checkpoint 36 report: the 400-dispatch sample under [`Caps::CP36`] next to
     /// [`Caps::CP35`], the census of the rollbacks that remain, the JASS line each remaining handler
     /// stops at, and - for each handler the configuration newly finishes - which of the three answers
@@ -7884,6 +8177,161 @@ mod tests {
         let dummy = vm.new_unit(VmUnit { type_id: type_id("e01J"), owner: 6, ..Default::default() });
         host.native(&mut ex, &mut vm, "SetUnitFacing", &[dummy.clone(), Value::Real(20.0)]).expect("dummy turn");
         assert_eq!(host.native(&mut ex, &mut vm, "GetUnitFacing", &[dummy]).expect("dummy facing"), Value::Real(20.0));
+    }
+
+    /// FOUNDATION checkpoint 37: `SetUnitX`/`SetUnitY` of an **army body**. The write is real motion
+    /// (`cFo` :37719 steps the attacker 200 units behind its target), so it lands on the body's own
+    /// coordinate and comes back as [`Effect::Position`]; a lane row's one-number track and the
+    /// stage's fixed point keep refusing. Under the checkpoint-36 caps every body still refuses.
+    #[test]
+    fn an_army_body_is_moved_where_the_script_puts_it() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let army_key = body_key(Body::Army(1));
+        let army = handles[&army_key].handle().expect("army handle");
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+        let (x0, y0) = (units[0].x, units[0].y);
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP36);
+        match host.native(&mut ex, &mut vm, "SetUnitX", &[Value::Handle(army), Value::Real(-300.0)]) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "SetUnitX on a world unit"),
+            other => panic!("a body's move under the checkpoint-36 caps: {other:?}"),
+        }
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP37);
+        host.native(&mut ex, &mut vm, "SetUnitX", &[Value::Handle(army), Value::Real(-300.0)]).expect("move x");
+        host.native(&mut ex, &mut vm, "SetUnitY", &[Value::Handle(army), Value::Real(47.0)]).expect("move y");
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitX", &[Value::Handle(army)]).expect("x"), Value::Real(-300.0));
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitY", &[Value::Handle(army)]).expect("y"), Value::Real(47.0));
+        assert_eq!(
+            host.effects,
+            [
+                Effect::Position { target: Body::Army(1), key: army_key, x: -300.0, y: y0 },
+                Effect::Position { target: Body::Army(1), key: army_key, x: -300.0, y: 47.0 },
+            ]
+        );
+        let _ = x0;
+        // A lane row walks a one-number track and the stage stands at the layer's own point: both
+        // keep refusing, and each refusal names the body so a later census can tell them apart.
+        for (handle, what) in [(lane, "lane"), (stage, "stage")] {
+            match host.native(&mut ex, &mut vm, "SetUnitY", &[Value::Handle(handle), Value::Real(1.0)]) {
+                Err(VmError::Unsupported(message)) => assert_eq!(message, format!("SetUnitY on a {what} body")),
+                other => panic!("a {what} body's move: {other:?}"),
+            }
+        }
+        // A script dummy is the VM's own unit, unchanged by this checkpoint.
+        let dummy = vm.new_unit(VmUnit { type_id: type_id("e01J"), owner: 6, ..Default::default() });
+        host.native(&mut ex, &mut vm, "SetUnitX", &[dummy.clone(), Value::Real(11.0)]).expect("dummy move");
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitX", &[dummy]).expect("dummy x"), Value::Real(11.0));
+    }
+
+    /// FOUNDATION checkpoint 37: `BlzSetUnitFacingEx` - "Same as `SetUnitFacing`, but turns the unit
+    /// around immediately" (common.j :28738, note at :16945) - on a world body, and the
+    /// `SetUnitLookAt`/`ResetUnitLookAt` pair that carries no number at all.
+    #[test]
+    fn a_body_turns_without_the_turn_animation_and_a_bone_look_stores_nothing() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let key = lane_key(0, 1);
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP36);
+        let turn = [Value::Handle(lane), Value::Real(251.0)];
+        match host.native(&mut ex, &mut vm, "BlzSetUnitFacingEx", &turn) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "BlzSetUnitFacingEx"),
+            other => panic!("the immediate turn under the checkpoint-36 caps: {other:?}"),
+        }
+        let look = [
+            Value::Handle(lane),
+            Value::Str("bone_head".into()),
+            Value::Handle(lane),
+            Value::Real(100.0),
+            Value::Real(0.0),
+            Value::Real(0.0),
+        ];
+        for name in ["SetUnitLookAt", "ResetUnitLookAt"] {
+            match host.native(&mut ex, &mut vm, name, &look) {
+                Err(VmError::Unsupported(native)) => assert_eq!(native, name),
+                other => panic!("{name} under the checkpoint-36 caps: {other:?}"),
+            }
+        }
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP37);
+        assert_eq!(host.native(&mut ex, &mut vm, "BlzSetUnitFacingEx", &turn).expect("turn"), Value::Null);
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitFacing", &[Value::Handle(lane)]).expect("facing"), Value::Real(251.0));
+        assert_eq!(host.effects, [Effect::Facing { target: Body::Lane(0), key, value: 251.0 }]);
+        for name in ["SetUnitLookAt", "ResetUnitLookAt"] {
+            assert_eq!(host.native(&mut ex, &mut vm, name, &look).expect(name), Value::Null);
+        }
+        assert_eq!(host.effects.len(), 1, "a bone look stores nothing: {:?}", host.effects);
+    }
+
+    /// FOUNDATION checkpoint 37: the ladder rows `lEt` (`:9947`), `HEt` (`:12233`) and `OUt`
+    /// (`:8512`) stack on a world body are levels the port keeps, and their numbers are map data -
+    /// `Idef` per level for `A04N`/`A04O`/`A04P`, `isr2` for `A04R`, and the `Aegr` columns for
+    /// `A04Q`. Under the checkpoint-36 caps every one of them still refuses.
+    #[test]
+    fn a_lane_rows_stack_rows_are_levels_the_damage_model_reads() {
+        let layer = layer_for_tests();
+        let map = MapData::global().expect("map");
+        // The rows' own numbers, from `war3map.w3a`: 0 at level 1, then the ladder.
+        assert_eq!(map.ladder_armor(A04N, 0), 0.0);
+        assert_eq!(map.ladder_armor(A04N, 1), 0.0);
+        assert_eq!(map.ladder_armor(A04N, 2), -3.0);
+        assert_eq!(map.ladder_armor(A04N, 11), -30.0);
+        assert_eq!(map.ladder_armor(A04O, 2), -70.0);
+        assert_eq!(map.ladder_armor(A04O, 11), -115.0);
+        assert_eq!(map.ladder_armor(A04P, 2), -1.0);
+        assert_eq!(map.ladder_armor(A04P, 41), -40.0);
+        assert_eq!(map.a04r_taken(1), 0.0);
+        assert_eq!(map.a04r_taken(26), -0.25);
+        // `A04Q`'s columns: `Def1` is 1.0 at every level, `Def5` ramps 0.75 -> 1.15 over the 41 rows.
+        assert_eq!(crate::story::a04q_damage_scale(1, crate::story::IncomingAttack::Piercing), 1.0);
+        assert_eq!(crate::story::a04q_magic_taken(1), 0.75);
+        assert_eq!(crate::story::a04q_magic_taken(41), f64::from(1.15f32));
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = layer.body_ability_levels.clone();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let key = lane_key(0, 1);
+        let mut ex = Exec { prog: &layer.prog };
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP36);
+        match host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(lane), Value::Int(A04N)]) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, format!("UnitAddAbility {} on a world unit", rawcode(A04N))),
+            other => panic!("an `A04N` write under the checkpoint-36 caps: {other:?}"),
+        }
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP37);
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(lane), Value::Int(A04N)]).expect("add"), Value::Bool(true));
+        // `lEt`: add at level 1, then `SetUnitAbilityLevel(current + 1)` = 2.
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitAbilityLevel", &[Value::Handle(lane), Value::Int(A04N)]).expect("level"), Value::Int(1));
+        host.native(&mut ex, &mut vm, "SetUnitAbilityLevel", &[Value::Handle(lane), Value::Int(A04N), Value::Int(2)]).expect("stack");
+        host.native(&mut ex, &mut vm, "SetUnitAbilityLevel", &[Value::Handle(lane), Value::Int(A04Q), Value::Int(3)]).expect("absent row");
+        assert_eq!(
+            host.effects,
+            [
+                Effect::Level { target: Body::Lane(0), key, ability: A04N, level: 1 },
+                Effect::Level { target: Body::Lane(0), key, ability: A04N, level: 2 },
+            ],
+            "a level write to a row the row does not carry is the engine's 0"
+        );
+        // `A04Q` at level 1 then 2 - the `OUt` shape.
+        assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[Value::Handle(lane), Value::Int(A04Q)]).expect("add a04q"), Value::Bool(true));
+        assert_eq!(host.effects.last(), Some(&Effect::Level { target: Body::Lane(0), key, ability: A04Q, level: 1 }));
+        // The level clamps to the row's `alev` (`A04N` 11, `A04Q` 41).
+        assert_eq!(max_level.get(&A04N), Some(&11));
+        assert_eq!(max_level.get(&A04O), Some(&11));
     }
 
     /// FOUNDATION checkpoint 36: the premise behind answering `ShowUnit` of a world body with nothing

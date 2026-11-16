@@ -6019,7 +6019,7 @@ mod handler_tests {
     fn a04m_stacks_follow_let_and_the_w3a_idef_row() {
         let env = autonomous_env(620);
         let map = env.state.map;
-        assert_eq!(map.a04m_idef.len(), 76);
+        assert_eq!(map.armor_ladders.get(&crate::spell::A04M).map(Vec::len), Some(76));
         assert_eq!(map.a04m_after_stack(0), 2);
         assert_eq!(map.a04m_after_stack(2), 3);
         assert_eq!(map.a04m_after_stack(76), 76);
