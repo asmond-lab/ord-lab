@@ -325,20 +325,33 @@ fn the_report_says_why_each_decision_went_unlabelled() {
 }
 
 #[test]
-fn the_seven_mission_tickets_stay_unmapped() {
+fn the_seven_mission_tickets_map_to_the_mission_family() {
     // `war3map.w3u` `h07A`'s `useu` row sells these seven, `war3map.wts` names them 미션 - ... and
-    // `YZo` (:8561) spawns the target into the buyer's lane for 60 s. They are a mission family the
-    // simulator has no action for, so no shop row may claim them.
+    // `YZo` (:8561) spawns the target into the buyer's lane for 60 s. `or-ordr-core::mission`
+    // models that purchase, so each order is `mission:<ticket>` -- a mission row, never a shop row
+    // (`h06F`-shaped): the ticket is free (`ugol=0`), one in stock (`usma=1`) and spawns a boss
+    // rather than a purchase.
     let map = OrderMap::simulator();
     for order in ["H0AO", "H0AP", "H0AQ", "H0AR", "H0AS", "H0AT", "H0AU"] {
+        let expected = format!("mission:{order}");
         assert_eq!(
-            map.lookup(order),
-            None,
-            "{order} is a mission purchase, not a shop purchase"
+            map.lookup(order).as_deref(),
+            Some(expected.as_str()),
+            "{order} is a mission purchase"
         );
-        assert!(!map.action_is_reachable(order));
+        assert!(map.action_is_reachable(&expected));
+        // The core parses the mapped token into the mission family, so a label built from this row
+        // is an action the simulator can actually run.
+        let action = or_ordr_core::env::Action::from_token(&expected).expect("the token parses");
+        assert_eq!(action.kind, or_ordr_core::env::ActionKind::Mission);
+        // No shop row may claim a ticket, and no ticket may name a shop action.
+        assert!(!map.action_is_reachable(&format!("buy_{order}")));
     }
-    // The shops the mask really gates stay mapped, so the row above is not a blanket refusal.
+    // A rawcode that is not one of the seven stays unmapped even with the mission prefix (`o02D` is
+    // 깅's boss, the unit `YZo` spawns), so the family cannot be widened by a typo in a replay.
+    assert_eq!(map.lookup("o02D"), None);
+    assert!(or_ordr_core::env::Action::from_token("mission:o02D").is_err());
+    // The shops the mask really gates stay mapped, so the rows above are not a blanket rewrite.
     assert_eq!(map.lookup("h06F").as_deref(), Some("buy_h06f"));
     assert_eq!(map.lookup("H0B0").as_deref(), Some("buy_rare"));
 }

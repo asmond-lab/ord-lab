@@ -397,38 +397,40 @@ impl TimelineBuckets {
 /// or override any entry (`--order-map`), which is how an unmapped rawcode a first run reports gets
 /// covered without a rebuild.
 ///
-/// # What is deliberately not in the table
+/// # The 미션 shop
 ///
-/// `H0AO`, `H0AP`, `H0AQ`, `H0AR`, `H0AS`, `H0AT` and `H0AU` are the seven mission tickets the 미션
-/// shop `h07A` sells, and they stay unmapped on purpose. The evidence, so nobody "fixes" them into a
-/// shop row later:
+/// `H0AO`, `H0AP`, `H0AQ`, `H0AR`, `H0AS`, `H0AT` and `H0AU` are the seven 단발 mission tickets the
+/// 미션 shop `h07A` sells, and each maps to `mission:<ticket>`, the action family
+/// `or-ordr-core::mission` implements:
 ///
-/// * `war3map.w3u` `h07A` carries `useu` (units sold) `H0AS,H0AU,H0AP,H0AR,H0AT,H0AO,H0AQ` --
-///   exactly these seven -- and `war3map.wts` names them 미션 - 바제스 처치 (`H0AO` :14093), 거프
-///   저지 (`H0AP` :14068), 폭군 와포루 처치 (`H0AQ` :14050), 피카 처치 (`H0AR` :14032), 그림자를
-///   흡수한 모리아 처치 (`H0AS` :14007), 클리크 제압 (`H0AT` :13982) and 깅 제압 (`H0AU` :13957).
-/// * Each is registered as a sold unit: `call Kdt(13,$4830414f,pNt)` :83358 and the six lines above
-///   it (:83352-:83357) bind `H0AU`/`H0AT`/`H0AQ`/`H0AP`/`H0AO`/`H0AR`/`H0AS`, and the handler
-///   (e.g. `pNt=function jZo` :80637, body :55781-:55788) hides and kills the ticket and calls `YZo`.
+/// * `war3map.w3u` `h07A` carries `useu` (units sold) `H0AS,H0AU,H0AP,H0AR,H0AT,H0AO,H0AQ` -- exactly
+///   these seven -- and `war3map.wts` names them 미션 - 바제스 처치 (`H0AO`), 거프 저지 (`H0AP`),
+///   폭군 와포루 처치 (`H0AQ`), 피카 처치 (`H0AR`), 그림자를 흡수한 모리아 처치 (`H0AS`), 클리크
+///   제압 (`H0AT`) and 깅 제압 (`H0AU`).
+/// * Each is registered as a sold unit: the seven `call Kdt(13,...)` rows at :83354-:83360 bind
+///   `H0AU`/`H0AT`/`H0AQ`/`H0AP`/`H0AO`/`H0AS`/`H0AR` in that order (`$4830414f` = `H0AO` is the
+///   fifth, :83358), and the handler (e.g. `pNt=function jZo` :80637, body :55781-:55788) hides and
+///   kills the ticket and calls `YZo`.
 /// * `YZo` :8561-:8614 is the mission body: it creates the target unit for `Player(6)` at the centre
 ///   of the buyer's lane rect (`cJ[mZo]`), arms a 60 s deadline (`TimerStart(Gg[uZo],60.,false,ql)`)
-///   and a 0.5 s ticker, and the tips carry the payout -- `H0AO` 3000 gold + 3 lumber + one select
-///   wisp, `H0AU` 1500 gold + 2 lumber, both one-shot ("|cffFF0000[단발미션]|r").
-/// * `ugol` on all seven is 0 in `war3map.w3u`, so the ticket itself is free.
+///   and a 0.5 s ticker (`TimerStart(mg[uZo],.5,true,fl)`), and the reward conditions pay from the
+///   `Kdt(15,...)` rows (:83347-:83353).
+/// * `ugol` on all seven is 0, `usma` is 1 and `usrg` is 3600, so a ticket is free, one-shot, and
+///   replenishes an hour of game time later -- the shop's own "이 미션은 한번만 수행할 수 있습니다".
 ///
 /// A purchase is therefore a real, free, one-shot *mission* command -- spawn a boss into your own
-/// lane, kill it inside 60 s for gold and lumber -- and the simulator has no action family for it
-/// (its `quest:*` rows are fail-closed in the autonomous mask, `env.rs::build_mask_with`, and no row
-/// names a mission purchase). Mapping them onto `buy_h06f`-shaped rows would invent a mechanic that
-/// pays a clear-rate number the map does not; they stay unmapped, and a run reports them as
-/// `unmapped_orders` (216 of the committed corpus's 10,111 orders, 2.1%).
+/// lane, kill it inside 60 s for gold, lumber, wisps, trait points or a dig stack -- and
+/// `or-ordr-core::mission` models it end to end: the spawn, the deadline, the 0.5 s payout poll and
+/// the five researches that decide when the shop offers it. These rows are why a BC run over the
+/// committed corpus no longer reports them as `unmapped_orders` (they were 216 of its 10,111 orders,
+/// 2.1%).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderMap {
     entries: BTreeMap<String, String>,
 }
 
 /// The default table, taken from the shops `build_mask_with` gates and the handlers behind them.
-pub const SIMULATOR_ORDERS: [(&str, &str); 12] = [
+pub const SIMULATOR_ORDERS: [(&str, &str); 19] = [
     ("h06F", "buy_h06f"),
     ("h06B", "gamble_h06B"),
     ("h06C", "gamble_h06C"),
@@ -443,6 +445,14 @@ pub const SIMULATOR_ORDERS: [(&str, &str); 12] = [
     ("h0AK", "buy_wood"),
     // `env.rs::buy_rare`: w3u H0B0 ugol=5000, the rare-shop unit.
     ("H0B0", "buy_rare"),
+    // The 미션 shop `h07A`'s seven `useu` rows; see the type's doc comment.
+    ("H0AO", "mission:H0AO"),
+    ("H0AP", "mission:H0AP"),
+    ("H0AQ", "mission:H0AQ"),
+    ("H0AR", "mission:H0AR"),
+    ("H0AS", "mission:H0AS"),
+    ("H0AT", "mission:H0AT"),
+    ("H0AU", "mission:H0AU"),
 ];
 
 impl Default for OrderMap {

@@ -14,6 +14,9 @@
 //!   evolution timer (101st `0.02 s` callback) and the 32-member `hQ` pool.
 //! * [`nav`] - `alo_roll` draw sequences, KC mana, the round-24 timeout, A0II, the royal proc,
 //!   bounty pity, unique dig, and alchemy ingredients in script order.
+//! * [`mission`] - the 미션 shop `h07A`'s seven tickets: the w3u/wts rows, the boss stats `YZo`
+//!   creates, the 60 s deadline with its 0.5 s poll, the five researches that open the shop, and
+//!   the rewards the handlers pay.
 //!
 //! Every map-dependent test skips with a message when the unpack (`waves/`) is absent, like
 //! `citation_parity.rs`; set `ORDR_UNPACK` to point at an unpack elsewhere. Each assertion names
@@ -46,6 +49,8 @@ mod item_flags;
 mod kc_cast;
 #[path = "scenarios/kc_casts.rs"]
 mod kc_casts;
+#[path = "scenarios/mission.rs"]
+mod mission;
 #[path = "scenarios/nav.rs"]
 mod nav;
 #[path = "scenarios/pathing.rs"]

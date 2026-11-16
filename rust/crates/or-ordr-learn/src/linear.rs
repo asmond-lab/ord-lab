@@ -391,6 +391,21 @@ const E015_ACTION: &str = "open_e015";
 const FORTUNE_ACTION: &str = "fortune";
 const CLOCK_ACTION: &str = "wait";
 const E01A_ACTIONS: [&str; 3] = ["open_e01A:mc", "open_e01A:Gc", "open_e01A:rc"];
+/// The 미션 shop `h07A`'s seven tickets (`crate::mission`), offered as `mission:<ticket>`.
+///
+/// They have no slot in the frozen 1,016-value oracle block, so they join the vocabulary gate the
+/// same way `ascend` and `story_attack` do: [`is_vocab_action`] must accept them or the mask would
+/// offer a purchase the learner silently refuses. Their price is zero (`war3map.w3u` `ugol=0` on
+/// every ticket), so [`action_cost`] adds no cost row for them.
+const MISSION_ACTIONS: [&str; 7] = [
+    "mission:H0AS",
+    "mission:H0AU",
+    "mission:H0AP",
+    "mission:H0AR",
+    "mission:H0AT",
+    "mission:H0AO",
+    "mission:H0AQ",
+];
 const ITEM_FLAG_IDS: [&str; 3] = ["AI00", "AI01", "AI02"];
 const MOVE_TARGETS: [&str; 4] = ["entry", "exit", "oc", "start"];
 
@@ -804,6 +819,9 @@ pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
         // look free in the shared cost slots.
         "buy_h0aw" => (3_500.0, 5.0),
         "trait_engineering" => (0.0, 1.0),
+        // `war3map.w3u` gives every 미션 ticket `ugol=0`: the shop charges nothing for one, and the
+        // run's own limit is the ticket stock (`usma=1`), which the mask enforces.
+        action if action.starts_with("mission:") => (0.0, 0.0),
         _ => {
             if let Some(ability) = action.strip_prefix("fuse:") {
                 let cost = tables
@@ -981,6 +999,7 @@ pub fn action_supported(action: &str) -> bool {
         || VOCAB_ONLY_ACTIONS.contains(&action)
         || NAVI_ACTIONS.contains(&action)
         || HELD_ITEM_ACTIONS.contains(&action)
+        || MISSION_ACTIONS.contains(&action)
         || action == E015_ACTION
         || action == FORTUNE_ACTION
         || E01A_ACTIONS.contains(&action)
@@ -1069,6 +1088,9 @@ fn sort_key(action: &str) -> (u8, SortKey) {
     }
     if let Some(index) = E01A_ACTIONS.iter().position(|name| *name == action) {
         return (0, SortKey::Number(1_000_050 + index as i64));
+    }
+    if let Some(index) = MISSION_ACTIONS.iter().position(|name| *name == action) {
+        return (13, SortKey::Number(index as i64));
     }
     if action.starts_with("exchange:") {
         return (10, SortKey::Text(action.to_owned()));
@@ -1193,6 +1215,7 @@ fn probe_actions() -> Vec<String> {
     actions.extend(VOCAB_ONLY_ACTIONS.iter().map(|name| (*name).to_owned()));
     actions.extend(NAVI_ACTIONS.iter().map(|name| (*name).to_owned()));
     actions.extend(HELD_ITEM_ACTIONS.iter().map(|name| (*name).to_owned()));
+    actions.extend(MISSION_ACTIONS.iter().map(|name| (*name).to_owned()));
     actions.extend(E01A_ACTIONS.iter().map(|name| (*name).to_owned()));
     actions.push(E015_ACTION.to_owned());
     actions.push(FORTUNE_ACTION.to_owned());

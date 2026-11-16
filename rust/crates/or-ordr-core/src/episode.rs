@@ -2600,23 +2600,36 @@ impl MapData {
             }
             wave
         };
-        let techs = line_techs(difficulty);
         let mut out = Vec::new();
         for raw in raws.drain(..) {
-            let hp = self.real_or(&raw, "uhpm", 0.0);
-            if !self
-                .units
-                .get(&raw)
-                .is_some_and(|fields| fields.contains_key("uhpm"))
-            {
-                return Err(EpisodeError::UnknownUnit(raw));
-            }
-            let (hp_mult, armor_add) = self.tech_mods(&raw, techs);
-            let armor = self.real_or(&raw, "udef", 0.0) + armor_add;
-            let speed = self.real_or(&raw, "umvs", 300.0) + self.tech_speed(&raw, techs);
-            out.push((raw, hp * hp_mult, armor, speed as i64));
+            out.push(self.spawn_row(&raw, difficulty)?);
         }
         Ok(out)
+    }
+
+    /// One Player(6) body's spawn numbers: `(raw, hp, armor, speed)` with the difficulty's line
+    /// upgrades applied. `round_spawn_units` uses it for the wave and `episode::buy_mission` for a
+    /// 미션 boss, because the map creates both with `CreateUnit(Player(6),...)` and every unit in
+    /// that player's `upgr` list (`o00J` and `o02D`..`o02S` carry `R00O,R01E,R01D,R01C,R01B,R01A`)
+    /// takes the researched line upgrades on creation.
+    pub fn spawn_row(
+        &self,
+        raw: &str,
+        difficulty: Difficulty,
+    ) -> Result<(String, f64, f64, i64), EpisodeError> {
+        let techs = line_techs(difficulty);
+        let hp = self.real_or(raw, "uhpm", 0.0);
+        if !self
+            .units
+            .get(raw)
+            .is_some_and(|fields| fields.contains_key("uhpm"))
+        {
+            return Err(EpisodeError::UnknownUnit(raw.to_owned()));
+        }
+        let (hp_mult, armor_add) = self.tech_mods(raw, techs);
+        let armor = self.real_or(raw, "udef", 0.0) + armor_add;
+        let speed = self.real_or(raw, "umvs", 300.0) + self.tech_speed(raw, techs);
+        Ok((raw.to_owned(), hp * hp_mult, armor, speed as i64))
     }
 
     /// `episode.round_spawns` as [`LaneSpawn`] values.
@@ -3843,6 +3856,20 @@ pub struct LaneRow {
     pub sid: u64,
 }
 
+/// One live 미션 purchase: the two map timers `YZo` arms (`:8611-:8612`) and the row they watch.
+///
+/// `sid` is the [`LaneRow::sid`] of the boss `YZo` creates, so the row can be found after the combat
+/// loop has shifted the line (a dead boss is simply absent). `deadline` is `YZo`'s one-shot `Gg`
+/// timer and `next_tick` the next due 0.5 s `mg` callback; both are absolute game times.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MissionRun {
+    pub ticket: String,
+    pub boss: String,
+    pub sid: u64,
+    pub deadline: f64,
+    pub next_tick: f64,
+}
+
 /// Combat counters `finish()` writes back into the environment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatOutcome {
@@ -4249,6 +4276,26 @@ pub struct EpisodeState {
     /// Lane spawn counter for [`LaneRow::sid`].
     #[serde(skip, default)]
     pub lane_sid: u64,
+    /// The 미션 shop's live purchases (`crate::mission`): one row per ticket bought and not yet
+    /// resolved. Runtime-only, like every other body the port spawns: the golden round snapshots
+    /// are scalars and must not gain a key (`the_spawn_model_is_invisible_to_the_serialised_state`).
+    #[serde(skip, default)]
+    pub missions: Vec<MissionRun>,
+    /// `war3map.w3u` `usrg=3600` on a ticket: the game time it returns to stock after a purchase.
+    /// `usma=1` is the one-shot the tip calls "이 미션은 한번만 수행할 수 있습니다", and 3,600 s of
+    /// game time is past the end of every run.
+    #[serde(skip, default)]
+    pub mission_restock_at: BTreeMap<String, f64>,
+    /// The researches the mission gates read that no existing field records: `R00G` (round start
+    /// 15, `:66170`), `R00I` (round end 30, `:62247`), `R018` (round end 40, `:62313`) and `R01S`
+    /// (the `n00D` story completion, `:28325`). `R00H` is [`EpisodeState::have_r00h`], the field the
+    /// round-20 boss already writes. `EpisodeState::techs` is serialised, so these live here.
+    #[serde(skip, default)]
+    pub mission_techs: BTreeSet<String>,
+    /// `SetPlayerUnitAvailableBJ(ticket,false,Player(p))` (`:62248` retires `H0AQ`, `:62314` retires
+    /// `H0AO`): the shop stops offering the ticket for the rest of the game.
+    #[serde(skip, default)]
+    pub mission_retired: BTreeSet<String>,
     /// Army mana the spell layer tracks: uid -> (mana, game time it was exact). Regeneration
     /// accrues from that time at the type's `umpr`, capped at `umpm`.
     #[serde(skip, default)]
@@ -4606,6 +4653,10 @@ impl EpisodeState {
             spell_rollbacks: BTreeMap::new(),
             spell_timer_fires: 0,
             lane_sid: 0,
+            missions: Vec::new(),
+            mission_restock_at: BTreeMap::new(),
+            mission_techs: BTreeSet::new(),
+            mission_retired: BTreeSet::new(),
             spell_mana: BTreeMap::new(),
             spell_life: BTreeMap::new(),
             spell_user_data: BTreeMap::new(),
@@ -4781,6 +4832,12 @@ impl EpisodeState {
         self.fusion_counters.clear();
         self.kc = KcState::default();
         self.techs.clear();
+        // The 미션 shop's runtime state: a fresh episode owns no ticket, no live boss and none of
+        // the researches the shop gates on.
+        self.missions.clear();
+        self.mission_restock_at.clear();
+        self.mission_techs.clear();
+        self.mission_retired.clear();
         self.held_e017 = 0;
         self.held_e019 = 0;
         self.held_e016 = 0;
@@ -4926,6 +4983,164 @@ impl EpisodeState {
             .make_attacker(raw)
             .unwrap_or_else(|error| panic!("make_attacker({raw}): {error}"))
             .with_position(self.army_xy)
+    }
+
+    // -----------------------------------------------------------------------
+    // 미션 shop `h07A` (`crate::mission`)
+    // -----------------------------------------------------------------------
+
+    /// True when the player owns `tech`: `R00H` is [`Self::have_r00h`] (the round-20 boss `o01W`'s
+    /// `rgt` :68643-:68662), the other four mission researches are [`Self::mission_techs`].
+    pub fn mission_tech(&self, tech: &str) -> bool {
+        match tech {
+            "R00H" => self.have_r00h,
+            other => self.mission_techs.contains(other),
+        }
+    }
+
+    /// Whether the shop offers `ticket` right now: `SetPlayerUnitAvailableBJ` has not retired it
+    /// (`:62248`, `:62314`), the ticket's `ureq` research is owned, and the `usma=1` stock has been
+    /// replenished (`usrg=3600`, so one purchase per run).
+    pub fn mission_available(&self, ticket: &str) -> bool {
+        let Some(mission) = crate::mission::mission_for(ticket) else {
+            return false;
+        };
+        if self.mission_retired.contains(ticket) {
+            return false;
+        }
+        if !self.mission_tech(mission.activation_tech) {
+            return false;
+        }
+        let restock = self
+            .mission_restock_at
+            .get(ticket)
+            .copied()
+            .unwrap_or(f64::NEG_INFINITY);
+        self.game_time + 1e-9 >= restock
+    }
+
+    /// `YZo` :8561-:8614: create the ticket's boss for `Player(6)` at the centre of the buyer's line
+    /// rect (`:8581` `CreateUnit(Player(6),GZo,RZo,XZo,270.)`, the rect being `cJ[0]=Dc`,
+    /// `:58161`/`:81241`), stamp it `A901` at level 1 (`:8592-:8593`, the tag every Player(6) lane
+    /// body carries) and arm both timers (`:8611-:8612`).
+    ///
+    /// Returns false when the shop would not sell the ticket, which is the same condition the mask
+    /// reads. The reward is not paid here: `cZo` pays it 0-0.5 s after the boss dies.
+    pub fn buy_mission(&mut self, ticket: &str) -> bool {
+        if !self.mission_available(ticket) {
+            return false;
+        }
+        let Some(mission) = crate::mission::mission_for(ticket) else {
+            return false;
+        };
+        let Ok((_, hp, armor, speed)) = self.map.spawn_row(mission.boss, self.config.difficulty)
+        else {
+            return false;
+        };
+        self.lane_sid += 1;
+        let sid = self.lane_sid;
+        self.line.push(LaneRow {
+            hp,
+            armor,
+            speed,
+            // `GetRectCenterX/Y(cJ[mZo])` is `Dc`'s centre for player 0, which is the loop's
+            // distance 0 (`episode::pos_at(0.0)`), the point the wave spawns at.
+            position: 0.0,
+            boss_raw: None,
+            a11s: self.a11s_level,
+            a9a1: LANE_ZERO_TAG,
+            a04m: 0,
+            a11y: Default::default(),
+            max_hp: hp,
+            sid,
+        });
+        self.mission_restock_at
+            .insert(ticket.to_owned(), self.game_time + crate::mission::RESTOCK_SECONDS);
+        self.missions.push(MissionRun {
+            ticket: ticket.to_owned(),
+            boss: mission.boss.to_owned(),
+            sid,
+            deadline: self.game_time + crate::mission::DEADLINE_SECONDS,
+            next_tick: self.game_time + crate::mission::TICKER_SECONDS,
+        });
+        true
+    }
+
+    /// The reward condition's pays (`crate::mission::cites`): `CuF` gold, `Z6F` lumber,
+    /// `XEt`/`yEt`/`mUt`/`hUt` wisps through [`Self::pay_reward_grant`], `YbF` trait points and
+    /// `DAo(Player,1,0)` one 아이템 발굴 stack.
+    pub fn pay_mission_reward(&mut self, ticket: &str) -> bool {
+        let Some(mission) = crate::mission::mission_for(ticket) else {
+            return false;
+        };
+        self.pay_reward_grant(mission.grant);
+        self.traits += i64::from(mission.trait_points);
+        if mission.dig > 0 {
+            self.dig_stack = (self.dig_stack + i64::from(mission.dig)).min(10);
+        }
+        true
+    }
+
+    /// One step of every live mission's two map timers, at game time `now`.
+    ///
+    /// `Gg` (60 s, one-shot) is `LZo` (`:19406-:19417`): if the boss still lives (`Npo`, `:19408`)
+    /// it is removed and `cg` is set (`:19414`), which stops the ticker from paying. `mg` (0.5 s,
+    /// repeating) is `cZo` (`:37987-:38020`): it returns while the boss lives (`:37991`) and pays the
+    /// reward condition once (`:38011`). Both timers are due at t = 60.0; the expiry was registered
+    /// first (`:8611` before `:8612`), so a boss that died at or before 60 s pays and one that is
+    /// still alive fails.
+    ///
+    /// Returns the rows the deadline killed, so the caller can run the death handlers a `KillUnit`
+    /// would (`lane_row_died`: the kill-gold roll and `p0o`).
+    pub fn mission_tick(&mut self, now: f64) -> Vec<LaneRow> {
+        let mut killed = Vec::new();
+        if self.missions.is_empty() {
+            return killed;
+        }
+        let mut index = 0;
+        while index < self.missions.len() {
+            let (sid, mut deadline, mut next_tick) = {
+                let mission = &self.missions[index];
+                (mission.sid, mission.deadline, mission.next_tick)
+            };
+            let mut resolved = false;
+            loop {
+                let expiry_due = now + 1e-9 >= deadline;
+                let tick_due = now + 1e-9 >= next_tick;
+                if !expiry_due && !tick_due {
+                    break;
+                }
+                let alive = self.line.iter().any(|row| row.sid == sid);
+                if expiry_due && (!tick_due || deadline <= next_tick) {
+                    // `LZo` is one-shot: it fires at the deadline and never again.
+                    if alive {
+                        if let Some(position) = self.line.iter().position(|row| row.sid == sid) {
+                            killed.push(self.line.remove(position));
+                        }
+                        resolved = true;
+                        break;
+                    }
+                    deadline = f64::INFINITY;
+                } else {
+                    next_tick += crate::mission::TICKER_SECONDS;
+                    if !alive {
+                        let ticket = self.missions[index].ticket.clone();
+                        self.pay_mission_reward(&ticket);
+                        resolved = true;
+                        break;
+                    }
+                }
+            }
+            if resolved {
+                self.missions.remove(index);
+            } else {
+                let mission = &mut self.missions[index];
+                mission.deadline = deadline;
+                mission.next_tick = next_tick;
+                index += 1;
+            }
+        }
+        killed
     }
 
     /// `env._wisp_pick`: one `Zyt` open. `Zyt` `:34977-:35006` draws the global `Mto`, which is the
@@ -5415,6 +5630,12 @@ impl EpisodeState {
         // `L7F` :71398-71409 for n000). `pay_story_reward`
         // gates on `pays_stage_table`, so an off/legacy track pays nothing.
         self.pay_story_reward(killed as usize);
+        // The `n00D` completion handler `Z4F` (`:28249`) also grants `R01S`
+        // (`:28325 call SetPlayerTechResearched(Player(L4F),$52303153,1)`), and `H0AS` (모리아) is the
+        // ticket whose `ureq` is `R01S`. Stages are killed in order, so this fires once.
+        if killed == 11 {
+            self.mission_techs.insert("R01S".to_owned());
+        }
         // `ctx.story_travel = 0.0` at every completion (`ordr/episode.py:2362`, `:2449`): the next
         // stage body is a fresh walk from the lane waypoint.
         self.story_travel = 0.0;
@@ -6709,6 +6930,12 @@ pub fn advance(state: &mut EpisodeState) {
 pub fn run_round(state: &mut EpisodeState) {
     state.combat_log.clear();
     state.boss_damage_split = (0.0, 0.0);
+    // `qfo` (`:66157`, round-start handler): `elseif Hfo==15 then` grants `R00G` to every player and
+    // announces "깅 제압 미션 활성화" (`:66166-:66171`). `Dk` is the round about to be played, so the
+    // 깅 ticket `H0AU` (w3u `ureq=R00G`) becomes purchasable from round 15 on.
+    if state.round == 15 {
+        state.mission_techs.insert("R00G".to_owned());
+    }
     // `Sj`'s timer (`:77155`/`:77152`) runs on the map clock, so a round either finishes the
     // 포네그리프 channel or charges it. `Aao` (`:6060-:6078`) is the completion body.
     if state.ponegryph_in_progress {
@@ -7853,6 +8080,14 @@ impl RoundCombat {
             state.gold += (cheap_gamble(&mut state.rng) - CHEAP_COST) as i32;
         }
 
+        // The 미션 shop's two timers run on game time and poll the boss row, so they advance at
+        // every tick like the map's `Gg`/`mg` timers. A row the 60 s deadline kills runs the same
+        // death handlers a `KillUnit` would (`tso` `:19411` is `ShowUnit`+`KillUnit`).
+        let now = self.round_game_t0 + t;
+        for dead in state.mission_tick(now) {
+            self.lane_row_died(state, &dead, t);
+        }
+
         self.t = t + dt;
         // The stun shares the round clock: `is_stunned(t)` is read against the tick time, so every
         // army stun advances one `dt` per tick exactly like `ready`.
@@ -7969,6 +8204,22 @@ pub fn advance_end(state: &mut EpisodeState) {
         }
     }
     state.round += 1;
+    // The round-end handler's `ffo==30` and `ffo==40` branches (`o0o`, `:62245-:62250` and
+    // `:62311-:62316`), keyed on the round just played: round 30 grants `R00I` (the 바제스 ticket
+    // `H0AO`'s `ureq`) and retires `H0AQ` (`SetPlayerUnitAvailableBJ($48304151,false,...)`), round 40
+    // grants `R018` (피카 `H0AR`'s) and retires `H0AO`. That is the tips' 와포루 `21 ~ 30 라운드` and
+    // 바제스 `31 ~ 40 라운드`.
+    match played {
+        30 => {
+            state.mission_techs.insert("R00I".to_owned());
+            state.mission_retired.insert("H0AQ".to_owned());
+        }
+        40 => {
+            state.mission_techs.insert("R018".to_owned());
+            state.mission_retired.insert("H0AO".to_owned());
+        }
+        _ => {}
+    }
     // `o0o` :62327 `if ffo==65 then` / :62332 `set qp[t0o]=iv[t0o]`: the line count is copied
     // into `qp` once, when the round just played was 65 and the next round is 66. The oracle
     // snapshots at the same point (`env.py` `self.r == UCZ_SNAPSHOT_DK + 1`), so the value both
