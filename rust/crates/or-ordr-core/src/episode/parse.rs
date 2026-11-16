@@ -422,8 +422,9 @@ pub(crate) fn spell_berserks(abilities: &AbilTable) -> BTreeMap<i32, crate::spel
 ///
 /// Admission is therefore narrow, and what it refuses stays refused rather than approximated:
 ///
-/// * the base must be `AOae` - `AHad` (armour) and `ACac` (command) auras on a dummy stay
-///   unmodelled, because the port has no per-dummy armour/damage area term;
+/// * the base must be `AOae` - `ACac` (command) auras on a dummy stay unmodelled, because the port
+///   has no per-dummy damage-area term (FOUNDATION checkpoint 38 adds `AHad`, whose `Had1` armour
+///   delta the lane damage model does carry);
 /// * `Oae1` must be negative: a *buff* aura (`Oae2` positive, friends) would need the attack-speed
 ///   term the lane model does not carry;
 /// * `Oae2` must be 0 (every admitted row writes it): its value is an attack-speed delta the port
@@ -432,23 +433,38 @@ pub(crate) fn spell_berserks(abilities: &AbilTable) -> BTreeMap<i32, crate::spel
 ///
 /// The radius is `aare` at level 1, else the base row's `Area1` 900 (four of the map's carrier rows
 /// leave `aare` alone). The buff id is `abuf`, else the base `BOae`.
+///
+/// FOUNDATION checkpoint 38: the same test admits an `AHad` row - `Had1` non-zero (the map's five
+/// rows are all negative: -10 to -20), `atar` naming `enemies`. The two channels are disjoint by
+/// base, so an admitted row is either a movement slow or an armour delta and never both.
 pub(crate) fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraSpec> {
-    use crate::spell::{type_id, AuraSpec, AURA_BASE};
+    use crate::spell::{type_id, ARMOR_AURA_BASE, AuraSpec, AURA_BASE};
     const BASE_AREA: f32 = 900.0;
     const BASE_MOVE: f32 = 0.1;
     const BASE_BUFF: &str = "BOae";
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
-        if original != AURA_BASE {
+        if original != AURA_BASE && original != ARMOR_AURA_BASE {
             continue;
         }
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
-        let move_speed = num("Oae1", 1, BASE_MOVE);
-        let attack_speed = num("Oae2", 1, 0.0);
-        if move_speed >= 0.0 || attack_speed != 0.0 {
-            continue;
-        }
+        let (move_speed, attack_speed, armor) = if original == ARMOR_AURA_BASE {
+            // `Had1` is the row's whole payload; a row that writes none has no armour term to land
+            // and is refused instead of being admitted as a no-op aura.
+            let armor: f32 = num("Had1", 1, 0.0);
+            if armor == 0.0 {
+                continue;
+            }
+            (0.0, 0.0, armor)
+        } else {
+            let move_speed = num("Oae1", 1, BASE_MOVE);
+            let attack_speed = num("Oae2", 1, 0.0);
+            if move_speed >= 0.0 || attack_speed != 0.0 {
+                continue;
+            }
+            (move_speed, attack_speed, 0.0)
+        };
         let targets = get("atar", 1).map(AbilValue::as_str).unwrap_or_default();
         if !targets.contains("enemies") {
             continue;
@@ -460,7 +476,7 @@ pub(crate) fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::s
             .unwrap_or_else(|| type_id(BASE_BUFF));
         out.insert(
             type_id(id),
-            AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff },
+            AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff, armor },
         );
     }
     out

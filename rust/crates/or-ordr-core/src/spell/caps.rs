@@ -619,6 +619,30 @@ pub struct Caps {
     /// the map's own script arithmetic ([`crate::episode::damage_scale`]), which the abstract lane
     /// model already applies where the script applies it.
     pub lane_stacks: bool,
+    /// FOUNDATION checkpoint 38: `UnitCountBuffsEx` (common.j :18888), the count of the buffs a unit
+    /// carries. common.j's own note (:18873-:18882) is the mental model of the answer: a filter over
+    /// the unit's buffs on polarity, magic/physical class, timed life, aura and dispelability, with
+    /// no removal (`@bug` :18884 records that its criteria work differently from
+    /// `UnitRemoveBuffsEx`'s). The port holds exactly the buffs a dispatch landed on each body
+    /// ([`crate::spell::Buff`], stored per world key and presented to the next dispatch), so the
+    /// count is a number it owns - see the arm for which criteria it can evaluate and which the
+    /// map's own arguments never narrow.
+    pub buff_count: bool,
+    /// FOUNDATION checkpoint 38: the floating-text family (`CreateTextTag` common.j :15110 and its
+    /// setters, :15124-:15224, plus `DestroyTextTag` :15237). A text tag is client presentation the
+    /// engine draws over the world: the script writes its text, position, colour, velocity and
+    /// lifespan and the game shows it, and common.j declares **no** reader of any of those values
+    /// (there is no `GetTextTag*` native at all), so the port answers the creation with a handle and
+    /// accepts every write without storing it - the shape checkpoint 23's camera-noise and
+    /// `QueueUnitAnimation` answers took.
+    pub text_tag: bool,
+    /// FOUNDATION checkpoint 38: an `AHad` (CASC `AbilityData.slk` comment "Paladin - Devotion
+    /// Aura") row a **script dummy** carries - the armour aura the map's effect carriers stand in a
+    /// lane with. It is the third kind of dummy aura: checkpoint 31 admitted the `AOae` movement
+    /// slow and this batch admits the `Had1` armour delta, both read by the lane walk as the enemy
+    /// debuff field the carrier's own timed life bounds. A row whose `atar` does not name enemies,
+    /// or whose `Had1` is 0, stays unmodelled ([`crate::episode::MapData::spell_dummy_auras`]).
+    pub armor_aura: bool,
 }
 
 impl Caps {
@@ -669,6 +693,9 @@ impl Caps {
         lane_stacks: false,
         facing_ex: false,
         unit_look: false,
+        buff_count: false,
+        text_tag: false,
+        armor_aura: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -716,6 +743,9 @@ impl Caps {
         lane_stacks: false,
         facing_ex: false,
         unit_look: false,
+        buff_count: false,
+        text_tag: false,
+        armor_aura: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -763,6 +793,9 @@ impl Caps {
         lane_stacks: false,
         facing_ex: false,
         unit_look: false,
+        buff_count: false,
+        text_tag: false,
+        armor_aura: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -812,6 +845,9 @@ impl Caps {
         lane_stacks: false,
         facing_ex: false,
         unit_look: false,
+        buff_count: false,
+        text_tag: false,
+        armor_aura: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -929,6 +965,17 @@ impl Caps {
         unit_look: true,
         ..Caps::CP36
     };
+    /// FOUNDATION checkpoint 38: the checkpoint-37 answers, plus the buff count (`Caps::buff_count`),
+    /// the floating-text family (`Caps::text_tag`) and an `AHad` armour aura on a script dummy
+    /// (`Caps::armor_aura`). The batch's last answer - `UNIT_TYPE_SAPPER` in the `IsUnitType` table -
+    /// adds no [`Caps`] field: that table is a read of the map's own `utyp` words, not a native, the
+    /// shape checkpoint 30 recorded for the ability tables in [`SAMPLED_CLEAN`]'s note.
+    pub const CP38: Caps = Caps {
+        buff_count: true,
+        text_tag: true,
+        armor_aura: true,
+        ..Caps::CP37
+    };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -1003,6 +1050,49 @@ pub const CP36_NATIVES: &[&str] = &[];
 /// 27, 31, 32 and 36 used.
 pub const CP37_NATIVES: &[&str] = &["BlzSetUnitFacingEx", "SetUnitLookAt", "ResetUnitLookAt"];
 
+/// FOUNDATION checkpoint 38: the native names this checkpoint adds.
+///
+/// * `UnitCountBuffsEx` (common.j :18888) - the count of a unit's buffs under the criteria its own
+///   note (:18873-:18882) spells out, with no removal.
+/// * The floating-text family - `CreateTextTag` (:15110), `SetTextTagText` (:15124),
+///   `SetTextTagPos` (:15124 area), `SetTextTagPosUnit`, `SetTextTagColor`,
+///   `SetTextTagVelocity`, `SetTextTagVisibility`, `SetTextTagSuspended`, `SetTextTagPermanent`,
+///   `SetTextTagAge`, `SetTextTagLifespan`, `SetTextTagFadepoint` and `DestroyTextTag` (:15237).
+///   Nothing in common.j reads any of it back.
+///
+/// The checkpoint's other two answers add no name: an `AHad` row on a dummy is a widening of the
+/// `UnitAddAbility`/`CreateUnit` answers checkpoint 31 already lists, and `UNIT_TYPE_SAPPER` is an
+/// entry in the `IsUnitType` table, not a native.
+pub const CP38_NATIVES: &[&str] = &[
+    "UnitCountBuffsEx",
+    "CreateTextTag",
+    "SetTextTagText",
+    "SetTextTagPos",
+    "SetTextTagPosUnit",
+    "SetTextTagColor",
+    "SetTextTagVelocity",
+    "SetTextTagVisibility",
+    "SetTextTagSuspended",
+    "SetTextTagPermanent",
+    "SetTextTagAge",
+    "SetTextTagLifespan",
+    "SetTextTagFadepoint",
+    "DestroyTextTag",
+];
+
+/// [`world_natives_cp35`] with the checkpoint-38 natives added (reporting only; see
+/// [`CP38_NATIVES`]). Checkpoints 36 and 37 added no native name, so there is no `cp36`/`cp37` link
+/// and this one follows the checkpoint-35 list directly (the reason checkpoint 27's link exists).
+pub fn world_natives_cp38() -> Vec<&'static str> {
+    let mut out = world_natives_cp35();
+    for name in CP38_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
 /// [`CP33_NATIVES`]).
 pub fn world_natives_cp33() -> Vec<&'static str> {
@@ -1071,11 +1161,11 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("Arej", "rejuvination"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP37`] as of checkpoint 37, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-37 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP38`] as of checkpoint 38, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-38 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// describes. Reverting to [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP37;
+pub const LAYER_CAPS: Caps = Caps::CP38;

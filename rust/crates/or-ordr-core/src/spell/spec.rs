@@ -172,6 +172,19 @@ pub const BERSERK_ORDER: &str = "berserk";
 /// row whose comments read `Chieftain - Endurance Aura`). FOUNDATION checkpoint 31.
 pub const AURA_BASE: &str = "AOae";
 
+/// FOUNDATION checkpoint 38: the `war3map.w3a` base of the **second** kind of dummy aura - `AHad`,
+/// the CASC `AbilityData.slk` comment "Paladin - Devotion Aura" (`scratch/cp31/AbilityData.slk`, the
+/// sheet `engine-external:ability-data-rows` registers). Its payload is `Had1`, the armour the
+/// carrier's side gains (positive) or its enemies lose (negative), inside `aare` for whichever
+/// bodies the row's `atar` names.
+///
+/// The map's five `AHad` rows are all the negative shape: `Had1` -10 to -20, `atar`
+/// `air,enemies,ground`, carried by the effect dummies `e03D` (`A0GU`), `e05Q` (`A05Y`) and `h076`
+/// (`A0DF`) and written onto the `h0F5` carrier dummies of `p6o` (`:64066`, `A0GN`), `SVo`
+/// (`:27581`, `A0H9`) and `p6o`'s second branch. `docs/engine-external-evidence.md`
+/// `engine-external:armor-aura` is the decision record.
+pub const ARMOR_AURA_BASE: &str = "AHad";
+
 /// One level of an `Absk` row.
 ///
 /// The field names are the vendored 1.31 JASS hints this repository already cites for `AEme`
@@ -214,6 +227,9 @@ pub struct BerserkSpec {
 /// One `AOae` row a script dummy may carry: the enemy movement slow the map's dummy carriers are.
 /// `MapData::spell_dummy_auras` admits only rows of that shape (a negative `Oae1`, a zero `Oae2`
 /// and an `atar` that names `enemies`); everything else stays unmodelled rather than approximated.
+///
+/// FOUNDATION checkpoint 38 adds the [`ARMOR_AURA_BASE`] rows to the same type: one of the two
+/// payload channels is non-zero on every admitted row, the other two are 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AuraSpec {
     /// `aare`, else the base row's `Area1` 900.
@@ -224,6 +240,9 @@ pub struct AuraSpec {
     pub attack_speed: f32,
     /// `abuf`.
     pub buff: i32,
+    /// FOUNDATION checkpoint 38: `Had1` of an [`ARMOR_AURA_BASE`] row - the armour the aura adds
+    /// (or, negative, removes) on the bodies its `atar` names. 0 on every `AOae` row.
+    pub armor: f32,
 }
 
 /// A transient aura a script dummy carries (FOUNDATION checkpoint 31): the point the dummy stands
@@ -237,6 +256,9 @@ pub struct AuraSource {
     pub radius: f64,
     pub move_speed: f64,
     pub attack_speed: f64,
+    /// FOUNDATION checkpoint 38: the `Had1` armour delta of an [`ARMOR_AURA_BASE`] row, 0 for an
+    /// `AOae` one. It is read where the port computes a body's armour inside the aura.
+    pub armor: f64,
     pub until: f64,
 }
 

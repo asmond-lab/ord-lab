@@ -231,7 +231,14 @@ impl RoundCombat {
                             + map.ladder_armor(crate::spell::A04M, row.a04m)
                             + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
                             + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
-                            + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P));
+                            + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
+                            // FOUNDATION checkpoint 38: a script dummy's `AHad` armour aura covering
+                            // the body (the map's rows are negative - an armour break). The carrier's
+                            // own point is the measure, the way the `AOae` slow is measured.
+                            + {
+                                let p = crate::episode::pos_at(row.position);
+                                state.spell_aura_armor(p.0, p.1, now)
+                            };
                         // FOUNDATION checkpoint 37: the two damage-taken rows. `A04Q` is the `Aegr`
                         // row the stage carries (`Def1` for a piercing hit, `Def5` for a spells/magic
                         // one), `A04R` the `isr2` magic reduction `oUt` stacks; a row that carries

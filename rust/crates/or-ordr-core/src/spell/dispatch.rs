@@ -33,6 +33,14 @@ impl SpellLayer {
             ("UNIT_TYPE_SUMMONED", "summoned"),
             ("UNIT_TYPE_GIANT", "giant"),
             ("UNIT_TYPE_TAUREN", "tauren"),
+            // FOUNDATION checkpoint 38: `UNIT_TYPE_SAPPER` (common.j :4687
+            // `ConvertUnitType(17)`). The map writes the word on 56 of its 1,408 types
+            // (`war3map.w3u` `utyp`: mechanical 869, giant 341, sapper 56, ancient 31, undead 9 - the
+            // five words the map uses, four of which the list above already answers), and
+            // `mJF`'s machine (`:60532`) tests it before its mana-200 branch. The class set the world
+            // presents is the type's own `utyp` words ([`crate::episode::MapData::spell_classes`]), so
+            // the answer is that word.
+            ("UNIT_TYPE_SAPPER", "sapper"),
         ] {
             if let Some(v) = self.init.global(&self.prog, name) {
                 out.insert(v.int(), class);

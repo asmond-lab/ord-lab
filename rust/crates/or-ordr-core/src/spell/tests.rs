@@ -636,7 +636,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP37);
+    assert_eq!(LAYER_CAPS, Caps::CP38);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -2343,6 +2343,111 @@ fn spell_cp37_report() {
     }
 }
 
+/// FOUNDATION checkpoint 38 report: the 400-dispatch sample under [`Caps::CP38`] next to
+/// [`Caps::CP37`], the census of the rollbacks that remain, the JASS line each remaining handler
+/// stops at, and - for each handler the configuration newly finishes - which answer it needed.
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib spell_cp38_report -- --ignored --nocapture
+/// ```
+///
+/// The knobs are the checkpoint-37 probe's, under its own prefix: `CP38_SHORT_ONLY=1` visits only
+/// the handlers [`SAMPLED_CLEAN`] does not already hold, `CP38_FROM`/`CP38_TO` bound the visited
+/// handlers by index and `CP38_ATTR=1` adds the per-answer attribution. With no knob set the run is
+/// the whole sample.
+#[test]
+#[ignore]
+fn spell_cp38_report() {
+    let layer = layer_for_tests();
+    let max_level = layer.body_ability_levels.clone();
+    let mut seed = 0x2545_f491u64;
+    let mut rng = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP38_FROM", 0), env_num("CP38_TO", usize::MAX));
+    let short_only = std::env::var("CP38_SHORT_ONLY").is_ok();
+    let one_column = std::env::var("CP38_ONE").is_ok();
+    let attr = std::env::var("CP38_ATTR").is_ok();
+    let whole = from == 0 && to == usize::MAX && !short_only;
+    let mut clean37: Vec<&str> = Vec::new();
+    let mut clean38: Vec<&str> = Vec::new();
+    let mut added: Vec<&str> = Vec::new();
+    let mut census: BTreeMap<String, u32> = BTreeMap::new();
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let cp37 = if one_column { 0 } else { sample_handler_with(layer, Caps::CP37, &h.unit, 100).0 };
+        let (cp38, rolled, errors) = sample_handler_with(layer, Caps::CP38, &h.unit, 100);
+        if cp37 == 400 {
+            clean37.push(h.unit.as_str());
+        }
+        if cp38 == 400 {
+            clean38.push(h.unit.as_str());
+            if cp37 != 400 {
+                added.push(h.unit.as_str());
+                println!("SPELLCP38ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp37, cp38);
+                if attr {
+                    for (label, caps) in [
+                        ("buff", Caps { buff_count: false, ..Caps::CP38 }),
+                        ("text", Caps { text_tag: false, ..Caps::CP38 }),
+                        ("aura", Caps { armor_aura: false, ..Caps::CP38 }),
+                        ("none", Caps::CP37),
+                    ] {
+                        let (n, _, _) = sample_handler_with(layer, caps, &h.unit, 100);
+                        println!("SPELLCP38ATTR\t{}\t{}\t{}", h.unit, label, n);
+                    }
+                }
+            }
+            continue;
+        }
+        for key in rolled.keys() {
+            *census.entry(key.clone()).or_insert(0) += 1;
+        }
+        let units = sample_world(layer, &h.unit, false);
+        let mut vm = (*layer.init).clone();
+        let mut oi = 1;
+        let d = layer.on_attack_with(Caps::CP38, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+        let (mut where_, mut line) = ("attack", vm.line);
+        if d.unsupported.is_none() && d.error.is_none() {
+            let mut tt = 0.0;
+            while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                tt += 0.1;
+                let td = layer.run_timers_with(Caps::CP38, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                if td.rolled_back.first().is_some() {
+                    where_ = "timer";
+                    line = vm.line;
+                    break;
+                }
+            }
+        }
+        let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        println!("SPELLCP38\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp37, cp38, where_, line, errors.first(), rolled.join(";"));
+    }
+    if whole {
+        let dropped: Vec<&str> = clean37.iter().copied().filter(|u| !clean38.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP38ALL clean37={} clean38={} added={added:?} dropped={dropped:?} census={}",
+            clean37.len(),
+            clean38.len(),
+            census.join(" | ")
+        );
+    } else {
+        println!("SPELLCP38SLICE from={from} to={to} short_only={short_only} clean38={} added={added:?} census={census:?}", clean38.len());
+    }
+}
+
 /// FOUNDATION checkpoint 36 report: the 400-dispatch sample under [`Caps::CP36`] next to
 /// [`Caps::CP35`], the census of the rollbacks that remain, the JASS line each remaining handler
 /// stops at, and - for each handler the configuration newly finishes - which of the three answers
@@ -3090,8 +3195,12 @@ fn an_aoae_row_on_a_timed_dummy_is_an_aura_area() {
 
 /// FOUNDATION checkpoint 31: the three unit types whose whole kit is one admitted aura row are
 /// dummies the port can place (`e03Y` `A045`, `e00K` `A089`, `e03U` `A0J0`). A type that also
-/// carries an unmodelled row stays out - `e03D`'s `A0GU` is an `AHad` armour aura, and
-/// `e0AE`'s `A0VM` is a friendly `AOae` buff aura, neither of which this model carries.
+/// carries an unmodelled row stays out - `e0AE`'s `A0VM` is a friendly `AOae` buff aura, and
+/// `e05Q`'s `A05X` is an `ANab` (Acid Bomb) cast the port does not model.
+///
+/// FOUNDATION checkpoint 38: `e03D` joins them - its two rows are an `AUin` cast and an `AHad`
+/// armour aura, both of which the layer now admits - and an `AHad` row is in the aura table with
+/// its own `Had1` (a negative armour delta) while an `AOae` one keeps a zero `armor`.
 #[test]
 fn a_unit_whose_kit_is_one_aura_row_is_a_dummy_the_port_places() {
     let map = MapData::global().expect("map");
@@ -3099,11 +3208,183 @@ fn a_unit_whose_kit_is_one_aura_row_is_a_dummy_the_port_places() {
     assert_eq!(kits.get(&type_id("e03Y")), Some(&vec![type_id("A045")]));
     assert_eq!(kits.get(&type_id("e00K")), Some(&vec![type_id("A089")]));
     assert_eq!(kits.get(&type_id("e03U")), Some(&vec![type_id("A0J0")]));
-    for refused in ["e03D", "e0AE", "e05Q"] {
+    assert_eq!(kits.get(&type_id("e03D")), Some(&vec![type_id("A157"), type_id("A0GU")]));
+    for refused in ["e0AE", "e05Q"] {
         assert!(!kits.contains_key(&type_id(refused)), "{refused}");
     }
     assert!(!map.dummy_auras.contains_key(&type_id("A0VM")), "a friendly buff aura");
-    assert!(!map.dummy_auras.contains_key(&type_id("A0GN")), "an `AHad` armour aura");
+    assert!(!kits.contains_key(&type_id("h076")), "an `AHad` row on an armed `hrif` child is not a kit");
+    // The two payload channels are disjoint: an `AOae` row carries the slow, an `AHad` row armour.
+    let slow = map.dummy_auras[&type_id("A0SK")];
+    assert_eq!((slow.armor, slow.attack_speed), (0.0, 0.0), "{slow:?}");
+    let armor = map.dummy_auras[&type_id("A0GN")];
+    assert_eq!((armor.armor, armor.move_speed, armor.radius), (-15.0, 0.0, 600.0), "{armor:?}");
+}
+
+/// FOUNDATION checkpoint 38: an `AHad` carrier is the same shape of dummy as the `AOae` one
+/// (`h0F5` at a point, the row written onto it, a timed life), and the area it leaves carries the
+/// row's `Had1` as its armour channel. `p6o` `:64066` writes `A0GN` (-15, `aare` 600) exactly this
+/// way, `SVo` `:27581` `A0H9` (-20, 450).
+#[test]
+fn an_ahad_row_on_a_timed_dummy_is_an_armor_aura_area() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    SpellLayer::present(&mut vm, &units);
+    let mut ex = Exec { prog: &layer.prog };
+    let row = type_id("A0GN");
+    let spec = *layer.auras.get(&row).expect("A0GN is an admitted armour aura");
+    assert_eq!((spec.armor, spec.move_speed, spec.radius), (-15.0, 0.0, 600.0), "{spec:?}");
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP38);
+    let player = vm.player(4);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(100.0), Value::Real(50.0), Value::Real(0.0)])
+        .expect("carrier");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(row)]).expect("aura row"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "UnitApplyTimedLife", &[dummy.clone(), Value::Int(type_id("Bwhe")), Value::Real(3.0)]).expect("timed life"),
+        Value::Null
+    );
+    host.collect_auras(&vm).expect("auras");
+    let sources: Vec<AuraSource> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Aura { source, .. } => Some(*source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sources.len(), 1, "{sources:?}");
+    assert_eq!(sources[0].armor, -15.0, "{sources:?}");
+    assert!(sources[0].covers(300.0, 50.0, 1.0) && !sources[0].covers(1000.0, 50.0, 1.0), "the row's radius");
+    assert!(sources[0].active(2.9) && !sources[0].active(3.1), "the dummy's timed life");
+    // Under the checkpoint-37 caps the write is the refusal it was: the armour channel is its own field.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP37);
+    match host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy, Value::Int(row)]) {
+        Err(VmError::Unsupported(_)) => {}
+        other => panic!("A0GN under the checkpoint-37 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 38: `UnitCountBuffsEx` (common.j :18888) counts the buffs a body carries
+/// under the criteria its own note (:18873-:18882) lists, and never removes one - `@bug` :18884
+/// records that its criteria differ from `UnitRemoveBuffsEx`'s, which is the removing call. The
+/// map's one call site (`Y4o` :33422, `UnitCountBuffsExBJ(EITHER, EITHER, G4o, true, true)`) scales
+/// a hit by `500000 + 50000 * count`.
+#[test]
+fn the_buff_count_answers_the_polarity_filter_and_removes_nothing() {
+    let layer = layer_for_tests();
+    let mut world = sample_world(layer, "h013", false);
+    let buff = |kind: BuffKind, from: f64, until: f64| Buff { kind, level: 1, from, until };
+    world[0].buffs.insert(0, buff(BuffKind::Stun, 0.0, 5.0));
+    world[0].buffs.insert(type_id("B06J"), buff(BuffKind::Berserk { damage_taken: 0.1 }, 0.0, 5.0));
+    world[0].buffs.insert(type_id("BUfa"), buff(BuffKind::FrostArmor { armor: 5.0 }, 0.0, 5.0));
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    SpellLayer::present(&mut vm, &world);
+    let mut ex = Exec { prog: &layer.prog };
+    let u = *vm.host_units.get(&world[0].key).expect("the body's handle");
+    vm.now = 1.0;
+    let mut host = world_host(layer, &world, &unit_types, &max_level, &mut rng, Caps::CP38);
+    let call = |host: &mut WorldHost<'_>, ex: &mut Exec<'_>, vm: &mut VmState, pos: bool, neg: bool, magic: bool, physical: bool| {
+        host.native(
+            ex,
+            vm,
+            "UnitCountBuffsEx",
+            &[Value::Handle(u), Value::Bool(pos), Value::Bool(neg), Value::Bool(magic), Value::Bool(physical), Value::Bool(true), Value::Bool(true), Value::Bool(false)],
+        )
+    };
+    // Both polarities (the map's own call): all three.
+    assert_eq!(call(&mut host, &mut ex, &mut vm, true, true, false, false).expect("count"), Value::Int(3));
+    // Neither flag: the same, `both false` includes everything.
+    assert_eq!(call(&mut host, &mut ex, &mut vm, false, false, false, false).expect("count"), Value::Int(3));
+    // Positive only: the frost armour buff (`BUfa`).
+    assert_eq!(call(&mut host, &mut ex, &mut vm, true, false, false, false).expect("count"), Value::Int(1));
+    // Negative only: the stun (id 0) and the berserk mark.
+    assert_eq!(call(&mut host, &mut ex, &mut vm, false, true, false, false).expect("count"), Value::Int(2));
+    // Both physical and magical: common.j :18863 says that includes no buff at all.
+    assert_eq!(call(&mut host, &mut ex, &mut vm, true, true, true, true).expect("count"), Value::Int(0));
+    // The count removes nothing: the same store answers the same number again.
+    assert_eq!(call(&mut host, &mut ex, &mut vm, true, true, false, false).expect("count"), Value::Int(3));
+    assert_eq!(world[0].buffs.len(), 3);
+    // Past every buff's expiry (the dispatch clock is the buff's own clock) the answer is 0.
+    vm.now = 6.0;
+    assert_eq!(call(&mut host, &mut ex, &mut vm, true, true, false, false).expect("count"), Value::Int(0));
+    vm.now = 1.0;
+    // `autoDispel` is the one narrowing the port cannot evaluate, so it rolls back.
+    match host.native(
+        &mut ex,
+        &mut vm,
+        "UnitCountBuffsEx",
+        &[Value::Handle(u), Value::Bool(true), Value::Bool(true), Value::Bool(false), Value::Bool(false), Value::Bool(true), Value::Bool(true), Value::Bool(true)],
+    ) {
+        Err(VmError::Unsupported(_)) => {}
+        other => panic!("autoDispel: {other:?}"),
+    }
+    // Under the checkpoint-37 caps the native is not answered at all.
+    let mut host = world_host(layer, &world, &unit_types, &max_level, &mut rng, Caps::CP37);
+    match call(&mut host, &mut ex, &mut vm, true, true, false, false) {
+        Err(VmError::Unsupported(_)) => {}
+        other => panic!("UnitCountBuffsEx under the checkpoint-37 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 38: the floating-text family is presentation. `CreateTextTag` answers a
+/// handle, every setter answers nothing, and common.j declares no reader of any of it.
+#[test]
+fn the_text_tag_family_is_presentation() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    SpellLayer::present(&mut vm, &units);
+    let mut ex = Exec { prog: &layer.prog };
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP38);
+    let tag = host.native(&mut ex, &mut vm, "CreateTextTag", &[]).expect("a text tag");
+    assert!(tag.handle().is_some(), "{tag:?}");
+    for name in ["SetTextTagText", "SetTextTagPos", "SetTextTagPosUnit", "SetTextTagColor", "SetTextTagVelocity", "SetTextTagVisibility", "SetTextTagSuspended", "SetTextTagPermanent", "SetTextTagAge", "SetTextTagLifespan", "SetTextTagFadepoint"] {
+        let args = [tag.clone(), Value::Real(1.0), Value::Real(2.0), Value::Real(3.0), Value::Real(4.0), Value::Int(0), Value::Str(Arc::from("x"))];
+        assert_eq!(host.native(&mut ex, &mut vm, name, &args).expect(name), Value::Null, "{name}");
+    }
+    assert_eq!(host.native(&mut ex, &mut vm, "DestroyTextTag", &[tag.clone()]).expect("destroy"), Value::Null);
+    assert!(host.effects.is_empty(), "a text tag changes no simulated number: {:?}", host.effects);
+    // The whole family is one `Caps` field: under checkpoint 37 it is the refusal it was.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP37);
+    match host.native(&mut ex, &mut vm, "CreateTextTag", &[]) {
+        Err(VmError::Unsupported(_)) => {}
+        other => panic!("CreateTextTag under the checkpoint-37 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 38: `UNIT_TYPE_SAPPER` (common.j :4687, `ConvertUnitType(17)`) is a
+/// `war3map.w3u` `utyp` word the map writes on 56 of its 1,408 types, so `IsUnitType` answers it
+/// from the class set the world presents. `mJF` `:60532` is the machine that tests it.
+#[test]
+fn is_unit_type_answers_the_sapper_word() {
+    let layer = layer_for_tests();
+    let map = MapData::global().expect("map");
+    let sappers = map.units.keys().filter(|raw| map.spell_classes(raw).contains("sapper")).count();
+    assert_eq!(sappers, 56, "the map's own `utyp` word");
+    let unit_types = layer.unit_types();
+    let sapper = layer.init.global(&layer.prog, "UNIT_TYPE_SAPPER").map(|v| v.int()).expect("UNIT_TYPE_SAPPER");
+    assert_eq!(unit_types.get(&sapper), Some(&"sapper"), "the table has the word");
+    let units = sample_world(layer, "h013", false);
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    SpellLayer::present(&mut vm, &units);
+    let mut ex = Exec { prog: &layer.prog };
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP38);
+    let u = *vm.host_units.get(&units[0].key).expect("the body's handle");
+    // `h013` is not a sapper; the answer is its class set's, not a guess.
+    assert_eq!(host.native(&mut ex, &mut vm, "IsUnitType", &[Value::Handle(u), Value::Int(sapper)]).expect("sapper"), Value::Bool(false));
 }
 
 /// FOUNDATION checkpoint 32: `IsUnitInRangeLoc(u, loc, d)` is true when the unit's origin is

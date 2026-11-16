@@ -841,6 +841,14 @@ impl RoundCombat {
                         .unwrap_or(1);
                     armor += aura_level_value(aura, level);
                 }
+                // FOUNDATION checkpoint 38: a script dummy's `AHad` armour aura covering the body
+                // removes armour (the map's rows are all negative). It is a different aura from the
+                // army's own above: it is measured from the *carrier's* point, not from the army's
+                // distance to the body, because that is where the map's machines stand the dummy.
+                if state.config.profile == "autonomous" {
+                    let p = pos_at(state.line[target].position);
+                    armor += state.spell_aura_armor(p.0, p.1, self.round_game_t0 + t);
+                }
                 // `ACac` `Cac1` (A0KR +0.3): the aura's allies hit harder, so the lane body in range
                 // takes that much more. Only the autonomous profile ever fills `aura_extents`, and
                 // the term is additive on an already-empty sum in compat, so the goldens are
