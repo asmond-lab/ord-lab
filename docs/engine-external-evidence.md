@@ -1463,3 +1463,62 @@ No new source: the same CASC 3.0.1.24371 `AbilityData.slk` (`scratch/cp31/Abilit
   `ancient` 31, `undead` 9 - and the `IsUnitType` table already answers four of them.
 - Established: `IsUnitType(u, UNIT_TYPE_SAPPER)` is the unit type's own `utyp` word, which the world
   already presents as its class set, so this is a table entry rather than a native to model.
+
+## Foundation checkpoint 39 (2026-11-16): the by-id location order, a carrier's own life, and the actives a kit only carries
+
+### engine-external:order-by-id-loc — the fourth by-id form
+
+- common.j :19093 `native IssuePointOrderByIdLoc takes unit whichUnit, integer order, location whichLocation returns boolean`,
+  beside :19053 `IssueImmediateOrderById(unit, integer order)`, :19083
+  `IssuePointOrderById(unit, integer order, real x, real y)` and :19103
+  `IssueTargetOrderById(unit, integer order, widget targetWidget)`. The four differ **only** in how
+  the target travels: one point arrives as a location handle where the other takes two reals.
+- What each child form is, is stated by the parent it mirrors (:19038 `IssueTargetOrder`,
+  :19063 `IssuePointOrder`, :19068 `IssuePointOrderLoc`, :19043 `IssueImmediateOrder`), and the
+  engine looks the order up by id in all four - common.j :1749's note on `OrderId` ("Do not use this
+  in a global initialisation (map init) as it returns 0 there") is the same id space.
+- Established: the port's decoder can route `IssuePointOrderByIdLoc` to `IssuePointOrderLoc` with the
+  id replaced by its name, exactly as it already routes the other three. No new model follows from
+  it: the point arm of `IssuePointOrderLoc` is the one `carrionswarm` and `dreadlordinferno` already
+  read a location handle from.
+- Map sites: `:26269` (`RLo`, `carrionswarm`), `:55348` (`ioF`, `carrionswarm`), `:11827` (`FFF`,
+  `carrionswarm`), `:35582` (`silence`), `:49303` (`carrionswarm`), and five `move` orders at
+  `:7957`-`:7993`.
+
+### engine-external:aura-carrier-life — an aura lasts as long as the unit that carries it
+
+- common.j :27058 `BlzUnitEnableAuras takes unit whichUnit, boolean enable, boolean affectsUI` - the
+  engine treats auras as a **per-unit** state that can be switched on and off, not as a cast with a
+  duration of its own; :26996 (`BlzGetUnitArmor`) names "bonus (green) armor from auras, buffs,
+  agility and items" as the same per-unit sum.
+- The map's own carriers are built the same way: create the dummy, write the row onto it, and - only
+  when the map wants it to end - `UnitApplyTimedLife` (`:23556`-`:23558` `A0SK`, `:25216`-`:25218`
+  `A0CH`, `:20659`-`:20661` `A0IA`, `:64066` `A0GN`, `:27581` `A0H9`). Three machines never give the
+  carrier a timed life at all: `OYo` :22944 (`e00K` `A089`), `oYo` :63024 (`e03Y` `A045`) and `GhF`
+  :13955 (`e03D` `A0GU`), and none of the three removes or kills the dummy afterwards.
+- Established: for a carrier with no timed life the aura's bound is the carrier's own life, so the
+  port's `until` is `f64::INFINITY` - the engine's answer stated exactly. What is *not* claimed: a
+  carrier the script takes away later (`RemoveUnit`/`KillUnit`) would keep its area, because the
+  episode keeps what a dispatch emitted (`EpisodeState::spell_auras`) rather than re-deriving it; no
+  sampled path reaches that residual.
+
+### engine-external:order-only-ability (checkpoint 39 extension)
+
+- Fourteen more bases are order-only in the checkpoint-32 sense: an **active** whose payload is
+  landed only when it is ordered, so a unit that carries one does nothing (`AHtb`/`AUcs`'s ground).
+  Each is named by the script's own order site, which is what the refusal is matched on:
+  `ANst` `stampede` (:65608, :10278), `ACpa` `parasite` (its payload is the `ipmu` unit it spawns),
+  `AOcl` `chainlightning` (:15876), `AEfk` `fanofknives` (:76969), `AHbz` `blizzard` (:72136, :20671,
+  :20677), `Aprg` `purge` (:78603), `Acht` `howlofterror` (:32857), `ANab` `acidbomb` (:9067),
+  `Afae` `faeriefire` (:55423), `Aroa` `roar` (:36369), `ANcs` `clusterrockets` (:57070), `Asds`
+  `selfdestruct` (:5982), `Aimp` `impale` (the stock Crypt Lord active, the map's `A065` row), `ANsi`
+  `silence` (:35582).
+- What is deliberately **not** in the set, and the reason each one is a different class:
+  `Apxf` (Phoenix Fire) fires by itself, so a carrier would deal damage the port does not model;
+  `AIsx`/`AIcb`/`AId1` write a stat when the unit is created (attack speed, item damage, armour);
+  and the armed `hrif` children (`h077`, `h078`, `h079`, `h0A9`, `h056`, `h05J`, `h0CP`, `h086`)
+  fight with their own auto-attack. A base the map's `war3map.w3a` does not define (`Agho`) cannot be
+  classified at all and keeps refusing.
+- Established: placing a kit of these rows changes no number the port holds, and every order naming
+  one of their rows is refused instead of answered `false` - the checkpoint-32 shape, now covering
+  the fifteen `ewsp` kit types the census still listed.

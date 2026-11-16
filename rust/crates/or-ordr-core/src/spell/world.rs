@@ -211,16 +211,32 @@ pub struct WorldUnit {
 /// dropped. The same run shows the answers' depth effect on the rest: `H0CO` (`dEo` :38823) goes
 /// 0 -> 392 and now stops on the `h0CP` dummy its machine creates, and the census gains
 /// `timer:firebolt damage` where `BlzGetUnitArmor` used to be reached first.
-pub const SAMPLED_CLEAN: [&str; 200] = [
+/// Checkpoint 39 answered the by-id location order (`IssuePointOrderByIdLoc`, one native name), an
+/// aura row on a dummy with **no** timed life (`Caps::lasting_aura`) and the actives the map's dummy
+/// kits carry ([`ORDER_ONLY_BASES`], a table rather than a cap), and re-measured, finding **204**:
+/// `h00P` (`OYo` :22944, `A089`), `h02P` (`oYo` :63024, `A045`) and `h03W` (`GhF` :13955, `A0GU`)
+/// are the three the lasting aura finishes, and `h01M` (`lFo` :58562) is the one the order-only
+/// table finishes (`e023`'s `A054` chain-lightning row) - a table entry answers under every
+/// configuration, so the checkpoint-38 column of the same run reads **201**, not 200. Nothing
+/// dropped: `h08Q` (`Lit` :19645) is the only previously-clean handler whose reachable calls name
+/// one of the newly admitted order strings, and its path never orders one (re-sampled at 400). The
+/// by-id location order moves three handlers one step without finishing any: `h00R` (`RLo` :26259),
+/// `h029` (`ioF` :55337) and `h04B` (`FFF` :11827) now stop at the `carrionswarm damage` their
+/// machine's row carries (600 on `A08D`), which is the wave model checkpoints 35-38 refused to
+/// invent - the honest place to stop, one native further in. The same run's depth effect: `h02N`
+/// (`puo` :65014) 0 -> 0 and `h08R` (`gTo` :52999) 0 -> 200 now stop on the `h05D`/`e0MC` dummies
+/// their timers create rather than on `e03T`/`e0FY`, and five handlers stop on an order for a row
+/// the port refuses (`purge` ×5) instead of on the dummy's creation.
+pub const SAMPLED_CLEAN: [&str; 204] = [
     "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094", "H095",
     "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AA",
     "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL",
-    "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L",
-    "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h025", "h026", "h028", "h02A", "h02B",
-    "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q", "h02R",
+    "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00P", "h00U", "h00W", "h012", "h013", "h01L",
+    "h01M", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h025", "h026", "h028", "h02A", "h02B",
+    "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02P", "h02Q", "h02R",
     "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
     "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03S", "h03U",
-    "h03V", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E",
+    "h03V", "h03W", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E",
     "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D",
     "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U",
     "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N",
