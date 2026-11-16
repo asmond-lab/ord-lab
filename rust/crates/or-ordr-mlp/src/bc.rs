@@ -24,7 +24,7 @@ use burn::tensor::backend::AutodiffBackend;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use or_ordr_learn::{feature_vector, Lcg, Sim};
+use or_ordr_learn::{compute_state_features, feature_vector_with_state, Lcg, Sim};
 
 use crate::batch::{build_payload, StepSample};
 use crate::net::{Checkpoint, CpuAutodiff, GpuAutodiff, ParamRow, PolicyValueNet, TrainProvenance};
@@ -143,10 +143,11 @@ fn replay<S: Sim>(sim: &mut S, log: &ActionLog) -> (Vec<StepSample>, bool) {
         let Some(index) = legal.iter().position(|action| action.as_str() == token) else {
             return (Vec::new(), true);
         };
+        let state = compute_state_features(&observation);
         let rows: Vec<Vec<f32>> = legal
             .iter()
             .map(|action| {
-                feature_vector(&observation, action)
+                feature_vector_with_state(&state, &observation, action)
                     .iter()
                     .map(|value| *value as f32)
                     .collect()

@@ -1,0 +1,370 @@
+//! `train-mlp` and `eval-mlp`: the neural lane (PPO on a Burn MLP, GPU updates when one answers).
+
+use std::error::Error;
+use std::path::Path;
+
+use or_ordr_core::env::EpisodeEnv;
+use or_ordr_learn::DifficultyLabel;
+use or_ordr_mlp::{
+    ActionLog, BcConfig, Checkpoint as MlpCheckpoint, DeviceRequest, EvalSpec as MlpEvalSpec,
+    MlpTrainSpec, PpoConfig, load_action_log, resolve_device, run_eval as run_eval_mlp, train_bc,
+    train_ppo,
+};
+
+use crate::common::{
+    order_config, parse_difficulty, read_prior_log, require_backend, require_family_gaps,
+    resolve_threads, training_pool,
+};
+
+pub(crate) struct MlpTrainArgs<'a> {
+    pub(crate) difficulty: &'a str,
+    pub(crate) seed_start: u64,
+    pub(crate) episodes: usize,
+    pub(crate) updates: usize,
+    pub(crate) episodes_per_update: usize,
+    pub(crate) device: &'a str,
+    pub(crate) lr: f64,
+    pub(crate) clip: f64,
+    pub(crate) epochs: usize,
+    pub(crate) minibatch: usize,
+    pub(crate) value_coef: f64,
+    pub(crate) entropy_coef: f64,
+    pub(crate) max_steps: usize,
+    pub(crate) threads: usize,
+    pub(crate) bc_dataset: Option<&'a Path>,
+    pub(crate) bc_epochs: usize,
+    pub(crate) bc_lr: f64,
+    pub(crate) init: Option<&'a Path>,
+    pub(crate) out: &'a Path,
+    pub(crate) prior_log: Option<&'a Path>,
+    pub(crate) dump_actions: Option<&'a Path>,
+    pub(crate) allow_open_gates: bool,
+}
+
+/// `train-mlp`: PPO (with an optional BC warm start) on the neural lane.
+///
+/// Every gate the linear `train` runs runs here too, in the same order: the simulator must be
+/// runnable, the seeds must be the train split, the difficulty must be fully implemented, and the
+/// ordering rule must be satisfied by a prior holdout log. The only difference is the model and the
+/// optimiser.
+pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>> {
+    let MlpTrainArgs {
+        difficulty,
+        seed_start,
+        episodes,
+        updates,
+        episodes_per_update,
+        device,
+        lr,
+        clip,
+        epochs,
+        minibatch,
+        value_coef,
+        entropy_coef,
+        max_steps,
+        threads,
+        bc_dataset,
+        bc_epochs,
+        bc_lr,
+        init,
+        out,
+        prior_log,
+        dump_actions,
+        allow_open_gates,
+    } = args;
+    if episodes == 0 {
+        return Err("--episodes must be greater than zero".into());
+    }
+    require_backend("ordr")?;
+    let request = DeviceRequest::parse(device)?;
+    let resolved = resolve_device(request)?;
+    let (threads, available) = resolve_threads(threads)?;
+    let difficulty = parse_difficulty(difficulty)?;
+    let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
+    or_ordr_learn::curriculum::validate_seeds(
+        &seeds,
+        Some(&or_ordr_learn::curriculum::TRAIN_SPLIT),
+    )
+    .map_err(|error| format!("train seeds rejected: {error}"))?;
+    // The fidelity gate is unconditional for training and promotion, exactly as it is for `train`
+    // and `train-bc`. `train-mlp` may also run as a labelled diagnostic with `--allow-open-gates`:
+    // the rollout is then the map read through an incomplete simulator, so the numbers describe the
+    // pipeline and not the map, and every artefact of the run says so. Without the flag a family gap
+    // stays a hard refusal. This exists so the 3080 Ti GPU lane be pre-flighted end to end before
+    // the spell layer closes the last families.
+    let open_gaps: Vec<&'static str> = if allow_open_gates {
+        let gaps =
+            or_ordr_core::audit::family_gaps_for(difficulty, or_ordr_core::audit::Mode::Off);
+        if !gaps.is_empty() {
+            eprintln!(
+                "warning: DIAGNOSTIC ONLY -- training with {} open fidelity family(ies) ({}): the \
+                 rollout drives an incomplete simulator, so every number below describes the \
+                 pipeline and not the map, and the checkpoint is not promotion evidence",
+                gaps.len(),
+                gaps.join(", ")
+            );
+        }
+        gaps
+    } else {
+        require_family_gaps(difficulty)?;
+        Vec::new()
+    };
+    let prior_lines = read_prior_log(prior_log)?;
+    let decision = or_ordr_learn::require_ordered_start(difficulty, prior_lines.as_deref(), false)?;
+    if decision.unordered {
+        eprintln!("{}", or_ordr_learn::UNORDERED_WARNING);
+    }
+    let starting = match init {
+        Some(path) => Some(MlpCheckpoint::load(path)?),
+        None => None,
+    };
+    let pool = training_pool(threads)?;
+    eprintln!(
+        "threads: {threads} of {available}; device requested {} resolved {}",
+        request.as_str(),
+        resolved.as_str()
+    );
+    if let or_ordr_mlp::ResolvedDevice::Gpu { adapter } = &resolved {
+        eprintln!("gpu: {adapter}");
+    }
+
+    // BC first, when asked: it is a warm start on the same architecture, so the PPO run then starts
+    // from a policy that already puts mass on recorded actions.
+    let mut current = starting;
+    let mut bc_report = None;
+    if let Some(dataset) = bc_dataset {
+        let logs: Vec<ActionLog> = load_action_log(dataset)?;
+        for log in &logs {
+            or_ordr_learn::validate_train_seeds(&[log.seed])
+                .map_err(|error| format!("{}: {error}", dataset.display()))?;
+        }
+        let config = BcConfig {
+            learning_rate: bc_lr,
+            epochs: bc_epochs,
+            minibatch,
+            ..BcConfig::default()
+        };
+        let (checkpoint, report) = train_bc(
+            &logs,
+            &config,
+            &resolved,
+            current.as_ref(),
+            |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+        )?;
+        println!(
+            "bc: {} episodes ({} skipped) / {} decisions, {} epochs, ce {:.4} -> {:.4}, accuracy {:.3} -> {:.3} on {}",
+            report.episodes,
+            report.skipped_episodes,
+            report.samples,
+            report.epochs,
+            report.first_loss(),
+            report.last_loss(),
+            report.accuracy_by_epoch.first().copied().unwrap_or(f64::NAN),
+            report.accuracy_by_epoch.last().copied().unwrap_or(f64::NAN),
+            report.device
+        );
+        current = Some(checkpoint);
+        bc_report = Some(report);
+    }
+
+    let spec = MlpTrainSpec {
+        difficulty,
+        seeds: seeds.clone(),
+        episodes_per_update,
+        updates,
+        max_steps,
+        diagnostic_only: !open_gaps.is_empty(),
+    };
+    let config = PpoConfig {
+        learning_rate: lr,
+        clip,
+        epochs,
+        minibatch,
+        value_coef,
+        entropy_coef,
+        ..PpoConfig::default()
+    };
+    let (checkpoint, report) = train_ppo(
+        &spec,
+        &config,
+        &pool,
+        &resolved,
+        current.as_ref(),
+        |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+    )?;
+    for update in &report.updates {
+        println!(
+            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3}",
+            update.update,
+            update.episodes,
+            update.wins,
+            update.losses,
+            update.truncated,
+            update.clears_unit_zero,
+            update.mean_return,
+            update.mean_rounds,
+            update.usable_decisions,
+            update.decisions,
+            update.policy_loss,
+            update.value_loss,
+            update.entropy,
+            update.mean_ratio,
+            update.clip_fraction,
+            update.params_l2
+        );
+    }
+    checkpoint.save(out)?;
+    if let Some(path) = dump_actions {
+        // The trained policy's own play-through of the train seeds, in the BC dataset format: a run
+        // can warm-start the next one from what it already does.
+        let spec = MlpEvalSpec {
+            difficulty,
+            seed_start,
+            episodes,
+            max_steps,
+            selection: or_ordr_learn::Selection::Argmax,
+        };
+        let eval = run_eval_mlp(
+            &checkpoint,
+            &spec,
+            &pool,
+            report.device.as_str(),
+            true,
+            |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+        )?;
+        let mut text = String::new();
+        for row in &eval.rows {
+            if row.actions.is_empty() {
+                continue;
+            }
+            let log = ActionLog {
+                difficulty: difficulty.stage_label().to_owned(),
+                seed: row.seed,
+                actions: row.actions.clone(),
+            };
+            text.push_str(&serde_json::to_string(&log)?);
+            text.push('\n');
+        }
+        std::fs::write(path, text)?;
+        println!("actions: {} episodes -> {}", eval.rows.len(), path.display());
+    }
+    println!(
+        "trained mlp on {} train seeds ({} updates, {} episode(s)/update, step cap {}) -> {}",
+        seeds.len(),
+        updates,
+        episodes_per_update,
+        max_steps,
+        out.display()
+    );
+    println!("training device: {}", report.device);
+    if let Some(bc) = bc_report {
+        println!(
+            "bc warm start: {} decisions from {} episodes ({} skipped), ce {:.4} -> {:.4}",
+            bc.samples,
+            bc.episodes,
+            bc.skipped_episodes,
+            bc.first_loss(),
+            bc.last_loss()
+        );
+    }
+    println!(
+        "summary {}",
+        serde_json::json!({
+            "command": "train-mlp",
+            "difficulty_id": difficulty as u8,
+            "device": report.device,
+            "updates": report.updates.len(),
+            "final_win_rate": report.final_win_rate(),
+            "unordered": decision.unordered,
+            "diagnostic_only": !open_gaps.is_empty(),
+            "open_gates": open_gaps,
+        })
+    );
+    Ok(())
+}
+
+pub(crate) struct MlpEvalArgs<'a> {
+    pub(crate) policy: &'a Path,
+    pub(crate) difficulty: &'a str,
+    pub(crate) seed_start: u64,
+    pub(crate) episodes: usize,
+    pub(crate) max_steps: usize,
+    pub(crate) threads: usize,
+    pub(crate) device: &'a str,
+    pub(crate) selection: &'a str,
+    pub(crate) keep_actions: bool,
+    pub(crate) out: Option<&'a Path>,
+}
+
+/// `eval-mlp`: score an MLP checkpoint on one seed band and write a JSON-lines log.
+pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn Error>> {
+    let MlpEvalArgs {
+        policy,
+        difficulty,
+        seed_start,
+        episodes,
+        max_steps,
+        threads,
+        device,
+        selection,
+        keep_actions,
+        out,
+    } = args;
+    if episodes == 0 {
+        return Err("--episodes must be greater than zero".into());
+    }
+    let request = DeviceRequest::parse(device)?;
+    let resolved = resolve_device(request)?;
+    let (threads, available) = resolve_threads(threads)?;
+    let difficulty = parse_difficulty(difficulty)?;
+    let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
+    or_ordr_learn::validate_eval_seeds(&seeds)?;
+    let selection = match selection {
+        "argmax" => or_ordr_learn::Selection::Argmax,
+        "sample" => or_ordr_learn::Selection::Sample,
+        other => {
+            return Err(format!("unknown --selection {other:?}; expected argmax or sample").into())
+        }
+    };
+    let checkpoint = MlpCheckpoint::load(policy)?;
+    let pool = training_pool(threads)?;
+    eprintln!(
+        "threads: {threads} of {available}; device requested {} resolved {}",
+        request.as_str(),
+        resolved.as_str()
+    );
+    let spec = MlpEvalSpec {
+        difficulty,
+        seed_start,
+        episodes,
+        max_steps,
+        selection,
+    };
+    let report = run_eval_mlp(
+        &checkpoint,
+        &spec,
+        &pool,
+        resolved.as_str(),
+        keep_actions,
+        |seed| EpisodeEnv::new(order_config(difficulty, seed)),
+    )?;
+    let jsonl = report.to_jsonl()?;
+    match out {
+        Some(path) => std::fs::write(path, &jsonl)?,
+        None => print!("{jsonl}"),
+    }
+    eprintln!(
+        "{} {}: {}/{} clear(s) ({:.2}%), {}/{} win(s), mean rounds {:.1}, threshold {:.2} -> {}",
+        report.difficulty,
+        report.selection,
+        report.clears,
+        report.episodes,
+        report.clear_rate * 100.0,
+        report.wins,
+        report.episodes,
+        report.mean_rounds,
+        report.threshold,
+        if report.passes_threshold { "PASS" } else { "below" }
+    );
+    Ok(())
+}

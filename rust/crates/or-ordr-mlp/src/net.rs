@@ -312,6 +312,11 @@ pub struct TrainProvenance {
     pub bc_epochs: usize,
     pub device: String,
     pub created_unix_s: u64,
+    /// `true` when the run bypassed the fidelity gate (`--allow-open-gates`): the numbers describe
+    /// the pipeline, not the map, and the checkpoint is not promotion evidence. `#[serde(default)]`
+    /// keeps every earlier checkpoint loadable.
+    #[serde(default)]
+    pub diagnostic_only: bool,
 }
 
 impl TrainProvenance {
@@ -330,6 +335,7 @@ impl TrainProvenance {
             bc_epochs: 0,
             device: "cpu".to_owned(),
             created_unix_s,
+            diagnostic_only: false,
         }
     }
 }

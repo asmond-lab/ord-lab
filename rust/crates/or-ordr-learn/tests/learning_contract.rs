@@ -322,7 +322,22 @@ fn every_policy_example_requires_the_diagnostic_feature() {
 
 #[test]
 fn the_cli_train_path_has_no_prior_shaping_or_designer_scope() {
-    let cli = include_str!("../../or-ordr-cli/src/main.rs");
+    // The CLI is one crate over one module per command family, so every source file is embedded:
+    // a restored flag or a hand-written start could otherwise sit in a file this test cannot see.
+    let cli = concat!(
+        include_str!("../../or-ordr-cli/src/main.rs"),
+        include_str!("../../or-ordr-cli/src/cli.rs"),
+        include_str!("../../or-ordr-cli/src/common.rs"),
+        include_str!("../../or-ordr-cli/src/train_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/eval_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/mlp_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/bc_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/golden_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/audit_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/dump_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/status_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/play.rs"),
+    );
     for forbidden in [
         "init_policy: Option",
         "replay_prior: Option",
