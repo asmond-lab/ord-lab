@@ -3066,6 +3066,12 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
     // script never names, so - like `AUin`'s `abuf` - it is not read as a buff id: the cast lands the
     // unnamed stun (id 0) that `Awfb` lands.
     const AHTB: Base = (3, &[100.0], &[0.0], 5.0, 3.0, 75.0, 600.0, "air,ground,debris,enemy,neutral,organic", "", 0.0);
+    // FOUNDATION checkpoint 35: `AUcs` ("Dreadlord - Carrion Swarm") from the same sheet: stock L1 is
+    // `DataA1` 75 damage, `DataB1` 300 (the maximum total), `aare` 100 widening to 300 over 800,
+    // cost 110, range 700, targets "ground,air,organic", buff `BUcs` (again a stock buff the map does
+    // not define, and no map row writes an `abuf`). Only the rows whose `Ucs1` is 0 are admitted by
+    // the host (they land nothing); the rest refuse on their damage.
+    const AUCS: Base = (1, &[75.0], &[0.0], 0.0, 0.0, 110.0, 700.0, "ground,air,organic", "", 100.0);
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         let Some(kind) = CastKind::from_base(original) else { continue };
@@ -3076,6 +3082,7 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
             CastKind::Slow => (ASLO, "Slo1", "Slo2"),
             CastKind::Inferno => (AUIN, "Uin1", "Uin2"),
             CastKind::Thunderbolt => (AHTB, "Htb1", ""),
+            CastKind::CarrionSwarm => (AUCS, "Ucs1", ""),
         };
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);

@@ -1224,3 +1224,69 @@ Same sources as the checkpoint-33 block (`vendor/common.j`, jassdoc commit
   until `CreateItem` itself is a dispatch answer (it is not one today, and the census never names
   it). The same thread also records the created-item reading: "items with unlimited charges will
   also return zero".
+
+## Foundation checkpoint 35 (2026-11-16): a player's tech levels, and the `AHtb` bolt
+
+Same sources as the checkpoint-33/34 blocks (`vendor/common.j`, jassdoc commit
+97aa8c57c2d519eeda6cb09e34a599f76d34bcdd; CASC 3.0.1.24371 `AbilityData.slk`, local extraction
+`scratch/cp31/AbilityData.slk`), each answered only under `spell::Caps::CP35`; the measured
+configuration (`Caps::CP34` at authoring time) answers none of them.
+
+### engine-external:tech-levels — the `GetPlayerTech*` family
+
+- common.j :19733 `GetPlayerTechCount` with the whole of its documentation (:19699-:19726): "Returns
+  level of player's tech. This can be an upgrade, a unit type or an equivalent as selected in tech
+  requirement fields. - For an upgrade: returns player's upgrade level, or 0 if the player has not
+  researched the upgrade at all. - For unit type: returns amount of units of this type (or their
+  type equivalents) under player's control." `specificonly` "true: only exact matches are
+  considered / false: also counts dependency equivalents", the equivalents being the upgrade's
+  "Techtree - Dependency Equivalents" `udep` (:19724-:19729).
+- common.j :19698 `GetPlayerTechResearched` - the same lookup as a boolean: "returns boolean" with
+  the note "For explanation of specificonly see GetPlayerTechCount", and a declaration with no
+  other behavioural note. Two independent implementations read it as "level > 0": Blizzard's own
+  `Blizzard.j` :725-:735 (`InitSummonableCaps`) tests `if (not GetPlayerTechResearched(Player(index),
+  'Rhrt', true))` before capping a unit type, and the clean-room reimplementation `open-realm`
+  (`corepunch/open-realm`, `games/warcraft-3/game/tests/t_jass_map.c`,
+  `player_technology_roundtrip_uses_declared_types`) asserts it over one store:
+  `SetPlayerTechResearched(Player(0), 123456, 1)` then `AddPlayerTechResearched(..., 1)` answers
+  `GetPlayerTechResearched(..., true)` true and `GetPlayerTechCount(..., true) == 2`, and
+  `SetPlayerTechResearched(..., 0)` makes `not GetPlayerTechResearched(..., false)`.
+- common.j :19692 `SetPlayerTechResearched` (no doc comment beyond the patch line) and :19687
+  `AddPlayerTechResearched` ("adds the number of levels to the current research level").
+- What the port takes from it: the level of an upgrade **is** the player's stored research level, a
+  level nothing granted is 0, and `GetPlayerTechResearched` is `level > 0` over the same store. Every
+  map row of the `war3map.w3q` table is an upgrade with no `udep` at all (pinned by
+  `spell::tests::no_upgrade_in_the_map_has_dependency_equivalents`), so `specificonly` cannot change
+  an answer in this map. A rawcode that is not one of the table's 110 upgrades keeps refusing: for a
+  unit type the native counts units, which the port does not hold (no building is created by the
+  script and the lane/stage bodies are the episode's own).
+
+### engine-external:thunderbolt-rows — the `AHtb` unit-target cast
+
+- CASC 3.0.1.24371 `AbilityData.slk` `AHtb`: comment "Mountain King - Thunder Bolt", `Cast1` 0
+  (instant cast, no auto-cast and no aura), level-1 `targs` "air,ground,debris,enemy,neutral,organic",
+  `Dur1` 5 / `HeroDur1` 3, `Cool1` 9, `Cost1` 75, `Rng1` 600, `DataA1` 100 ("Thunder Bolt" damage) and
+  `Buff1` `BPSE` - a stock buff this map never defines (`war3map.w3h` has no `BPSE`) and the script
+  never names (0 mentions of the rawcode). Level 2 and 3 repeat the same numbers with `DataA1`
+  225/350.
+- The map defines 17 `AHtb` rows, and 12 of them zero the damage: `A0MN` (`e01J`'s row) `Htb1` 0 with
+  `adur` 2.0/`ahdu` 1.0, `A0EU` (`e01T`) the same, `A0UE` 0 with 3.0/1.5, `A202`/`A201` 0 with 3.0,
+  `A118` 0 with 1.5/1.5, `A0FG` 0 with 1.5/0.75, `A0ZR` 0 with 2.5/2.5, `A0YR` 0 with 1.0/1.0,
+  `A13A`/`A0LQ` 0 with a 0.01 s stun, and `A081` 0 with no stun at all (`adur` 0). Where the damage is
+  0 the whole payload
+  is the stun, which is the `Awfb` shape the port already models (`Firebolt`'s "damage must be 0,
+  then a `Dur`/`HeroDur` stun"), and the buff the row would name is the base's `BPSE` - the stock
+  buff the inferno block above already declines to claim as a stun id - so the port lands the
+  unnamed stun (id 0) for `adur`/`ahdu` seconds. A row that carries damage keeps refusing: `A0MO`
+  (`e01H`) writes `Htb1` 1.0, `A0DR` 1.0, `A0EQ` 10000, and `A0DT`/`A0BS` leave the base's 100 while
+  naming their own `atar`/`abuf`; dropping a damage number is what the port's own rule forbids, and
+  an ability's damage typing has no registered source.
+- What it does **not** take: the `AUcs` wave. The map's 8 rows all carry a channel - `A0TP` 6000 in
+  `aare` 250 widening to `Ucs4` 375 over `Ucs3` 1,050, `A0ES` 850, `A0VS` 150, `A08D` 600, `A07K`
+  8000, `A0H1` 0 with a 70,000,000 cap, `A0SI` 0, `A07J` 0 with only `atar` `ground` - whose geometry
+  (a widening line from the caster toward the ordered point) and whose damage typing (spell damage
+  against `Def5`, the same term `audit.rs` records as unmodelled for every ability-damage source)
+  have no registered source, so a cast stays refused exactly as checkpoint 32 recorded. The zero-
+  damage rows would be the only ones whose payload is nothing, but no map site orders one: the five
+  `carrionswarm` sites (`:16806`, `:19376`, `:26269`, `:49303`, `:55348`) name `A0ES` 850, `A0VS` 150,
+  `A08D` 600, `A0H1` 0/70,000,000 and `A0TP` 6000. Only the bolt is modelled.

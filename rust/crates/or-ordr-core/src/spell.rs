@@ -744,6 +744,14 @@ pub struct Caps {
     /// `Awfb` arm already knows, for the rows the map leaves a zero `Htb1` (all of them: `A0MN`, `A0MO`,
     /// `A0EU`, `A0SI`, `A0UE`). See the `order` arm.
     pub thunderbolt: bool,
+    /// FOUNDATION checkpoint 35: an `AUcs` point cast from a script dummy
+    /// (`IssuePointOrderLoc(d,"carrionswarm",loc)`) whose row leaves `Ucs1` (its per-target damage)
+    /// at **0** - `A0SI` (0/0) and `A0H1` (0 with a 70,000,000 cap) are the map's two. A wave that
+    /// deals no damage lands nothing (no `abuf` on any row, no other payload), so the cast answers
+    /// true and changes nothing. A row with any damage refuses: the wave's channel geometry (a
+    /// widening line, `aare` 250 to `Ucs4` 375 over `Ucs3` 1,050) and its damage typing have no
+    /// registered source. See [`CastKind::CarrionSwarm`].
+    pub carrion_wave: bool,
 }
 
 impl Caps {
@@ -786,6 +794,7 @@ impl Caps {
         dummy_noop_kit: false,
         tech_reads: false,
         thunderbolt: false,
+        carrion_wave: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -825,6 +834,7 @@ impl Caps {
         dummy_noop_kit: false,
         tech_reads: false,
         thunderbolt: false,
+        carrion_wave: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -864,6 +874,7 @@ impl Caps {
         dummy_noop_kit: false,
         tech_reads: false,
         thunderbolt: false,
+        carrion_wave: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -905,6 +916,7 @@ impl Caps {
         dummy_noop_kit: false,
         tech_reads: false,
         thunderbolt: false,
+        carrion_wave: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -994,6 +1006,7 @@ impl Caps {
     pub const CP35: Caps = Caps {
         tech_reads: true,
         thunderbolt: true,
+        carrion_wave: true,
         ..Caps::CP34
     };
 }
@@ -1045,8 +1058,9 @@ pub const CP34_NATIVES: &[&str] = &["GetItemCharges", "SetItemCharges", "SetUnit
 ///   difficulty block (`:5009`-`:5120`) and `b9o` (:36400-:36530) are where the map grants levels
 ///   before any dispatch runs.
 ///
-/// The checkpoint's other answer adds no native name: an `AHtb` `thunderbolt` cast is a widening of
-/// `IssueTargetOrder`/`IssueTargetOrderById`, which [`WORLD_NATIVES`] already lists - the shape
+/// The checkpoint's other two answers add no native name: an `AHtb` `thunderbolt` cast is a widening
+/// of `IssueTargetOrder`/`IssueTargetOrderById`, and an `AUcs` `carrionswarm` cast one of
+/// `IssuePointOrder`/`IssuePointOrderLoc` - all four [`WORLD_NATIVES`] already lists, the shape
 /// checkpoints 26, 27, 31 and 32 used.
 pub const CP35_NATIVES: &[&str] = &["GetPlayerTechCount", "GetPlayerTechResearched", "SetPlayerTechResearched"];
 
@@ -1163,6 +1177,13 @@ pub enum CastKind {
     /// Sources: `docs/engine-external-evidence.md` `engine-external:order-only-ability` and the
     /// checkpoint-35 block.
     Thunderbolt,
+    /// FOUNDATION checkpoint 35: `AUcs` (CASC `AbilityData.slk` comment "Dreadlord - Carrion Swarm"),
+    /// a **point** cast - the wave travels from the caster toward the ordered point, `DataA` (`Ucs1`)
+    /// damage to every enemy it passes in `aare` (`Ucs4` at the far end over `Ucs3`). Only the shape
+    /// whose damage is **0** is modelled: the two map rows that leave `Ucs1` 0 (`A0SI`, `A0H1`; no
+    /// `abuf`, no other payload) land nothing, so the cast answers true and changes no number. The
+    /// wave's channel geometry and its damage typing are what keep a damaging row refused.
+    CarrionSwarm,
 }
 
 impl CastKind {
@@ -1174,6 +1195,7 @@ impl CastKind {
             "Aslo" => Some(Self::Slow),
             "AUin" => Some(Self::Inferno),
             "AHtb" => Some(Self::Thunderbolt),
+            "AUcs" => Some(Self::CarrionSwarm),
             _ => None,
         }
     }
@@ -1187,12 +1209,13 @@ impl CastKind {
             Self::Slow => "slow",
             Self::Inferno => "dreadlordinferno",
             Self::Thunderbolt => "thunderbolt",
+            Self::CarrionSwarm => "carrionswarm",
         }
     }
 
     /// Whether the cast names a point (`IssuePointOrder*`), not a unit.
     pub fn is_point(self) -> bool {
-        matches!(self, Self::Inferno)
+        matches!(self, Self::Inferno | Self::CarrionSwarm)
     }
 }
 
@@ -2807,17 +2830,22 @@ impl WorldHost<'_> {
         // FOUNDATION checkpoint 35: an `AHtb` row is modelled only behind [`Caps::thunderbolt`];
         // under an earlier configuration the order keeps the checkpoint-32 refusal (the same
         // string, so the census key a measurement reads does not move).
-        if spec.kind == CastKind::Thunderbolt && !self.caps.thunderbolt {
+        if (spec.kind == CastKind::Thunderbolt && !self.caps.thunderbolt)
+            || (spec.kind == CastKind::CarrionSwarm && !self.caps.carrion_wave)
+        {
             return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
         }
         if spec.kind.is_point() {
-            if !self.caps.inferno {
-                return Err(VmError::Unsupported(format!("{name} {order} to a dummy")));
+            let point_order = matches!(name, "IssuePointOrder" | "IssuePointOrderLoc");
+            match spec.kind {
+                CastKind::Inferno if self.caps.inferno => {
+                    return if point_order { self.inferno(st, &caster_v, &order, &spec, level, a) } else { Ok(Value::Bool(false)) };
+                }
+                CastKind::CarrionSwarm if self.caps.carrion_wave => {
+                    return if point_order { self.carrion_wave(st, &caster_v, &order, &spec, level, a) } else { Ok(Value::Bool(false)) };
+                }
+                _ => return Err(VmError::Unsupported(format!("{name} {order} to a dummy"))),
             }
-            return match name {
-                "IssuePointOrder" | "IssuePointOrderLoc" => self.inferno(st, &caster_v, &order, &spec, level, a),
-                _ => Ok(Value::Bool(false)),
-            };
         }
         let target_v = a.get(2).cloned().unwrap_or(Value::Null);
         let Some(target) = st.unit(&target_v).cloned() else { return Ok(Value::Bool(false)) };
@@ -2994,6 +3022,39 @@ impl WorldHost<'_> {
                 return Err(VmError::Unsupported(format!("{order} summon without a timed life")));
             }
             st.new_unit(VmUnit { type_id: lv.summon, owner: caster.owner, x, y, facing: 0.0, timed_life: Some(lv.data_b), ..Default::default() });
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 35: an `AUcs` point cast whose row deals no damage (see
+    /// [`CastKind::CarrionSwarm`]).
+    ///
+    /// The wave is a channel from the caster toward the ordered point that damages every enemy in
+    /// `aare` it passes; with `Ucs1` 0 there is no damage to place, and no map row writes an `abuf`
+    /// or any other payload on an `AUcs` row, so nothing is left to land. What the port still checks
+    /// is what the engine checks before it runs the channel at all: the mana cost (`amcs`, 0 on
+    /// every row) and the range (`aran`, 1700 on the rows the map orders). The cast then answers
+    /// true and records the dummy's current order, exactly as the inferno arm does.
+    fn carrion_wave(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, level: i32, a: &[Value]) -> Result<Value, VmError> {
+        let (x, y) = match (a.get(2), a.get(3)) {
+            (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
+            (Some(px), Some(py)) => (px.real(), py.real()),
+            _ => return Err(VmError::Unsupported(format!("{order} without a point"))),
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        if lv.data_a != 0.0 {
+            return Err(VmError::Unsupported(format!("{order} damage")));
+        }
+        let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
+        if dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
         }
         if let Some(u) = st.unit_mut(caster_v) {
             u.order = order_id(order);
@@ -7596,6 +7657,50 @@ mod tests {
             match host.native(&mut ex, &mut vm, name, &args) {
                 Err(VmError::Unsupported(_)) => {}
                 other => panic!("{name} under the checkpoint-34 caps: {other:?}"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 35: an `AUcs` row whose `Ucs1` is 0 lands nothing and answers true; a
+    /// row with any damage refuses (the wave's channel geometry and damage typing are not modelled),
+    /// and under the checkpoint-34 caps both keep the checkpoint-32 refusal.
+    #[test]
+    fn a_zero_damage_carrion_swarm_lands_nothing() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", true);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        SpellLayer::present(&mut vm, &units);
+        let player = vm.player(0);
+        let point = Value::Handle(vm.alloc(HandleObj::Location(-100.0, 0.0)));
+        // `e03E` carries `A0H1` (Ucs1 0, Ucs2 70000000): a wave that deals no damage.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP35);
+        let quiet = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e03E")), Value::Real(-100.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("e03E is placed");
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[quiet.clone(), Value::Str(Arc::from("carrionswarm")), point.clone()]).expect("quiet wave"),
+            Value::Bool(true)
+        );
+        // Nothing landed: no damage, no buff.
+        assert!(host.effects.is_empty(), "{:?}", host.effects);
+        // `e01J` carries `A0TP` (Ucs1 6000): the wave's damage is not modelled.
+        let loud = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(-100.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("e01J is placed");
+        match host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[loud.clone(), Value::Str(Arc::from("carrionswarm")), point.clone()]) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("carrionswarm damage"), "{why}"),
+            other => panic!("carrionswarm: {other:?}"),
+        }
+        // Under the checkpoint-34 caps both are the checkpoint-32 refusal.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP34);
+        for dummy in [quiet, loud] {
+            match host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy, Value::Str(Arc::from("carrionswarm")), point.clone()]) {
+                Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{why}"),
+                other => panic!("carrionswarm under the checkpoint-34 caps: {other:?}"),
             }
         }
     }
