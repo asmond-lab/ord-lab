@@ -752,6 +752,33 @@ pub struct Caps {
     /// widening line, `aare` 250 to `Ucs4` 375 over `Ucs3` 1,050) and its damage typing have no
     /// registered source. See [`CastKind::CarrionSwarm`].
     pub carrion_wave: bool,
+    /// FOUNDATION checkpoint 36: `CreateUnitAtLoc(p, id, null, face)` - a creation whose location
+    /// handle holds no object. The engine still creates the unit and puts it at the map's centre
+    /// rather than aborting the thread (Hive thread 352045, Uncle: "when you attempt to create a
+    /// Unit at a Point that doesn't exist ... it'll instead default to the center of the map. This
+    /// is a safety precaution that ensures that you always Create the unit"; Hive thread 274152,
+    /// Dr Super Good: "most natives treat null as a location of (0,0) which is usually the middle
+    /// of the playfield"). The port answers the same point its null-location *reads* already use, the
+    /// origin (checkpoint 33), and records the residual that the engine's fallback point is named as
+    /// "the centre of the map" rather than as a coordinate. See
+    /// `docs/engine-external-evidence.md` `engine-external:null-location-is-origin`.
+    pub null_create: bool,
+    /// FOUNDATION checkpoint 36: `ShowUnit(u, false)` of a **world body**. The map's phase machines
+    /// pause a body and hide it while a spell's animation owns it (`:54367`-`:54368`, and the two
+    /// others the census names), which is the call checkpoint 29 already accepts for a pause. The
+    /// port holds no visibility state for any unit and the script never asks for one (a pinned test
+    /// holds that no site calls `IsUnitHidden`/`IsUnitDetected`/`IsUnitVisible`), so the call is
+    /// accepted and stores nothing - the shape [`Self::body_pause`] took. What the port does *not*
+    /// claim: the engine's own consequences of hiding (a hidden unit is not seen, not selected and
+    /// not attacked; the map kills or re-shows every body it hides) are outside the model.
+    pub body_show: bool,
+    /// FOUNDATION checkpoint 36: `SetUnitFacing`/`SetUnitFacingTimed` of a **world body**. The write
+    /// is carried like [`Self::prop_window`]: it answers the rest of the dispatch from the host's own
+    /// table and comes back as [`Effect::Facing`], so the episode keeps it per body key and a later
+    /// `GetUnitFacing` reads what the script wrote. The `duration` argument is the engine's turn
+    /// interpolation, which the port does not animate: the write lands at once, the same reading
+    /// checkpoint 30 took for a dummy's `SetUnitFacingTimed`.
+    pub body_facing: bool,
 }
 
 impl Caps {
@@ -795,6 +822,9 @@ impl Caps {
         tech_reads: false,
         thunderbolt: false,
         carrion_wave: false,
+        null_create: false,
+        body_show: false,
+        body_facing: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -835,6 +865,9 @@ impl Caps {
         tech_reads: false,
         thunderbolt: false,
         carrion_wave: false,
+        null_create: false,
+        body_show: false,
+        body_facing: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -875,6 +908,9 @@ impl Caps {
         tech_reads: false,
         thunderbolt: false,
         carrion_wave: false,
+        null_create: false,
+        body_show: false,
+        body_facing: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -917,6 +953,9 @@ impl Caps {
         tech_reads: false,
         thunderbolt: false,
         carrion_wave: false,
+        null_create: false,
+        body_show: false,
+        body_facing: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1009,6 +1048,16 @@ impl Caps {
         carrion_wave: true,
         ..Caps::CP34
     };
+    /// FOUNDATION checkpoint 36: the checkpoint-35 answers, plus the null-location creation
+    /// (`Caps::null_create`), a world body's `ShowUnit` (`Caps::body_show`) and a world body's facing
+    /// write (`Caps::body_facing`). None of the three adds a native name: all three widen natives
+    /// [`WORLD_NATIVES`] already lists, the shape checkpoints 26, 27 and 31 used.
+    pub const CP36: Caps = Caps {
+        null_create: true,
+        body_show: true,
+        body_facing: true,
+        ..Caps::CP35
+    };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -1063,6 +1112,12 @@ pub const CP34_NATIVES: &[&str] = &["GetItemCharges", "SetItemCharges", "SetUnit
 /// `IssuePointOrder`/`IssuePointOrderLoc` - all four [`WORLD_NATIVES`] already lists, the shape
 /// checkpoints 26, 27, 31 and 32 used.
 pub const CP35_NATIVES: &[&str] = &["GetPlayerTechCount", "GetPlayerTechResearched", "SetPlayerTechResearched"];
+
+/// FOUNDATION checkpoint 36: no new native name. The three answers this checkpoint adds widen
+/// natives [`WORLD_NATIVES`] already lists - `CreateUnitAtLoc` (a null location), `ShowUnit` of a
+/// world body and `SetUnitFacing`/`SetUnitFacingTimed` of one - so [`CP36_NATIVES`] is empty, the
+/// shape checkpoints 27 and 31 had.
+pub const CP36_NATIVES: &[&str] = &[];
 
 /// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
 /// [`CP33_NATIVES`]).
@@ -1132,14 +1187,14 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("Arej", "rejuvination"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP34`] as of checkpoint 34, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-34 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP36`] as of checkpoint 36, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-36 note in
 /// `rust/notes/SPELL_LAYER_20261115.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP31`], [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`],
-/// [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or
-/// [`Caps::PINNED`] restores the earlier behaviour; the sample must be re-measured whenever this
-/// changes.
-pub const LAYER_CAPS: Caps = Caps::CP35;
+/// describes. Reverting to [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`], [`Caps::CP30`],
+/// [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`], [`Caps::CP24`],
+/// [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier behaviour; the sample
+/// must be re-measured whenever this changes.
+pub const LAYER_CAPS: Caps = Caps::CP36;
 
 /// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
 /// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
@@ -2240,8 +2295,8 @@ pub struct WorldUnit {
 /// `H0B2`/`H0B3` (`UxF` :30838, `cxF` :38588) at a `GetUnitMoveSpeed` of a type with no `umvs`,
 /// `h04B` (`FFF` :11827) at `SetUnitMoveSpeed` and the `h0BH` dummy, and `h06A` (`typF` :78547) at the
 /// `e0MB` dummy its timer creates.
-pub const SAMPLED_CLEAN: [&str; 179] = [
-    "H05N", "H08E", "H08J", "H08W", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G",
+pub const SAMPLED_CLEAN: [&str; 183] = [
+    "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H093", "H095", "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09G",
     "H09H", "H09I", "H0A5", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO",
     "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00U", "h00W", "h012", "h013", "h01L", "h01Q", "h01S", "h01T", "h01V", "h01W",
     "h01X", "h01Y", "h025", "h026", "h028", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02Q",
@@ -2250,8 +2305,8 @@ pub const SAMPLED_CLEAN: [&str; 179] = [
     "h048", "h04E", "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h058", "h059", "h05C", "h05D", "h05F", "h05G", "h05H",
     "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U", "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I",
     "h07J", "h07L", "h07N", "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q", "h09J",
-    "h09K", "h09L", "h09M", "h09Q", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC",
-    "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CK", "h0CM",
+    "h09K", "h09L", "h09M", "h09Q", "h09R", "h09U", "h09V", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC",
+    "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0C8", "h0CA", "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM",
     "h0CP",
 ];
 
@@ -2307,6 +2362,11 @@ pub enum Effect {
     /// owns (`Player(0)`, [`Body::Army`]'s owner) and ignores a write to any other player's purse
     /// (the map's own computer players, whose gold no episode number reads).
     PlayerState { player: i32, state: i32, value: i32 },
+    /// FOUNDATION checkpoint 36: `SetUnitFacing`/`SetUnitFacingTimed` on a world body - the body's
+    /// facing in degrees (`Effect::PropWindow`'s sibling). The host's own table already answers the
+    /// rest of the dispatch; this carries the write to the episode, which keeps it per body key so a
+    /// later dispatch presents the body facing what the script set.
+    Facing { target: Body, key: u64, value: f32 },
     /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write - the player's level in an
     /// upgrade. The VM's store already holds it (`VmState::player_techs`), so a later read in the same
     /// dispatch sees it; this carries it to the episode, which mirrors a write to `Player(0)` (the
@@ -2377,6 +2437,10 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 28: the value a dispatch wrote with `SetUnitPropWindow`, by unit key
     /// (a later read in the same dispatch sees it, like `mana_set`/`life_set`).
     pub prop_window_set: BTreeMap<u64, f32>,
+    /// FOUNDATION checkpoint 36: each world body's `SetUnitFacing`/`SetUnitFacingTimed` value, in
+    /// degrees, by world key ([`Caps::body_facing`]). The host answers the rest of the dispatch from
+    /// it and the write comes back as [`Effect::Facing`] for the next one.
+    pub facing_set: BTreeMap<u64, f32>,
     /// FOUNDATION checkpoint 22: the `Caps` this dispatch answers under ([`LAYER_CAPS`] wins in
     /// the episode; the checkpoint-22 tests pass [`Caps::CP22`]).
     pub caps: Caps,
@@ -2477,7 +2541,13 @@ impl WorldHost<'_> {
 
     fn xy(&self, st: &VmState, v: &Value) -> Result<(f32, f32, f32), VmError> {
         match st.unit(v) {
-            Some(u) => Ok((u.x, u.y, u.facing)),
+            // FOUNDATION checkpoint 36: a `SetUnitFacing`/`SetUnitFacingTimed` this dispatch made on a
+            // world body answers the rest of the dispatch ([`Caps::body_facing`]).
+            Some(u) => Ok((
+                u.x,
+                u.y,
+                u.host_key.and_then(|key| self.facing_set.get(&key).copied()).unwrap_or(u.facing),
+            )),
             None => Err(st.rt("unit read of a non-unit")),
         }
     }
@@ -3160,6 +3230,22 @@ impl Host for WorldHost<'_> {
                     // (`spell_world` facing the attacker at its target), so a script write to it would
                     // fight the model and stays unmodelled. The `duration` argument is a turn
                     // interpolation the port does not animate: the write lands at once.
+                    // FOUNDATION checkpoint 36 carries a world body's write the way checkpoint 28
+                    // carried its prop window: the body keeps facing what the script set (`Caps::body_facing`,
+                    // `Effect::Facing`), and the episode presents that value to the next dispatch. The
+                    // map's two sites (`LWo` :19335's timer and `lgt` :58959) turn the body toward a
+                    // spell's own direction while the animation runs; nothing here re-aims the lane.
+                    Some(Some(key)) if self.caps.body_facing => {
+                        let facing = r(1);
+                        self.facing_set.insert(key, facing);
+                        for u in self.units.iter() {
+                            if u.key == key {
+                                self.effects.push(Effect::Facing { target: u.body, key, value: facing });
+                                break;
+                            }
+                        }
+                        return Ok(Value::Null);
+                    }
                     Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
                     Some(None) => {
                         if self.caps.facing {
@@ -3526,8 +3612,20 @@ impl Host for WorldHost<'_> {
                     // answers a null **read** as the map origin, but the citation is about reads
                     // ("most natives treat null as a location of (0,0)"), and placing a dummy at
                     // the origin is a number the port would be guessing at, not reading.
-                    let (x, y) = st.location(&arg(2)).ok_or_else(|| VmError::Unsupported("CreateUnitAtLoc of a null location".into()))?;
-                    (x, y, r(3))
+                    // FOUNDATION checkpoint 36 answers the creation too: the engine keeps the unit
+                    // and puts it at the map's centre (Hive 352045: "when you attempt to create a
+                    // Unit at a Point that doesn't exist ... it'll instead default to the center of
+                    // the map. This is a safety precaution that ensures that you always Create the
+                    // unit"), so the port places it at the origin - the same point a null location
+                    // reads as (checkpoint 33). The four sites the census names are all effect
+                    // dummies whose slot units were null (`jBF(as,2,GetUnitLoc(LoadUnitHandle(..)))`
+                    // writes a null location, `:24630`-`:24631`), and the dummy's position after the
+                    // creation is read nowhere in those paths.
+                    match st.location(&arg(2)) {
+                        Some(xy) => (xy.0, xy.1, r(3)),
+                        None if self.caps.null_create => (0.0, 0.0, r(3)),
+                        None => return Err(VmError::Unsupported("CreateUnitAtLoc of a null location".into())),
+                    }
                 };
                 st.new_unit(VmUnit { type_id: ty, owner, x, y, facing, abilities, ..Default::default() })
             }
@@ -3955,6 +4053,16 @@ impl Host for WorldHost<'_> {
                     // unmodelled, so a path that did read one would roll back rather than be told a
                     // guess.
                     Some(Some(_)) if self.caps.body_pause && matches!(name, "PauseUnit" | "BlzPauseUnitEx") => {}
+                    // FOUNDATION checkpoint 36: `ShowUnit` of a world body. The map pauses a body and
+                    // hides it while a spell's animation owns it (`:54367`-`:54368`), and `ShowUnit` on
+                    // a body is the same kind of write the pause above already accepts: the port holds
+                    // no visibility state and no script site reads one back - no `IsUnitHidden`,
+                    // `IsUnitDetected` or `IsUnitVisible` call exists in the script (pinned by
+                    // `spell::tests::no_site_reads_a_units_visibility`) - so the call is accepted and
+                    // stores nothing. What stays outside the model is the engine's own consequence of
+                    // hiding (a hidden body is not seen, not selected and not attacked; every site
+                    // that hides a body also kills or re-shows it).
+                    Some(Some(_)) if self.caps.body_show && name == "ShowUnit" => {}
                     // A world body's death or visibility is the episode's (`SetUnitState` above already
                     // refuses a lane row's life write), so those stay unmodelled on one.
                     Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
@@ -4127,7 +4235,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -4202,7 +4310,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
@@ -4263,7 +4371,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
@@ -4315,7 +4423,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -5002,7 +5110,7 @@ mod tests {
             morphs: &layer.morphs,
             forms: &layer.forms,
             buff_set: BTreeMap::new(),
-            prop_window_set: BTreeMap::new(),
+            prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(),
             caps,
             stage_index: None,
             order_names: &layer.order_names,
@@ -5025,7 +5133,7 @@ mod tests {
         let layer = layer_for_tests();
         assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
         assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-        assert_eq!(LAYER_CAPS, Caps::CP35);
+        assert_eq!(LAYER_CAPS, Caps::CP36);
         let ext = world_natives_cp24();
         let mut unique = ext.clone();
         unique.sort_unstable();
@@ -6624,6 +6732,116 @@ mod tests {
         print!("{lines}");
     }
 
+    /// FOUNDATION checkpoint 36 report: the 400-dispatch sample under [`Caps::CP36`] next to
+    /// [`Caps::CP35`], the census of the rollbacks that remain, the JASS line each remaining handler
+    /// stops at, and - for each handler the configuration newly finishes - which of the three answers
+    /// it needed.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp36_report -- --ignored --nocapture
+    /// ```
+    ///
+    /// The sample is deterministic (one `OI` seed per dispatch index, the same fresh world per
+    /// target), so a partial run measures the same numbers the full one would. Two environment knobs
+    /// exist so the authoring host - which has less memory than a runner - can take it in slices:
+    /// `CP36_SHORT_ONLY=1` visits only the handlers [`SAMPLED_CLEAN`] does not already hold (a
+    /// handler the checkpoint-35 set holds cannot call one of these three natives without rolling
+    /// back, so its path is unchanged), and `CP36_FROM`/`CP36_TO` bound the visited handlers by
+    /// index. `CP36_ATTR=1` adds the per-answer attribution. With no knob set the run is the whole
+    /// sample.
+    #[test]
+    #[ignore]
+    fn spell_cp36_report() {
+        let layer = layer_for_tests();
+        let max_level = layer.body_ability_levels.clone();
+        let mut seed = 0x2545_f491u64;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let env_num = |name: &str, default: usize| {
+            std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+        };
+        let (from, to) = (env_num("CP36_FROM", 0), env_num("CP36_TO", usize::MAX));
+        let short_only = std::env::var("CP36_SHORT_ONLY").is_ok();
+        let attr = std::env::var("CP36_ATTR").is_ok();
+        let whole = from == 0 && to == usize::MAX && !short_only;
+        let mut clean35: Vec<&str> = Vec::new();
+        let mut clean36: Vec<&str> = Vec::new();
+        let mut added: Vec<&str> = Vec::new();
+        let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut index = 0usize;
+        for h in layer.handlers.values() {
+            if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+                continue;
+            }
+            if index < from || index >= to {
+                index += 1;
+                continue;
+            }
+            index += 1;
+            let (cp35, _, _) = sample_handler_with(layer, Caps::CP35, &h.unit, 100);
+            let (cp36, rolled, errors) = sample_handler_with(layer, Caps::CP36, &h.unit, 100);
+            if cp35 == 400 {
+                clean35.push(h.unit.as_str());
+            }
+            if cp36 == 400 {
+                clean36.push(h.unit.as_str());
+                if cp35 != 400 {
+                    added.push(h.unit.as_str());
+                    println!("SPELLCP36ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp35, cp36);
+                    if attr {
+                        for (label, caps) in [
+                            ("null", Caps { body_show: false, body_facing: false, ..Caps::CP36 }),
+                            ("show", Caps { null_create: false, body_facing: false, ..Caps::CP36 }),
+                            ("facing", Caps { null_create: false, body_show: false, ..Caps::CP36 }),
+                            ("none", Caps::CP35),
+                        ] {
+                            let (n, _, _) = sample_handler_with(layer, caps, &h.unit, 100);
+                            println!("SPELLCP36ATTR\t{}\t{}\t{}", h.unit, label, n);
+                        }
+                    }
+                }
+                continue;
+            }
+            for key in rolled.keys() {
+                *census.entry(key.clone()).or_insert(0) += 1;
+            }
+            let units = sample_world(layer, &h.unit, false);
+            let mut vm = (*layer.init).clone();
+            let mut oi = 1;
+            let d = layer.on_attack_with(Caps::CP36, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+            let (mut where_, mut line) = ("attack", vm.line);
+            if d.unsupported.is_none() && d.error.is_none() {
+                let mut tt = 0.0;
+                while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                    tt += 0.1;
+                    let td = layer.run_timers_with(Caps::CP36, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                    if td.rolled_back.first().is_some() {
+                        where_ = "timer";
+                        line = vm.line;
+                        break;
+                    }
+                }
+            }
+            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            println!("SPELLCP36\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp35, cp36, where_, line, errors.first(), rolled.join(";"));
+        }
+        if whole {
+            let dropped: Vec<&str> = clean35.iter().copied().filter(|u| !clean36.contains(u)).collect();
+            let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+            println!(
+                "SPELLCP36ALL clean35={} clean36={} added={added:?} dropped={dropped:?} census={}",
+                clean35.len(),
+                clean36.len(),
+                census.join(" | ")
+            );
+        } else {
+            println!("SPELLCP36SLICE from={from} to={to} short_only={short_only} short={} clean36={} added={added:?} census={:?}",
+                clean35.len() + clean36.len() - added.len(), clean36.len(), census);
+        }
+    }
+
     /// FOUNDATION checkpoint 35 report: the 400-dispatch sample under [`Caps::CP35`] next to
     /// [`Caps::CP34`], the census of the rollbacks that remain, the JASS line each remaining handler
     /// first stops at, and - for each handler the configuration newly finishes - which of the three
@@ -7559,6 +7777,127 @@ mod tests {
         let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP33);
         // The position of a null unit is a null location (Hive 274152), not a fault.
         assert_eq!(host.native(&mut ex, &mut vm, "GetUnitLoc", &[Value::Null]).expect("null unit"), Value::Null);
+    }
+
+    /// FOUNDATION checkpoint 36: a creation at a location handle that holds no object. The engine
+    /// keeps the unit and puts it at the map's centre (Hive 352045: "when you attempt to create a Unit
+    /// at a Point that doesn't exist ... it'll instead default to the center of the map. This is a
+    /// safety precaution that ensures that you always Create the unit"), so the dummy exists at the
+    /// same origin a null location reads as (checkpoint 33). Under the checkpoint-35 caps the call
+    /// keeps its refusal.
+    #[test]
+    fn a_null_location_still_creates_the_dummy() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let player = vm.player(6);
+        let args = [player.clone(), Value::Int(type_id("e01J")), Value::Null, Value::Real(270.0)];
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP35);
+        match host.native(&mut ex, &mut vm, "CreateUnitAtLoc", &args) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "CreateUnitAtLoc of a null location"),
+            other => panic!("a null creation under the checkpoint-35 caps: {other:?}"),
+        }
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP36);
+        let handle = host.native(&mut ex, &mut vm, "CreateUnitAtLoc", &args).expect("null creation");
+        let dummy = vm.unit(&handle).expect("the dummy exists");
+        assert_eq!((dummy.x, dummy.y, dummy.facing), (0.0, 0.0, 270.0));
+        assert_eq!(dummy.type_id, type_id("e01J"));
+        assert_eq!(dummy.owner, 6);
+        // A location that holds a point is unchanged: the dummy lands where the point is.
+        let point = vm.alloc(HandleObj::Location(-6768.0, -5072.0));
+        let args = [player, Value::Int(type_id("e01J")), Value::Handle(point), Value::Real(90.0)];
+        let handle = host.native(&mut ex, &mut vm, "CreateUnitAtLoc", &args).expect("a real point");
+        let dummy = vm.unit(&handle).expect("the dummy exists");
+        assert_eq!((dummy.x, dummy.y, dummy.facing), (-6768.0, -5072.0, 90.0));
+    }
+
+    /// FOUNDATION checkpoint 36: `ShowUnit` of a world body. The map pauses a body and hides it while
+    /// a spell's animation owns it (`:54367`-`:54368`), and the port has no visibility state to switch
+    /// and no site that reads one back, so the call is accepted and stores nothing - the shape
+    /// checkpoint 29's body pause took. A kill or a removal of a body still refuses.
+    #[test]
+    fn a_body_show_is_accepted_and_the_kill_still_refuses() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let mut ex = Exec { prog: &layer.prog };
+        let args = [Value::Handle(lane), Value::Bool(false)];
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP35);
+        match host.native(&mut ex, &mut vm, "ShowUnit", &args) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "ShowUnit of a world unit"),
+            other => panic!("a body's hide under the checkpoint-35 caps: {other:?}"),
+        }
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP36);
+        assert_eq!(host.native(&mut ex, &mut vm, "ShowUnit", &args).expect("hide"), Value::Null);
+        assert_eq!(host.native(&mut ex, &mut vm, "ShowUnit", &[Value::Handle(lane), Value::Bool(true)]).expect("show"), Value::Null);
+        assert!(host.effects.is_empty(), "a show stores nothing: {:?}", host.effects);
+        // The body's death stays unmodelled.
+        for name in ["KillUnit", "RemoveUnit"] {
+            match host.native(&mut ex, &mut vm, name, &[Value::Handle(lane)]) {
+                Err(VmError::Unsupported(message)) => assert_eq!(message, format!("{name} of a world unit")),
+                other => panic!("{name} of a body: {other:?}"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 36: a facing written to a world body is answered for the rest of the
+    /// dispatch and carried to the episode, exactly as checkpoint 28 carries a body's prop window.
+    /// Under the checkpoint-35 caps the write keeps its refusal.
+    #[test]
+    fn a_body_facing_write_is_read_back_and_carried() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let handles = SpellLayer::present(&mut vm, &units);
+        let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+        let key = lane_key(0, 1);
+        let mut ex = Exec { prog: &layer.prog };
+        let args = [Value::Handle(lane), Value::Real(137.0), Value::Real(0.5)];
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP35);
+        match host.native(&mut ex, &mut vm, "SetUnitFacingTimed", &args) {
+            Err(VmError::Unsupported(name)) => assert_eq!(name, "SetUnitFacingTimed of a world unit"),
+            other => panic!("a body's facing under the checkpoint-35 caps: {other:?}"),
+        }
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP36);
+        assert_eq!(host.native(&mut ex, &mut vm, "SetUnitFacingTimed", &args).expect("turn"), Value::Null);
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "GetUnitFacing", &[Value::Handle(lane)]).expect("facing"),
+            Value::Real(137.0)
+        );
+        assert_eq!(host.effects, [Effect::Facing { target: Body::Lane(0), key, value: 137.0 }]);
+        // Another body is untouched: it keeps the facing the sample world gave it.
+        let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitFacing", &[Value::Handle(stage)]).expect("stage facing"), Value::Real(0.0));
+        // A script dummy's write is the VM's own, unchanged by this checkpoint.
+        let dummy = vm.new_unit(VmUnit { type_id: type_id("e01J"), owner: 6, ..Default::default() });
+        host.native(&mut ex, &mut vm, "SetUnitFacing", &[dummy.clone(), Value::Real(20.0)]).expect("dummy turn");
+        assert_eq!(host.native(&mut ex, &mut vm, "GetUnitFacing", &[dummy]).expect("dummy facing"), Value::Real(20.0));
+    }
+
+    /// FOUNDATION checkpoint 36: the premise behind answering `ShowUnit` of a world body with nothing
+    /// stored - the script has no reader of a unit's visibility at all.
+    #[test]
+    fn no_site_reads_a_units_visibility() {
+        let script = &MapData::global().expect("map").script;
+        for native in ["IsUnitHidden", "IsUnitVisible", "IsUnitDetected", "IsUnitFogged", "IsVisibleToPlayer"] {
+            assert_eq!(script.matches(native).count(), 0, "{native}");
+        }
+        // The hides the census hits are the body's own phase machines (`:54368` hides the body and
+        // `:54392` shows it again), which is what makes the call answerable with nothing stored.
+        assert!(script.lines().nth(54367).expect("line").contains("ShowUnit(LoadUnitHandle(KR,0,as*$1f4),false)"));
+        assert!(script.lines().nth(54391).expect("line").contains("ShowUnit(LoadUnitHandle(KR,0,as*$1f4),true)"));
     }
 
     /// FOUNDATION checkpoint 33: a runtime `UnitAddAbility` of an order-only row on a script dummy

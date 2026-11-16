@@ -4347,6 +4347,12 @@ pub struct EpisodeState {
     /// between attacks; a body the script never wrote keeps its type's own window.
     #[serde(skip, default)]
     pub spell_prop_windows: BTreeMap<u64, f32>,
+    /// FOUNDATION checkpoint 36: each world body's `SetUnitFacing`/`SetUnitFacingTimed` value, in
+    /// degrees, by world key. The map turns a body toward a spell's own direction while that spell's
+    /// animation runs, so the value has to survive between dispatches; `spell_world` presents it and
+    /// a body the script never wrote keeps the facing the episode's geometry gives it.
+    #[serde(skip, default)]
+    pub spell_facings: BTreeMap<u64, f32>,
     /// FOUNDATION checkpoint 29: the ability levels a dispatch wrote on a world body, by world key
     /// and ability (`UnitAddAbility`/`SetUnitAbilityLevel` of [`crate::spell::A04P`],
     /// [`crate::spell::A04R`] and [`crate::spell::A11S`]). Each of those rows exists in the script
@@ -4687,6 +4693,7 @@ impl EpisodeState {
             spell_user_data: BTreeMap::new(),
             spell_body_orders: BTreeMap::new(),
             spell_prop_windows: BTreeMap::new(),
+            spell_facings: BTreeMap::new(),
             spell_ability_levels: BTreeMap::new(),
             spell_morphs: BTreeMap::new(),
             spell_buffs: BTreeMap::new(),
@@ -6529,6 +6536,13 @@ impl RoundCombat {
                 prop_window_default: map.spell_prop_window_degrees(raw),
             });
         }
+        // FOUNDATION checkpoint 36: a facing the script wrote to a body wins over the geometry the
+        // lists above give it (`SetUnitFacing`/`SetUnitFacingTimed`, `Effect::Facing`).
+        for unit in units.iter_mut() {
+            if let Some(facing) = state.spell_facings.get(&unit.key) {
+                unit.facing = *facing;
+            }
+        }
         units
     }
 
@@ -6632,6 +6646,12 @@ impl RoundCombat {
                 // own busy flag; the episode keeps the value so the next attack's guard reads it.
                 Effect::PropWindow { key, value, .. } => {
                     state.spell_prop_windows.insert(key, value);
+                }
+                // FOUNDATION checkpoint 36: `SetUnitFacing`/`SetUnitFacingTimed` on a world body. The
+                // map turns a body toward a spell's own direction while the animation runs, so the
+                // value is kept per body and `spell_world` presents it to the next dispatch.
+                Effect::Facing { key, value, .. } => {
+                    state.spell_facings.insert(key, value);
                 }
                 // FOUNDATION checkpoint 24: the stage body's two ability writes are its own spawn
                 // function's (`Z7F` `:34051-:34052`), and the body is already presented with them
@@ -9187,17 +9207,20 @@ mod tests {
         // and `h04Q` (the null charge of the `st` counter) - and every one of the nine starts a
         // timer on this lane, for 101 of the 177. Checkpoint 35 adds the two the `AHtb`
         // `thunderbolt` cast finishes - `h01X` and `h02F`, each ordering an `e01J`/`e01T` dummy's
-        // bolt at the row - and both start a timer, for 103 of the 179.
+        // bolt at the row - and both start a timer, for 103 of the 179. Checkpoint 36 adds the three
+        // of its four that start a timer here - `H08X` (a body's `SetUnitFacingTimed`), `h09R` and
+        // `h0CJ` (the null-location creation; `H09C`, the same native's other site, runs no timer on
+        // this lane) - for 106 of the 183.
         assert_eq!(
             with_timers,
             [
-                "H05N", "H08E", "H08J", "H08W", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
+                "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5",
                 "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ",
                 "H0C0", "h012", "h01Q", "h01T", "h01X", "h01Y", "h02E", "h02F", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J",
                 "h03S", "h03V", "h043", "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h058", "h059", "h05C", "h05F", "h05I", "h05S",
                 "h05V", "h06V", "h071", "h077", "h07I", "h07J", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M",
-                "h09Q", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8", "h0CD",
-                "h0CE", "h0CF", "h0CK", "h0CM", "h0CP",
+                "h09Q", "h09R", "h09U", "h09Y", "h0A0", "h0A1", "h0A3", "h0A6", "h0AC", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0C8",
+                "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM", "h0CP",
             ]
         );
         // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -9225,7 +9248,8 @@ mod tests {
         // frost armour, `H0BL`/`H0BO` a `Bslo` slow (0.25), `h04F` the unnamed stun beside a `B08G`
         // frost armour, and `h04Q` a `B05Y` bloodlust (1.75) - for 80 of the 177. Checkpoint 35 adds
         // `h01X` and `h02F`: each reaches the unnamed stun its `AHtb` bolt lands on the row, for 82
-        // of the 179.
+        // of the 179. Checkpoint 36 adds `h0CJ`, whose `S8o` body - once the null-location creation
+        // stops rolling it back - casts its `B09B` frost armour on the row, for 83 of the 183.
         assert_eq!(
             with_buffs,
             [
@@ -9311,6 +9335,7 @@ mod tests {
                 ("h0BM", stun.clone()),
                 ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
                 ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
+                ("h0CJ", "B09B:FrostArmor { armor: 0.0 }".to_owned()),
             ]
         );
     }
