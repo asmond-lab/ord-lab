@@ -1,0 +1,446 @@
+//! The types a cast, morph, berserk, aura, buff, or on-attack handler is described by, and
+//! the [`SpellLayer`] that holds them.
+
+use super::*;
+
+/// FOUNDATION checkpoint 17: the base abilities a script dummy (`h0F5`, `h0C5`) may be given and
+/// ordered to cast. Every other ability given to a dummy stays unmodelled (the path rolls back).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastKind {
+    /// `Awfb` (CASC `AbilityData.slk` `code` `ANfb`, the Warsmash `CAbilityThunderBolt`):
+    /// `DataA` (`Htb1`) damage, then a stun of `Dur` (`HeroDur` on a hero).
+    Firebolt,
+    /// `AUfa`: `DataA` (`Ufa1`) seconds of `DataB` (`Ufa2`) armour (koKR
+    /// `UndeadAbilityStrings.txt` `[AUfa]` :586); `Dur` slows melee attackers of the target.
+    FrostArmor,
+    /// `Ablo`: `DataA` (`Blo1`) attack speed and `DataB` (`Blo2`) move speed for `Dur`
+    /// (`HeroDur` on a hero) (koKR `OrcAbilityStrings.txt` `[Ablo]` :274); `DataC` is the scale.
+    Bloodlust,
+    /// `Aslo`: `DataA` (`Slo1`) movement speed and `DataB` (`Slo2`) attack speed reduction for
+    /// `Dur` (`HeroDur` on a hero) (koKR `HumanAbilityStrings.txt` `[Aslo]` :276; Warsmash
+    /// `humanUnitActives.json` `Aslo`: `MVSPDPCT` -DataA, `ATKSPD` -DataB, non-stacking).
+    Slow,
+    /// FOUNDATION checkpoint 30: `AUin` (the TFT `CAbilityDreadLordInferno`, parent `ANin`): a
+    /// **point** cast that lands a blast at the ordered point - `DataA` (`Uin1`) impact damage in
+    /// `Area` (`aare`), a `Dur`/`HeroDur` stun, then a `UnitID` (`Uin4`) summon with `DataB`
+    /// (`Uin2`) seconds of timed life after `DataC` (`Uin3`) seconds of impact delay. The stun's own
+    /// buff is the engine's shared `Bstu`, not the row's `abuf` (the map's rows name `BPSE` there,
+    /// which is the infernal's presentation buff), so the port lands it as the unnamed stun id 0.
+    /// Sources: `docs/engine-external-evidence.md` `engine-external:inferno`.
+    Inferno,
+    /// FOUNDATION checkpoint 35: `AHtb` (CASC `AbilityData.slk` comment "Mountain King - Thunder
+    /// Bolt"): a **unit-target** cast whose payload is `DataA` (`Htb1`) damage and a `Dur`/`HeroDur`
+    /// stun. Every map row leaves the damage at 0 (`A0MN`, `A0MO`, `A0EU`, `A0SI`, `A0UE`: `Htb1` 0)
+    /// and the row's own `abuf` is unwritten, so the cast is the same zero-damage stun the `Awfb`
+    /// arm already lands - the row's base `BuffID` (`BPSE`, a stock buff the map does not define and
+    /// the script never names) is not claimed as one, exactly as the inferno arm treats it. A row
+    /// that carries damage would refuse: the port has no registered source for an ability's own
+    /// damage typing (the same ground `AUin`'s non-zero impact damage refuses on).
+    /// Sources: `docs/engine-external-evidence.md` `engine-external:order-only-ability` and the
+    /// checkpoint-35 block.
+    Thunderbolt,
+    /// FOUNDATION checkpoint 35: `AUcs` (CASC `AbilityData.slk` comment "Dreadlord - Carrion Swarm"),
+    /// a **point** cast - the wave travels from the caster toward the ordered point, `DataA` (`Ucs1`)
+    /// damage to every enemy it passes in `aare` (`Ucs4` at the far end over `Ucs3`). Only the shape
+    /// whose damage is **0** is modelled: the two map rows that leave `Ucs1` 0 (`A0SI`, `A0H1`; no
+    /// `abuf`, no other payload) land nothing, so the cast answers true and changes no number. The
+    /// wave's channel geometry and its damage typing are what keep a damaging row refused.
+    CarrionSwarm,
+}
+
+impl CastKind {
+    pub fn from_base(base: &str) -> Option<Self> {
+        match base {
+            "Awfb" => Some(Self::Firebolt),
+            "AUfa" => Some(Self::FrostArmor),
+            "Ablo" => Some(Self::Bloodlust),
+            "Aslo" => Some(Self::Slow),
+            "AUin" => Some(Self::Inferno),
+            "AHtb" => Some(Self::Thunderbolt),
+            "AUcs" => Some(Self::CarrionSwarm),
+            _ => None,
+        }
+    }
+
+    /// The base order string (the map's own `IssueTargetOrder` strings for these bases).
+    pub fn order(self) -> &'static str {
+        match self {
+            Self::Firebolt => "firebolt",
+            Self::FrostArmor => "frostarmor",
+            Self::Bloodlust => "bloodlust",
+            Self::Slow => "slow",
+            Self::Inferno => "dreadlordinferno",
+            Self::Thunderbolt => "thunderbolt",
+            Self::CarrionSwarm => "carrionswarm",
+        }
+    }
+
+    /// Whether the cast names a point (`IssuePointOrder*`), not a unit.
+    pub fn is_point(self) -> bool {
+        matches!(self, Self::Inferno | Self::CarrionSwarm)
+    }
+}
+
+/// One level of a [`CastSpec`]: the `war3map.w3a` value, else the CASC base value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CastLevel {
+    pub data_a: f32,
+    pub data_b: f32,
+    pub dur: f32,
+    pub hero_dur: f32,
+    pub cost: f32,
+    pub range: f32,
+    /// `atar` words.
+    pub targets: Vec<String>,
+    /// `abuf` (0 when the ability names none).
+    pub buff: i32,
+    /// FOUNDATION checkpoint 30: `aare` (base `Area`), the blast radius an [`CastKind::Inferno`]
+    /// lands its stun in. The three unit-target bases keep their base row's `-` as 0.
+    pub area: f32,
+    /// FOUNDATION checkpoint 30: `Uin3` (base `DataC`), the seconds between the cast and the
+    /// blast. 0 is immediate; the map's two `AUin` rows are 0.
+    pub impact_delay: f32,
+    /// FOUNDATION checkpoint 30: `Uin4` (base `UnitID`), the unit type the blast summons, 0 when the
+    /// row names none. `DataB` ([`Self::data_b`]) is that summon's timed life.
+    pub summon: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CastSpec {
+    pub kind: CastKind,
+    pub order: String,
+    /// `amsp` when the map sets it (a missile ability's travel speed).
+    pub missile_speed: Option<f32>,
+    pub levels: Vec<CastLevel>,
+}
+
+/// The `war3map.w3a` base of every metamorphosis row (`AEme`, the Demon Hunter's Metamorphosis).
+/// FOUNDATION checkpoint 27: the base whose `metamorphosis` order swaps a unit's type.
+pub const MORPH_BASE: &str = "AEme";
+
+/// The order string an `AEme` row answers. The map overrides `aord` on none of its 15 rows, and
+/// `metamorphosis` is the order `OrderId("metamorphosis")`/`IssueImmediateOrder(u,"metamorphosis")`
+/// name at all 10 of the script's cast sites (`:5288`, `:11084`, `:19439`, `:25195`, `:25371`,
+/// `:30869`, `:52436`, `:64678`, `:70151`, `:76829`).
+pub const MORPH_ORDER: &str = "metamorphosis";
+
+/// One level of an `AEme` row: the two unit types it swaps between and its timing.
+///
+/// Field ids (`war3map.w3a`): `Eme1` is the row's **normal** form unit and `Emeu` its **alternate**
+/// form (`docs/engine-external-evidence.md`, `engine-external:metamorphosis-forms`), `ahdu`/`adur`
+/// its "Duration - Hero"/"Duration - Normal" numbers and `amcs` its mana cost (`Eme2` is the morph
+/// flags, `Eme3` the altitude-adjustment duration, `Eme4` the landing delay and `Eme5` the alternate
+/// form's hit-point bonus).
+///
+/// A cast swaps to whichever of the pair the caster is not: from the normal form it becomes the
+/// alternate form, and from the alternate form it is the revert. Both sides are what the map's own
+/// table holds (`Zco` `:13080-:13106`, `Co` `:85544-:85550`, a symmetric pair), and the map's forms
+/// carry the row on both sides, which is why the symmetric swap is all the port needs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphLevel {
+    /// `Eme1`@level: the normal form unit.
+    pub normal: i32,
+    /// `Emeu`@level: the alternate form unit.
+    pub alternate: i32,
+    /// `ahdu`@level: how long the other form lasts; 0 means until the ability is used again
+    /// (`engine-external:metamorphosis-forms`).
+    pub duration: f32,
+    /// `adur`@level: the take-off hold - how long the unit stands before the swap takes effect. The
+    /// map's 15 rows all set it to 0 (instant).
+    pub take_off: f32,
+    /// `amcs`@level: mana the cast costs.
+    pub cost: f32,
+}
+
+/// One `AEme` ability: its order string and its per-level rows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MorphSpec {
+    pub order: String,
+    pub levels: Vec<MorphLevel>,
+}
+
+/// The `war3map.w3a` base of every berserk row (`Absk`; the CASC `AbilityData.slk` row's comments
+/// read `Beserk`). FOUNDATION checkpoint 31.
+pub const BERSERK_BASE: &str = "Absk";
+
+/// The order string an `Absk` row answers. The map issues it at all four of its sites
+/// (`:21011`, `:52287`, `:58499`, `:64830`) as `IssueImmediateOrder(u,"berserk")`, and no site uses
+/// the id form.
+pub const BERSERK_ORDER: &str = "berserk";
+
+/// The `war3map.w3a` base of every dummy aura row the port models (`AOae`, the CASC `AbilityData.slk`
+/// row whose comments read `Chieftain - Endurance Aura`). FOUNDATION checkpoint 31.
+pub const AURA_BASE: &str = "AOae";
+
+/// One level of an `Absk` row.
+///
+/// The field names are the vendored 1.31 JASS hints this repository already cites for `AEme`
+/// (`https://github.com/Leginion/wc3-131-jass-hints-for-lua` `common.lua`, fetched 2026-11-16),
+/// verbatim:
+///
+/// ```text
+/// ABILITY_RLF_MOVEMENT_SPEED_INCREASE_BSK1 = ConvertAbilityRealLevelField('bsk1')
+/// ABILITY_RLF_ATTACK_SPEED_INCREASE_BSK2 = ConvertAbilityRealLevelField('bsk2')
+/// ABILITY_RLF_DAMAGE_TAKEN_INCREASE = ConvertAbilityRealLevelField('bsk3')
+/// ```
+///
+/// The stock row they describe is the WC3 Berserk: `AbilityData.slk` `Absk` carries `DataA1` 0.2,
+/// `DataB1` 0.5 and `DataC1` 0.5, and `DataC1` is the number this repository already holds as
+/// `A11Z_DAMAGE_TAKEN` (`episode.rs`, 0.5). `bsk1`/`bsk2`/`bsk3` are `DataA`/`DataB`/`DataC` by
+/// `AbilityMetaData.slk`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BerserkLevel {
+    /// `bsk1`: movement-speed delta.
+    pub move_speed: f32,
+    /// `bsk2`: attack-speed delta.
+    pub attack_speed: f32,
+    /// `bsk3`: damage-taken delta, added to `1` while the buff lives.
+    pub damage_taken: f32,
+    /// `adur`: seconds on a non-hero caster.
+    pub dur: f32,
+    /// `ahdu`: seconds on a hero caster.
+    pub hero_dur: f32,
+}
+
+/// One `Absk` row: its order string, its buff and its levels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BerserkSpec {
+    pub order: String,
+    /// `abuf`, 0 when the row names none.
+    pub buff: i32,
+    pub levels: Vec<BerserkLevel>,
+}
+
+/// One `AOae` row a script dummy may carry: the enemy movement slow the map's dummy carriers are.
+/// `MapData::spell_dummy_auras` admits only rows of that shape (a negative `Oae1`, a zero `Oae2`
+/// and an `atar` that names `enemies`); everything else stays unmodelled rather than approximated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AuraSpec {
+    /// `aare`, else the base row's `Area1` 900.
+    pub radius: f32,
+    /// `Oae1` - negative for every admitted row (a movement slow).
+    pub move_speed: f32,
+    /// `Oae2` - attack-speed delta, 0 for every admitted row.
+    pub attack_speed: f32,
+    /// `abuf`.
+    pub buff: i32,
+}
+
+/// A transient aura a script dummy carries (FOUNDATION checkpoint 31): the point the dummy stands
+/// at, the row's radius and deltas, and when its timed life runs out. The engine re-applies an aura
+/// to whatever is inside `aare` while the carrier lives, so the port keeps the *area*, not a buff on
+/// the units that happened to be inside it at the cast.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AuraSource {
+    pub x: f64,
+    pub y: f64,
+    pub radius: f64,
+    pub move_speed: f64,
+    pub attack_speed: f64,
+    pub until: f64,
+}
+
+impl AuraSource {
+    pub fn active(&self, now: f64) -> bool {
+        now < self.until
+    }
+
+    /// Whether a unit at `(x, y)` is inside the aura at `now`.
+    pub fn covers(&self, x: f64, y: f64, now: f64) -> bool {
+        self.active(now) && (self.x - x).powi(2) + (self.y - y).powi(2) <= self.radius * self.radius
+    }
+}
+
+/// A body's live morph: the type it now is and when it goes back (`None` = until used again).
+///
+/// FOUNDATION checkpoint 27. The episode keeps one per world key and presents the form instead of
+/// the body's own type while it is live ([`crate::episode::EpisodeState::spell_morph_raw`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphForm {
+    pub type_id: i32,
+    /// The type the body is again when this expires.
+    pub back_to: i32,
+    pub until: Option<f64>,
+}
+
+impl MorphForm {
+    pub fn active(&self, now: f64) -> bool {
+        self.until.is_none_or(|until| now < until)
+    }
+}
+
+/// A timed buff a dummy cast left on a world unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BuffKind {
+    Stun,
+    FrostArmor { armor: f32 },
+    Bloodlust { attack_speed: f32 },
+    /// Movement and attack speed reduction fractions.
+    Slow { move_speed: f32, attack_speed: f32 },
+    /// FOUNDATION checkpoint 31: an `Absk` row's buff - the damage-taken increase the row's `bsk3`
+    /// names, added to `1` while it lives. A row with a movement or attack-speed delta is refused at
+    /// the cast (`WorldHost::berserk`), so neither is carried here.
+    Berserk { damage_taken: f32 },
+}
+
+impl BuffKind {
+    /// Polarity for `UnitRemoveBuffs` (engine-approx: no engine-external table lists buff
+    /// polarity; a stun is the target's harm, the other two are cast on friends). A berserk buff is
+    /// harm on the body it lands on, and the map's own `N3o` (:20994-:21014) does exactly this: it
+    /// strips the body's negative buffs and then re-orders `berserk`.
+    pub fn negative(self) -> bool {
+        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Buff {
+    pub kind: BuffKind,
+    pub level: i32,
+    /// When it lands (a missile's arrival) and when it expires, on the game clock.
+    pub from: f64,
+    pub until: f64,
+}
+
+impl Buff {
+    pub fn active(&self, now: f64) -> bool {
+        self.from <= now && now < self.until
+    }
+}
+
+/// The abilities in a `uabi` string at level 1 (FOUNDATION checkpoint 30): the `uabi` list a unit
+/// type carries is the set of abilities a unit of that type starts with, each at level 1. An empty
+/// entry and a `_` are skipped.
+pub fn uabi_levels(uabi: &str) -> BTreeMap<i32, i32> {
+    uabi.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && *entry != "_" && entry.len() == 4)
+        .map(|entry| (type_id(entry), 1))
+        .collect()
+}
+
+/// One army unit type's on-attack handler.
+#[derive(Debug, Clone)]
+pub struct OnAttackHandler {
+    pub unit: String,
+    pub func: FnId,
+    pub name: String,
+    /// `function` line in `war3map-recovered.j`.
+    pub line: usize,
+    /// Why the handler is not executed (empty = ported).
+    pub missing: Vec<String>,
+    /// World natives the handler can reach.
+    pub world: Vec<String>,
+    /// FOUNDATION checkpoint 22: the same reasons against [`world_natives_cp22`], i.e. what the
+    /// handler would need with every checkpoint-22 native on. Reporting only: the dispatch gate
+    /// reads `missing` and [`SAMPLED_CLEAN`].
+    pub missing_cp22: Vec<String>,
+    /// FOUNDATION checkpoint 23: the same reasons against [`world_natives_cp23`]. Reporting only.
+    pub missing_cp23: Vec<String>,
+    /// FOUNDATION checkpoint 24: the same reasons against [`world_natives_cp24`]. Reporting only.
+    pub missing_cp24: Vec<String>,
+    /// FOUNDATION checkpoint 25: the same reasons against [`world_natives_cp25`]. Reporting only.
+    pub missing_cp25: Vec<String>,
+    /// FOUNDATION checkpoint 26: the same reasons against [`world_natives_cp26`]. Reporting only.
+    pub missing_cp26: Vec<String>,
+}
+
+impl OnAttackHandler {
+    pub fn ported(&self) -> bool {
+        self.missing.is_empty()
+    }
+
+    /// Statically complete under [`Caps::CP22`] (reporting only; a superset of [`Self::ported`]).
+    pub fn ported_cp22(&self) -> bool {
+        self.missing_cp22.is_empty()
+    }
+
+    /// Statically complete under [`Caps::CP23`] (reporting only; a superset of [`Self::ported_cp22`]).
+    pub fn ported_cp23(&self) -> bool {
+        self.missing_cp23.is_empty()
+    }
+
+    /// Statically complete under [`Caps::CP24`] (reporting only; a superset of [`Self::ported_cp23`]).
+    pub fn ported_cp24(&self) -> bool {
+        self.missing_cp24.is_empty()
+    }
+
+    /// Statically complete under [`Caps::CP25`] (reporting only; a superset of [`Self::ported_cp24`]).
+    pub fn ported_cp25(&self) -> bool {
+        self.missing_cp25.is_empty()
+    }
+
+    /// Statically complete under [`Caps::CP26`] (reporting only; a superset of [`Self::ported_cp25`]).
+    pub fn ported_cp26(&self) -> bool {
+        self.missing_cp26.is_empty()
+    }
+}
+
+/// The parsed program, the post-`main` snapshot and the on-attack handler table.
+#[derive(Debug)]
+pub struct SpellLayer {
+    pub prog: Program,
+    pub init: Arc<VmState>,
+    pub handlers: BTreeMap<String, OnAttackHandler>,
+    /// `EVENT_PLAYER_UNIT_ATTACKED` (common.j `ConvertPlayerUnitEvent(18)`).
+    pub attacked: i32,
+    /// `EVENT_UNIT_DAMAGED` (common.j `ConvertUnitEvent(52)`): the event every stage body's
+    /// `TriggerRegisterUnitEvent` in the spawn functions subscribes to (`Z7F` :34055).
+    pub damaged: i32,
+    /// Natives the permissive initialisation host answered, with call counts.
+    pub init_natives: BTreeMap<String, u32>,
+    /// `GetRectCenterX/Y(Oc)`: where `Z7F` (`:34048`) creates the stage body.
+    pub stage_xy: (f32, f32),
+    /// Triggers registered for `EVENT_PLAYER_UNIT_ATTACKED` on `Player(5)` and `Player(6)` after
+    /// `main` (`ILt` `:85273-:85278`), in registration order.
+    pub attack_triggers: [Vec<u32>; 2],
+    /// Every literal `CreateUnit*` type in the script that is inert (see `MapData::spell_inert`).
+    pub inert_types: BTreeSet<i32>,
+    /// FOUNDATION checkpoint 17: castable dummy abilities by id (`MapData::spell_casts`).
+    pub casts: BTreeMap<i32, CastSpec>,
+    /// Dummy types whose own `uabi` holds castable abilities and otherwise only what an inert
+    /// dummy may hold (`MapData::spell_dummy_kits`): type -> those abilities (level 1).
+    pub dummy_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 27: every `war3map.w3a` `AEme` row by ability id
+    /// (`MapData::spell_morphs`): the two units it swaps between and its `ahdu`/`adur`/`amcs`.
+    pub morphs: BTreeMap<i32, MorphSpec>,
+    /// FOUNDATION checkpoint 27: the own `uabi` of every unit type an `AEme` row names, at level 1
+    /// (`MapData::spell_morph_forms`). A morph presents the form's own abilities, the way a
+    /// `CreateUnit` of that type starts with them.
+    pub forms: BTreeMap<i32, BTreeMap<i32, i32>>,
+    /// FOUNDATION checkpoint 29: the `alev` of every ability a dispatch may level on a world body
+    /// (`A04M` 76, `A04N` 11, `A04O` 11, `A04P` 41, `A04Q` 41, `A04R` 26, `A11S` 46), from `war3map.w3a` via [`LayerTables`]. It is
+    /// the `max_level` every host clamps a `SetUnitAbilityLevel` to.
+    pub body_ability_levels: BTreeMap<i32, i32>,
+    /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row by ability id
+    /// (`MapData::spell_berserks`): the fields a `berserk` cast needs.
+    pub berserks: BTreeMap<i32, BerserkSpec>,
+    /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
+    /// (`MapData::spell_dummy_auras`): an enemy movement slow, by ability id.
+    pub auras: BTreeMap<i32, AuraSpec>,
+    /// FOUNDATION checkpoint 32: every unit type's collision size in game units
+    /// (`MapData::spell_collisions`), the radius `IsUnitInRangeLoc` adds to its distance test.
+    pub collisions: BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 34: every unit type's movement speed (`MapData::spell_speeds`), the
+    /// type's own `umvs` or its parent's `UnitBalance.slk` `spd` row
+    /// ([`crate::unit::BASE_SPEED_ROWS`]).
+    pub speeds: BTreeMap<i32, f32>,
+    /// FOUNDATION checkpoint 32: dummy types whose kit carries an order-only active
+    /// (`MapData::spell_order_only_kits`): type -> its rows, at level 1.
+    pub order_only_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 32: the order string of every [`ORDER_ONLY_BASES`] row, by ability id
+    /// (`MapData::spell_order_only_rows`). An order naming one of these is refused.
+    pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
+    /// (`MapData::spell_noop_kits`).
+    pub noop_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 35: every rawcode the map defines as an upgrade (`MapData::spell_upgrades`),
+    /// i.e. the tech ids a `GetPlayerTechCount`/`GetPlayerTechResearched` read may answer for.
+    pub upgrades: BTreeSet<i32>,
+    /// FOUNDATION checkpoint 32: the configuration the layer dispatches with ([`LAYER_CAPS`]).
+    pub caps: Caps,
+    /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
+    /// it was computed from ([`order_names`]). An id outside this table is one the port cannot name,
+    /// so an `Issue*OrderById` of it rolls back instead of guessing.
+    pub order_names: BTreeMap<i32, String>,
+}

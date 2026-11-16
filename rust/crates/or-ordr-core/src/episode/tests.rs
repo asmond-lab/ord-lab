@@ -1,0 +1,1653 @@
+//! The episode's tests: the golden parity path, the round loop, the shop rules, the spell
+//! bridge, and the lanes.
+
+use super::*;
+
+fn map() -> &'static MapData {
+    MapData::global().expect("map unpack present")
+}
+
+#[test]
+fn py_random_matches_cpython_312() {
+    let mut rng = PyRandom::new(500);
+    let rints: Vec<i64> = (0..10).map(|_| rng.randint(1, 100)).collect();
+    assert_eq!(rints, vec![60, 68, 75, 60, 33, 82, 97, 90, 49, 28]);
+
+    let mut rng = PyRandom::new(500);
+    let small: Vec<i64> = (0..10).map(|_| rng.randint(0, 8)).collect();
+    assert_eq!(small, vec![7, 8, 7, 4, 6, 3, 1, 5, 1, 0]);
+
+    let mut rng = PyRandom::new(500);
+    let big: Vec<i64> = (0..5).map(|_| rng.randint(1, 10_000)).collect();
+    assert_eq!(big, vec![7563, 8630, 9475, 7677, 4189]);
+
+    let mut rng = PyRandom::new(500);
+    let floats: Vec<f64> = (0..4).map(|_| rng.random()).collect();
+    assert_eq!(
+        floats,
+        vec![
+            0.7973375876367403,
+            0.9494675437116505,
+            0.5782985647658192,
+            0.25563752379639615
+        ]
+    );
+
+    let mut rng = PyRandom::new(500);
+    let choices: Vec<i64> = (0..5)
+        .map(|_| rng.choice(&(0..13).collect::<Vec<i64>>()))
+        .collect();
+    assert_eq!(choices, vec![12, 7, 8, 9, 7]);
+
+    let mut rng = PyRandom::new((500u64.wrapping_mul(2_654_435_761)) & 0xffff_ffff);
+    assert_eq!(rng.randint(1, 1_000_000), 698_911);
+    let mut rng = PyRandom::new((501u64.wrapping_mul(2_654_435_761)) & 0xffff_ffff);
+    assert_eq!(rng.randint(1, 1_000_000), 938_146);
+}
+
+#[test]
+fn initial_wisps_match_the_golden_army() {
+    let config = EpisodeConfig::golden(500);
+    let state = EpisodeState::new(config);
+    let mut raws: Vec<String> = state
+        .army
+        .units
+        .iter()
+        .map(|unit| unit.raw.clone())
+        .collect();
+    raws.sort();
+    assert_eq!(raws, vec!["h006", "h007", "h007", "h008", "h009"]);
+    assert_eq!(state.gold, 60);
+    assert_eq!(state.deaths, 20);
+}
+
+/// `Zyt` (:34977-:34978) makes the 1-in-10000 special `$68303630` = `h060`, never `h06C`.
+/// Seed 906's first `randint(1, 10000)` is inside the `<= 24` band, so the first draw takes the
+/// special branch without any timing or randomness in the assertion.
+#[test]
+fn wisp_pick_honours_the_special_argument() {
+    let mut rng = PyRandom::new(906);
+    let mut counts = BTreeMap::new();
+    let mut picks = 0;
+    assert_eq!(wisp_pick(&mut rng, &mut counts, &mut picks, "h060"), "h060");
+    // The special branch returns before the parity counter moves (:34977-:35001).
+    assert_eq!(picks, 0);
+    assert!(counts.is_empty());
+
+    let mut rng = PyRandom::new(906);
+    let mut counts = BTreeMap::new();
+    let mut picks = 0;
+    assert_eq!(wisp_pick(&mut rng, &mut counts, &mut picks, "h06C"), "h06C");
+}
+
+/// `EpisodeState::wisp_pick` picks the special from the profile: `compat` keeps the oracle's
+/// documented known-wrong `h06C` decode (`ordr/episode.py:542-543`) so the goldens stay pinned;
+/// `autonomous` uses the map's `h060` ship. The draw source is profile-dependent too: `compat`
+/// draws `PyRandom`, `autonomous` draws the shared `OI` (`:4111-:4119`).
+#[test]
+fn wisp_pick_special_follows_the_profile() {
+    let mut autonomous = EpisodeState::new(EpisodeConfig {
+        seed: 906,
+        ..EpisodeConfig::default()
+    });
+    // Shared OI seed 1 takes the special branch on its first step (`mto(1, 10000)` = 1).
+    autonomous.shared = SharedOi::new(1);
+    autonomous.counts.clear();
+    autonomous.picks = 0;
+    assert_eq!(autonomous.config.profile, "autonomous");
+    assert_eq!(autonomous.wisp_pick(), "h060");
+
+    let mut compat = EpisodeState::new(EpisodeConfig::golden(906));
+    compat.rng = PyRandom::new(906);
+    compat.counts.clear();
+    compat.picks = 0;
+    assert_eq!(compat.config.profile, "compat");
+    assert_eq!(compat.wisp_pick(), "h06C");
+}
+
+/// `wisp_pick_shared` mirrors `Zyt` `:34977-:35006` draw for draw on the shared `OI`.
+#[test]
+fn wisp_pick_shared_follows_zyt_draw_order() {
+    const PO: [&str; 9] = [
+        "h003", "h002", "h001", "h007", "h004", "h008", "h005", "h009", "h006",
+    ];
+    // Special gate: exactly one draw, and neither counter moves (:34977-:34978).
+    let mut shared = SharedOi::new(1);
+    let after_first = {
+        let mut probe = SharedOi::new(1);
+        probe.step();
+        probe.state()
+    };
+    let mut counts = BTreeMap::new();
+    let mut picks = 0;
+    assert_eq!(
+        wisp_pick_shared(&mut shared, &mut counts, &mut picks, "h060"),
+        "h060"
+    );
+    assert_eq!(shared.state(), after_first);
+    assert_eq!(picks, 0);
+    assert!(counts.is_empty());
+
+    // Shared OI 1022923 clears the special gate (its first `mto(1, 10000)` is 9001); the odd
+    // branch then costs exactly one `mto(0, 8)` and moves the parity counter (:35002-:35006).
+    let mut shared = SharedOi::new(1_022_923);
+    let mut counts = BTreeMap::new();
+    let mut picks = 0;
+    let pick = wisp_pick_shared(&mut shared, &mut counts, &mut picks, "h060");
+    assert!(PO.contains(&pick.as_str()));
+    assert_eq!(picks, 1);
+    assert_eq!(counts.get(&pick).copied(), Some(1));
+    let mut probe = SharedOi::new(1_022_923);
+    probe.step();
+    probe.step();
+    assert_eq!(shared.state(), probe.state());
+}
+
+#[test]
+fn a_fresh_easy_reset_grants_the_maps_starting_gold() {
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        ..EpisodeConfig::default()
+    };
+    let state = EpisodeState::new(config);
+    assert_eq!(START_GOLD, 50 + 10);
+    assert_eq!(state.gold, START_GOLD);
+    assert_eq!(state.lumber, START_LUMBER);
+}
+
+#[test]
+fn spawn_tables_match_the_oracle() {
+    let map = map();
+    let first = map.round_spawn_units(1, Difficulty::Easy).expect("r1");
+    assert_eq!(first.len(), 35);
+    assert_eq!(first[0], ("o00I".to_owned(), 135.0, 0.0, 300));
+    let boss = map.round_spawn_units(10, Difficulty::Easy).expect("r10");
+    assert_eq!(boss.len(), 1);
+    assert_eq!(boss[0], ("o01V".to_owned(), 12325.0, 13.1, 275));
+}
+
+#[test]
+fn data_skills_match_the_oracle_counts() {
+    let map = map();
+    assert_eq!(map.hits.len(), 0.max(map.hits.len()));
+    // The oracle has 143 unit rows carrying at least one data skill.
+    let units: BTreeSet<&str> = map
+        .hits
+        .keys()
+        .chain(map.auras.keys())
+        .chain(map.multis.keys())
+        .map(String::as_str)
+        .collect();
+    assert_eq!(units.len(), 143);
+    assert_eq!(map.skills.len(), 72);
+    assert_eq!(map.recipes.len(), 232);
+    assert_eq!(map.recipes[0].0, "A00D");
+}
+
+#[test]
+fn evolution_timer_fires_on_the_101st_callback() {
+    let mut timer = EvolutionTimer::start(0.0);
+    timer.advance_to(1.98);
+    assert!(!timer.replacement_due(), "not at 1.98 s");
+    timer.advance_to(1.99);
+    assert!(!timer.replacement_due(), "not at 1.99 s");
+    assert!(
+        timer.python_shortcut_due(2.0),
+        "Python's 2.0 s is one tick early"
+    );
+    timer.advance_to(2.0);
+    assert!(!timer.replacement_due(), "2.00 s is still 100 callbacks");
+    timer.advance_to(2.019);
+    assert!(!timer.replacement_due());
+    timer.advance_to(2.02);
+    assert!(timer.replacement_due(), "the 101st callback is 2.02 s");
+    assert_eq!(timer.callbacks, 101);
+}
+
+/// `ddt` `:49371-:49377`: `Vdt = A9A1 level - 1`; 0 is untagged and the four array slots are all
+/// a stamp site can reach (`:36712` guards `CJt>=4`).
+#[test]
+fn evolution_lane_is_the_tag_minus_one() {
+    assert_eq!(evolution_lane(0), None);
+    for level in 1..=4u8 {
+        assert_eq!(evolution_lane(level), Some(usize::from(level) - 1));
+    }
+    assert_eq!(evolution_lane(5), None);
+    assert_eq!(evolution_lane(255), None);
+    assert_eq!(EVOLUTION_LANES, 4);
+    assert_eq!(EVOLUTION_EXP_TARGET, 140);
+    assert_eq!(LANE_ZERO_TAG, 1);
+}
+
+fn evolution_state() -> EpisodeState {
+    // The e0HP is a `held`-track unit; the golden auto-open track consumes e0IX immediately.
+    let mut config = EpisodeConfig::golden(500);
+    config.wisp_track = "held".to_owned();
+    let mut state = EpisodeState::new(config);
+    state.open_evolution();
+    // Lanes 1-3 are the other CO players' opens (`:22048` qdt); this model has one player, so
+    // the test seeds their bodies directly.
+    for lane in 1..EVOLUTION_LANES {
+        state.evolution[lane].body = Some("h00M".to_owned());
+    }
+    state
+}
+
+/// The four `JQ/UQ/CQ` arrays are independent: a level-2 death pays lane 1 only.
+#[test]
+fn each_a9a1_tag_pays_its_own_lane() {
+    let mut state = evolution_state();
+    for level in 1..=4u8 {
+        state.evolution_kill(level);
+        state.evolution_kill(level);
+    }
+    let exp: Vec<i64> = (0..EVOLUTION_LANES)
+        .map(|lane| state.evolution[lane].exp)
+        .collect();
+    assert_eq!(exp, vec![2, 2, 2, 2]);
+
+    // An untagged death and a tag no stamp site can write pay nothing and disturb no lane.
+    state.evolution_kill(0);
+    state.evolution_kill(5);
+    let exp_after: Vec<i64> = (0..EVOLUTION_LANES)
+        .map(|lane| state.evolution[lane].exp)
+        .collect();
+    assert_eq!(exp_after, exp);
+}
+
+/// `:49378-:49383`: no body or an activated lane pays nothing; `:49385` is equality, so 140 is
+/// also the cap.
+#[test]
+fn activation_is_at_exactly_140_and_then_stops() {
+    let mut state = evolution_state();
+    for _ in 0..139 {
+        state.evolution_kill(3); // lane 2
+    }
+    assert_eq!(state.evolution[2].exp, 139);
+    assert!(!state.evolution[2].activated);
+    assert!(state.evolution[2].timer.is_none());
+    assert_eq!(state.evolution[1].exp, 0);
+
+    state.evolution_kill(3);
+    assert_eq!(state.evolution[2].exp, 140);
+    assert!(state.evolution[2].activated);
+    assert!(state.evolution[2].timer.is_some());
+
+    // A 141st tagged death is refused by the `CQ` guard (`:49381`).
+    state.evolution_kill(3);
+    assert_eq!(state.evolution[2].exp, 140);
+
+    // Lane 0 has no body after the open drew one? It does: the open sets it. A death still pays.
+    state.evolution_kill(1);
+    assert_eq!(state.evolution[0].exp, 1);
+}
+
+/// `adt` `:35816-35842`: each lane's 0.02 s timer replaces only its own paused body, and the
+/// replacement is the 101st callback - 2.02 s after the 140th death.
+#[test]
+fn each_lane_replaces_its_own_body_at_2_02_seconds() {
+    let mut state = evolution_state();
+    let lane0_body = state.evolution[0].body.clone().expect("open drew a body");
+    for _ in 0..140 {
+        state.evolution_kill(1); // lane 0
+        state.evolution_kill(3); // lane 2
+    }
+    let army_before = state.army.len();
+    state.game_time = 2.0;
+    state.advance_evolution();
+    assert_eq!(state.army.len(), army_before, "2.00 s is one tick early");
+    assert!(state.evolution[0].body.is_some());
+
+    state.game_time += 0.02;
+    state.advance_evolution();
+    assert_eq!(state.army.len(), army_before + 2, "both active lanes");
+    assert!(state.evolution[0].body.is_none());
+    assert!(state.evolution[2].body.is_none());
+    assert!(state.evolution[0].timer.is_none());
+    assert!(state.evolution[2].timer.is_none());
+    // Lane 1 never activated, so its body is untouched.
+    assert!(state.evolution[1].body.is_some());
+    // The replacement unit is the body's type (`:35827` GetUnitTypeId(UQ[wdt])).
+    let added: Vec<&str> = state.army.units[army_before..]
+        .iter()
+        .map(|unit| unit.raw.as_str())
+        .collect();
+    assert_eq!(added, vec![lane0_body.as_str(), "h00M"]);
+}
+
+/// `Rqt` `:22067-:22072`: one e0HP is consumed, one `tO[Mto(0,12)]` unit is created and the body
+/// is one of the 32 `hQ` pool members.
+#[test]
+fn open_draws_the_body_from_the_hq_pool() {
+    let map = map();
+    let pool = map.pool("hQ");
+    assert_eq!(pool.len(), 32, ":83572-:83603 add exactly 32 types");
+    let golden = EpisodeState::new(EpisodeConfig::golden(500));
+    assert_eq!(
+        golden.evolution_wisps, 0,
+        "auto-open compat has no held e0HP (env.py reset: only wisp_track='held' grants it)"
+    );
+    let mut held = EpisodeConfig::golden(500);
+    held.wisp_track = "held".to_owned();
+    let mut state = EpisodeState::new(held);
+    assert_eq!(
+        state.evolution_wisps, 1,
+        "b9o :36427 grants one e0HP on the held track"
+    );
+    let army = state.army.len();
+    state.open_evolution();
+    assert_eq!(state.evolution_wisps, 0);
+    assert_eq!(state.army.len(), army + 1, "one tO unit :22069");
+    let body = state.evolution[0].body.clone().expect("body :22070");
+    assert!(pool.contains(&body), "{body} is not in the hQ pool");
+    assert_eq!(state.evolution[0].exp, 0, ":22077 JQ[qdt]=0");
+    assert!(!state.evolution[0].activated);
+    // No second e0HP exists (the script's only grant is :36427).
+    let army = state.army.len();
+    state.open_evolution();
+    assert_eq!(state.army.len(), army);
+}
+
+/// `Ult` `:30465-:30477`: elimination kills the body, sets `CQ` and resets `JQ`.
+#[test]
+fn elimination_tears_the_lane_down() {
+    let mut state = evolution_state();
+    state.evolution_kill(1);
+    state.evolution_eliminate(0);
+    assert!(state.evolution[0].body.is_none());
+    assert!(state.evolution[0].activated);
+    assert_eq!(state.evolution[0].exp, 0);
+    state.evolution_kill(1);
+    assert_eq!(state.evolution[0].exp, 0, "CQ blocks any later gain");
+    // Out-of-range lane is a no-op, not a panic.
+    state.evolution_eliminate(9);
+}
+
+/// `ddt` `:49385-:49403` + `adt` `:35822`: a timer started mid-round keeps its real 2.02 s
+/// offset on the game clock instead of being measured from the round boundary.
+#[test]
+fn a_mid_round_timer_keeps_its_real_offset() {
+    let mut state = evolution_state(); // opens lane 0
+    let army_before = state.army.len();
+    for _ in 0..140 {
+        state.evolution_kill_at(1, 12.5);
+    }
+    assert!(state.evolution[0].activated);
+    state.advance_evolution_to(14.51);
+    assert_eq!(state.army.len(), army_before, "2.01 s is 100 callbacks");
+    state.advance_evolution_to(14.52);
+    assert_eq!(state.army.len(), army_before + 1, "the 101st callback");
+    assert!(state.evolution[0].body.is_none());
+}
+
+/// Contract UNKNOWN 2: the script never sets `CQ` false (`:30470` and `:49386` are the only
+/// writes and both set it true) and the open body only writes `JQ` (`:22077`), so a re-opened
+/// lane stays blocked. The map has no second e0HP grant site (`:36427` is the only one), so the
+/// state is unreachable; this pins the rule, not a reachable path.
+#[test]
+fn reopening_does_not_clear_the_activation_flag() {
+    let mut state = evolution_state();
+    state.evolution_eliminate(0);
+    state.evolution_wisps = 1;
+    state.open_evolution();
+    assert!(state.evolution[0].body.is_some(), "a second body exists");
+    assert!(state.evolution[0].activated, "CQ is never set false");
+    state.evolution_kill(1);
+    assert_eq!(state.evolution[0].exp, 0, "the stale CQ blocks exp");
+}
+
+/// `acas@1` is exposed on the map data but charged by nothing (no cast-time budget).
+#[test]
+fn recipe_cast_times_match_the_measured_acas_distribution() {
+    let map = map();
+    for ability in ["A00D", "A005", "A037", "A011"] {
+        let cast = map
+            .recipe_cast_times
+            .get(ability)
+            .copied()
+            .unwrap_or_else(|| panic!("{ability} must be a recipe ability"));
+        assert!(
+            (cast - 0.06).abs() < 1e-6,
+            "{ability} declares acas@1 0.06, got {cast}"
+        );
+    }
+    assert_eq!(
+        map.recipe_cast_times.len(),
+        267,
+        "every parsed recipe ability"
+    );
+    let fast = map
+        .recipe_cast_times
+        .values()
+        .filter(|cast| (**cast - 0.06).abs() < 1e-6)
+        .count();
+    let slow = map
+        .recipe_cast_times
+        .values()
+        .filter(|cast| (**cast - 10.0).abs() < 1e-3)
+        .count();
+    assert_eq!(fast, 146, "146 abilities declare the 0.06 s cast");
+    assert_eq!(slow, 4, "4 abilities declare the 10.0 s cast");
+    assert_eq!(fast + slow, 150, "150 abilities declare any cast time");
+}
+
+/// The map's War Stomp stun: a stunned unit skips its attack for the stun duration and attacks
+/// again once it expires.
+#[test]
+fn a_stunned_unit_skips_its_attack_until_the_stun_expires() {
+    let mut state = map_rule_state(Difficulty::Easy);
+    state.army.units.clear();
+    let mut unit = state.make_unit("h003");
+    unit.ready = 0.0;
+    state.army.add(unit).expect("army unit");
+    // `pos_at(2176.0)` is `LC` (`DC.y - LC.y`), the waypoint the lane walks to.
+    state.line.push(LaneRow {
+        hp: 1.0e12,
+        armor: 0.0,
+        speed: 0,
+        position: 2176.0,
+        boss_raw: None,
+        a11s: 21,
+        a9a1: 1,
+        a04m: 0,
+        a11y: Default::default(),
+        max_hp: 0.0,
+        sid: 0,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    let hp_before = state.line[0].hp;
+    state.army.units[0].stun.apply(3.0);
+    while combat.t < 3.0 - 1e-9 {
+        combat.tick(&mut state);
+    }
+    assert_eq!(
+        state.line[0].hp, hp_before,
+        "a stunned unit does not attack"
+    );
+    assert_eq!(
+        state.army.units[0].ready, 0.0,
+        "a skipped unit spends no cooldown"
+    );
+    // `is_stunned` is strict: t == until is already free.
+    combat.tick(&mut state);
+    assert!(
+        state.line[0].hp < hp_before,
+        "the unit attacks once the stun expires"
+    );
+    assert!(
+        state.army.units[0].ready > 0.0,
+        "the attack spent the cooldown"
+    );
+}
+
+#[test]
+fn a_non_stunned_unit_is_unaffected() {
+    let mut state = map_rule_state(Difficulty::Easy);
+    state.army.units.clear();
+    let mut unit = state.make_unit("h003");
+    unit.ready = 0.0;
+    state.army.add(unit).expect("army unit");
+    state.line.push(LaneRow {
+        hp: 1.0e12,
+        armor: 0.0,
+        speed: 0,
+        position: 2176.0,
+        boss_raw: None,
+        a11s: 21,
+        a9a1: 1,
+        a04m: 0,
+        a11y: Default::default(),
+        max_hp: 0.0,
+        sid: 0,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    let hp_before = state.line[0].hp;
+    assert!(!state.army.units[0].stun.is_stunned(combat.t));
+    combat.tick(&mut state);
+    assert!(
+        state.line[0].hp < hp_before,
+        "an unstunned unit attacks on the first tick"
+    );
+}
+
+fn map_rule_state(difficulty: Difficulty) -> EpisodeState {
+    let mut config = EpisodeConfig::golden(500);
+    // `golden()` replays the oracle's known deviations; these tests pin the map rule.
+    config.oracle_compat = false;
+    config.difficulty = difficulty;
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state
+}
+
+#[test]
+fn oracle_compat_keeps_the_oracles_32_second_clock() {
+    let golden = EpisodeConfig::golden(500);
+    assert!(golden.oracle_compat);
+    assert_eq!(golden.round_seconds(1), 32, "ordr/rules.py:round_seconds");
+    let map_config = EpisodeConfig::default();
+    assert!(!map_config.oracle_compat);
+    assert_eq!(map_config.round_seconds(1), 35, "integer Gv=35 :639");
+    assert_eq!(map_config.round_seconds(49), 35);
+    assert_eq!(map_config.round_seconds(50), 60, "boss round :15418");
+    assert_eq!(map_config.round_seconds(51), 32, "set Gv=32 :19881");
+}
+
+#[test]
+fn boss_surviving_its_round_ends_the_run() {
+    // `Vfo` :31503-:31515: a boss round that ends with `Ct != 0` eliminates the player.
+    let mut state = map_rule_state(Difficulty::Easy);
+    state.round = 10;
+    let mut combat = RoundCombat::new(&mut state);
+    let boss = combat.boss_raw.clone().expect("round 10 is a boss round");
+    state.line.push(LaneRow {
+        hp: 1.0,
+        armor: 0.0,
+        speed: 1,
+        position: 0.0,
+        boss_raw: Some(boss),
+        a11s: 21,
+        a9a1: 1,
+        a04m: 0,
+        a11y: Default::default(),
+        max_hp: 0.0,
+        sid: 0,
+    });
+    combat.loop_done = true;
+    combat.finish(&mut state);
+    assert!(combat.boss_timeout);
+    assert!(state.lost, "a live boss at round end is a defeat");
+
+    // Killing it (`Ct` back to 0, :74252) leaves the run alive.
+    let mut state = map_rule_state(Difficulty::Easy);
+    state.round = 10;
+    let mut combat = RoundCombat::new(&mut state);
+    assert!(combat.boss_raw.is_some());
+    combat.loop_done = true;
+    combat.finish(&mut state);
+    assert!(!combat.boss_timeout);
+    assert!(!state.lost);
+}
+
+#[test]
+fn round_35_deadline_eliminates_hard_and_up_only() {
+    // `o0o` `ffo==35` (:62253-:62302), thresholds :62255/:62267/:62279/:62291.
+    for (difficulty, threshold) in [
+        (Difficulty::Hard, 9),
+        (Difficulty::Hell, 11),
+        (Difficulty::God, 12),
+        (Difficulty::Nightmare, 13),
+    ] {
+        let mut state = map_rule_state(difficulty);
+        state.config.story_track = "cited-route".to_owned();
+        state.round = 35;
+        state.story_rv = threshold;
+        advance_end(&mut state);
+        assert!(state.lost, "{difficulty:?}: rv<= {threshold} at round 35");
+
+        let mut state = map_rule_state(difficulty);
+        state.config.story_track = "cited-route".to_owned();
+        state.round = 35;
+        state.story_rv = threshold + 1;
+        advance_end(&mut state);
+        assert!(
+            !state.lost,
+            "{difficulty:?}: rv above the threshold survives"
+        );
+    }
+    // Easy and normal have no branch at all.
+    for difficulty in [Difficulty::Easy, Difficulty::Normal] {
+        let mut state = map_rule_state(difficulty);
+        state.config.story_track = "cited-route".to_owned();
+        state.round = 35;
+        advance_end(&mut state);
+        assert!(!state.lost, "{difficulty:?} has no round-35 branch");
+    }
+    // With the story off the deadline is inert (no stage can ever be cleared).
+    let mut state = map_rule_state(Difficulty::Nightmare);
+    state.round = 35;
+    advance_end(&mut state);
+    assert!(!state.lost, "story off: the deadline cannot fire");
+}
+
+#[test]
+fn round_50_zeroes_the_credits_on_hard_and_up() {
+    // `M0o` :19844-:19859: at Dk==50 and `gp` (Lp>=3) `set wp[u0o]=0`.
+    for difficulty in [
+        Difficulty::Hard,
+        Difficulty::Hell,
+        Difficulty::God,
+        Difficulty::Nightmare,
+    ] {
+        let mut state = map_rule_state(difficulty);
+        state.round = 49;
+        state.deaths = 20;
+        advance_end(&mut state);
+        assert_eq!(state.round, 50);
+        assert_eq!(state.deaths, 0, "{difficulty:?}: 신세계 zeroes the credits");
+    }
+    for difficulty in [Difficulty::Easy, Difficulty::Normal] {
+        let mut state = map_rule_state(difficulty);
+        state.round = 49;
+        state.deaths = 20;
+        advance_end(&mut state);
+        assert_eq!(state.deaths, 20, "{difficulty:?}: `gp` is false");
+    }
+}
+
+#[test]
+fn deaths_suffered_counts_spent_credits_across_the_reset() {
+    let mut state = map_rule_state(Difficulty::Hard);
+    state.deaths_lost = 0;
+    state.round = 49;
+    state.deaths = 20;
+    advance_end(&mut state);
+    assert_eq!(state.deaths, 0);
+    assert_eq!(state.deaths_suffered(), 0, "a reset is not a death");
+    state.deaths_lost = 4;
+    assert_eq!(state.deaths_suffered(), 4);
+    assert_eq!(state.deaths_remaining(), 0);
+}
+
+/// One lane body at `position`, one army unit, autonomous profile: the shape every aura test
+/// below needs. `item_as` is zero so the only attack-speed term is the aura sum.
+fn aura_state(unit_raw: &str) -> EpisodeState {
+    let mut state = map_rule_state(Difficulty::Easy);
+    // `map_rule_state` keeps Golden's `compat` profile; the aura consumers are autonomous-only.
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    let mut unit = state.make_unit(unit_raw);
+    unit.ready = 0.0;
+    state.army.add(unit).expect("army unit");
+    state
+}
+
+fn lane_at(state: &mut EpisodeState, position: f64) {
+    state.line.push(LaneRow {
+        hp: 1.0e12,
+        armor: 0.0,
+        speed: 0,
+        position,
+        boss_raw: None,
+        a11s: 21,
+        a9a1: 1,
+        a04m: 0,
+        a11y: Default::default(),
+        max_hp: 0.0,
+        sid: 0,
+    });
+}
+
+/// FOUNDATION checkpoint 15: `h013`'s map handler `S2o` (:27158-:27170) runs through the
+/// interpreted script on every lane attack: `Mto(1,100)<=20` on the shared `OI` stream, then
+/// `aVo(...,500.,...,ATTACK_TYPE_NORMAL,DAMAGE_TYPE_UNIVERSAL)`. Spells against the lane
+/// defence, armour ignored (universal), and no fixed `SKILL_ROWS` proc on top.
+#[test]
+fn a_ported_map_handler_damages_the_lane_through_the_interpreted_script() {
+    use crate::misc::AttackKind;
+    use crate::spell::Body;
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    state.line[0].armor = 40.0;
+    state.shared = SharedOi::new(12_345);
+    let mut replay = SharedOi::new(12_345);
+    let mut combat = RoundCombat::new(&mut state);
+    let lane_raw = map.round_unit(combat.r).expect("round unit");
+    let bonus = map.misc.damage_bonus(AttackKind::Spells, map.defense_kind(&lane_raw).expect("defence"));
+    let mut fired = 0;
+    for _ in 0..200 {
+        let mut hits = BTreeMap::new();
+        assert!(combat.spell_on_attack(&mut state, 0, Body::Lane(0), &mut hits, 0.0));
+        let expect = replay.mto(1, 100) <= 20;
+        if expect {
+            // `aVo` (:4479) draws once more: `yto(1.,1.)` (:4470) steps `OI` for its factor.
+            replay.step();
+        }
+        match hits.get(&0) {
+            Some(amount) => {
+                assert!(expect, "a hit without the map's roll");
+                assert!((amount - 500.0 * bonus).abs() < 1e-6, "{amount} vs 500 x {bonus}");
+                fired += 1;
+            }
+            None => assert!(!expect, "the map's roll fired but no hit landed"),
+        }
+    }
+    assert_eq!(state.shared, replay, "the handler draws exactly once per attack");
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+    assert_eq!(state.spell_dispatches, 200);
+    assert_eq!(state.procs, fired);
+    assert!(fired > 20 && fired < 70, "{fired}");
+}
+
+/// FOUNDATION checkpoint 16: every dispatched handler runs from `RoundCombat::tick` on a lane
+/// for 60 s of game time without a runtime fault, and the handlers that start timers or
+/// delay their damage have them fire on the game clock inside the tick.
+#[test]
+fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
+    let mut with_timers = Vec::new();
+    let mut with_buffs: Vec<(&str, String)> = Vec::new();
+    let mut residual: std::collections::BTreeMap<(String, String), u64> = std::collections::BTreeMap::new();
+    for unit in crate::spell::SAMPLED_CLEAN {
+        let mut state = aura_state(unit);
+        lane_at(&mut state, 2176.0);
+        state.shared = SharedOi::new(4_321);
+        let mut combat = RoundCombat::new(&mut state);
+        for _ in 0..600 {
+            if state.line.is_empty() {
+                lane_at(&mut state, 2176.0);
+            }
+            combat.tick(&mut state);
+        }
+        for (native, count) in &state.spell_rollbacks {
+            *residual.entry((unit.to_owned(), native.clone())).or_insert(0) += count;
+        }
+        assert!(state.spell_errors.is_empty(), "{unit}: {:?}", state.spell_errors);
+        // `h07G` never attacks a row at this distance, so it never dispatches here.
+        assert_eq!(state.spell_dispatches == 0, unit == "h07G", "{unit}");
+        if state.spell_timer_fires > 0 {
+            with_timers.push(unit);
+        }
+        if !state.spell_buffs.is_empty() {
+            let kinds: BTreeSet<String> = state.spell_buffs.values().flat_map(|m| m.iter().map(|(id, b)| format!("{}:{:?}", crate::spell::rawcode(*id), b.kind))).collect();
+            with_buffs.push((unit, kinds.into_iter().collect::<Vec<_>>().join(",")));
+        }
+    }
+    // FOUNDATION checkpoint 30: the dispatched set is a 400-dispatch *sample* (two targets, four
+    // mana configurations, 30 s of timers each); the 600-tick run here reaches deeper into one
+    // machine than the sample does. Every rollback is recorded
+    // (`EpisodeState::spell_rollbacks`), never silently dropped, and which ones remain is pinned
+    // exactly - so a new one cannot appear unnoticed. `h0A1` (`Wmt` :32380) is the one: it writes
+    // `A04Q` on a body that is not the stage (the row is the stage's damage-taken ability: on
+    // another body it is only a marker level, and the port refuses it there) and gives a dummy an
+    // `A141` base the port does not model.
+    // FOUNDATION checkpoint 31: `A141` is an `AOae` row, so a dummy may now carry it and
+    // `h0A1`'s timer no longer rolls back there; the write it still cannot make is `A04Q` on a
+    // body that is not the stage (a row whose `Def5` this batch did not take up), 44 of the
+    // 600 ticks instead of 56.
+    // FOUNDATION checkpoint 37: `h0A1`'s 44 `A04Q` rollbacks are gone - the row is admitted on a
+    // world body now and its `Def5` is a term of the lane's damage. The 600-tick run reaches two
+    // different ones instead: `h0AD` (`pko` :64648), whose machine gets through its `A04O` write
+    // to `IssueTargetOrder(Mo,"innerfire",u)` (`:12079`) on an `Ainf` row the port refuses at the
+    // order, and `h0CB` (`vFo` :73681), whose dash machine ends by killing the body it moved
+    // (`KillUnit` of a world unit) - a death the port has no army path for.
+    let expected: std::collections::BTreeMap<(String, String), u64> = [
+        (("h0AD".to_owned(), "IssueTargetOrder innerfire on an ability the port does not model".to_owned()), 45),
+        (("h0CB".to_owned(), "KillUnit of a world unit".to_owned()), 290),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(residual, expected, "every dispatched handler's remaining rollbacks, pinned");
+    // `h01T`/`h033`/`h071`/`h09K`/`h09L` start timers or delay point damage; checkpoint 17
+    // adds `h0CF`; checkpoint 18 (hero pools, sound presentation, `GetLocalPlayer`, start
+    // locations) adds `H08W`, `h03J`, `h05S`, `h05V`; checkpoint 22 (unit events, body state,
+    // `umvs`) dispatches 19 more handlers and the ones that run a timer on this lane are
+    // `h01Y`, `h02Q`, `h02T`, `h02X`, `h02Y`, `h03S`, `h043`, `h04U`, `h077`, `h07I`, `h07R`,
+    // `h08I`, `h0BI`, `h0BQ`, `h0C8`, `h0CP`; checkpoint 23 (the trigger object, ownership) adds
+    // `H0BV`, `h09Q` and `h0CM`. Checkpoint 28 adds the two handlers the `MathRound` tie
+    // finishes - `H05N` and `H0A5`, one `lWF` :58764 body - which dispatch on this lane and
+    // start their own timers. Checkpoint 29 adds `h012`, `h058`, `h07Z` (their only stop was a
+    // body's `BlzPauseUnitEx`, now accepted), `h07J` (an `A11S` level write) and `h0BF`.
+    // 78 of the 148 dispatch and start a timer on this lane (FOUNDATION checkpoint 30: the
+    // inferno and level-row handlers are most of the 41 new ones); checkpoint 31 adds the five
+    // it finishes - `h02E` (the `stop` order), `h03B` and `h09M`/`h0CE` (an `AOae` aura row) and
+    // `h03Z` - of which four start a timer here, for 82 of the 153. Checkpoint 32 adds the five
+    // of its thirteen that reach a timer on this lane - `H095` (`Eht` :10670, the flying dummy's
+    // 60-unit test) and the hero-bonus readers `H09A`/`H0AY`, `H09D`, `H09E` and `H0AE`, plus
+    // `h05I`/`h0A6`/`h0BC` from the `e01J` creation - for 91 of the 166. Checkpoint 33 adds
+    // `h0AC` (its `SetPlayerState` reward runs on a timer), for 92 of the 168. Checkpoint 34
+    // adds the nine it finishes - `H08J`/`H0B5` (the stat-free `e0EB` kit), `H0B2`/`H0B3` (the
+    // parent `spd` row behind `GetUnitMoveSpeed`), `H0B4` (the stat-free `e0N6`/`e0N0` kits),
+    // `H0BL`/`H0BO` (the null charge of the `on` counter), `h04F` (the stat-free `e0HQ` kit)
+    // and `h04Q` (the null charge of the `st` counter) - and every one of the nine starts a
+    // timer on this lane, for 101 of the 177. Checkpoint 35 adds the two the `AHtb`
+    // `thunderbolt` cast finishes - `h01X` and `h02F`, each ordering an `e01J`/`e01T` dummy's
+    // bolt at the row - and both start a timer, for 103 of the 179. Checkpoint 36 adds the three
+    // of its four that start a timer here - `H08X` (a body's `SetUnitFacingTimed`), `h09R` and
+    // `h0CJ` (the null-location creation; `H09C`, the same native's other site, runs no timer on
+    // this lane) - for 106 of the 183. Checkpoint 37 adds nine: `h057` (the bone-look pair),
+    // `h05E`/`h07M`/`h0AD`/`h0BW` (the `A04Q`/`A04O` writes), `h09N`/`h09W`/`h0A2` (a body's
+    // move) and `h0CB` (the move and then the immediate turn), for 115 of the 194; `h031` and
+    // `h03X`, the other two the `A04Q` write finishes, run no timer on this lane.
+    assert_eq!(
+        with_timers,
+        [
+            "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AE",
+            "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
+            "h01T", "h01X", "h01Y", "h02E", "h02F", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043",
+            "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
+            "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
+            "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CB",
+            "h0CD", "h0CE", "h0CF", "h0CJ", "h0CK", "h0CM", "h0CP",
+        ]
+    );
+    // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
+    // `h02O` (`kEt` :56457) and `h02S` have an `e03V`-style kit dummy bolt the row (`Awfb`,
+    // no `abuf`: an unnamed stun).
+    let stun = "\0\0\0\0:Stun".to_owned();
+    // Checkpoint 18: `h05G` and `h072` reach their `h04V` (`hhou`, attacks off) dummies: an
+    // unnamed `Awfb` stun and an `Aslo` slow. Checkpoint 22 adds `h07I` (`B05S` bloodlust) and
+    // `h08I` (`B06O` frost armor, `Ufa2` 0 armour - the map's row carries no armour term).
+    // Checkpoint 25 adds `H0CL` (`wLo` :74791) and `h00U` (`vmo` :74266): both cast bloodlust by
+    // id (`IssueTargetOrderById(dummy,OrderId("bloodlust"),target)`), which the order-id arms
+    // only decode once the script's own literals are in the table. `H0CL`'s row carries
+    // `Blo1` 0 (a bloodlust whose only content is the buff) and `h00U`'s 3.6. Checkpoint 28 adds
+    // `H05N`/`H0A5` (`lWF` :58764), the two the `MathRound` tie finishes: they reach an `Awfb`
+    // row with no `abuf`, i.e. the unnamed stun the port already models. Checkpoint 31 adds the
+    // five it finishes: `h02E` (`Mjo` :20743) reaches an unnamed stun, `h03Z` (`tht` :70912) the
+    // same, `h03B` (`CBt` :7739) a `Bslo` slow beside its `A06N` aura, and `h09M` (`t1o`
+    // :70129) / `h0CE` (`F1o` :11114) a `B07E` frost armour beside `A109`, for 60 of the 153.
+    // Checkpoint 32 adds nine: `H09A`/`H0AY`/`H09D`/`H09E` reach a `Bslo` slow (the two `XOo`
+    // bodies 0.5, `vat`/`Qat` 2.5), `H095` an unnamed stun, `h03Y`/`h076` an unnamed stun,
+    // `h05I` a `Bslo` slow and `h0BC` an unnamed stun, for 69 of the 166. Checkpoint 33 adds
+    // `H08Z`, whose dummy's `A0UE` `AHtb` row is ordered at a body for an unnamed stun, for 70
+    // of the 168; `h0AC`'s own reward is beside it, a `B02X` bloodlust. Checkpoint 34 adds
+    // nine: `H08J`/`H0B3`/`H0B4`/`H0B5` reach an unnamed stun, `H0B2` the same beside a `B08I`
+    // frost armour, `H0BL`/`H0BO` a `Bslo` slow (0.25), `h04F` the unnamed stun beside a `B08G`
+    // frost armour, and `h04Q` a `B05Y` bloodlust (1.75) - for 80 of the 177. Checkpoint 35 adds
+    // `h01X` and `h02F`: each reaches the unnamed stun its `AHtb` bolt lands on the row, for 82
+    // of the 179. Checkpoint 36 adds `h0CJ`, whose `S8o` body - once the null-location creation
+    // stops rolling it back - casts its `B09B` frost armour on the row, for 83 of the 183.
+    // Checkpoint 37 adds eight: `h031`/`h07M`/`h09W`/`h0A2`/`h0AD`/`h0BW` reach an unnamed stun,
+    // `h03X` a `Bslo` slow (0.3) and `h057` an unnamed stun beside a `B03P` frost armour, for 91
+    // of the 194 (`h09N`, `h05E` and `h0CB` land no buff on this lane).
+    assert_eq!(
+        with_buffs,
+        [
+            ("H05N", stun.clone()),
+            ("H08E", stun.clone()),
+            ("H08J", stun.clone()),
+            ("H08Z", stun.clone()),
+            ("H095", stun.clone()),
+            ("H097", stun.clone()),
+            ("H098", stun.clone()),
+            ("H09A", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+            ("H09D", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
+            ("H09E", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
+            ("H09G", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+            ("H09H", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+            ("H09I", "B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
+            ("H0A5", stun.clone()),
+            ("H0AY", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+            ("H0B1", stun.clone()),
+            ("H0B2", "\0\0\0\0:Stun,B08I:FrostArmor { armor: 0.0 }".to_owned()),
+            ("H0B3", stun.clone()),
+            ("H0B4", stun.clone()),
+            ("H0B5", stun.clone()),
+            ("H0BD", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+            ("H0BE", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+            ("H0BK", "\0\0\0\0:Stun,B06C:Bloodlust { attack_speed: -2.25 }".to_owned()),
+            ("H0BL", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
+            ("H0BO", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
+            ("H0BX", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
+            ("H0BY", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
+            ("H0BZ", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+            ("H0C0", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+            ("H0CL", "B09H:Bloodlust { attack_speed: 0.0 }".to_owned()),
+            ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
+            ("h01Q", stun.clone()),
+            ("h01V", stun.clone()),
+            ("h01X", stun.clone()),
+            ("h02A", stun.clone()),
+            ("h02B", stun.clone()),
+            ("h02C", stun.clone()),
+            ("h02E", stun.clone()),
+            ("h02F", stun.clone()),
+            ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
+            ("h02O", stun.clone()),
+            ("h02S", stun.clone()),
+            ("h02W", stun.clone()),
+            ("h02Z", stun.clone()),
+            ("h030", stun.clone()),
+            ("h031", stun.clone()),
+            ("h032", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
+            ("h035", stun.clone()),
+            ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
+            ("h03L", stun.clone()),
+            ("h03O", stun.clone()),
+            ("h03V", stun.clone()),
+            ("h03X", "Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
+            ("h03Y", stun.clone()),
+            ("h03Z", stun.clone()),
+            ("h041", stun.clone()),
+            ("h047", stun.clone()),
+            ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
+            ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
+            ("h057", "\0\0\0\0:Stun,B03P:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+            ("h05F", stun.clone()),
+            ("h05G", stun.clone()),
+            ("h05I", "Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+            ("h06U", "\0\0\0\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
+            ("h06V", stun.clone()),
+            ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
+            ("h076", stun.clone()),
+            ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
+            ("h07M", stun.clone()),
+            ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h09M", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h09U", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+            ("h09W", stun.clone()),
+            ("h09Y", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
+            ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
+            ("h0A2", stun.clone()),
+            ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h0AC", "B02X:Bloodlust { attack_speed: 5.0 }".to_owned()),
+            ("h0AD", stun.clone()),
+            ("h0BB", stun.clone()),
+            ("h0BC", stun.clone()),
+            ("h0BM", stun.clone()),
+            ("h0BW", stun.clone()),
+            ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+            ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h0CJ", "B09B:FrostArmor { armor: 0.0 }".to_owned()),
+        ]
+    );
+}
+
+/// FOUNDATION checkpoint 27: a live `metamorphosis` form is what the layer sees of the body -
+/// the form's own type id and its own `uabi` - for as long as the row's `ahdu` says. `A0ON`
+/// swaps `H091` and `H0B6`, both of which carry the row itself.
+#[test]
+fn a_morph_presents_its_form_to_the_spell_layer() {
+    use crate::spell::{body_key, type_id, Body, MorphForm};
+    let mut state = aura_state("H091");
+    lane_at(&mut state, 2176.0);
+    let key = body_key(Body::Army(state.army.units[0].uid));
+    state.spell_morphs.insert(key, MorphForm { type_id: type_id("H0B6"), back_to: type_id("H091"), until: Some(100.0) });
+    let combat = RoundCombat::new(&mut state);
+    let layer = state.map.spell_layer().expect("layer");
+    let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+    assert_eq!(units[0].type_id, type_id("H0B6"), "the form is the body's type");
+    assert_eq!(units[0].abilities.get(&type_id("A0ON")), Some(&1), "the form's own uabi");
+    assert_eq!(state.spell_morph_raw(key, "H091", 10.0), "H0B6");
+    // Past the row's `ahdu` the body is its own type again, and the presentation follows.
+    assert_eq!(state.spell_morph_raw(key, "H091", 100.0), "H091");
+    let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 100.0);
+    assert_eq!(units[0].type_id, type_id("H091"));
+}
+
+/// FOUNDATION checkpoint 37: the two episode-side numbers this checkpoint adds. An army body's
+/// `SetUnitX`/`SetUnitY` moves its own station, so the next dispatch presents (and reads) it
+/// where the script put it; a lane row's `A04N`/`A04O` ladder joins its armour and its `A04Q`
+/// level scales a spells/magic hit by the same `Def5` column the stage body uses.
+#[test]
+fn a_moved_body_and_a_lane_rows_ladders_reach_the_episode() {
+    use crate::spell::{body_key, lane_key, Effect, Body, A04N, A04O};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let layer = state.map.spell_layer().expect("layer");
+    let uid = state.army.units[0].uid;
+    let key = body_key(Body::Army(uid));
+    // A move lands on the unit's own station, which is what `spell_world` presents.
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Position { target: Body::Army(uid), key, x: -3100.0, y: 77.0 }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    assert_eq!(state.army.units[0].position, (-3100.0, 77.0));
+    let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+    assert_eq!((units[0].x, units[0].y), (-3100.0, 77.0), "the presentation follows the station");
+    // A lane row's armour ladders: `A04N` -3 a level, `A04O` -70 at level 2.
+    let lane = lane_key(0, state.line[0].sid);
+    // `DAMAGE_TYPE_NORMAL` (4) is the one type armour reduces.
+    let hit = || vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 0, damage: 4 }];
+    let mut plain = BTreeMap::new();
+    combat.spell_apply(&mut state, hit(), &mut plain, 10.0, "test", None);
+    for (ability, level) in [(A04N, 2), (A04O, 2)] {
+        combat.spell_apply(
+            &mut state,
+            vec![Effect::Level { target: Body::Lane(0), key: lane, ability, level }],
+            &mut BTreeMap::new(),
+            10.0,
+            "test",
+            None,
+        );
+    }
+    let mut stacked = BTreeMap::new();
+    combat.spell_apply(&mut state, hit(), &mut stacked, 10.0, "test", None);
+    assert!(stacked[&0] > plain[&0], "-73 armour takes more: {:?} vs {:?}", plain, stacked);
+    // `A04Q` at level 1 is `Def5` 0.75 for a spells hit (attack type 0) and `Def1` 1.0 for a
+    // piercing one (attack type 2).
+    let mut spell = BTreeMap::new();
+    combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 0, damage: 0 }], &mut spell, 10.0, "test", None);
+    let mut pierce = BTreeMap::new();
+    combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 2, damage: 0 }], &mut pierce, 10.0, "test", None);
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Level { target: Body::Lane(0), key: lane, ability: crate::spell::A04Q, level: 1 }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    let mut spell_q = BTreeMap::new();
+    combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 0, damage: 0 }], &mut spell_q, 10.0, "test", None);
+    let mut pierce_q = BTreeMap::new();
+    combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 100000.0, attack: 2, damage: 0 }], &mut pierce_q, 10.0, "test", None);
+    assert!((spell_q[&0] - spell[&0] * 0.75).abs() < 1e-3, "Def5 0.75 at level 1: {:?} vs {:?}", spell, spell_q);
+    assert_eq!(pierce_q[&0], pierce[&0], "Def1 is 1.0 at every level");
+}
+
+/// FOUNDATION checkpoint 31: the two numbers this checkpoint adds reach the episode. A body's
+/// `berserk` buff raises the spell damage it takes (the `bsk3` term), and a script dummy's
+/// `AOae` row is an area the lane walk reads at the dummy's own point for its timed life.
+#[test]
+fn a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode() {
+    use crate::spell::{lane_key, type_id, AuraSource, Body, Buff, BuffKind, Effect};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let key = lane_key(0, state.line[0].sid);
+    let hit = || vec![Effect::Damage { target: Body::Lane(0), amount: 1000.0, attack: 0, damage: 0 }];
+    let mut plain = BTreeMap::new();
+    combat.spell_apply(&mut state, hit(), &mut plain, 10.0, "test", None);
+    assert!(plain[&0] > 0.0, "a plain hit lands something to compare with");
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Buff {
+            target: Body::Lane(0),
+            key,
+            id: type_id("B06J"),
+            buff: Buff { kind: BuffKind::Berserk { damage_taken: 0.1 }, level: 1, from: 10.0, until: 310.0 },
+        }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    let mut berserked = BTreeMap::new();
+    combat.spell_apply(&mut state, hit(), &mut berserked, 10.0, "test", None);
+    // `damage_taken` is an f32, so the factor is 0.1 as the engine would hold it; compare
+    // against the same f32 value rather than a decimal literal.
+    assert!((berserked[&0] - plain[&0] * (1.0 + f64::from(0.1f32))).abs() < 1e-6, "{:?} vs {:?}", plain, berserked);
+    assert!((state.spell_damage_increase(key, 10.0) - f64::from(0.1f32)).abs() < 1e-9);
+    // Past the buff's expiry the hit is the plain one again.
+    let mut expired = BTreeMap::new();
+    combat.spell_apply(&mut state, hit(), &mut expired, 400.0, "test", None);
+    assert!((expired[&0] - plain[&0]).abs() < 1e-6);
+    // The aura: a dummy's area around (1500, 3000) with an 800 radius, alive for 2 s.
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Aura {
+            unit: 7,
+            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, until: 12.0 },
+        }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    assert!((state.spell_aura_move(1500.0, 3500.0, 10.0) + 0.1).abs() < 1e-9, "inside the radius");
+    assert_eq!(state.spell_aura_move(3000.0, 3500.0, 10.0), 0.0, "outside it");
+    assert_eq!(state.spell_aura_move(1500.0, 3500.0, 12.5), 0.0, "past the dummy's timed life");
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// FOUNDATION checkpoint 28: `SetUnitPropWindow` is a body's own state, so the write has to
+/// outlive the dispatch that made it. The map's eight write sites are its busy flag
+/// (`SetUnitPropWindowBJ(u,64.)` beside `GetUnitPropWindow(u)*bj_RADTODEG != 64.`), and the guard
+/// that matters is the *next* attack's, i.e. a later dispatch over a freshly built world.
+#[test]
+fn a_prop_window_write_survives_into_the_next_attack() {
+    use crate::spell::{lane_key, Body, Effect};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let layer = state.map.spell_layer().expect("layer");
+    let key = lane_key(0, state.line[0].sid);
+    let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+    let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+    assert_eq!(row.prop_window, Some(65.0f32.to_radians()), "a fresh row stands in its own `uprw`");
+    let mut lane = BTreeMap::new();
+    let busy = 64f32.to_radians();
+    combat.spell_apply(&mut state, vec![Effect::PropWindow { target: Body::Lane(0), key, value: busy }], &mut lane, 10.0, "test", None);
+    let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 40.0);
+    let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+    assert_eq!(row.prop_window, Some(busy), "the next attack's guard reads the write");
+    let army = units.iter().find(|u| matches!(u.body, Body::Army(_))).expect("army body");
+    assert_eq!(army.prop_window, Some(60.0f32.to_radians()), "and no other body follows it");
+    assert_eq!(state.spell_prop_windows.len(), 1);
+}
+
+/// FOUNDATION checkpoint 29: an ability level a dispatch writes on a world body belongs to the
+/// body, so the *next* attack's world has to present it. `A11S` is the case that matters: the
+/// row is stamped with it at round start (`:57269`) and `damage_scale` = `0.79+0.01*level` is
+/// the damage the row takes, so `qEt`'s stack (`:13056`) is a modelled engine effect, not just a
+/// counter; `A04P` is a counter the script reads back (`GetUnitAbilityLevel(HXt,$41303450)-1==40`
+/// in `Fgt` `:12605`) and whose own armour ladder this checkpoint does not apply (a residual).
+#[test]
+fn an_ability_level_write_survives_into_the_next_attack() {
+    use crate::spell::{lane_key, type_id, Body, Effect};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let layer = state.map.spell_layer().expect("layer");
+    let key = lane_key(0, state.line[0].sid);
+    let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+    let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+    assert_eq!(row.abilities.get(&type_id("A11S")), Some(&21), "the round's own stamp");
+    assert!(!row.abilities.contains_key(&type_id("A04P")));
+    let mut lane = BTreeMap::new();
+    combat.spell_apply(
+        &mut state,
+        vec![
+            Effect::Level { target: Body::Lane(0), key, ability: crate::spell::A11S, level: 31 },
+            Effect::Level { target: Body::Lane(0), key, ability: crate::spell::A04P, level: 41 },
+        ],
+        &mut lane,
+        10.0,
+        "test",
+        None,
+    );
+    assert!(lane.is_empty() && state.spell_errors.is_empty());
+    assert_eq!(state.line[0].a11s, 31, "the stack lands on the row the lane model reads");
+    let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 40.0);
+    let row = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+    assert_eq!(row.abilities.get(&type_id("A11S")), Some(&31), "the next attack reads the new level");
+    assert_eq!(row.abilities.get(&type_id("A04P")), Some(&41));
+    // The body the write did not name keeps its own level.
+    let other = units.iter().find(|u| u.body == Body::Lane(1));
+    if let Some(other) = other {
+        assert_eq!(other.abilities.get(&type_id("A11S")), Some(&21));
+    }
+}
+
+/// FOUNDATION checkpoint 17: a dummy `firebolt` stun on a lane row stops its walk until it
+/// expires, and `UnitRemoveBuffs(u, false, true)` (the A11Y `N3o` strip, `:21005`) lifts it.
+#[test]
+fn a_negative_buff_strip_lifts_a_lane_stun() {
+    use crate::spell::{lane_key, Body, Buff, BuffKind, Effect};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let key = lane_key(0, state.line[0].sid);
+    // A bolt that left at 10 s and lands at 10.5 s.
+    let stun = Buff { kind: BuffKind::Stun, level: 1, from: 10.5, until: 50.0 };
+    let mut lane = BTreeMap::new();
+    combat.spell_apply(&mut state, vec![Effect::Buff { target: Body::Lane(0), key, id: 0, buff: stun }], &mut lane, 10.0, "test", None);
+    assert!(!state.spell_stunned(key, 10.2), "still in flight");
+    assert!(state.spell_stunned(key, 20.0) && !state.spell_stunned(key, 50.0));
+    state.line[0].a11y.stunned_until = 500.0;
+    combat.spell_apply(&mut state, vec![Effect::Unbuff { target: Body::Lane(0), key, positive: false, negative: true }], &mut lane, 20.0, "test", None);
+    assert!(!state.spell_stunned(key, 20.0) && !state.line[0].a11y.stunned(20.0));
+    assert!(state.spell_buffs_now(key, 20.0).is_empty());
+    assert!(lane.is_empty() && state.spell_errors.is_empty());
+}
+
+/// FOUNDATION checkpoint 17: `nmF` (`:62035-:62045`, `h02G`) creates an `h0F5` at the attacker,
+/// adds `A0F1` (`Ablo`, `Blo1` 4, `Blo2` 0, `adur` 3, `aran` 9999, `amcs` 0, buff `B02H`) and
+/// orders `bloodlust` on the attacker on `Mto(1,100) <= 10`. The dummy's owner `go` =
+/// `Player(4)` is allied to the user after `koo`, so the `friend` target passes; the buff lands
+/// for 3 s and its +400% holds the summed bonus to the engine's cap of +4 (x5 attack rate).
+#[test]
+fn a_dummy_bloodlust_lands_on_the_attacker_and_speeds_its_attacks() {
+    use crate::spell::{body_key, rawcode, Body, BuffKind};
+    let mut state = aura_state("h02G");
+    lane_at(&mut state, 2176.0);
+    state.shared = SharedOi::new(4_321);
+    let mut combat = RoundCombat::new(&mut state);
+    for _ in 0..600 {
+        if state.line.is_empty() {
+            lane_at(&mut state, 2176.0);
+        }
+        combat.tick(&mut state);
+        if !state.spell_buffs.is_empty() {
+            break;
+        }
+    }
+    let uid = state.army.units[0].uid;
+    let (id, buff) = state.spell_buffs[&body_key(Body::Army(uid))].iter().next().map(|(i, b)| (*i, *b)).expect("a buff");
+    assert_eq!(rawcode(id), "B02H");
+    assert_eq!(buff.kind, BuffKind::Bloodlust { attack_speed: 4.0 });
+    let landed = buff.until - 3.0;
+    assert_eq!(state.spell_attack_speed(uid, landed), 4.0);
+    assert_eq!(state.spell_attack_speed(uid, buff.until), 0.0);
+    let unit = &state.army.units[0];
+    assert!(!unit.has_ability("A0IW") && !unit.has_ability("A0VI") && !unit.has_ability("A0QF"));
+    assert!((attack_interval(unit, 1.0, 0.0, 0.0, 4.0, true) - 0.2).abs() < 1e-12);
+    assert!((attack_interval(unit, 1.0, 0.5, 0.0, 4.0, true) - 0.2).abs() < 1e-12, "capped at +4");
+    assert!((attack_interval(unit, 1.0, 0.5, 0.0, 0.0, true) - 1.0 / 1.5).abs() < 1e-12);
+}
+
+/// The same handler runs from `RoundCombat::tick` in the autonomous profile, and never in
+/// `compat` (Golden fixtures keep the fixed proc rows).
+#[test]
+fn the_lane_tick_dispatches_the_handler_only_in_the_autonomous_profile() {
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    state.shared = SharedOi::new(99);
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    assert!(state.army.units[0].ready > 0.0, "the unit attacked");
+    assert_eq!(state.spell_dispatches, 1);
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+
+    let mut compat = aura_state("h013");
+    compat.config.profile = "compat".to_owned();
+    lane_at(&mut compat, 2176.0);
+    compat.shared = SharedOi::new(99);
+    let mut combat = RoundCombat::new(&mut compat);
+    combat.tick(&mut compat);
+    assert_eq!(compat.spell_dispatches, 0);
+}
+
+/// `ILt` (:85270-:85282) registers the attack event for `Player(5)` too, and `Z7F` (:34048)
+/// creates the stage as `Player(5)`: attacking the stage runs the same handler, and its
+/// spells-type damage arrives as magic, so `A04Q`'s `Def5` scales it (`damage_story_at`).
+#[test]
+fn a_ported_map_handler_hits_the_player_five_stage_through_def5() {
+    use crate::misc::AttackKind;
+    use crate::spell::Body;
+    let map = MapData::global().expect("map");
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    let unit = state.make_unit("h013");
+    state.army.add(unit).expect("army unit");
+    assert!(state.story_enabled() && state.story_pending < 0, "stage {} pending {}", state.story_stage, state.story_pending);
+    let stage = state.story_stage as usize;
+    state.story_hp = 1.0e12;
+    state.shared = SharedOi::new(777);
+    let mut replay = SharedOi::new(777);
+    let raw = crate::story::STAGES[stage].unit;
+    let bonus = map.misc.damage_bonus(AttackKind::Spells, map.defense_kind(raw).expect("defence"));
+    let mut combat = RoundCombat::new(&mut state);
+    let mut fired = 0;
+    for _ in 0..100 {
+        let before = state.story_hp;
+        let mut magic = state.clone();
+        magic.damage_story_at(500.0 * bonus, IncomingAttack::Magic, 0.0);
+        let mut other = state.clone();
+        other.damage_story_at(500.0 * bonus, IncomingAttack::Other, 0.0);
+        assert!((magic.story_hp - other.story_hp).abs() > 1e-6, "Def5 must matter here");
+        let mut lane = BTreeMap::new();
+        assert!(combat.spell_on_attack(&mut state, 0, Body::Stage, &mut lane, 0.0));
+        assert!(lane.is_empty());
+        if replay.mto(1, 100) <= 20 {
+            replay.step();
+            assert!((state.story_hp - magic.story_hp).abs() < 1e-3, "{} vs {} (other {})", state.story_hp, magic.story_hp, other.story_hp);
+            fired += 1;
+        } else {
+            assert_eq!(state.story_hp, before);
+        }
+    }
+    assert_eq!(state.shared, replay);
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+    assert!(fired > 5, "{fired}");
+}
+
+/// A0IW (`AIsx`, `Isx1@1` 0.25) is an attack-speed item row: a carrier spends `cd / 1.25`.
+/// FOUNDATION checkpoint 30 moved this claim here from
+/// `scenarios::a0ii::a0vq_adds_its_25000_attack_and_a0iw_adds_25_percent_attack_speed`, whose
+/// whole-round hit count stopped isolating the attack clock once the map's own on-attack handler
+/// for `h05C` runs (`xQo` :76893: `UnitDamagePointLoc` 250000 in 650, plus the delayed `IHo`) and
+/// its damage lands in the same `combat_log`.
+#[test]
+fn an_a0iw_carrier_spends_a_quarter_shorter_cooldown() {
+    let mut plain = aura_state("h003");
+    lane_at(&mut plain, 2176.0);
+    let mut plain_combat = RoundCombat::new(&mut plain);
+    plain_combat.tick(&mut plain);
+    let base_ready = plain.army.units[0].ready;
+
+    let mut hasted = aura_state("h003");
+    hasted.army.units[0].abilities.insert("A0IW".to_owned());
+    lane_at(&mut hasted, 2176.0);
+    let mut hasted_combat = RoundCombat::new(&mut hasted);
+    hasted_combat.tick(&mut hasted);
+    let hasted_ready = hasted.army.units[0].ready;
+
+    let cd = hasted.army.units[0].cd;
+    assert!(base_ready > 0.0 && hasted_ready > 0.0, "both must attack");
+    assert!((base_ready - cd).abs() < 1e-9, "no A0IW: {base_ready} == cd {cd}");
+    assert!((hasted_ready - cd / 1.25).abs() < 1e-6, "A0IW: {hasted_ready} == cd/1.25 {}", cd / 1.25);
+}
+
+/// `AOae` `Oae2` +0.3 (A0KT): a faster attacker spends a smaller cooldown.
+#[test]
+fn one_piece_attack_speed_aura_shortens_the_attack_interval() {
+    let mut plain = aura_state("h003");
+    lane_at(&mut plain, 2176.0);
+    let mut plain_combat = RoundCombat::new(&mut plain);
+    plain_combat.tick(&mut plain);
+    let base_ready = plain.army.units[0].ready;
+
+    let mut hasted = aura_state("h003");
+    lane_at(&mut hasted, 2176.0);
+    hasted.apply_one_piece_auras();
+    let mut hasted_combat = RoundCombat::new(&mut hasted);
+    hasted_combat.tick(&mut hasted);
+    let hasted_ready = hasted.army.units[0].ready;
+
+    let cd = hasted.army.units[0].cd;
+    assert!(base_ready > 0.0, "the unit attacked and spent its cooldown");
+    assert!(
+        hasted_ready < base_ready,
+        "A0KT +0.3 attacks per second must shrink the cooldown: {hasted_ready} < {base_ready}"
+    );
+    // h003 carries no A0IW/A0VI/A0QF, so the autonomous interval is `cd / 1.3` with A0KT and
+    // `cd / 1.0` without it; both A0KR and A0KS contribute no attack-speed term.
+    assert!(
+        (base_ready - cd).abs() < 1e-9,
+        "no aura: {base_ready} == cd {cd}"
+    );
+    assert!(
+        (hasted_ready - cd / 1.3).abs() < 1e-7,
+        "+0.3: {hasted_ready} == cd/1.3"
+    );
+}
+
+/// A0KS (`AOae`, `Oae1` -0.3) is an enemy MOVEMENT slow, not an attack-speed row: the port has
+/// no enemy attack clock, so it must leave the attacker's interval alone. Its consumer is the
+/// lane body's step (`a0ks_slows_lane_bodies_inside_its_radius` below).
+#[test]
+fn one_piece_enemy_slow_aura_does_not_touch_the_attack_interval() {
+    let map = map();
+    let (extent, radius) = map
+        .aura_ext_rows
+        .get("A0KS")
+        .copied()
+        .expect("A0KS is an AOae row in war3map.w3a");
+    assert!(
+        (extent.movement_speed + 0.3).abs() < 1e-7,
+        "Oae1@1 is -0.3 (f32 in w3a): {}",
+        extent.movement_speed
+    );
+    assert_eq!(extent.attack_speed, 0.0, "A0KS Oae2@1 is zero");
+    assert_eq!(extent.damage_taken, 0.0, "A0KS is not an ACac row");
+    assert_eq!(radius, 1850.0, "aare@1");
+
+    let mut state = aura_state("h003");
+    lane_at(&mut state, 2176.0);
+    state.apply_one_piece_auras();
+    let mut combat = RoundCombat::new(&mut state);
+    let cd = state.army.units[0].cd;
+    combat.tick(&mut state);
+    // A0KT's +0.3 is the only attack-speed term in the One Piece set.
+    assert!(
+        (state.army.units[0].ready - cd / 1.3).abs() < 1e-7,
+        "A0KS must not add an attack-speed term: {}",
+        state.army.units[0].ready
+    );
+}
+
+/// One lane body with a live speed, for the `A0KS` movement-slow tests. `lane_at` above pins
+/// speed 0 because the aura tests only need a stationary target.
+fn moving_lane_at(state: &mut EpisodeState, position: f64, speed: i64) {
+    state.line.push(LaneRow {
+        hp: 1.0e12,
+        armor: 0.0,
+        speed,
+        position,
+        boss_raw: None,
+        a11s: 21,
+        a9a1: 1,
+        a04m: 0,
+        a11y: Default::default(),
+        max_hp: 0.0,
+        sid: 0,
+    });
+}
+
+/// `A0KS` (`AOae` `Oae1` -0.3, `aare` 1850): a lane body inside the radius advances at 70% of
+/// its base speed. The probe sits at `pos_at(2176)`, ~0.2 from `LC`, and the radius test is the
+/// attack-speed sum's `dist(pos_at(position), LC) <= radius`.
+#[test]
+fn a0ks_slows_lane_bodies_inside_its_radius() {
+    let mut state = aura_state("h003");
+    moving_lane_at(&mut state, 2176.0, 100);
+    state.apply_one_piece_auras();
+    let probe = dist(pos_at(2176.0), LC);
+    assert!(probe <= 1850.0, "the probe is inside the radius: {probe}");
+
+    let start = state.line[0].position;
+    let dt = state.config.dt;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    let moved = state.line[0].position - start;
+    let base = 100.0 * dt;
+    // `Oae1` is an f32 in `war3map.w3a`, so -0.3 is -0.30000001192092896: the expected step is
+    // 70% of base to within that representation, not to within an f64 1e-9.
+    assert!(
+        (moved - base * 0.7).abs() < 1e-6,
+        "A0KS -0.3 moves at 70%: {moved} == {base} * 0.7"
+    );
+}
+
+/// The same body outside the 1850 radius advances at its full base speed.
+#[test]
+fn a0ks_leaves_lane_bodies_outside_its_radius_alone() {
+    let mut state = aura_state("h003");
+    moving_lane_at(&mut state, 0.0, 100);
+    state.apply_one_piece_auras();
+    // `pos_at(0)` is DC, 2176.235 from LC: outside the 1850 radius.
+    let probe = dist(pos_at(0.0), LC);
+    assert!(probe > 1850.0, "the probe is outside the radius: {probe}");
+
+    let start = state.line[0].position;
+    let dt = state.config.dt;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    let moved = state.line[0].position - start;
+    assert!(
+        (moved - 100.0 * dt).abs() < 1e-12,
+        "outside 1850 nothing applies: {moved} == {} * {dt}",
+        100
+    );
+}
+
+/// The multiplier bottoms out at the 10% safety floor, so a stacked slow can never stop or
+/// reverse a body (the map clamps movement speed engine-side; this is not that constant).
+#[test]
+fn the_a0ks_multiplier_cannot_stop_a_lane_body() {
+    let mut state = aura_state("h003");
+    moving_lane_at(&mut state, 2176.0, 100);
+    state.apply_one_piece_auras();
+    // Far past -1.0: the real table is single-field -0.3, so this only exercises the floor.
+    state.item_aura_extents.push((
+        "STACK".to_owned(),
+        DataAuraExtent {
+            movement_speed: -5.0,
+            ..DataAuraExtent::default()
+        },
+        1850.0,
+    ));
+
+    let start = state.line[0].position;
+    let dt = state.config.dt;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    let moved = state.line[0].position - start;
+    let base = 100.0 * dt;
+    assert!(moved > 0.0, "a slowed body still advances: {moved}");
+    assert!(
+        (moved - base * 0.1).abs() < 1e-9,
+        "the floor is 10% of base: {moved} == {base} * 0.1"
+    );
+}
+
+/// `h0C8` carries its own `A0II` extent row (`Oae1` -0.1 at 850). It is a unit-carried aura,
+/// keyed by ability id with no carrier position, so it must never slow a lane body: only the
+/// One Piece item grants (`item_aura_extents`) are charged to the line.
+#[test]
+fn a_unit_carried_extent_never_slows_the_lane() {
+    let map = map();
+    let h0c8 = map
+        .aura_extents
+        .get("h0C8")
+        .and_then(|rows| rows.first())
+        .cloned()
+        .expect("h0C8 carries an A0II extent row");
+    assert_eq!(h0c8.0, "A0II");
+    assert!((h0c8.1.movement_speed + 0.1).abs() < 1e-7, "Oae1@1 is -0.1");
+    assert_eq!(h0c8.2, 850.0, "aare@1");
+
+    // The row exists in the attack-side table once an h0C8 carrier joins the army, and the
+    // lane body sits inside its radius, yet the body still advances at full speed.
+    let mut state = aura_state("h0C8");
+    moving_lane_at(&mut state, 2176.0, 100);
+    assert!(dist(pos_at(2176.0), LC) <= h0c8.2, "probe inside 850");
+
+    let start = state.line[0].position;
+    let dt = state.config.dt;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    // The tick may consume the body or advance it; if it survived, the step is full speed.
+    if let Some(step) = state.line.first().map(|row| row.position - start) {
+        assert!(
+            (step - 100.0 * dt).abs() < 1e-12,
+            "a unit-carried A0II must not slow the lane: {step} == {} * {dt}",
+            100
+        );
+    }
+}
+
+/// Compat keeps `row.position += row.speed as f64 * dt` exactly, so the goldens stay identical
+/// even with the One Piece grants present.
+#[test]
+fn compat_advances_lane_bodies_unslowed_under_a0ks() {
+    let mut state = map_rule_state(Difficulty::Easy);
+    assert_eq!(state.config.profile, "compat");
+    state.army.units.clear();
+    state.apply_one_piece_auras();
+    assert_eq!(state.item_aura_extents.len(), 3, "the grants are present");
+    moving_lane_at(&mut state, 2176.0, 100);
+
+    let start = state.line[0].position;
+    let dt = state.config.dt;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    let moved = state.line[0].position - start;
+    assert!(
+        (moved - 100.0 * dt).abs() < 1e-12,
+        "compat is speed * dt: {moved} == {} * {dt}",
+        100
+    );
+}
+
+/// `ACac` `Cac1` +0.3 (A0KR): the same attacker, same unit, same tick deals 30% more to a lane
+/// body inside the radius.
+#[test]
+fn one_piece_damage_aura_raises_the_damage_taken() {
+    let mut plain = aura_state("h003");
+    lane_at(&mut plain, 2176.0);
+    let hp_plain = plain.line[0].hp;
+    let mut plain_combat = RoundCombat::new(&mut plain);
+    plain_combat.tick(&mut plain);
+    let plain_damage = hp_plain - plain.line[0].hp;
+
+    let mut buffed = aura_state("h003");
+    lane_at(&mut buffed, 2176.0);
+    buffed.apply_one_piece_auras();
+    let hp_buffed = buffed.line[0].hp;
+    let mut buffed_combat = RoundCombat::new(&mut buffed);
+    buffed_combat.tick(&mut buffed);
+    let buffed_damage = hp_buffed - buffed.line[0].hp;
+
+    assert!(plain_damage > 0.0, "the unit hit the lane body");
+    assert!(
+        buffed_damage > plain_damage,
+        "A0KR +0.3 must raise damage: {buffed_damage} > {plain_damage}"
+    );
+    assert!(
+        (buffed_damage - plain_damage * 1.3).abs() < 1e-3,
+        "the bonus is exactly Cac1: {buffed_damage} == {plain_damage} * 1.3"
+    );
+}
+
+/// The radius gate is inclusive, measured exactly as the oracle measures it (`ds[i] <=
+/// au.radius`, the target's distance from the LC waypoint). All four One Piece radii
+/// (1850/1850/99999/99999) cover the attacker's whole 420 range, so no One Piece row can be
+/// out of range; the gate is proved with a real sub-range row from the same table instead,
+/// `A0WQ` (`ACac`, `Cac1@1` = 0.05, `aare@1` = 50).
+#[test]
+fn auras_outside_their_radius_leave_the_target_untouched() {
+    let map = map();
+    let (a0wq, a0wq_radius) = map.aura_ext_rows.get("A0WQ").copied().expect("A0WQ row");
+    assert!((a0wq.damage_taken - 0.05).abs() < 1e-7, "Cac1@1");
+    assert_eq!(a0wq_radius, 50.0, "aare@1");
+    // `pos_at` walks DC->LC first: DC is 2176.235 from LC, so position 2176 is ~0.2 away and
+    // 2076 is ~100.2 away, still inside the 420 attack range but outside 50.
+    let probe = dist(pos_at(2076.0), LC);
+    assert!(
+        (100.0..420.0).contains(&probe),
+        "the probe is in range but past radius 50: {probe}"
+    );
+
+    let mut inside = aura_state("h003");
+    lane_at(&mut inside, 2176.0);
+    inside
+        .item_aura_extents
+        .push(("A0WQ".to_owned(), a0wq, a0wq_radius));
+    let hp_inside = inside.line[0].hp;
+    let mut inside_combat = RoundCombat::new(&mut inside);
+    inside_combat.tick(&mut inside);
+    let inside_damage = hp_inside - inside.line[0].hp;
+
+    let mut outside = aura_state("h003");
+    lane_at(&mut outside, 2076.0);
+    outside
+        .item_aura_extents
+        .push(("A0WQ".to_owned(), a0wq, a0wq_radius));
+    let hp_outside = outside.line[0].hp;
+    let mut outside_combat = RoundCombat::new(&mut outside);
+    outside_combat.tick(&mut outside);
+    let outside_damage = hp_outside - outside.line[0].hp;
+
+    let mut plain = aura_state("h003");
+    lane_at(&mut plain, 2076.0);
+    let hp_plain = plain.line[0].hp;
+    let mut plain_combat = RoundCombat::new(&mut plain);
+    plain_combat.tick(&mut plain);
+    let plain_damage = hp_plain - plain.line[0].hp;
+
+    assert!(plain_damage > 0.0, "the unit reaches a body 100 away");
+    assert!(
+        (inside_damage - plain_damage * 1.05).abs() < 1e-3,
+        "inside radius 50 the 5% applies: {inside_damage} == {plain_damage} * 1.05"
+    );
+    assert!(
+        (outside_damage - plain_damage).abs() < 1e-9,
+        "outside radius 50 nothing applies: {outside_damage} == {plain_damage}"
+    );
+}
+
+/// The compat profile never fills either aura list and `attack_interval` short-circuits before
+/// the autonomous terms, so a compat round must produce the exact pre-change cooldown.
+#[test]
+fn compat_round_ignores_the_one_piece_auras() {
+    let mut state = EpisodeState::new(EpisodeConfig::golden(500));
+    assert_eq!(state.config.profile, "compat");
+    state.army.units.clear();
+    let mut unit = state.make_unit("h003");
+    unit.ready = 0.0;
+    state.army.add(unit).expect("army unit");
+    lane_at(&mut state, 2176.0);
+    // Grant the auras anyway: the compat path must not read them.
+    state.apply_one_piece_auras();
+    assert_eq!(state.item_aura_extents.len(), 3, "the grants are present");
+    let cd = state.army.units[0].cd;
+    let hp_before = state.line[0].hp;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    assert!(
+        (state.army.units[0].ready - cd).abs() < 1e-9,
+        "compat is cd/(1+0)"
+    );
+    assert!(state.line[0].hp < hp_before, "compat still attacks");
+}

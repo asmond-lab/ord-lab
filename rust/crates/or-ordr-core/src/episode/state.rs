@@ -1,0 +1,1846 @@
+//! [`EpisodeState`]: every counter the round mutates, its defaults, and the accessors and
+//! helpers the rest of the module calls.
+
+use super::*;
+
+/// Mutable episode state. `map` is process-wide, immutable data and is not serialised.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EpisodeState {
+    pub config: EpisodeConfig,
+    pub round: u32,
+    pub gold: i32,
+    pub lumber: i32,
+    pub chct: i64,
+    pub population: u32,
+    pub status: EpisodeStatus,
+    /// Raw shared-OI state, mirroring the LCG inside `shared`.
+    pub oi: i32,
+    pub army: Army,
+    /// Army station for the player-issued order tokens. The port has no per-unit traced creation
+    /// coordinate, so `attack`/`patrol`/`smart` move this one anchor: it starts at `Dc`'s centre
+    /// (`:81241` `set Dc=Rect(-5024.,5600.,-4896.,5664.)`, the player-0 line spawn) and walks
+    /// straight lines at the slowest mobile `umvs`. Not serialised: no golden snapshot carries it.
+    #[serde(skip)]
+    pub army_xy: (f64, f64),
+    /// Live army-wide order, or `None` while the army holds station.
+    #[serde(skip)]
+    pub army_order: Option<ArmyOrder>,
+    /// `phi(s)` of the state as the previous step left it, for potential-based shaping.
+    ///
+    /// `None` means "no previous potential", which is the reset state and the state carried by any
+    /// deserialised snapshot; the first shaped step then reports the full `phi(s) - phi(s_0)` change
+    /// rather than losing it. Not serialised: shaping is a training signal, never part of the map
+    /// state, and a golden snapshot must not depend on whether shaping was on.
+    #[serde(skip)]
+    pub shape_previous: Option<f32>,
+    #[serde(skip, default = "default_map")]
+    pub map: &'static MapData,
+    pub rng: PyRandom,
+    #[serde(skip, default = "default_shared")]
+    pub shared: SharedOi,
+    pub line: Vec<LaneRow>,
+    /// `qp[p]`: the end-of-round-65 snapshot of the line count (`set qp[t0o]=iv[t0o]`, :62332),
+    /// written only when the round becomes 66. Below that it keeps the reset default 0, which is
+    /// also the value the oracle reads on Easy/Normal (`env.py` `self.qp`), so both agree.
+    #[serde(default)]
+    pub qp: i64,
+    /// Remaining death credits - NOT deaths suffered. Initialised to 20 (`set wp[Aoo]=20`, :57267);
+    /// `n0o` spends one credit per over-cap 0.5 s evaluation (:29318) and loses at zero
+    /// (:29319-:29322). The Python observation key is also named `deaths` while carrying this
+    /// remaining count (`env.py:500`), and `golden.json` snapshots it, so the value must stay.
+    pub deaths: i64,
+    /// Credits actually spent, independent of [`EpisodeState::deaths`]. One increment per over-cap
+    /// evaluation that spends a credit (`:29318`); the round-50 `set wp[u0o]=0` reset (:19859)
+    /// rewinds `deaths` but never this counter, so `deaths_suffered()` stays correct.
+    #[serde(default)]
+    pub deaths_lost: i64,
+    /// Story-destruction counter `rv` (`integer rv=0`, :640), compared at the round-35 deadline
+    /// (:62255/:62267/:62279/:62291). Incremented by the stage-spawn bodies (:34059, :4178,
+    /// :28094, :61322, :51212, :33487, :74390, :31776, :55377, :34075, :31807, :49825, :7518)
+    /// and by the n00B completion `U2F` (:29454).
+    #[serde(default)]
+    pub story_rv: i64,
+    /// Live stage index 0..=13; 14 means no story body. Stage 13 is the Egghead (`n009`), which
+    /// only exists on God/Nightmare after the 120 s `O2F` timer (`:22351-:22359`).
+    #[serde(default = "story_done")]
+    pub story_stage: i64,
+    #[serde(default)]
+    pub story_hp: f64,
+    /// Damage credited to the live body this stage, before `A04Q`: the map's per-player
+    /// `wY`/`LM`/`te` accumulation and `b7F` clamp. The completion payout uses it for the
+    /// contribution threshold (`story.rs::threshold_sm`, `v5F` :7612-:7617). It resets on every
+    /// spawn; overkill is clamped in [`crate::story`] just like `story_stage_dmg0`.
+    #[serde(default)]
+    pub story_credit: f64,
+    #[serde(default)]
+    pub story_armor: f64,
+    /// `13` while waiting for the Egghead spawn (`O2F`), `-1` otherwise.
+    #[serde(default = "story_pending_none")]
+    pub story_pending: i64,
+    /// Game time of the 120 s Egghead appearance (`:29474` `TimerStart(ug[E2F],120.,false,rCt)`).
+    #[serde(default)]
+    pub story_egghead_at: Option<f64>,
+    /// Game time of the 240 s Egghead kill deadline (`:38676` `TimerStart(uY,240.,false,uCt)`).
+    #[serde(default)]
+    pub story_egghead_deadline: Option<f64>,
+    /// Seconds the army has spent walking to the stage (`ctx.story_travel`,
+    /// `ordr/episode.py:2186`). Charged while a body is alive and the track is `cited-route`; reset
+    /// to `0.0` on every completion (`ordr/episode.py:2362`, `:2449`). The own-tick accumulator is
+    /// the oracle's single context-wide float, so it survives the round boundary.
+    #[serde(default)]
+    pub story_travel: f64,
+    pub lost: bool,
+    pub boss_timeout: bool,
+    /// Boss HP left standing when a boss round ended in a timeout, `None` otherwise. Diagnostics
+    /// only: it separates "the army never reached the boss" (residue is the full bar) from "the army
+    /// shorted the kill by a little" (residue is small), which the `boss_timeout` flag alone cannot.
+    pub boss_hp_left: Option<f64>,
+    /// The boss's full health bar for the round that timed out; `0.0` when no boss stood.
+    pub boss_max_hp: f64,
+    pub max_count: i64,
+    pub procs: i64,
+    pub researched: i64,
+    pub fusions: i64,
+    pub fuses_this_round: i64,
+    pub high: i64,
+    pub high_t: f64,
+    pub high_won: i64,
+    pub cheap: i64,
+    pub cheap_t: f64,
+    pub graduated: bool,
+    pub have_r00h: bool,
+    #[serde(skip)]
+    pub levels: LevelState,
+    pub a11s_level: i64,
+    pub counts: BTreeMap<String, i64>,
+    pub picks: i64,
+    pub pending_wisps: i64,
+    pub stock_supply: i64,
+    pub h0ax_stock: i64,
+    pub h0al_stock: i64,
+    pub wood_stock: i32,
+    pub select_wisps: i32,
+    pub held_wisps: i64,
+    pub evolution_wisps: i64,
+    /// `JQ[Vdt]` / `UQ[Vdt]` / `CQ[Vdt]` and the 0.02 s timer slot, one entry per `Vdt` (`ddt`
+    /// `:49370-:49407`). `Vdt = A9A1 level - 1` (`:49371`, `:49377`); the tag is stamped at creation.
+    pub evolution: [EvolutionLane; EVOLUTION_LANES],
+    pub game_time: f64,
+    pub gamble_fails: i64,
+    pub gamble_fail_done: bool,
+    pub high_gamble_fails: i64,
+    pub high_fail_done: bool,
+    pub mid_gamble_fails: i64,
+    pub mid_fail_done: bool,
+    pub missions_done: i64,
+    pub today_only_done: bool,
+    pub fast_unique_done: bool,
+    pub rare_reroll_charges: i64,
+    pub wildcard_charges: i64,
+    pub dig_stack: i64,
+    pub search_unlocked: bool,
+    pub search_ready_round: u32,
+    pub search_bonus: i64,
+    pub item_dmg: f64,
+    pub item_as: f64,
+    /// Item-granted auras (dig AI03); inserted before army auras like Python.
+    pub item_auras: Vec<DataAura>,
+    /// `AOae` / `ACac` grants ([`DataAuraExtent`]) with their ability id and radius, from the One
+    /// Piece box. Kept apart from `item_auras` so [`DataAura`] stays the 3-field literal `env.rs`
+    /// builds; the autonomous combat model reads it, nothing in the compat path does.
+    #[serde(skip)]
+    pub item_aura_extents: Vec<(String, DataAuraExtent, f64)>,
+    /// Units currently detached into a hidden mission (skip lane attacks).
+    pub hidden_air_raid: BTreeSet<UnitId>,
+    /// Live combat engine in event step mode.
+    #[serde(skip)]
+    pub rc: Option<Box<RoundCombat>>,
+    pub line_gold_mult: f64,
+    /// `res['ifct_lv']`: only recipes with an IFCT row advance it.
+    pub ifct_lv: i64,
+    pub navigation: Option<String>,
+    pub pv: i64,
+    pub vv: i64,
+    pub top_tier: i64,
+    pub top_tier_ability_level: i64,
+    pub ww_ability_levels: BTreeMap<String, i64>,
+    /// `Yp[p]` I009 charges; `None` means PPo:3 has not been chosen.
+    pub kompu: Option<i64>,
+    pub exchange_used: BTreeSet<String>,
+    pub locked_shops: BTreeSet<String>,
+    pub h0aw_tickets: i64,
+    pub isekai_bx: i64,
+    pub isekai_rolls: i64,
+    pub isekai_successes: i64,
+    pub unique_dig_stack: i64,
+    /// Unique-pool item acquisitions for the Q000 고고학자 quest, per player. The map's
+    /// `integer array hv` (`:633`) is written only on a unique-pool grant (`:15254`, `:23239`,
+    /// `:30921`, `:56185`); the normal-pool branch writes the separate array `jv` (`:56176`).
+    #[serde(skip)]
+    pub hv: [u32; 4],
+    /// The Q000 quest is open for this player (`:64634` tests the quest flag).
+    #[serde(skip)]
+    pub archaeologist_assigned: [bool; 4],
+    /// The Q000 payout already ran (`:64639` sets the done flag so `:64637` pays once).
+    #[serde(skip)]
+    pub archaeologist_done: [bool; 4],
+    /// `up[p]` treasure maps left, initialised to 5 (`:57281` `set up[Aoo]=5`); `o9F` is its only
+    /// writer (`:62563`).
+    #[serde(skip)]
+    pub treasure_maps: [i64; 4],
+    /// `Iv[p]` line-zone magic-resistance points (`set Iv[Aoo]=26` `:57268`, `o9F` adds 10 at the
+    /// One Piece branch `:62574`). Tracked but unobserved: the port has no magic-resistance
+    /// input, so nothing reads it. Skipped from the serialised fingerprint.
+    #[serde(skip)]
+    pub iv: [i64; 4],
+    /// `pN[player]` / `AN[player*500+i]` (`:72413`, `Vvo :15160-15176`): the unique item pool, one
+    /// entry consumed by every `unique_dig` use. Empty means the cast pays nothing (`:30911`).
+    pub unique_pool: Vec<String>,
+    /// FOOD_USED / 특성포인트.
+    pub traits: i64,
+    /// `Nv[p]` (`WxF` :32674 / `nmo` :62058 write 1; `Teo` :28787 writes 2). Only the Nv-gated
+    /// ET02 recipe reads it, and only the Nv traits write it.
+    #[serde(default)]
+    pub nv: i64,
+    /// `SetPlayerAbilityAvailable(p,ability,false)` writes (`WxF` :32677 disables `A186` for the
+    /// whole player, unlike the per-unit `removed` list).
+    #[serde(default)]
+    pub player_disabled_abilities: BTreeSet<String>,
+    pub wildcards: i64,
+    pub fusion_counters: BTreeMap<String, i64>,
+    pub kc: KcState,
+    pub techs: BTreeSet<String>,
+    pub held_e017: i64,
+    pub held_e019: i64,
+    pub held_e016: i64,
+    pub held_e015: i64,
+    pub held_e01a: i64,
+    pub quests: BTreeMap<String, String>,
+    pub quests_done: i64,
+    pub quest_log: Vec<String>,
+    pub hidden_hp: BTreeMap<String, f64>,
+    pub hidden_done: BTreeSet<String>,
+    /// `UO` (`:682`): the shared-mission counter the eight achievement bodies increment. Each
+    /// body is `if UO>=7 then UO+=1; call iEt() else UO+=1 endif`, so the ritual fires on the
+    /// EIGHTH completion and the counter keeps rising past seven. Skipped from the serialised
+    /// fingerprint so the `compat` golden replay keeps its exact bytes.
+    #[serde(skip, default)]
+    pub shared_missions: u32,
+    /// `AA[p]` (init 0 `:57283`): the hero-XP mission counter. Every `UO` body and `fwt`
+    /// add one and pay `AddHeroXP(PC[p],270)` while it is negative; `CQF` (`:8212`) sets it
+    /// to -11. FOUNDATION checkpoint 11; skipped from the fingerprint like `shared_missions`.
+    #[serde(skip, default)]
+    pub hero_aa: i64,
+    /// `PC[p]` (`CQF` `:8207`): the hero that used `A0RS`; `XC`/`AIF` is registered on it.
+    #[serde(skip, default)]
+    pub pc_hero: Option<u32>,
+    /// Uids the trait re-create bodies put into `cO[gv[p]]` directly (`:13153`, `:37955`,
+    /// `:53973`, `:76880`), on top of the `xWo` `A07O` hero rule.
+    #[serde(skip, default)]
+    pub hero_group: BTreeSet<u32>,
+    /// Live `o3o` instances started by the `A11Y` trait (`U6o` :29503-:29504), FOUNDATION
+    /// checkpoint 12. Runtime-only like the hero state.
+    #[serde(skip, default)]
+    pub a11y_casters: Vec<A11yCaster>,
+    /// FOUNDATION checkpoint 15: the map's interpreter state (`crate::spell`), cloned from the
+    /// post-`main` snapshot on the first on-attack dispatch. Autonomous only, runtime-only.
+    #[serde(skip, default)]
+    pub spell_vm: Option<std::sync::Arc<crate::jass_vm::VmState>>,
+    /// On-attack handlers the spell layer ran, and the ones that stopped on an unmodelled path.
+    #[serde(skip, default)]
+    pub spell_dispatches: u64,
+    #[serde(skip, default)]
+    pub spell_errors: Vec<String>,
+    /// FOUNDATION checkpoint 16: dispatches rolled back because the executed path reached an
+    /// unmodelled native, keyed by that native (the fixed proc row ran instead).
+    #[serde(skip, default)]
+    pub spell_rollbacks: BTreeMap<String, u64>,
+    /// Timer and delayed-damage callbacks the spell layer ran on the game clock.
+    #[serde(skip, default)]
+    pub spell_timer_fires: u64,
+    /// Lane spawn counter for [`LaneRow::sid`].
+    #[serde(skip, default)]
+    pub lane_sid: u64,
+    /// The 미션 shop's live purchases (`crate::mission`): one row per ticket bought and not yet
+    /// resolved. Runtime-only, like every other body the port spawns: the golden round snapshots
+    /// are scalars and must not gain a key (`the_spawn_model_is_invisible_to_the_serialised_state`).
+    #[serde(skip, default)]
+    pub missions: Vec<MissionRun>,
+    /// `war3map.w3u` `usrg=3600` on a ticket: the game time it returns to stock after a purchase.
+    /// `usma=1` is the one-shot the tip calls "이 미션은 한번만 수행할 수 있습니다", and 3,600 s of
+    /// game time is past the end of every run.
+    #[serde(skip, default)]
+    pub mission_restock_at: BTreeMap<String, f64>,
+    /// The researches the mission gates read that no existing field records: `R00G` (round start
+    /// 15, `:66170`), `R00I` (round end 30, `:62247`), `R018` (round end 40, `:62313`) and `R01S`
+    /// (the `n00D` story completion, `:28325`). `R00H` is [`EpisodeState::have_r00h`], the field the
+    /// round-20 boss already writes. `EpisodeState::techs` is serialised, so these live here.
+    #[serde(skip, default)]
+    pub mission_techs: BTreeSet<String>,
+    /// `SetPlayerUnitAvailableBJ(ticket,false,Player(p))` (`:62248` retires `H0AQ`, `:62314` retires
+    /// `H0AO`): the shop stops offering the ticket for the rest of the game.
+    #[serde(skip, default)]
+    pub mission_retired: BTreeSet<String>,
+    /// Army mana the spell layer tracks: uid -> (mana, game time it was exact). Regeneration
+    /// accrues from that time at the type's `umpr`, capped at `umpm`.
+    #[serde(skip, default)]
+    pub spell_mana: BTreeMap<u32, (f64, f64)>,
+    /// FOUNDATION checkpoint 16: army unit life (value, game time) for life-as-counter handlers.
+    #[serde(skip, default)]
+    pub spell_life: BTreeMap<u32, (f64, f64)>,
+    /// FOUNDATION checkpoint 22: the `SetUnitUserData` slot of each world body, by world key
+    /// (`crate::spell::body_key` / `lane_key`). The slot changes no unit number (common.j :19417);
+    /// the map uses it as an array index (the 13 damage meters of checkpoint 20), so it is kept
+    /// per body exactly as read and written.
+    #[serde(skip, default)]
+    pub spell_user_data: BTreeMap<u64, i32>,
+    /// FOUNDATION checkpoint 26: the order the map's own script has written to each world body, by
+    /// world key (`crate::spell::body_key` / `lane_key`). The map's only such write is `fPt`'s
+    /// `IssueImmediateOrder(attacker,"holdposition")` (`:5224`) at the end of the metamorphosis
+    /// handlers; the engine keeps it as the unit's current order, so it is stored per body and
+    /// answered by `GetUnitCurrentOrder`. A player order clears it ([`EpisodeState::issue_army_order`]).
+    #[serde(skip, default)]
+    pub spell_body_orders: BTreeMap<u64, i32>,
+    /// FOUNDATION checkpoint 28: each world body's `SetUnitPropWindow` value, in radians, by world
+    /// key. The map writes 64° through `SetUnitPropWindowBJ` while a scripted animation runs and
+    /// tests `GetUnitPropWindow*RADTODEG != 64.` before starting one, so the value has to survive
+    /// between attacks; a body the script never wrote keeps its type's own window.
+    #[serde(skip, default)]
+    pub spell_prop_windows: BTreeMap<u64, f32>,
+    /// FOUNDATION checkpoint 36: each world body's `SetUnitFacing`/`SetUnitFacingTimed` value, in
+    /// degrees, by world key. The map turns a body toward a spell's own direction while that spell's
+    /// animation runs, so the value has to survive between dispatches; `spell_world` presents it and
+    /// a body the script never wrote keeps the facing the episode's geometry gives it.
+    #[serde(skip, default)]
+    pub spell_facings: BTreeMap<u64, f32>,
+    /// FOUNDATION checkpoint 29: the ability levels a dispatch wrote on a world body, by world key
+    /// and ability (`UnitAddAbility`/`SetUnitAbilityLevel` of [`crate::spell::A04P`],
+    /// [`crate::spell::A04R`] and [`crate::spell::A11S`]). Each of those rows exists in the script
+    /// only as a level it reads back, so the level has to survive between attacks; `spell_world`
+    /// merges it into the body's abilities. A lane row's `A04M` and `A11S` writes also land on the
+    /// row itself (`LaneRow::a04m`, `LaneRow::a11s`), which is where the port's lane damage model
+    /// reads them.
+    #[serde(skip, default)]
+    pub spell_ability_levels: BTreeMap<u64, BTreeMap<i32, i32>>,
+    /// FOUNDATION checkpoint 27: the live `metamorphosis` form of each world body, by world key
+    /// (`crate::spell::body_key`). A body whose form has expired is presented as its own type again
+    /// (`MorphForm::active`), so nothing has to clear the entry.
+    #[serde(skip, default)]
+    pub spell_morphs: BTreeMap<u64, crate::spell::MorphForm>,
+    /// FOUNDATION checkpoint 17: dummy-cast buffs by world key (`crate::spell::body_key` /
+    /// `lane_key`) and buff id; expired entries are ignored on read.
+    #[serde(skip, default)]
+    pub spell_buffs: BTreeMap<u64, BTreeMap<i32, crate::spell::Buff>>,
+    /// FOUNDATION checkpoint 31: the areas a script dummy's `AOae` row holds, by the dummy's VM
+    /// identity (`crate::spell::AuraSource`). An aura is re-applied by the engine to whatever is
+    /// inside its `aare` while the carrier lives, so the port keeps the area rather than a buff on
+    /// the units that were inside it when the cast happened; expired entries are ignored on read.
+    #[serde(skip, default)]
+    pub spell_auras: BTreeMap<u64, crate::spell::AuraSource>,
+    /// FOUNDATION checkpoint 24: the stage body whose script spawn function (`STAGES[k].spawn_fn`,
+    /// `Z7F` :34047) has not run yet. `story_spawn` sets it; the next combat tick spends it, because
+    /// a reset has neither a game clock nor a VM.
+    #[serde(skip, default)]
+    pub spell_stage_script: Option<usize>,
+    /// FOUNDATION checkpoint 24: `EVENT_UNIT_DAMAGED` dispatches the stage body's own script
+    /// subscription ran (the registration is the spawn function's, `:34055`).
+    #[serde(skip, default)]
+    pub spell_stage_events: u64,
+    /// FOUNDATION checkpoint 24: the live stage body carries a script-registered
+    /// `EVENT_UNIT_DAMAGED` trigger, so a hit has something to fire. A body whose spawn function
+    /// rolled back has none, and the port then fires nothing rather than inventing a subscription;
+    /// the flag keeps a hit from building the world when there is nothing to run.
+    #[serde(skip, default)]
+    pub spell_stage_subscribed: bool,
+    /// FOUNDATION checkpoint 24: a stage damage event is being applied, so a damage effect it
+    /// produces must not open another one.
+    #[serde(skip, default)]
+    pub spell_stage_event_open: bool,
+    /// `Jp` (`:581`): chests searched, the counter `lOF` (`:58663`) gates on
+    /// `if Jp<2*SS+6 then return` (`:58667`). `SS` is 4 (`:934`), so the eighth increment site
+    /// needs 14 searches. Skipped from the serialised fingerprint for the same reason.
+    #[serde(skip, default)]
+    pub treasure_searches: i64,
+    /// `AE`/`pE` with `vE` as the append cursor (`:977-:979`): buried treasure points. Appended
+    /// three at a time by the treasure-map branch (`:62582-:62584`) and consumed by the `xjF`
+    /// walk (`:22775-:22783`); `Jp` is charged once per consumed entry (`:22707`).
+    #[serde(skip, default)]
+    pub treasures: crate::hidden::TreasureList,
+    /// `jj` (`:7695` inside `iEt`): true once the eighth shared mission completes, which is the
+    /// only way the 포네그리프 ritual `xao` (`:80658`) stops returning early (`:77111`).
+    #[serde(skip, default)]
+    pub ponegryph_unlocked: bool,
+    /// `nj` (`:77112`): a decode channel is running, and the map refuses a second one.
+    #[serde(skip, default)]
+    pub ponegryph_in_progress: bool,
+    /// `Cj` (`:77141`): the unit paused for the channel.
+    #[serde(skip, default)]
+    pub ponegryph_decoder: Option<String>,
+    /// `Sj`'s remaining seconds: 50 when a 해석자 is present (`JO`, `:77152`), else 150 (`:77155`).
+    #[serde(skip, default)]
+    pub ponegryph_seconds_left: f64,
+    /// `JO` (`:77151`): a 해석자 unit is on the field, which halves the channel.
+    #[serde(skip, default)]
+    pub ponegryph_decoder_present: bool,
+    /// Seconds of cited air travel still owed per hidden target, charged only under the
+    /// `autonomous` profile (`env::hidden`). Skipped from the serialised fingerprint so the
+    /// `compat` golden replay keeps its exact bytes.
+    #[serde(skip, default)]
+    pub hidden_travel: BTreeMap<String, f64>,
+    /// `Zp[N0o]` (`:63858-:63863`): the p0o bounty pity counter, keyed by ability level - 1.
+    /// It grows by `BOUNTY_PITY_STEP` on a failed roll and resets on a success.
+    #[serde(default)]
+    pub bounty_pity: BTreeMap<u32, i32>,
+    /// Successful p0o bounty rolls. Each one creates the `h075` unit (`:63860`), which is the only
+    /// carrier of `A0KQ` and therefore the only way a simulated treasure box can be opened.
+    #[serde(default)]
+    pub bounties: i64,
+    /// Live spawned bodies: the h0F5 summon `RNF` creates and the h075 chest a bounty success
+    /// creates. Not serialised, so the golden round snapshot's shape cannot move.
+    #[serde(skip, default)]
+    pub spawns: crate::entity::Spawns,
+    /// `dwt` `:49752-:49765`: one FOOD_USED (a trait point) buys one 선택위습 `XEt` (`:49764`). One trait point
+    /// (FOOD_USED, `:49760-:49762`) buys one.
+    #[serde(default)]
+    pub wisp_grants: i64,
+    pub berries: i64,
+    pub berry_unlocks: BTreeSet<(String, i64)>,
+    pub berry_titles: BTreeSet<i64>,
+    pub item_pool_normal: Vec<String>,
+    pub item_pool_unique: Vec<String>,
+    pub item_flags: BTreeSet<String>,
+    pub search_cooldown: Option<f64>,
+    pub recycled: i64,
+    pub recycle_done: bool,
+    pub sold: BTreeMap<String, i64>,
+    pub sold_lumber: BTreeMap<String, i64>,
+    /// `EJ[p]` from `QIo` :24937: lumber the player has picked up, which `Q002` (`목재수집`) counts.
+    pub lumber_gathered: i64,
+    pub ships_sold: i64,
+    pub selects_used: i64,
+    pub qt: i64,
+    pub ao: bool,
+    /// Torrent-style world position bookkeeping is not modelled; the move family stays refused.
+    /// Every hit the last [`run_round`] applied, for `lane::resolve_round`.
+    #[serde(skip)]
+    pub combat_log: Vec<crate::lane::CombatHit>,
+    /// Boss damage split for the round-50 diagnosis: `(auto-attack damage, proc damage)` dealt to
+    /// any line row carrying a `boss_raw` stamp. Cleared at the start of every round and copied to
+    /// the episode result at `finish()`, so a log row shows where the last boss round's damage came
+    /// from. Diagnostic only: nothing reads it back into the simulation.
+    pub boss_damage_split: (f64, f64),
+    pub history: Vec<String>,
+}
+
+pub(crate) fn default_map() -> &'static MapData {
+    match MapData::global() {
+        Ok(data) => data,
+        Err(error) => panic!("map data unavailable while deserialising: {error}"),
+    }
+}
+
+pub(crate) fn story_done() -> i64 {
+    14
+}
+
+pub(crate) fn story_pending_none() -> i64 {
+    -1
+}
+
+pub(crate) fn default_shared() -> SharedOi {
+    SharedOi::new(1)
+}
+
+/// Terminal summary of one episode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EpisodeResult {
+    pub seed: u64,
+    pub difficulty: Difficulty,
+    pub rounds_cleared: u32,
+    pub status: EpisodeStatus,
+    pub reward: f32,
+    pub win: bool,
+    pub final_count: i64,
+    pub deaths_left: i64,
+    pub ucz_map: bool,
+    pub ucz_strict: bool,
+    pub max_count: i64,
+    pub gold: i64,
+    pub wood: i64,
+    pub fusions: i64,
+    pub procs: i64,
+    pub researched: i64,
+    pub high_made: i64,
+    pub boss_timeout: bool,
+    /// `(auto-attack, proc)` damage the army dealt to a boss row during the episode, accumulated
+    /// in `run_round`. Diagnostic only: it never feeds back into the simulation.
+    pub boss_damage_split: (f64, f64),
+    pub units: Vec<String>,
+}
+
+/// One transition's outcome.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepOutcome {
+    pub reward: f32,
+    pub done: bool,
+    pub info: String,
+    pub accepted: bool,
+}
+
+/// Starting gold granted by the launch handler `b9o` (:36379-:36595), which runs for every active
+/// player as the game starts. `b9o` adds 50 gold at the difficulty confirmation:
+/// `:36405 call SetPlayerState(g9o,Z9o,GetPlayerState(g9o,Z9o)+50)` with
+/// `:36397 set Z9o=PLAYER_STATE_RESOURCE_GOLD`, and the companion
+/// `:36400 call SetPlayerState(g9o,Y9o,GetPlayerState(g9o,Y9o)+50)` only raises the
+/// `PLAYER_STATE_GOLD_GATHERED` statistic. The solo branch adds 10 more:
+/// `:36577 call SetPlayerState(g9o,PLAYER_STATE_RESOURCE_GOLD,GetPlayerState(g9o,PLAYER_STATE_RESOURCE_GOLD)+10)`,
+/// announced at :36575 `추가로 |cffffd70010 골드|r를 획득합니다!`. Total 50 + 10 = 60, which is the
+/// oracle's `START_GOLD` (`ordr/episode.py:49`, solo player).
+///
+/// No line of `b9o` grants lumber. The lumber arm at
+/// `:36401 elseif Z9o==PLAYER_STATE_RESOURCE_LUMBER then` is dead because :36397 fixes `Z9o` to
+/// gold, and the only lumber statement in the handler adds to the gathered statistic.
+pub const START_GOLD: i32 = 60;
+
+/// Starting lumber: see [`START_GOLD`] - the launch handler grants none.
+pub const START_LUMBER: i32 = 0;
+
+impl EpisodeState {
+    pub fn new(config: EpisodeConfig) -> Self {
+        let map = default_map();
+        let mut state = Self {
+            unique_pool: crate::nav::UNIQUE_ITEM_POOL
+                .iter()
+                .map(|item| (*item).to_owned())
+                .collect(),
+            config: config.clone(),
+            round: 1,
+            gold: START_GOLD,
+            lumber: START_LUMBER,
+            chct: 0,
+            population: 0,
+            status: EpisodeStatus::Running,
+            oi: 0,
+            army: Army::new(),
+            army_xy: DC,
+            army_order: None,
+            shape_previous: None,
+            map,
+            rng: PyRandom::new(0),
+            shared: SharedOi::new(1),
+            line: Vec::new(),
+            qp: 0,
+            deaths: 0,
+            deaths_lost: 0,
+            story_rv: 0,
+            story_stage: 14,
+            story_hp: 0.0,
+            story_credit: 0.0,
+            story_armor: 0.0,
+            story_pending: -1,
+            story_egghead_at: None,
+            story_egghead_deadline: None,
+            story_travel: 0.0,
+            lost: false,
+            boss_timeout: false,
+            boss_hp_left: None,
+            boss_max_hp: 0.0,
+            max_count: 0,
+            procs: 0,
+            researched: 0,
+            fusions: 0,
+            fuses_this_round: 0,
+            high: 0,
+            high_t: 0.0,
+            high_won: 0,
+            cheap: 0,
+            cheap_t: 0.0,
+            graduated: false,
+            have_r00h: false,
+            levels: LevelState::default(),
+            a11s_level: 21,
+            counts: BTreeMap::new(),
+            picks: 0,
+            pending_wisps: 0,
+            stock_supply: 0,
+            h0ax_stock: 0,
+            h0al_stock: 0,
+            wood_stock: 0,
+            select_wisps: 0,
+            held_wisps: 0,
+            evolution_wisps: 0,
+            evolution: Default::default(),
+            game_time: 0.0,
+            gamble_fails: 0,
+            gamble_fail_done: false,
+            high_gamble_fails: 0,
+            high_fail_done: false,
+            mid_gamble_fails: 0,
+            mid_fail_done: false,
+            missions_done: 0,
+            today_only_done: false,
+            fast_unique_done: false,
+            rare_reroll_charges: 2,
+            wildcard_charges: 0,
+            dig_stack: 0,
+            search_unlocked: false,
+            search_ready_round: 0,
+            search_bonus: 0,
+            item_dmg: 0.0,
+            item_as: 0.0,
+            item_auras: Vec::new(),
+            item_aura_extents: Vec::new(),
+            hidden_air_raid: BTreeSet::new(),
+            rc: None,
+            line_gold_mult: 0.0,
+            ifct_lv: 0,
+            navigation: None,
+            pv: 0,
+            vv: 0,
+            top_tier: 0,
+            top_tier_ability_level: 0,
+            ww_ability_levels: BTreeMap::new(),
+            kompu: None,
+            exchange_used: BTreeSet::new(),
+            locked_shops: BTreeSet::new(),
+            h0aw_tickets: 0,
+            isekai_bx: 0,
+            isekai_rolls: 0,
+            isekai_successes: 0,
+            unique_dig_stack: 0,
+            hv: [0; 4],
+            archaeologist_assigned: [false; 4],
+            archaeologist_done: [false; 4],
+            treasure_maps: [5; 4],
+            iv: [26; 4],
+            traits: 0,
+            nv: 0,
+            player_disabled_abilities: BTreeSet::new(),
+            wildcards: 0,
+            fusion_counters: BTreeMap::new(),
+            kc: KcState::default(),
+            techs: BTreeSet::new(),
+            held_e017: 0,
+            held_e019: 0,
+            held_e016: 0,
+            held_e015: 0,
+            held_e01a: 0,
+            quests: BTreeMap::new(),
+            quests_done: 0,
+            quest_log: Vec::new(),
+            hidden_hp: HIDDEN_TARGETS
+                .iter()
+                .map(|(name, hp, _, _, _)| ((*name).to_owned(), *hp))
+                .collect(),
+            hidden_done: BTreeSet::new(),
+            shared_missions: 0,
+            hero_aa: 0,
+            pc_hero: None,
+            hero_group: BTreeSet::new(),
+            a11y_casters: Vec::new(),
+            spell_vm: None,
+            spell_dispatches: 0,
+            spell_errors: Vec::new(),
+            spell_rollbacks: BTreeMap::new(),
+            spell_timer_fires: 0,
+            lane_sid: 0,
+            missions: Vec::new(),
+            mission_restock_at: BTreeMap::new(),
+            mission_techs: BTreeSet::new(),
+            mission_retired: BTreeSet::new(),
+            spell_mana: BTreeMap::new(),
+            spell_life: BTreeMap::new(),
+            spell_user_data: BTreeMap::new(),
+            spell_body_orders: BTreeMap::new(),
+            spell_prop_windows: BTreeMap::new(),
+            spell_facings: BTreeMap::new(),
+            spell_ability_levels: BTreeMap::new(),
+            spell_morphs: BTreeMap::new(),
+            spell_buffs: BTreeMap::new(),
+            spell_auras: BTreeMap::new(),
+            spell_stage_script: None,
+            spell_stage_events: 0,
+            spell_stage_subscribed: false,
+            spell_stage_event_open: false,
+            treasure_searches: 0,
+            treasures: crate::hidden::TreasureList::new(),
+            ponegryph_unlocked: false,
+            ponegryph_in_progress: false,
+            ponegryph_decoder: None,
+            ponegryph_seconds_left: 0.0,
+            ponegryph_decoder_present: false,
+            hidden_travel: BTreeMap::new(),
+            bounty_pity: BTreeMap::new(),
+            bounties: 0,
+            spawns: crate::entity::Spawns::default(),
+            wisp_grants: 0,
+            berries: 0,
+            berry_unlocks: BTreeSet::new(),
+            berry_titles: BTreeSet::new(),
+            item_pool_normal: ITEM_POOL_NORMAL.iter().map(|s| (*s).to_owned()).collect(),
+            item_pool_unique: ITEM_POOL_UNIQUE.iter().map(|s| (*s).to_owned()).collect(),
+            item_flags: BTreeSet::new(),
+            search_cooldown: None,
+            recycled: 0,
+            recycle_done: false,
+            sold: BTreeMap::new(),
+            sold_lumber: BTreeMap::new(),
+            lumber_gathered: 0,
+            ships_sold: 0,
+            selects_used: 0,
+            qt: 0,
+            ao: false,
+            combat_log: Vec::new(),
+            boss_damage_split: (0.0, 0.0),
+            history: Vec::new(),
+        };
+        state.reset(config.seed);
+        state
+    }
+
+    /// `EpisodeEnv._reset_impl` for the compat profile: RNGs, five initial wisps, resources.
+    pub fn reset(&mut self, seed: u64) {
+        let config = self.config.clone();
+        let _map = self.map;
+        self.config.seed = seed;
+        self.rng = PyRandom::new(seed);
+        let oi_seed =
+            PyRandom::new((seed.wrapping_mul(2_654_435_761)) & 0xffff_ffff).randint(1, 1_000_000);
+        self.shared = SharedOi::new(oi_seed as i32);
+        self.oi = self.shared.state();
+        self.round = 1;
+        // `:36405` (+50, every active player) and `:36577` (+10, solo branch) in `b9o`.
+        self.gold = START_GOLD;
+        self.lumber = START_LUMBER;
+        self.chct = 2;
+        self.status = EpisodeStatus::Running;
+        self.army = Army::new();
+        self.army_xy = DC;
+        self.shape_previous = None;
+        self.army_order = None;
+        self.line.clear();
+        self.qp = 0;
+        self.deaths = 20;
+        self.deaths_lost = 0;
+        self.story_rv = 0;
+        self.story_stage = 14;
+        self.story_hp = 0.0;
+        self.story_credit = 0.0;
+        self.story_armor = 0.0;
+        self.story_pending = -1;
+        self.story_egghead_at = None;
+        self.story_egghead_deadline = None;
+        self.story_travel = 0.0;
+        // FOUNDATION checkpoint 24: the stage script state follows the story track's own reset;
+        // `story_start` re-marks stage 0 with its spawn after this.
+        self.spell_stage_script = None;
+        self.spell_stage_subscribed = false;
+        self.spell_stage_event_open = false;
+        self.lost = false;
+        self.boss_timeout = false;
+        self.max_count = 0;
+        self.procs = 0;
+        self.researched = 0;
+        self.fusions = 0;
+        self.fuses_this_round = 0;
+        self.high = 7;
+        self.high_t = 0.0;
+        self.high_won = 0;
+        self.cheap = 1;
+        self.cheap_t = 0.0;
+        self.graduated = false;
+        self.have_r00h = false;
+        self.levels = LevelState(self.map.upgrades.start_levels.clone());
+        self.a11s_level = 21;
+        self.counts.clear();
+        self.picks = 0;
+        self.pending_wisps = 0;
+        self.stock_supply = 2;
+        self.h0ax_stock = 2;
+        self.h0al_stock = 1;
+        self.wood_stock = 5;
+        self.select_wisps = 0;
+        self.held_wisps = 0;
+        // `b9o` :36427 `call DUt(Player(r9o),$65304850,1,GetRectCenterX(Kc),GetRectCenterY(Kc),bj_UNIT_FACING)`: every player starts with one
+        // e0HP 진화체위습, and this is the script's only grant site.  Only the `held` wisp track keeps it:
+        // the auto-open track (`compat`) hands e0IX out immediately and has no held e0HP (`env.py` reset).
+        self.evolution_wisps = if self.config.wisp_track == "held" {
+            1
+        } else {
+            0
+        };
+        self.evolution = Default::default();
+        self.game_time = 0.0;
+        self.gamble_fails = 0;
+        self.gamble_fail_done = false;
+        self.high_gamble_fails = 0;
+        self.high_fail_done = false;
+        self.mid_gamble_fails = 0;
+        self.mid_fail_done = false;
+        self.missions_done = 0;
+        self.today_only_done = false;
+        self.fast_unique_done = false;
+        self.rare_reroll_charges = 2;
+        self.wildcard_charges = 0;
+        self.dig_stack = 0;
+        self.search_unlocked = false;
+        self.search_ready_round = 0;
+        self.search_bonus = 0;
+        self.item_dmg = 0.0;
+        self.item_as = 0.0;
+        self.item_auras.clear();
+        self.item_aura_extents.clear();
+        self.hidden_air_raid.clear();
+        self.rc = None;
+        self.line_gold_mult = 0.0;
+        self.ifct_lv = 0;
+        self.navigation = None;
+        self.pv = 0;
+        self.vv = 0;
+        self.top_tier = 0;
+        self.top_tier_ability_level = 0;
+        self.ww_ability_levels.clear();
+        self.kompu = None;
+        self.exchange_used.clear();
+        self.locked_shops.clear();
+        self.h0aw_tickets = 0;
+        self.isekai_bx = 0;
+        self.isekai_rolls = 0;
+        self.isekai_successes = 0;
+        self.unique_dig_stack = 0;
+        self.hv = [0; 4];
+        self.archaeologist_assigned = [false; 4];
+        self.archaeologist_done = [false; 4];
+        self.treasure_maps = [5; 4];
+        self.iv = [26; 4];
+        self.unique_pool = crate::nav::UNIQUE_ITEM_POOL
+            .iter()
+            .map(|item| (*item).to_owned())
+            .collect();
+        self.traits = 0;
+        self.nv = 0;
+        self.player_disabled_abilities.clear();
+        self.wildcards = 0;
+        self.fusion_counters.clear();
+        self.kc = KcState::default();
+        self.techs.clear();
+        // The 미션 shop's runtime state: a fresh episode owns no ticket, no live boss and none of
+        // the researches the shop gates on.
+        self.missions.clear();
+        self.mission_restock_at.clear();
+        self.mission_techs.clear();
+        self.mission_retired.clear();
+        self.held_e017 = 0;
+        self.held_e019 = 0;
+        self.held_e016 = 0;
+        self.held_e015 = 0;
+        self.held_e01a = 0;
+        self.quests.clear();
+        self.quests_done = 0;
+        self.quest_log.clear();
+        self.hidden_hp = HIDDEN_TARGETS
+            .iter()
+            .map(|(name, hp, _, _, _)| ((*name).to_owned(), *hp))
+            .collect();
+        self.hidden_done.clear();
+        self.shared_missions = 0;
+        self.hero_aa = 0;
+        self.pc_hero = None;
+        self.hero_group.clear();
+        self.a11y_casters.clear();
+        self.treasure_searches = 0;
+        self.treasures = crate::hidden::TreasureList::new();
+        self.ponegryph_unlocked = false;
+        self.ponegryph_in_progress = false;
+        self.ponegryph_decoder = None;
+        self.ponegryph_seconds_left = 0.0;
+        self.ponegryph_decoder_present = false;
+        self.hidden_travel.clear();
+        self.berries = 0;
+        self.berry_unlocks.clear();
+        self.berry_titles.clear();
+        self.item_pool_normal = ITEM_POOL_NORMAL.iter().map(|s| (*s).to_owned()).collect();
+        self.item_pool_unique = ITEM_POOL_UNIQUE.iter().map(|s| (*s).to_owned()).collect();
+        self.item_flags.clear();
+        self.search_cooldown = None;
+        self.recycled = 0;
+        self.recycle_done = false;
+        self.sold.clear();
+        self.sold_lumber.clear();
+        self.ships_sold = 0;
+        self.selects_used = 0;
+        self.qt = 0;
+        self.ao = false;
+        self.combat_log.clear();
+        self.history.clear();
+        self.config = config;
+        // Five starting `e0IX` (랜덤위습, wts STRING 848) via `DUt` (`:4734-:4744`) at `:36426`
+        // inside `b9o` (`:36379`); each is replaced immediately by `Zyt` (`:34969-:35011`).
+        // `env.py:159` is the oracle's mirror of the same grant.
+        for _ in 0..5 {
+            let raw = self.wisp_pick();
+            let unit = self.make_unit(&raw);
+            self.army.add(unit).expect("fresh army");
+        }
+        self.income();
+        self.story_start();
+    }
+
+    /// `AddHeroXP(unit,amount,true)` on army unit `uid` (FOUNDATION checkpoint 11). Every level
+    /// crossed fires `EVENT_UNIT_HERO_LEVEL`; the map's only listener is `XC` (`AIF`
+    /// `:5394-:5411`, action `:82011-:82012`), registered on the `PC` hero alone by `CQF`
+    /// (`:8209`). A non-hero or a missing uid takes nothing.
+    pub fn hero_add_xp(&mut self, uid: u32, amount: f64) {
+        if let Some(index) = self.army.units.iter().position(|unit| unit.uid == uid) {
+            self.hero_add_xp_at(index, amount);
+        }
+    }
+
+    /// [`Self::hero_add_xp`] by army index: units created during a round still carry uid 0
+    /// until the next `assign_ids`, so group loops address units by position.
+    pub(crate) fn hero_add_xp_at(&mut self, index: usize, amount: f64) {
+        let map = self.map;
+        let Some(unit) = self.army.units.get_mut(index) else {
+            return;
+        };
+        let is_pc = unit.uid != 0 && self.pc_hero == Some(unit.uid);
+        let Some(hero) = unit.hero.as_mut() else {
+            return;
+        };
+        let levels = hero.add_xp(amount, &map.misc);
+        if is_pc {
+            for level in levels {
+                hero_level_aif(unit, level);
+            }
+        }
+    }
+
+    /// `ForGroup(cO[gv[p]], ...AddHeroXP...)`: every army hero in the player's hero group. The
+    /// group is filled by `xWo` (`:77021-:77025`: `A07O` and `UNIT_TYPE_HERO`) and by the
+    /// re-create copies (`:13153`, `:37955`, `:53973`, `:76880`), so membership here is "a hero
+    /// carrying `A07O`".
+    pub fn hero_xp_group(&mut self, amount: f64) {
+        let members: Vec<usize> = self
+            .army
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| {
+                unit.hero.is_some()
+                    && (unit.has_ability("A07O")
+                        || (unit.uid != 0 && self.hero_group.contains(&unit.uid)))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for index in members {
+            self.hero_add_xp_at(index, amount);
+        }
+    }
+
+    /// The shared tail of the `UO` bodies and `fwt` (e.g. `:52192-:52195`):
+    /// `set AA=AA+1` then `if AA<0 then call AddHeroXP(PC,$10e,true)`.
+    pub fn hero_aa_step(&mut self) {
+        self.hero_aa += 1;
+        if self.hero_aa < 0 {
+            if let Some(pc) = self.pc_hero {
+                self.hero_add_xp(pc, 270.0);
+            }
+        }
+    }
+
+    /// `CQF` `:8192-:8218` (the `A0RS` trait body) before its ability writes: `PC=unit` (`:8207`),
+    /// `XC` registered (`:8209`), `SetHeroXP(unit, GetHeroXP + 270*AA)` (`:8210-:8211`), `AA=-11`
+    /// (`:8212`). The `UnitAddAbility(A0RU)` / `UnitRemoveAbility(A0RS)` / FOOD writes that follow
+    /// are the generic trait plan's.
+    pub fn hero_cqf(&mut self, uid: u32) {
+        if self.army.get(uid).and_then(|unit| unit.hero.as_ref()).is_none() {
+            return;
+        }
+        self.pc_hero = Some(uid);
+        let xp = self
+            .army
+            .get(uid)
+            .and_then(|unit| unit.hero.as_ref())
+            .map_or(0.0, |hero| hero.xp);
+        let target = xp + 270.0 * self.hero_aa as f64;
+        if target > xp {
+            self.hero_add_xp(uid, target - xp);
+        }
+        self.hero_aa = -11;
+    }
+
+    /// `episode.make_attacker` against the loaded map.
+    pub fn make_unit(&self, raw: &str) -> Attacker {
+        self.map
+            .make_attacker(raw)
+            .unwrap_or_else(|error| panic!("make_attacker({raw}): {error}"))
+            .with_position(self.army_xy)
+    }
+
+    // -----------------------------------------------------------------------
+    // 미션 shop `h07A` (`crate::mission`)
+    // -----------------------------------------------------------------------
+
+    /// True when the player owns `tech`: `R00H` is [`Self::have_r00h`] (the round-20 boss `o01W`'s
+    /// `rgt` :68643-:68662), the other four mission researches are [`Self::mission_techs`].
+    pub fn mission_tech(&self, tech: &str) -> bool {
+        match tech {
+            "R00H" => self.have_r00h,
+            other => self.mission_techs.contains(other),
+        }
+    }
+
+    /// Whether the shop offers `ticket` right now: `SetPlayerUnitAvailableBJ` has not retired it
+    /// (`:62248`, `:62314`), the ticket's `ureq` research is owned, and the `usma=1` stock has been
+    /// replenished (`usrg=3600`, so one purchase per run).
+    pub fn mission_available(&self, ticket: &str) -> bool {
+        let Some(mission) = crate::mission::mission_for(ticket) else {
+            return false;
+        };
+        if self.mission_retired.contains(ticket) {
+            return false;
+        }
+        if !self.mission_tech(mission.activation_tech) {
+            return false;
+        }
+        let restock = self
+            .mission_restock_at
+            .get(ticket)
+            .copied()
+            .unwrap_or(f64::NEG_INFINITY);
+        self.game_time + 1e-9 >= restock
+    }
+
+    /// `YZo` :8561-:8614: create the ticket's boss for `Player(6)` at the centre of the buyer's line
+    /// rect (`:8581` `CreateUnit(Player(6),GZo,RZo,XZo,270.)`, the rect being `cJ[0]=Dc`,
+    /// `:58161`/`:81241`), stamp it `A901` at level 1 (`:8592-:8593`, the tag every Player(6) lane
+    /// body carries) and arm both timers (`:8611-:8612`).
+    ///
+    /// Returns false when the shop would not sell the ticket, which is the same condition the mask
+    /// reads. The reward is not paid here: `cZo` pays it 0-0.5 s after the boss dies.
+    pub fn buy_mission(&mut self, ticket: &str) -> bool {
+        if !self.mission_available(ticket) {
+            return false;
+        }
+        let Some(mission) = crate::mission::mission_for(ticket) else {
+            return false;
+        };
+        let Ok((_, hp, armor, speed)) = self.map.spawn_row(mission.boss, self.config.difficulty)
+        else {
+            return false;
+        };
+        self.lane_sid += 1;
+        let sid = self.lane_sid;
+        self.line.push(LaneRow {
+            hp,
+            armor,
+            speed,
+            // `GetRectCenterX/Y(cJ[mZo])` is `Dc`'s centre for player 0, which is the loop's
+            // distance 0 (`episode::pos_at(0.0)`), the point the wave spawns at.
+            position: 0.0,
+            boss_raw: None,
+            a11s: self.a11s_level,
+            a9a1: LANE_ZERO_TAG,
+            a04m: 0,
+            a11y: Default::default(),
+            max_hp: hp,
+            sid,
+        });
+        self.mission_restock_at
+            .insert(ticket.to_owned(), self.game_time + crate::mission::RESTOCK_SECONDS);
+        self.missions.push(MissionRun {
+            ticket: ticket.to_owned(),
+            boss: mission.boss.to_owned(),
+            sid,
+            deadline: self.game_time + crate::mission::DEADLINE_SECONDS,
+            next_tick: self.game_time + crate::mission::TICKER_SECONDS,
+        });
+        true
+    }
+
+    /// The reward condition's pays (`crate::mission::cites`): `CuF` gold, `Z6F` lumber,
+    /// `XEt`/`yEt`/`mUt`/`hUt` wisps through [`Self::pay_reward_grant`], `YbF` trait points and
+    /// `DAo(Player,1,0)` one 아이템 발굴 stack.
+    pub fn pay_mission_reward(&mut self, ticket: &str) -> bool {
+        let Some(mission) = crate::mission::mission_for(ticket) else {
+            return false;
+        };
+        self.pay_reward_grant(mission.grant);
+        self.traits += i64::from(mission.trait_points);
+        if mission.dig > 0 {
+            self.dig_stack = (self.dig_stack + i64::from(mission.dig)).min(10);
+        }
+        true
+    }
+
+    /// One step of every live mission's two map timers, at game time `now`.
+    ///
+    /// `Gg` (60 s, one-shot) is `LZo` (`:19406-:19417`): if the boss still lives (`Npo`, `:19408`)
+    /// it is removed and `cg` is set (`:19414`), which stops the ticker from paying. `mg` (0.5 s,
+    /// repeating) is `cZo` (`:37987-:38020`): it returns while the boss lives (`:37991`) and pays the
+    /// reward condition once (`:38011`). Both timers are due at t = 60.0; the expiry was registered
+    /// first (`:8611` before `:8612`), so a boss that died at or before 60 s pays and one that is
+    /// still alive fails.
+    ///
+    /// Returns the rows the deadline killed, so the caller can run the death handlers a `KillUnit`
+    /// would (`lane_row_died`: the kill-gold roll and `p0o`).
+    pub fn mission_tick(&mut self, now: f64) -> Vec<LaneRow> {
+        let mut killed = Vec::new();
+        if self.missions.is_empty() {
+            return killed;
+        }
+        let mut index = 0;
+        while index < self.missions.len() {
+            let (sid, mut deadline, mut next_tick) = {
+                let mission = &self.missions[index];
+                (mission.sid, mission.deadline, mission.next_tick)
+            };
+            let mut resolved = false;
+            loop {
+                let expiry_due = now + 1e-9 >= deadline;
+                let tick_due = now + 1e-9 >= next_tick;
+                if !expiry_due && !tick_due {
+                    break;
+                }
+                let alive = self.line.iter().any(|row| row.sid == sid);
+                if expiry_due && (!tick_due || deadline <= next_tick) {
+                    // `LZo` is one-shot: it fires at the deadline and never again.
+                    if alive {
+                        if let Some(position) = self.line.iter().position(|row| row.sid == sid) {
+                            killed.push(self.line.remove(position));
+                        }
+                        resolved = true;
+                        break;
+                    }
+                    deadline = f64::INFINITY;
+                } else {
+                    next_tick += crate::mission::TICKER_SECONDS;
+                    if !alive {
+                        let ticket = self.missions[index].ticket.clone();
+                        self.pay_mission_reward(&ticket);
+                        resolved = true;
+                        break;
+                    }
+                }
+            }
+            if resolved {
+                self.missions.remove(index);
+            } else {
+                let mission = &mut self.missions[index];
+                mission.deadline = deadline;
+                mission.next_tick = next_tick;
+                index += 1;
+            }
+        }
+        killed
+    }
+
+    /// `env._wisp_pick`: one `Zyt` open. `Zyt` `:34977-:35006` draws the global `Mto`, which is the
+    /// shared `OI` LCG (`:4111-:4119`, no player parameter), so `autonomous` steps `self.shared`.
+    /// `compat` keeps the frozen-golden `PyRandom` stream.
+    pub fn wisp_pick(&mut self) -> String {
+        // Zyt (:34977-:34978): the 1-in-10000 `e0IX` special is `$68303630` = `h060` (선박, wts STRING
+        // 15411). `compat` keeps `h06C` because the frozen golden fixtures were recorded against
+        // `ordr/episode.py:542-543`'s documented known-wrong decode; `autonomous` uses the map's ship.
+        let special = if self.config.profile == "compat" {
+            "h06C"
+        } else {
+            "h060"
+        };
+        if self.config.profile == "autonomous" {
+            let pick =
+                wisp_pick_shared(&mut self.shared, &mut self.counts, &mut self.picks, special);
+            self.oi = self.shared.state();
+            pick
+        } else {
+            wisp_pick(&mut self.rng, &mut self.counts, &mut self.picks, special)
+        }
+    }
+
+    /// `env._apply_income` for the auto-open wisp track (WISPS_TO_LUMBER = 0).
+    pub fn income(&mut self) {
+        if self.round > 1 {
+            // `T0o` (`:28052-:28062`, `Dk` 1..50 only) and `L0o` (`:18879-:18889`, `Dk` > 50 only)
+            // are disjoint and both pay `yEt(Player,2)`; `yEt` (`:4755-:4758`) is
+            // `DUt(eEt,$65304958,TEt,...)`, i.e. two more `e0IX` wisps per round.
+            self.pending_wisps += 2;
+        }
+        if self.config.wisp_track == "held" {
+            self.held_wisps += self.pending_wisps;
+            self.pending_wisps = 0;
+        }
+        while self.pending_wisps > 0 {
+            self.pending_wisps -= 1;
+            // WISPS_TO_LUMBER = 0: every round wisp becomes a unit.
+            let raw = self.wisp_pick();
+            let unit = self.make_unit(&raw);
+            self.army.add(unit).expect("fresh army");
+        }
+    }
+
+    /// `o9F` `:62569-:62572`: the One Piece box grants the player A0KT, A0KU, A0KS and A0KR.
+    ///
+    /// A0KU is the `AHad` armour row `env` already pushes into [`Self::item_auras`]. The other three
+    /// are `AOae` / `ACac` rows: A0KT is the `Oae2` +0.3 attack-speed buff at `aare` 99999, A0KS the
+    /// `Oae1` -0.3 enemy movement slow at 1850, and A0KR the `Cac1` +0.3 damage buff at 99999.
+    /// Magnitudes and radii are read from [`MapData::aura_ext_rows`] (`war3map.w3a`), never restated
+    /// here, and the grants go into [`Self::item_aura_extents`], which only the autonomous combat
+    /// model reads.
+    pub fn apply_one_piece_auras(&mut self) {
+        for ability in ["A0KT", "A0KS", "A0KR"] {
+            let Some((extent, radius)) = self.map.aura_ext_rows.get(ability).copied() else {
+                continue;
+            };
+            // Same replace rule the round applies: one row per ability id, first position kept.
+            if let Some(slot) = self
+                .item_aura_extents
+                .iter_mut()
+                .find(|(name, _, _)| name == ability)
+            {
+                slot.1 = extent;
+                slot.2 = radius;
+            } else {
+                self.item_aura_extents
+                    .push((ability.to_owned(), extent, radius));
+            }
+        }
+    }
+
+    /// `ddt` `:49370-:49407`: one A9A1-tagged Player(6) line death pays one exp to its own lane.
+    ///
+    /// The gate order is the script's: tag 0 returns (`:49374-:49376`); a lane whose `UQ[Vdt]` is
+    /// null returns (`:49378-:49380`); an activated lane returns (`:49381-:49383`); then `JQ[Vdt]+1`
+    /// (`:49384`). Activation is `if JQ[Vdt]==$8c` (`:49385`) - equality, and the `CQ` guard stops
+    /// any later gain, so 140 is also the cap.
+    pub fn evolution_kill(&mut self, tag_level: u8) {
+        let now = self.game_time;
+        self.evolution_kill_at(tag_level, now);
+    }
+
+    /// [`Self::evolution_kill`] with the game time at the death, so a timer started mid-round keeps
+    /// its real 2.02 s offset instead of the round-start clock.
+    pub fn evolution_kill_at(&mut self, tag_level: u8, now: f64) {
+        let Some(index) = evolution_lane(tag_level) else {
+            return;
+        };
+        let lane = &mut self.evolution[index];
+        if lane.body.is_none() || lane.activated {
+            return;
+        }
+        lane.exp += 1;
+        if lane.exp == EVOLUTION_EXP_TARGET {
+            lane.activated = true;
+            // `TimerStart(Jg[Bdt],.02,true,Mb)` (`:49403`): the replacement is the 101st callback.
+            lane.timer = Some(EvolutionTimer::start(now));
+        }
+    }
+
+    /// Run every due evolution timer callback at `now`; the 101st replaces the paused body.
+    pub fn advance_evolution_to(&mut self, now: f64) {
+        for index in 0..EVOLUTION_LANES {
+            let Some(mut timer) = self.evolution[index].timer else {
+                continue;
+            };
+            timer.advance_to(now);
+            if !timer.replacement_due() {
+                self.evolution[index].timer = Some(timer);
+                continue;
+            }
+            // `adt` `:35822-:35830`: hide/kill `UQ[Vdt]`, then
+            // `:35827 set bj_lastCreatedUnit=CreateUnit(Player(wdt),GetUnitTypeId(UQ[wdt]),Ddt,ldt,bj_UNIT_FACING)`.
+            if let Some(raw) = self.evolution[index].body.take() {
+                let unit = self.make_unit(&raw);
+                self.army.add(unit).expect("evolution body replacement");
+            }
+            self.evolution[index].timer = None;
+        }
+    }
+
+    /// Advance the lanes to the model's game clock (used at the round-end increment).
+    pub fn advance_evolution(&mut self) {
+        let now = self.game_time;
+        self.advance_evolution_to(now);
+    }
+
+    /// `RNF` `:26299-:26309`: create the `$68304635` (h0F5) body at the spell target.
+    ///
+    /// `CreateUnit(go,$68304635,mNF,GNF,bj_UNIT_FACING)` (`:26302`) uses `go` = Player(4)
+    /// (`:78810`); `UnitAddAbility(rNF,$41304a57)` (`:26303`) adds A0JW; the row's w3u `uabi`
+    /// already carries Aloc, so the `UnitApplyTimedLife(rNF,$42487765,1.)` guard at `:26305` is
+    /// always true and the body lives exactly 1 second. The stomp order (`:26304`) is applied by
+    /// the caller at cast time, so no order state is kept on the body.
+    ///
+    /// Returns the body index, or `None` off the autonomous profile.
+    pub fn spawn_h0f5(&mut self, point: (f64, f64)) -> Option<usize> {
+        if self.config.profile != "autonomous" {
+            return None;
+        }
+        let mut abilities = self.map.unit_abilities(crate::entity::H0F5_RAW);
+        abilities.push(crate::entity::A0JW.to_owned());
+        let hp = self.map.real_or(crate::entity::H0F5_RAW, "uhpm", 0.0);
+        Some(self.spawns.create(crate::entity::Spawned {
+            rawcode: crate::entity::H0F5_RAW.to_owned(),
+            owner: crate::entity::RNF_OWNER,
+            position: point,
+            remaining_life: Some(crate::entity::H0F5_TIMED_LIFE),
+            abilities,
+            hp,
+            amov_stripped: None,
+        }))
+    }
+
+    /// `p0o` `:63860`: create the `$68303735` (h075) chest for the map's `N0o` player index.
+    ///
+    /// `CreateUnit(Player(N0o),$68303735,GetRectCenterX(vj[N0o]),GetRectCenterY(vj[N0o]),270.)`
+    /// at `:63860`, then `UnitRemoveAbility(bj_lastCreatedUnit,$416d6f76)` at `:63861`. Nothing in
+    /// `p0o` gives the chest a timed life, so `remaining_life` is `None`; the open handler's own
+    /// `ShowUnit`/`KillUnit` (`:62554-:62555`) is the only removal.
+    ///
+    /// Returns the body index, or `None` off the autonomous profile or for a player index the
+    /// `vj` table does not have.
+    pub fn spawn_bounty_chest(&mut self, player: u32) -> Option<usize> {
+        if self.config.profile != "autonomous" {
+            return None;
+        }
+        let position = *crate::entity::VJ_CENTRES.get(player as usize)?;
+        let abilities = self.map.unit_abilities(crate::entity::H075_RAW);
+        let hp = self.map.real_or(crate::entity::H075_RAW, "uhpm", 0.0);
+        Some(self.spawns.create(crate::entity::Spawned {
+            rawcode: crate::entity::H075_RAW.to_owned(),
+            owner: player,
+            position,
+            remaining_life: None,
+            abilities,
+            hp,
+            amov_stripped: Some(true),
+        }))
+    }
+
+    /// Whether a live `$68303735` (h075) body exists for the `A0KQ` chest interaction `o9F`
+    /// (`:62547-:62566`). The berry layer opens the box by reading [`EpisodeState::chest_target`]
+    /// and then removing it from [`EpisodeState::spawns`].
+    pub fn chest_target_available(&self) -> bool {
+        self.spawns.find(crate::entity::H075_RAW).is_some()
+    }
+
+    /// The live h075 body behind [`EpisodeState::chest_target_available`].
+    pub fn chest_target(&self) -> Option<&crate::entity::Spawned> {
+        self.spawns.find(crate::entity::H075_RAW)
+    }
+
+    /// FOUNDATION checkpoint 16: start tracking the mana of army units the spell layer has not
+    /// seen yet, at their type's initial mana (`umpi`) at game time `now`.
+    pub fn spell_mana_init(&mut self, map: &MapData, now: f64) {
+        for unit in &self.army.units {
+            if !self.spell_mana.contains_key(&unit.uid) {
+                if let Some((init, _, _)) = map.spell_mana(&unit.raw) {
+                    self.spell_mana.insert(unit.uid, (init, now));
+                }
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 16: start tracking army unit life (spawned at full life) for the
+    /// spell layer's `GetUnitState`/`SetUnitState` counters.
+    pub fn spell_life_init(&mut self, map: &MapData, now: f64) {
+        for unit in &self.army.units {
+            if !self.spell_life.contains_key(&unit.uid) {
+                if let Some((max, _)) = map.spell_life(&unit.raw) {
+                    self.spell_life.insert(unit.uid, (max, now));
+                }
+            }
+        }
+    }
+
+    /// Current (life, max life) of army unit `uid` at game time `now`.
+    pub fn spell_life_now(&self, map: &MapData, uid: u32, raw: &str, now: f64) -> Option<(f32, f32)> {
+        let (max, regen) = map.spell_life(raw)?;
+        let (life, at) = *self.spell_life.get(&uid)?;
+        Some(((life + regen * (now - at).max(0.0)).min(max) as f32, max as f32))
+    }
+
+    /// FOUNDATION checkpoint 27: the unit type world key `key` currently *is* - its own type, or
+    /// the other form of an `AEme` row while a `metamorphosis` cast of its is live. `0` when the
+    /// body has no type the episode knows (nothing to present).
+    pub fn spell_morph_now(&self, key: u64, now: f64) -> Option<i32> {
+        self.spell_morphs.get(&key).filter(|morph| morph.active(now)).map(|morph| morph.type_id)
+    }
+
+    /// FOUNDATION checkpoint 28: world body `key`'s propulsion window in radians - the value the
+    /// script last wrote with `SetUnitPropWindow`, else its type's own (`MapData::spell_prop_window`,
+    /// the `uprw` of `raw` or its parent's `propWin`). `raw` is the body's presented type, so a live
+    /// morph reads its form's window ([`Self::spell_morph_raw`]).
+    pub fn spell_prop_now(&self, map: &MapData, key: u64, raw: &str) -> Option<f32> {
+        self.spell_prop_windows.get(&key).copied().or_else(|| map.spell_prop_window(raw))
+    }
+
+    /// FOUNDATION checkpoint 27: the rawcode key `key` is presented as at `now` - the morph's form
+    /// while it is live, else `raw` (the body's own type). Every script-visible read of the body's
+    /// type, abilities, classes, pools, speed, acquisition range and on-attack handler goes through
+    /// this, so a morph is one answer in one place.
+    pub fn spell_morph_raw(&self, key: u64, raw: &str, now: f64) -> String {
+        match self.spell_morph_now(key, now) {
+            Some(form) => crate::spell::rawcode(form),
+            None => raw.to_owned(),
+        }
+    }
+
+    /// FOUNDATION checkpoint 17: the dummy-cast buffs on world key `key` still active at `now`.
+    pub fn spell_buffs_now(&self, key: u64, now: f64) -> BTreeMap<i32, crate::spell::Buff> {
+        self.spell_buffs.get(&key).map(|m| m.iter().filter(|(_, b)| b.active(now)).map(|(id, b)| (*id, *b)).collect()).unwrap_or_default()
+    }
+
+    /// Whether world key `key` carries an active dummy-cast stun at `now`.
+    pub fn spell_stunned(&self, key: u64, now: f64) -> bool {
+        !self.spell_buffs.is_empty() && self.spell_buffs_now(key, now).values().any(|b| b.kind == crate::spell::BuffKind::Stun)
+    }
+
+    /// The movement-speed reduction of the active `Aslo` buffs on world key `key` at `now`
+    /// (distinct buff ids add; one id holds one cast).
+    pub fn spell_move_slow(&self, key: u64, now: f64) -> f64 {
+        if self.spell_buffs.is_empty() {
+            return 0.0;
+        }
+        self.spell_buffs_now(key, now)
+            .values()
+            .map(|b| match b.kind {
+                crate::spell::BuffKind::Slow { move_speed, .. } => f64::from(move_speed),
+                _ => 0.0,
+            })
+            .sum()
+    }
+
+    /// The damage-taken increase of the `Absk` buffs active on world key `key` at `now`: what a
+    /// body's `berserk` cast adds to every hit it takes (FOUNDATION checkpoint 31). Distinct buff
+    /// ids add, like the slow reader above.
+    pub fn spell_damage_increase(&self, key: u64, now: f64) -> f64 {
+        if self.spell_buffs.is_empty() {
+            return 0.0;
+        }
+        self.spell_buffs_now(key, now)
+            .values()
+            .map(|b| match b.kind {
+                crate::spell::BuffKind::Berserk { damage_taken } => f64::from(damage_taken),
+                _ => 0.0,
+            })
+            .sum()
+    }
+
+    /// The movement-speed delta of every script dummy's aura covering `(x, y)` at `now`
+    /// (FOUNDATION checkpoint 31). Auras add, the same way the item aura extents do.
+    pub fn spell_aura_move(&self, x: f64, y: f64, now: f64) -> f64 {
+        if self.spell_auras.is_empty() {
+            return 0.0;
+        }
+        self.spell_auras
+            .values()
+            .filter(|a| a.covers(x, y, now))
+            .map(|a| a.move_speed)
+            .sum()
+    }
+
+    /// The attack speed bonus of army unit `uid`'s active `Ablo` buffs at `now` (distinct buff
+    /// ids add; one id holds one cast).
+    pub fn spell_attack_speed(&self, uid: u32, now: f64) -> f64 {
+        self.spell_buffs_now(crate::spell::body_key(crate::spell::Body::Army(uid)), now)
+            .values()
+            .map(|b| match b.kind {
+                crate::spell::BuffKind::Bloodlust { attack_speed } => f64::from(attack_speed),
+                _ => 0.0,
+            })
+            .sum()
+    }
+
+    /// Current (mana, max mana) of army unit `uid` at game time `now`. `int` is a hero's current
+    /// INT: the engine regenerates `umpr + INT * IntRegenBonus` per second (Warsmash `CUnit`
+    /// :1063, `CAbilityHero` :406; FOUNDATION checkpoint 18). Engine-approx residual: an INT change
+    /// since the pool's last write is applied to the whole interval.
+    pub fn spell_mana_now(&self, map: &MapData, uid: u32, raw: &str, now: f64, int: Option<i64>) -> Option<(f32, f32)> {
+        let (_, max, regen) = map.spell_mana(raw)?;
+        let regen = regen + int.map_or(0.0, |int| int as f64 * map.misc.int_regen_bonus());
+        let (mana, at) = *self.spell_mana.get(&uid)?;
+        Some(((mana + regen * (now - at).max(0.0)).min(max) as f32, max as f32))
+    }
+
+    /// Story track enabled by the fidelity config (`off` is the oracle/golden path).
+    pub fn story_enabled(&self) -> bool {
+        self.config.story_track != "off"
+    }
+
+    /// `story_stats`: `n*` HP/armor from w3u plus the Player(5) techs `r7F` researches. The solo
+    /// techs are `STORY_SOLO_TECHS = {R02K, R02R, R021}` and easy/normal add `R014/R00Y` or
+    /// `R01E/R00Z` (`ordr/episode.py:871-872`, :929-934); `r7F` runs the three solo techs at
+    /// `:68388-:68410`.
+    pub fn story_stats(&self, index: usize) -> (f64, f64) {
+        let raw = STAGES[index].unit;
+        let mut techs: Vec<(&str, f64)> = vec![("R02K", 1.0), ("R02R", 1.0), ("R021", 1.0)];
+        match self.config.difficulty {
+            Difficulty::Easy => techs.extend([("R014", 1.0), ("R00Y", 1.0)]),
+            Difficulty::Normal => techs.extend([("R01E", 1.0), ("R00Z", 1.0)]),
+            _ => {}
+        }
+        let (hp_mult, armor_add) = self.map.tech_mods(raw, &techs);
+        (
+            self.map.real_or(raw, "uhpm", 0.0) * hp_mult,
+            self.map.real_or(raw, "udef", 0.0) + armor_add,
+        )
+    }
+
+    /// Spawn stage `index` at `Oc`: the body exists from this moment (`:34048` and the other
+    /// `CreateUnit(Player(5),$6e30...,GetRectCenter(Oc),...)` lines).
+    ///
+    /// FOUNDATION checkpoint 24: the body's own creator is the map's spawn function
+    /// (`STAGES[index].spawn_fn`), which cannot run here - a reset has no game clock and no VM. So the
+    /// marker is left and the next combat tick runs the script ([`RoundCombat::spell_stage_spawn`]).
+    pub(crate) fn story_spawn(&mut self, index: usize) {
+        let (hp, armor) = self.story_stats(index);
+        self.story_stage = index as i64;
+        self.story_hp = hp;
+        self.story_credit = 0.0;
+        self.story_armor = armor;
+        self.story_pending = -1;
+        self.spell_stage_script = Some(index);
+        self.spell_stage_subscribed = false;
+    }
+
+    /// Slowest positive `umvs` in the army (`env._speed` per unit): the order walk moves the army
+    /// at the pace of its slowest mobile unit, the same rule [`EpisodeState::story_walk_seconds`]
+    /// uses. `None` when the army is empty or every unit is immobile.
+    pub fn army_speed(&self) -> Option<f64> {
+        self.army
+            .units
+            .iter()
+            .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
+            .filter(|speed| *speed > 0.0)
+            .reduce(f64::min)
+    }
+
+    /// Issue an army-wide `attack`/`patrol`/`smart` order. Only the movement component is
+    /// modelled: from the current station on a straight line to the requested point. No combat,
+    /// no patrol return leg and no smart contextual resolution is claimed.
+    ///
+    /// The per-unit `move:<uid>`/`stop:<uid>` tokens are oracle-only and stay refused here. The
+    /// map has no player army-order record to transcribe: its only order-id reads are
+    /// `:6050` `if GetIssuedOrderId()==OrderId("stop") then` and `:6053
+    /// if GetIssuedOrderId()==OrderId("smart") then` inside the cast-effect body `AZt` (`:6036`),
+    /// plus three order captures (`:10812` `set yR[SqF]=GetIssuedOrderId()`, `:23586`
+    /// `set yR[vqF]=GetIssuedOrderId()`, `:58247` `set yR[jqF]=GetIssuedOrderId()`) that feed the
+    /// cast clock. The one order-driven re-target helper, `fPt` (`:5224`), compares
+    /// its `BPt` argument with `OrderId("attack")`/`OrderId("smart")` (`:5233`) and is called only
+    /// from cast handlers with a stored cast slot, never from lane combat. The map also issues
+    /// `patrol` nowhere. One station anchor therefore cannot express a per-unit order: the port
+    /// keeps no per-unit traced position, and inventing one stationary point per unit would not be
+    /// a map rule either.
+    pub fn issue_army_order(&mut self, kind: OrderKind, destination: (f64, f64)) {
+        if self.army_speed().is_none() {
+            return;
+        }
+        // FOUNDATION checkpoint 26: a new order replaces whatever the script last wrote to a body
+        // (`fPt`'s `holdposition`), the way the engine replaces a unit's current order.
+        let keys: Vec<u64> = self.army.units.iter().map(|u| crate::spell::body_key(crate::spell::Body::Army(u.uid))).collect();
+        for key in keys {
+            self.spell_body_orders.remove(&key);
+        }
+        self.army_order = Some(ArmyOrder {
+            kind,
+            destination,
+            points: vec![self.army_xy, destination],
+        });
+    }
+
+    /// Advance the live order by one combat tick at the slowest mobile `umvs`. On arrival the
+    /// order ends and the army holds the destination as its new station (the engine's own
+    /// behaviour on order completion is not cited, so no `stop` order is claimed).
+    pub fn advance_army_order(&mut self, dt: f64) {
+        let Some(order) = self.army_order.clone() else {
+            return;
+        };
+        let Some(speed) = self.army_speed() else {
+            self.army_order = None;
+            return;
+        };
+        let (_xy, _rest, _visited) = advance_along(self.army_xy, &order.points, speed * dt);
+        self.army_xy = _xy;
+        // Each unit walks the same polyline from its OWN position (`unit::advance_positions`), so
+        // the anchor above and the per-unit stations advance on one rule and cannot drift.
+        let rest = crate::unit::advance_positions(&mut self.army.units, &order.points, speed, dt);
+        if rest.len() <= 1 {
+            self.army_xy = order.destination;
+            self.army_order = None;
+        } else {
+            self.army_order = Some(ArmyOrder {
+                points: rest,
+                ..order
+            });
+        }
+    }
+
+    /// `story_walk_seconds(army)` (`ordr/episode.py:1954-1960`): the slowest positive `umvs` in the
+    /// army decides the walk, and an army with no mobile unit never engages (`None`).
+    ///
+    /// Read fresh each round, like `self.story_need` (`ordr/episode.py:2095`), so a slow unit bought
+    /// after the round starts is not retro-charged.
+    pub fn story_walk_seconds(&self) -> Option<f64> {
+        let min_speed = self
+            .army
+            .units
+            .iter()
+            .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
+            .filter(|speed| *speed > 0.0)
+            .reduce(f64::min)?;
+        crate::story::story_engage_seconds(min_speed)
+    }
+
+    /// `r7F` at game start (`:5197`, handler `Z7F` :34047-:34062): spawn `n000` and pay the first
+    /// `set rv=rv+1` (`:34059`). Only runs when the story track is enabled.
+    pub fn story_start(&mut self) {
+        if !self.story_enabled() {
+            return;
+        }
+        self.story_rv = 1;
+        self.story_spawn(0);
+    }
+
+    /// Apply one hit to the live story body. The body receives `A04Q`'s damage-taken multiplier at
+    /// the live `Rv` (`SetUnitAbilityLevel(x,$41303451,Rv)` at every spawn); `rv_level` is 21 on
+    /// Lp 1-5 (`:5001`, `:5061`, `:5094`) and 16 on nightmare (`:5129`).
+    pub fn damage_story_at(&mut self, amount: f64, attack: IncomingAttack, now: f64) -> bool {
+        if !self.story_enabled() || self.lost || self.story_stage >= 14 || self.story_pending >= 0 {
+            return false;
+        }
+        let rv = crate::story::rv_level(self.config.difficulty);
+        // The map credits the raw `GetEventDamage` (`b7F` :36286-36301); overkill is clamped at
+        // payout, so the running total is kept uncapped here like `episode.story_damage`.
+        self.story_credit += amount;
+        self.story_hp -= crate::story::stage_damage(amount, rv, attack);
+        if self.story_hp > 0.0 {
+            return false;
+        }
+        self.story_hp = 0.0;
+        let killed = self.story_stage;
+        // The stage body's death handler pays its full reward (`story_rewards.STAGES[k]`; e.g.
+        // `L7F` :71398-71409 for n000). `pay_story_reward`
+        // gates on `pays_stage_table`, so an off/legacy track pays nothing.
+        self.pay_story_reward(killed as usize);
+        // The `n00D` completion handler `Z4F` (`:28249`) also grants `R01S`
+        // (`:28325 call SetPlayerTechResearched(Player(L4F),$52303153,1)`), and `H0AS` (모리아) is the
+        // ticket whose `ureq` is `R01S`. Stages are killed in order, so this fires once.
+        if killed == 11 {
+            self.mission_techs.insert("R01S".to_owned());
+        }
+        // `ctx.story_travel = 0.0` at every completion (`ordr/episode.py:2362`, `:2449`): the next
+        // stage body is a fresh walk from the lane waypoint.
+        self.story_travel = 0.0;
+        match killed {
+            0..=11 => {
+                // The next spawn body pays its own `set rv=rv+1` (STAGES[k+1].rv_line).
+                self.story_rv += 1;
+                self.story_spawn(killed as usize + 1);
+            }
+            12 => {
+                // `U2F` calls `W2F` (:29452), whose `ForGroup(cO[gv[F2F]],LCt)` (:29420, `LCt` =
+                // `m2F` :59124) gives every group hero 300 XP (FOUNDATION checkpoint 11).
+                if self.config.profile == "autonomous" {
+                    self.hero_xp_group(300.0);
+                }
+                // `U2F` :29447-:29476: n00B completion pays `rv+1` (:29454); Lp>=5 then starts the
+                // 120 s Egghead appearance timer (:29469-:29474); Lp 3/4 have no Egghead.
+                self.story_rv += 1;
+                if matches!(
+                    self.config.difficulty,
+                    Difficulty::God | Difficulty::Nightmare
+                ) {
+                    self.story_stage = 13;
+                    self.story_pending = 13;
+                    self.story_egghead_at = Some(now + 120.0);
+                } else {
+                    self.story_stage = 14;
+                }
+            }
+            13 => {
+                // `a2F`'s `ForGroup(cO[gv[K2F]],XCt)` (:65197, `XCt` = `N7F` :21016): 300 XP to
+                // every group hero (FOUNDATION checkpoint 11).
+                if self.config.profile == "autonomous" {
+                    self.hero_xp_group(300.0);
+                }
+                // `q2F` :65214-:65220 -> `a2F` :65124-:65136 pauses/destroys the 240 s timer.
+                self.story_stage = 14;
+                self.story_egghead_at = None;
+                self.story_egghead_deadline = None;
+            }
+            _ => unreachable!("story_stage checked above"),
+        }
+        true
+    }
+
+    /// Egghead timers: `O2F` spawns `n009` after 120 s (`:22351-:22359`) and starts the 240 s
+    /// kill deadline (`:38671-:38676`); `x7F` (:76598-:76609) eliminates all players on timeout.
+    pub fn story_tick(&mut self, now: f64) {
+        if !self.story_enabled() || self.lost {
+            return;
+        }
+        if self.story_pending == 13 {
+            if let Some(at) = self.story_egghead_at {
+                if now + 1e-9 >= at {
+                    self.story_spawn(13);
+                    self.story_egghead_at = None;
+                    self.story_egghead_deadline = Some(now + 240.0);
+                }
+            }
+        }
+        if let Some(deadline) = self.story_egghead_deadline {
+            if now + 1e-9 >= deadline {
+                self.lost = true;
+                self.status = EpisodeStatus::Lost;
+            }
+        }
+    }
+
+    /// `Rqt` `:22047-:22094`: consumes one e0HP, creates `tO[Mto(0,12)]` and draws the `hQ` body.
+    ///
+    /// `qdt` is the ability holder's player id (`:22048
+    /// local integer qdt=GetPlayerId(GetOwningPlayer(GetTriggerUnit()))`); the env models one
+    /// player, so this opens lane 0.
+    pub fn open_evolution(&mut self) {
+        if self.evolution_wisps <= 0 {
+            return;
+        }
+        self.evolution_wisps -= 1;
+        // `:22069 call CreateUnit(Player(qdt),tO[Mto(0,12)],GetRectCenterX(Oj[qdt]),GetRectCenterY(Oj[qdt]),bj_UNIT_FACING)`: the
+        // shared map OI, not the engine RNG.
+        let index = if self.config.profile == "autonomous" {
+            self.shared.mto(0, 12)
+        } else {
+            self.rng.randint(0, 12) as i32
+        };
+        let raw = EVOLUTION_TABLE[index as usize];
+        let unit = self.make_unit(raw);
+        self.army.add(unit).expect("evolution unit");
+        // `:22070 set UQ[qdt]=PlaceRandomUnit(hQ,Player(PLAYER_NEUTRAL_PASSIVE),tqt,oqt,bj_UNIT_FACING)`:
+        // one engine draw over the 32-member pool in add order (`:83572-:83603`, every weight 1.).
+        let body = self.rng.choice(&self.map.pool("hQ"));
+        // `:22077 set JQ[qdt]=0` only: the open body never writes `CQ`, and the script's only two
+        // `CQ` writes (`:30470`, `:49386`) both set it true, so a re-opened lane stays blocked.
+        let activated = self.evolution[0].activated;
+        self.evolution[0] = EvolutionLane {
+            exp: 0,
+            body: Some(body),
+            activated,
+            timer: None,
+        };
+    }
+
+    /// `Ult` `:30458-:30492`, the player-elimination teardown: kill `UQ`, set `CQ`, reset `JQ`.
+    ///
+    /// The map destroys no pending timer here, so `timer` is left untouched (contract section 6).
+    pub fn evolution_eliminate(&mut self, lane: usize) {
+        let Some(state) = self.evolution.get_mut(lane) else {
+            return;
+        };
+        state.body = None;
+        state.activated = true;
+        state.exp = 0;
+    }
+
+    /// `UPo` SPo==1 (`:5688-:5693`) and `mco` (`:62207-:62222`): `Av=1` then the `pPo` retro grant
+    /// (`:5679-:5685`), one e0IX per counted 조합 in the nine `xWo` counters. The round-end `o0o`
+    /// hook calls this for a player who never picked a 항법 (`:62234-:62242`).
+    pub fn mco_default(&mut self) {
+        self.navigation = Some("일석이조".to_owned());
+        let retro: i64 = self.fusion_counters.values().sum();
+        if retro <= 0 {
+            return;
+        }
+        if self.config.wisp_track == "held" {
+            self.held_wisps += retro;
+        } else {
+            self.pending_wisps += retro;
+        }
+    }
+
+    /// Remaining death credits (`wp[p]`). Named for the map's counter, not for deaths suffered.
+    pub fn deaths_remaining(&self) -> i64 {
+        self.deaths
+    }
+
+    /// Deaths actually suffered this episode: credits spent, not credits remaining.
+    pub fn deaths_suffered(&self) -> i64 {
+        self.deaths_lost
+    }
+
+    /// `env._ensure_ids`: assign ids to every uid-0 unit in army order.
+    ///
+    /// Python defers this to `mask()` / `observe()` / `_fuse_recipe`; [`Army::add`] is a plain
+    /// append so a unit created and removed between two masks never consumes an id.
+    pub fn ensure_ids(&mut self) {
+        self.army.assign_ids().expect("unit ids");
+    }
+
+    /// `env.terminated`.
+    pub fn terminated(&self) -> bool {
+        self.lost || self.round >= self.end_round()
+    }
+
+    /// `episode.END_ROUND[difficulty]`.
+    pub fn end_round(&self) -> u32 {
+        match self.config.difficulty {
+            Difficulty::Easy => 41,
+            Difficulty::Normal => 51,
+            _ => 66,
+        }
+    }
+
+    pub fn step(&mut self, action: &Action) -> StepOutcome {
+        crate::env::apply_action(self, action)
+    }
+
+    pub fn round_spawns(&self) -> Vec<LaneSpawn> {
+        self.map
+            .round_spawns(self.round, self.config.difficulty)
+            .unwrap_or_default()
+    }
+
+    pub fn result(&self) -> EpisodeResult {
+        let win = !self.lost && self.round >= self.end_round();
+        let status = if self.lost {
+            EpisodeStatus::Lost
+        } else if win {
+            EpisodeStatus::Cleared
+        } else {
+            EpisodeStatus::Running
+        };
+        EpisodeResult {
+            seed: self.config.seed,
+            difficulty: self.config.difficulty,
+            rounds_cleared: self.round,
+            status,
+            reward: if self.lost {
+                -1.0
+            } else if win {
+                1.0
+            } else {
+                0.0
+            },
+            win,
+            final_count: self.line.len() as i64,
+            deaths_left: self.deaths,
+            ucz_map: win && self.qp == 0,
+            ucz_strict: win && self.line.is_empty(),
+            max_count: self.max_count,
+            gold: i64::from(self.gold),
+            wood: i64::from(self.lumber),
+            fusions: self.fusions,
+            procs: self.procs,
+            researched: self.researched,
+            high_made: 0,
+            boss_timeout: self.boss_timeout,
+            boss_damage_split: self.boss_damage_split,
+            units: self
+                .army
+                .units
+                .iter()
+                .map(|unit| unit.raw.clone())
+                .collect(),
+        }
+    }
+}

@@ -1,0 +1,1634 @@
+//! The two faces of [`WorldHost`]: the inherent helpers, and the native implementations
+//! every handler body reaches.
+
+use super::*;
+
+impl WorldHost<'_> {
+    pub(crate) fn world(&self, st: &VmState, v: &Value) -> Option<&WorldUnit> {
+        let key = st.unit(v)?.host_key?;
+        self.units.iter().find(|u| u.key == key)
+    }
+
+    pub(crate) fn xy(&self, st: &VmState, v: &Value) -> Result<(f32, f32, f32), VmError> {
+        match st.unit(v) {
+            // FOUNDATION checkpoint 36: a `SetUnitFacing`/`SetUnitFacingTimed` this dispatch made on a
+            // world body answers the rest of the dispatch ([`Caps::body_facing`]).
+            Some(u) => Ok((
+                u.x,
+                u.y,
+                u.host_key.and_then(|key| self.facing_set.get(&key).copied()).unwrap_or(u.facing),
+            )),
+            None => Err(st.rt("unit read of a non-unit")),
+        }
+    }
+
+    /// FOUNDATION checkpoint 26: an order to a **world body**. The map's only such site is `fPt`
+    /// (`:5224`), the restore-the-previous-order helper every metamorphosis handler ends with:
+    ///
+    /// ```text
+    /// function fPt takes unit VPt,unit HPt,integer BPt returns nothing
+    ///   if BPt==0 or dPt>qPt or BPt==OrderId("holdposition") then
+    ///     call IssueImmediateOrder(VPt,"holdposition")
+    ///     return
+    /// ```
+    ///
+    /// `VPt` is the attacker it was just handed (`GetAttacker()`, `:11075` `fft`, `:19436` `Pbt`),
+    /// `HPt` the unit it attacked and `BPt` the attacker's current order captured a moment earlier.
+    /// Since that read now answers 0 for an auto-acquired attack, the branch taken is
+    /// `holdposition`.
+    ///
+    /// `holdposition` is the one order this port can honour on a body: a held unit stands and still
+    /// attacks what is in range, and the port models no chase to cancel. So it is recorded as the
+    /// body's order ([`Effect::Order`]); a read after it answers `holdposition`, exactly as `fPt`'s
+    /// own `BPt==OrderId("holdposition")` branch expects. Every other order form stays unmodelled:
+    /// in particular `IssueTargetOrder(body,"attack",…)` (the reachable alternative branch) and the
+    /// point/immediate movement orders, which would need a per-body chase the port does not have.
+    pub(crate) fn body_order(&mut self, st: &mut VmState, caster_v: &Value, name: &str, order: &str) -> Result<Value, VmError> {
+        // A lane row walks under the port's lane model, not under an order (`WorldUnit::order`).
+        let Some(w) = self.world(st, caster_v).map(|w| (w.body, w.key, w.order)) else {
+            return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
+        };
+        let (body, key, held) = w;
+        // FOUNDATION checkpoint 27: the one other order a body answers, and only under
+        // `Caps::body_metamorphosis` ([`Self::metamorphosis`]).
+        if name == "IssueImmediateOrder" && order == MORPH_ORDER && self.caps.body_metamorphosis {
+            return self.metamorphosis(st, caster_v);
+        }
+        // FOUNDATION checkpoint 31: a body's own `berserk` (`Caps::body_berserk`), the cast
+        // `:58499`/`:64830` end with after giving the body an `Absk` row.
+        if name == "IssueImmediateOrder" && order == BERSERK_ORDER && self.caps.body_berserk {
+            return self.berserk(st, caster_v);
+        }
+        // FOUNDATION checkpoint 31: `stop` on a body - "stop current action"
+        // (`engine-external:jassdoc-order-ids`). The port issues no chase to a body, so the only
+        // order it holds is the one the script itself wrote (checkpoint 26); clearing it is the
+        // whole effect.
+        if name == "IssueImmediateOrder" && order == "stop" && self.caps.stop_order {
+            if let Some(u) = st.unit_mut(caster_v) {
+                u.order = 0;
+            }
+            self.effects.push(Effect::Order { target: body, key, id: 0 });
+            return Ok(Value::Bool(true));
+        }
+        if name != "IssueImmediateOrder" || order != "holdposition" {
+            return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
+        }
+        match (held, body) {
+            (Some(_), Body::Army(_) | Body::Stage) => {
+                let id = order_id("holdposition");
+                // The VM's own unit keeps the order too, so a read later in the same dispatch sees
+                // what the engine would see (the episode stores it as well, for the next one).
+                if let Some(u) = st.unit_mut(caster_v) {
+                    u.order = id;
+                }
+                self.effects.push(Effect::Order { target: body, key, id });
+                Ok(Value::Bool(true))
+            }
+            _ => Err(VmError::Unsupported(format!("{name} {order} to a body with no modellable order"))),
+        }
+    }
+
+    /// FOUNDATION checkpoint 27: `IssueImmediateOrder(u,"metamorphosis")` on a world body - the
+    /// cast every metamorphosis handler ends with (`:11084`, `:19439`, `:25195`, `:30869`,
+    /// `:52436`, `:70151`, `:76829`, and the two `:25371`/`:64678` bodies that order it on a unit
+    /// they did not create), and the `IssueImmediateOrderById(u,OrderId("metamorphosis"))` form at
+    /// seven of those ten sites (`Caps::order_ids` decodes the id to this same string).
+    ///
+    /// What the engine does, and what the port will therefore claim:
+    ///
+    /// * The order only exists when the unit **has the ability**: `AEme` is the only base with the
+    ///   `metamorphosis` order, and an order for an ability the unit does not carry returns false
+    ///   (`engine-external:metamorphosis-forms`). So a body without an `AEme` row answers
+    ///   `Ok(false)` - the cast does not happen, and the script's `fPt` (`:5224`) runs anyway.
+    /// * The cast swaps the unit's type to the **other side of that row's pair** ([`MorphLevel::normal`]
+    ///   `Eme1` / [`MorphLevel::alternate`] `Emeu`): from the normal form it becomes the alternate
+    ///   form for the row's duration, and from the alternate form the cast is the revert. The map's
+    ///   own table of pairs (`Zco` `:13080-:13106`, `Co` `:85544-:85550`) is symmetric and its forms
+    ///   carry the row on both sides, so the pair is all the port needs: a caster whose type is
+    ///   neither is unmodelled rather than guessed. Six of the seven caster types are the `Eme1`
+    ///   side, i.e. the normal form morphing into its alternate form.
+    /// * The other form lasts `ahdu@level` seconds; **0 means until the ability is used again**
+    ///   (`engine-external:metamorphosis-forms`). `adur` is the take-off hold - how long the unit
+    ///   stands before the swap, not the morph's length; every one of the map's 15 rows sets it to
+    ///   0, so a nonzero one is unmodelled instead of being treated as a duration. A caster that is
+    ///   not a hero-type is unmodelled too: `ahdu` is the field both readings of the row give the
+    ///   morph's length only for a hero (`engine-external:hive-hero-rawcode-case` is the port's rule
+    ///   for which rawcodes are heroes), and every caster in this map's sampled handlers is one.
+    /// * The cast costs `amcs@level` mana. With less mana than that the engine refuses the order
+    ///   (false); with enough it pays it, so the body's mana is written through [`Effect::Mana`].
+    /// * The new form brings its own abilities on top of the unit's own (`SpellLayer::forms`): the
+    ///   VM unit's type and ability map are updated here so a read later in the same dispatch sees
+    ///   the form, and the episode stores it ([`Effect::Morph`]) so the next dispatch does.
+    ///
+    /// The cast itself is instantaneous in the port (no cast animation, no turn time - the
+    /// checkpoint-17 residual): the order is not left as the body's current order, because an
+    /// instant cast has finished by the time anything could read it.
+    pub(crate) fn metamorphosis(&mut self, st: &mut VmState, caster_v: &Value) -> Result<Value, VmError> {
+        let Some(w) = self.world(st, caster_v).cloned() else {
+            // No unit: the order goes nowhere (and the engine answers false).
+            return Ok(Value::Bool(false));
+        };
+        // The order string is looked up among the unit's abilities, and the caster's type is what it
+        // is *now*: the VM's own unit, so a second cast inside one dispatch - the map's pairs are
+        // symmetric and both forms carry the row - reads the form the first cast produced.
+        let (type_now, abilities_now, held): (i32, BTreeMap<i32, i32>, Option<(i32, i32)>) = {
+            let Some(unit) = st.unit(caster_v) else {
+                return Ok(Value::Bool(false));
+            };
+            let held = unit.abilities.iter().find(|(id, level)| **level >= 1 && self.morphs.contains_key(id)).map(|(id, level)| (*id, *level));
+            (unit.type_id, unit.abilities.clone(), held)
+        };
+        let Some((ability, level)) = held else {
+            return Ok(Value::Bool(false));
+        };
+        // `ahdu` is the field that carries the morph's length for a hero-type caster; a non-hero
+        // caster's row would need the engine's other duration rule, which this port has not read, so
+        // it rolls back instead of borrowing the hero number.
+        if !crate::hero::is_hero_id(&rawcode(type_now)) {
+            return Err(VmError::Unsupported(format!("metamorphosis of a non-hero body ({})", rawcode(type_now))));
+        }
+        let spec = self.morphs.get(&ability).cloned().expect("a morph row");
+        if spec.order != MORPH_ORDER {
+            // A row that renames its order would answer a different string; the port has not read
+            // one, so it refuses rather than answering the wrong order's cast.
+            return Err(VmError::Unsupported(format!("metamorphosis on a row whose order is {}", spec.order)));
+        }
+        let lv = spec.levels[(level.max(1) as usize - 1).min(spec.levels.len().saturating_sub(1))];
+        if lv.take_off > 0.0 {
+            return Err(VmError::Unsupported(format!("metamorphosis with a take-off hold of {}", lv.take_off)));
+        }
+        let to = if type_now == lv.normal {
+            lv.alternate
+        } else if type_now == lv.alternate {
+            lv.normal
+        } else {
+            return Err(VmError::Unsupported(format!("metamorphosis from {} outside its own pair", rawcode(type_now))));
+        };
+        if to == 0 {
+            return Err(VmError::Unsupported("metamorphosis to a level with no form unit".into()));
+        }
+        let Some(form_abilities) = self.forms.get(&to).cloned() else {
+            return Err(VmError::Unsupported(format!("metamorphosis to {} whose abilities are not in w3u", rawcode(to))));
+        };
+        if lv.cost > 0.0 {
+            // The row's mana cost: an unmodelled pool cannot be charged, and a pool that is short
+            // refuses the order the way the engine does.
+            let Some((mana, _max)) = w.mana else {
+                return Err(VmError::Unsupported("metamorphosis mana cost on a body with no mana pool".into()));
+            };
+            let current = self.mana_set.get(&w.key).copied().unwrap_or(mana);
+            if f64::from(current) + 1e-3 < f64::from(lv.cost) {
+                return Ok(Value::Bool(false));
+            }
+            let left = (current - lv.cost).max(0.0);
+            self.mana_set.insert(w.key, left);
+            self.effects.push(Effect::Mana { target: w.body, value: left });
+        }
+        let until = if lv.duration > 0.0 { Some(st.now + f64::from(lv.duration)) } else { None };
+        // The form's own abilities, then the unit's own levels on top (a hero keeps its learned
+        // abilities through a morph; the form's own `uabi` is what it adds).
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.type_id = to;
+            let mut abilities = form_abilities;
+            for (id, level) in &abilities_now {
+                abilities.insert(*id, *level);
+            }
+            u.abilities = abilities;
+        }
+        self.effects.push(Effect::Morph { target: w.body, key: w.key, from: type_now, to, until });
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 31: `IssueImmediateOrder(u,"berserk")` on a world body - the line
+    /// `:58499` (`:64830` in the same function's other branch) runs one statement after
+    /// `UnitAddAbility(u,A0A1)`, and `N3o` (:21011) is the A11Y phase machine's own, already modelled
+    /// by `env`'s `A11Z` marks.
+    ///
+    /// What the engine does, and what the port therefore claims:
+    ///
+    /// * The order only exists when the unit **has the ability**: `Absk` is the base whose order is
+    ///   `berserk`, and an order for an ability the unit does not carry returns false (the same rule
+    ///   [`Self::metamorphosis`] uses). A body without an `Absk` row answers `Ok(false)`.
+    /// * The cast is instant and targets nothing (`Absk`'s `targs1` is `_`): it lands the row's buff
+    ///   on the caster for `adur` seconds, or `ahdu` on a hero ([`BerserkLevel`]).
+    /// * While the buff lives the body takes `1 + bsk3` damage (see `EpisodeState::spell_damage_increase`
+    ///   for where the episode reads it). `bsk1`/`bsk2` move the body's movement and attack speed;
+    ///   the port has no term for either on this path, so a row that names one is refused rather
+    ///   than silently dropped. Every `Absk` row in this map writes 0 for both (`A0A1`, `A11Z`,
+    ///   `A08R`, `A1BD`, `A0FO`), and the one row that does not (`A11R`, `bsk2` 0.25) is never
+    ///   ordered: the script's guard reads its level to *skip* the cast.
+    /// * A row with no `abuf` is refused too: the episode keys a body's buffs by id, and an unnamed
+    ///   berserk would collide with the unnamed stun a `dreadlordinferno` lands as id 0.
+    pub(crate) fn berserk(&mut self, st: &mut VmState, caster_v: &Value) -> Result<Value, VmError> {
+        let Some(w) = self.world(st, caster_v).cloned() else {
+            return Ok(Value::Bool(false));
+        };
+        let held = st.unit(caster_v).and_then(|u| {
+            u.abilities
+                .iter()
+                .find(|(id, level)| **level >= 1 && self.berserks.contains_key(id))
+                .map(|(id, level)| (*id, *level))
+        });
+        let Some((ability, level)) = held else {
+            return Ok(Value::Bool(false));
+        };
+        let spec = self.berserks.get(&ability).cloned().expect("a berserk row");
+        if spec.order != BERSERK_ORDER {
+            return Err(VmError::Unsupported(format!("berserk on a row whose order is {}", spec.order)));
+        }
+        if spec.buff == 0 {
+            return Err(VmError::Unsupported(format!("berserk {} with no buff id", rawcode(ability))));
+        }
+        let lv = spec.levels[(level.max(1) as usize - 1).min(spec.levels.len().saturating_sub(1))];
+        if lv.move_speed != 0.0 {
+            return Err(VmError::Unsupported(format!("berserk with a movement-speed delta of {}", lv.move_speed)));
+        }
+        if lv.attack_speed != 0.0 {
+            return Err(VmError::Unsupported(format!("berserk with an attack-speed delta of {}", lv.attack_speed)));
+        }
+        let dur = if w.classes.contains("hero") { lv.hero_dur } else { lv.dur };
+        if dur <= 0.0 {
+            return Err(VmError::Unsupported(format!("berserk with duration {dur}")));
+        }
+        let now = st.now;
+        self.effects.push(Effect::Buff {
+            target: w.body,
+            key: w.key,
+            id: spec.buff,
+            buff: Buff { kind: BuffKind::Berserk { damage_taken: lv.damage_taken }, level, from: now, until: now + f64::from(dur) },
+        });
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 31: the auras the dummies this dispatch created carry.
+    ///
+    /// The map's aura carrier is a `h0F5` dummy created at a point, given an [`AURA_BASE`] row and
+    /// then a `UnitApplyTimedLife` (`:23556-:23558` `A0SK` 2 s, `:25216-:25218` `A0CH` 2 s,
+    /// `:20659-:20661` `A0IA` 2.5 s, `:35187-:35189` `A14Z` 3 s, `:12759-:12762` `A0GF` 2 s, ...).
+    /// The engine re-applies the aura to whatever is inside `aare` while the carrier lives, so what
+    /// the episode keeps is the area and its expiry, not a buff on the units that happened to be
+    /// inside it at the instant of the cast ([`Effect::Aura`]).
+    ///
+    /// Only the dummies **this dispatch** created are scanned: a dummy from an earlier dispatch is
+    /// still in the VM (the port never expires a timed life), and its aura already expired with it,
+    /// so re-emitting it would restart a slow the engine has long ended. Every carrier the map
+    /// builds has a timed life, so one without is refused rather than given an unbounded aura.
+    pub(crate) fn collect_auras(&mut self, st: &VmState) -> Result<(), VmError> {
+        if !self.caps.dummy_aura {
+            return Ok(());
+        }
+        let mut i = st.units.len();
+        while i > 0 {
+            i -= 1;
+            let unit = &st.units[i];
+            if unit.born != st.now {
+                break;
+            }
+            if unit.host_key.is_some() || unit.removed || unit.dead {
+                continue;
+            }
+            let rows: Vec<i32> = unit
+                .abilities
+                .iter()
+                .filter(|(id, level)| **level >= 1 && self.auras.contains_key(id))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in rows {
+                let spec = *self.auras.get(&id).expect("an aura row");
+                let Some(life) = unit.timed_life else {
+                    return Err(VmError::Unsupported(format!("aura {} on a dummy with no timed life", rawcode(id))));
+                };
+                let until = st.now + f64::from(life);
+                if until <= st.now {
+                    continue;
+                }
+                self.effects.push(Effect::Aura {
+                    unit: i as u64,
+                    source: AuraSource {
+                        x: f64::from(unit.x),
+                        y: f64::from(unit.y),
+                        radius: f64::from(spec.radius),
+                        move_speed: f64::from(spec.move_speed),
+                        attack_speed: f64::from(spec.attack_speed),
+                        until,
+                    },
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// FOUNDATION checkpoint 17: an order to a dummy. The engine looks the order string up among
+    /// the unit's abilities; a unit-target cast is validated against the level's targets allowed
+    /// (Hive "Targets Allowed - Categorized", thread 370653: AND across categories, OR within one,
+    /// a category with no flag takes its default; the alliance read is the caster owner's view,
+    /// Warsmash `CUnit.canBeTargetedBy`) and the order returns false when it is rejected. A cast
+    /// that would need what the port does not model (mana, walking into range, missile travel,
+    /// damage, a buff on a body that cannot carry it) is unmodelled.
+    pub(crate) fn order(&mut self, st: &mut VmState, name: &str, a: &[Value]) -> Result<Value, VmError> {
+        let caster_v = a.first().cloned().unwrap_or(Value::Null);
+        let Some(caster) = st.unit(&caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let order = a.get(1).map(Value::string).unwrap_or_default();
+        if caster.host_key.is_some() {
+            if self.caps.body_order {
+                return self.body_order(st, &caster_v, name, &order);
+            }
+            return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
+        }
+        if caster.removed {
+            return Ok(Value::Bool(false));
+        }
+        // FOUNDATION checkpoint 31: `stop` on a dummy - the engine's "stop current action"
+        // (`engine-external:jassdoc-order-ids`). A dummy the port never gives a movement order has
+        // no action to interrupt, so clearing the order a script wrote is the whole effect, and the
+        // order answers true the way a generic order every unit has does.
+        if order == "stop" && self.caps.stop_order {
+            if let Some(u) = st.unit_mut(&caster_v) {
+                u.order = 0;
+            }
+            return Ok(Value::Bool(true));
+        }
+        let held = caster.abilities.iter().find_map(|(id, level)| self.casts.get(id).filter(|s| s.order == order).map(|s| (s.clone(), *level)));
+        let Some((spec, level)) = held else {
+            // FOUNDATION checkpoint 32: a dummy that carries an order-only active answered with
+            // `false` would tell the script the cast happened when the port dropped its whole
+            // effect (a `carrionswarm` wave of 6000 is the `ioF`/`fvo` shape). So an order naming a
+            // row the unit carries and the port does not model rolls back - the same ground the
+            // static gate uses for a base it cannot cast.
+            if self.caps.dummy_order_only && caster.abilities.keys().any(|id| self.order_only_rows.get(id) == Some(&order)) {
+                return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
+            }
+            // The base orders every unit answers (`Amov`/`Aatk`/`Ahld`) would move the dummy.
+            if matches!(order.as_str(), "move" | "smart" | "attack" | "patrol" | "holdposition" | "stop" | "attackground") {
+                return Err(VmError::Unsupported(format!("{name} {order} to a dummy")));
+            }
+            return Ok(Value::Bool(false));
+        };
+        // FOUNDATION checkpoint 30: an `AUin` row is a **point** cast (`IssuePointOrder`/
+        // `IssuePointOrderLoc`; the by-id form is decoded to those before this arm). Every other
+        // base here is a unit-target spell, and a point order for one of them is rejected.
+        // FOUNDATION checkpoint 35: an `AHtb` row is modelled only behind [`Caps::thunderbolt`];
+        // under an earlier configuration the order keeps the checkpoint-32 refusal (the same
+        // string, so the census key a measurement reads does not move).
+        if (spec.kind == CastKind::Thunderbolt && !self.caps.thunderbolt)
+            || (spec.kind == CastKind::CarrionSwarm && !self.caps.carrion_wave)
+        {
+            return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
+        }
+        if spec.kind.is_point() {
+            let point_order = matches!(name, "IssuePointOrder" | "IssuePointOrderLoc");
+            match spec.kind {
+                CastKind::Inferno if self.caps.inferno => {
+                    return if point_order { self.inferno(st, &caster_v, &order, &spec, level, a) } else { Ok(Value::Bool(false)) };
+                }
+                CastKind::CarrionSwarm if self.caps.carrion_wave => {
+                    return if point_order { self.carrion_wave(st, &caster_v, &order, &spec, level, a) } else { Ok(Value::Bool(false)) };
+                }
+                _ => return Err(VmError::Unsupported(format!("{name} {order} to a dummy"))),
+            }
+        }
+        let target_v = a.get(2).cloned().unwrap_or(Value::Null);
+        let Some(target) = st.unit(&target_v).cloned() else { return Ok(Value::Bool(false)) };
+        let Some(w) = target.host_key.and_then(|k| self.units.iter().find(|u| u.key == k)).cloned() else {
+            // Every script dummy carries `Aloc` (Locust), which no order can target.
+            return Ok(Value::Bool(false));
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        let ally = st.is_ally(caster.owner, w.owner);
+        let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+        match targets_allow(&lv.targets, caster.owner, &w, ally, life > 0.405) {
+            Ok(true) => {}
+            Ok(false) => return Ok(Value::Bool(false)),
+            Err(e) => return Err(VmError::Unsupported(e)),
+        }
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        let dist = ((w.x - caster.x).powi(2) + (w.y - caster.y).powi(2)).sqrt();
+        if dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        let hero = w.classes.contains("hero");
+        let now = st.now;
+        let (id, kind, dur) = match spec.kind {
+            CastKind::Firebolt => {
+                if lv.data_a > 0.0 {
+                    return Err(VmError::Unsupported("firebolt damage".into()));
+                }
+                if matches!(w.body, Body::Army(_)) {
+                    return Err(VmError::Unsupported("stun on an army unit".into()));
+                }
+                (lv.buff, BuffKind::Stun, if hero { lv.hero_dur } else { lv.dur })
+            }
+            CastKind::FrostArmor => {
+                if !matches!(w.body, Body::Army(_)) || lv.buff == 0 {
+                    return Err(VmError::Unsupported("frost armor off the army".into()));
+                }
+                (lv.buff, BuffKind::FrostArmor { armor: lv.data_b }, lv.data_a)
+            }
+            CastKind::Bloodlust => {
+                if !matches!(w.body, Body::Army(_)) || lv.buff == 0 || lv.data_b != 0.0 {
+                    return Err(VmError::Unsupported("bloodlust off the army or with move speed".into()));
+                }
+                (lv.buff, BuffKind::Bloodlust { attack_speed: lv.data_a }, if hero { lv.hero_dur } else { lv.dur })
+            }
+            CastKind::Slow => {
+                // Lane rows walk (the move part applies); no lane or stage body attacks in the
+                // port, so the attack part has nothing to slow. An army target would need both.
+                if matches!(w.body, Body::Army(_)) || lv.buff == 0 {
+                    return Err(VmError::Unsupported("slow on the army".into()));
+                }
+                (lv.buff, BuffKind::Slow { move_speed: lv.data_a, attack_speed: lv.data_b }, if hero { lv.hero_dur } else { lv.dur })
+            }
+            // A point cast never reaches this path (the `order` arm returns before it).
+            CastKind::Inferno | CastKind::CarrionSwarm => {
+                return Err(VmError::Unsupported(format!("{order} needs a point")));
+            }
+            // FOUNDATION checkpoint 35: `AHtb`'s zero-damage stun, the `Awfb` shape. A row that
+            // carries damage, or a target whose body is the army, stays unmodelled: the port models
+            // no stun on an army body (the `Awfb` arm's own rule) and no ability damage type.
+            CastKind::Thunderbolt => {
+                if lv.data_a > 0.0 {
+                    return Err(VmError::Unsupported("thunderbolt damage".into()));
+                }
+                if matches!(w.body, Body::Army(_)) {
+                    return Err(VmError::Unsupported("stun on an army unit".into()));
+                }
+                (lv.buff, BuffKind::Stun, if hero { lv.hero_dur } else { lv.dur })
+            }
+        };
+        if dur <= 0.0 {
+            return Err(VmError::Unsupported(format!("{order} with duration {dur}")));
+        }
+        // Warsmash `CAbilityThunderBolt`: the bolt is a homing missile at `amsp`; it lands after
+        // the travel time (the base `Awfb` missile speed is not in the extracted CASC tables, so
+        // a bolt that has to travel without an `amsp` is unmodelled). The other bases land at once.
+        let travel = match spec.kind {
+            CastKind::Firebolt | CastKind::Thunderbolt if dist > 1.0 => match spec.missile_speed {
+                Some(s) if s > 0.0 => f64::from(dist / s),
+                _ => return Err(VmError::Unsupported(format!("{order} missile without amsp"))),
+            },
+            _ => 0.0,
+        };
+        let buff = Buff { kind, level: level.max(1), from: now + travel, until: now + travel + f64::from(dur) };
+        self.buff_set.entry(w.key).or_default().insert(id, Some(buff));
+        if id != 0 && travel == 0.0 {
+            if let Some(u) = st.unit_mut(&target_v) {
+                u.abilities.insert(id, buff.level);
+            }
+        }
+        // FOUNDATION checkpoint 22: the dummy's current order is the order it just accepted
+        // (`GetUnitCurrentOrder`, common.j :19184). Residual: the engine clears it when the cast
+        // finishes and this port leaves it, so a later read of a dummy that has finished casting
+        // still sees the order it cast.
+        if let Some(u) = st.unit_mut(&caster_v) {
+            u.order = order_id(&order);
+        }
+        self.effects.push(Effect::Buff { target: w.body, key: w.key, id, buff });
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 30: an `AUin` point cast from a script dummy (see
+    /// [`CastKind::Inferno`]).
+    ///
+    /// What the engine does at the ordered point (`engine-external:inferno`): `S_InfernoLand`
+    /// damages every enemy in `Area` by `DataA` and stuns them for `Dur` (`HeroDur` on a hero), then
+    /// summons `UnitID` with `DataB` seconds of timed life, after `DataC` seconds of impact delay.
+    /// The port answers the two halves of that whose numbers the map leaves trivial and refuses the
+    /// rest:
+    ///
+    /// * the impact damage must be 0 - all 96 of the map's `AUin` rows set `Uin1` 0, so this is the
+    ///   only shape the script has, and it keeps the port clear of guessing the ability's spell
+    ///   damage typing;
+    /// * the impact delay must be 0 (all 96 rows: `Uin3` 0), so the blast lands with the cast;
+    /// * the stun lands on every **enemy** body inside the row's `aare` for `adur`, or `ahdu` on a
+    ///   hero (the map's rows are 0.2..3.5 s, `ahdu` a tenth of it), as the same unnamed stun
+    ///   [`BuffKind::Stun`] `Awfb` lands - the row's own `abuf` `BPSE` is *not* the stun buff (the
+    ///   engine's shared `Bstu` is), so it is not claimed as one;
+    /// * the summon is a unit type the port already admits as an inert dummy (`h0C5` in all 96 rows,
+    ///   `uaen` 0, `uabi` `Aloc,Amrf,Avul`) with `Uin2` seconds of timed life (0.01 in all 96), so it
+    ///   can neither act nor be acted on. A summon of a type with a weapon is unmodelled.
+    pub(crate) fn inferno(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, level: i32, a: &[Value]) -> Result<Value, VmError> {
+        let (x, y) = match (a.get(2), a.get(3)) {
+            (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
+            (Some(px), Some(py)) => (px.real(), py.real()),
+            _ => return Err(VmError::Unsupported(format!("{order} without a point"))),
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        if lv.impact_delay > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} impact delay")));
+        }
+        if lv.data_a != 0.0 {
+            return Err(VmError::Unsupported(format!("{order} impact damage")));
+        }
+        if lv.area <= 0.0 || lv.dur <= 0.0 {
+            return Err(VmError::Unsupported(format!("{order} without an area or a stun")));
+        }
+        let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
+        if dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        let now = st.now;
+        // The map's `atar` ("air,enemies,ground" on all 96 rows) goes through the same categorised
+        // check a unit-target cast does: an ally, a structure or a dead body is not hit.
+        let mut hit: Vec<(Body, u64, f32)> = Vec::new();
+        for w in self.units.iter() {
+            if (w.x - x).powi(2) + (w.y - y).powi(2) > lv.area * lv.area {
+                continue;
+            }
+            let ally = st.is_ally(caster.owner, w.owner);
+            let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+            match targets_allow(&lv.targets, caster.owner, w, ally, life > 0.405) {
+                Ok(true) => hit.push((w.body, w.key, if w.classes.contains("hero") { lv.hero_dur } else { lv.dur })),
+                Ok(false) => {}
+                Err(e) => return Err(VmError::Unsupported(e)),
+            }
+        }
+        for (body, key, secs) in hit {
+            if secs <= 0.0 {
+                continue;
+            }
+            let buff = Buff { kind: BuffKind::Stun, level: level.max(1), from: now, until: now + f64::from(secs) };
+            self.buff_set.entry(key).or_default().insert(0, Some(buff));
+            self.effects.push(Effect::Buff { target: body, key, id: 0, buff });
+        }
+        if lv.summon != 0 {
+            if !self.inert.contains(&lv.summon) {
+                return Err(VmError::Unsupported(format!("{order} summons {}", rawcode(lv.summon))));
+            }
+            if lv.data_b <= 0.0 {
+                return Err(VmError::Unsupported(format!("{order} summon without a timed life")));
+            }
+            st.new_unit(VmUnit { type_id: lv.summon, owner: caster.owner, x, y, facing: 0.0, timed_life: Some(lv.data_b), ..Default::default() });
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 35: an `AUcs` point cast whose row deals no damage (see
+    /// [`CastKind::CarrionSwarm`]).
+    ///
+    /// The wave is a channel from the caster toward the ordered point that damages every enemy in
+    /// `aare` it passes; with `Ucs1` 0 there is no damage to place, and no map row writes an `abuf`
+    /// or any other payload on an `AUcs` row, so nothing is left to land. What the port still checks
+    /// is what the engine checks before it runs the channel at all: the mana cost (`amcs`, 0 on
+    /// every row) and the range (`aran`, 1700 on the rows the map orders). The cast then answers
+    /// true and records the dummy's current order, exactly as the inferno arm does.
+    pub(crate) fn carrion_wave(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, level: i32, a: &[Value]) -> Result<Value, VmError> {
+        let (x, y) = match (a.get(2), a.get(3)) {
+            (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
+            (Some(px), Some(py)) => (px.real(), py.real()),
+            _ => return Err(VmError::Unsupported(format!("{order} without a point"))),
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        if lv.data_a != 0.0 {
+            return Err(VmError::Unsupported(format!("{order} damage")));
+        }
+        let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
+        if dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    pub(crate) fn damage(&mut self, target: Body, amount: f32, attack: i32, damage: i32) {
+        match target {
+            Body::Army(_) => self.dropped_army_hits += 1,
+            _ => self.effects.push(Effect::Damage { target, amount, attack, damage }),
+        }
+    }
+}
+
+impl Host for WorldHost<'_> {
+    fn native(&mut self, ex: &mut Exec, st: &mut VmState, name: &str, a: &[Value]) -> Result<Value, VmError> {
+        let n = |i: usize| a.get(i).map(Value::int).unwrap_or(0);
+        let r = |i: usize| a.get(i).map(Value::real).unwrap_or(0.0);
+        let arg = |i: usize| a.get(i).cloned().unwrap_or(Value::Null);
+        Ok(match name {
+            // `Mto`/`yto` (`:4115`, `:4474`) seed the map's `OI` with `GetRandomInt(1,1000000)` when it
+            // is 0. That is a live path, not a modelling error: the map's LCG
+            // (`OI = ModuloInteger(0x10dcd*OI+1, 0x7fffffff)`) has exactly one zero preimage, so a
+            // draw can land on OI == 0 and the next draw reseeds from the engine. The integer stream
+            // is drawn from the episode's engine rng, the same engine-approx `GetRandomReal` below
+            // carries (the identity of the stream is not verified). Only the map's seed moves; every
+            // later draw is the map's own arithmetic on `OI`.
+            "GetRandomInt" => {
+                let (lo, hi) = (n(0), n(1));
+                if hi < lo {
+                    return Err(VmError::Unsupported(format!("GetRandomInt({lo},{hi})")));
+                }
+                let span = f64::from(hi - lo) + 1.0;
+                Value::Int(lo.saturating_add(((self.rng)() * span) as i32))
+            }
+            // common.j `GetRandomReal`: the engine's random generator, not the map's `OI` stream.
+            "GetRandomReal" => {
+                let (lo, hi) = (r(0), r(1));
+                Value::Real(lo + (hi - lo) * (self.rng)() as f32)
+            }
+            "GroupEnumUnitsInRange" | "GroupEnumUnitsInRangeOfLoc" | "GroupEnumUnitsInRect" | "GroupEnumUnitsOfPlayer" => {
+                let (filter, pick): (Value, Box<dyn Fn(&WorldUnit) -> bool>) = match name {
+                    "GroupEnumUnitsInRange" => {
+                        let (x, y, rad) = (r(1), r(2), r(3));
+                        (arg(4), Box::new(move |u: &WorldUnit| ((u.x - x).powi(2) + (u.y - y).powi(2)).sqrt() <= rad))
+                    }
+                    "GroupEnumUnitsInRangeOfLoc" => {
+                        let (x, y) = st.location(&arg(1)).ok_or_else(|| st.rt("GroupEnumUnitsInRangeOfLoc without a location"))?;
+                        let rad = r(2);
+                        (arg(3), Box::new(move |u: &WorldUnit| ((u.x - x).powi(2) + (u.y - y).powi(2)).sqrt() <= rad))
+                    }
+                    "GroupEnumUnitsInRect" => {
+                        let Some(HandleObj::Rect(x0, y0, x1, y1)) = arg(1).handle().and_then(|h| st.handles.get(h as usize)).cloned() else {
+                            return Err(st.rt("GroupEnumUnitsInRect without a rect"));
+                        };
+                        (arg(2), Box::new(move |u: &WorldUnit| u.x >= x0 && u.x <= x1 && u.y >= y0 && u.y <= y1))
+                    }
+                    _ => {
+                        let p = st.player_index(&arg(1)).unwrap_or(-99);
+                        (arg(2), Box::new(move |u: &WorldUnit| u.owner == p))
+                    }
+                };
+                // Candidates are the simulated bodies (army, lane, stage) in world order; the
+                // script's dummies carry `Aloc`: "locust units ... cannot be spatially enumerated"
+                // (common.j :13170/:13241). The origin-in-circle test is the engine's ("The
+                // collision size of the unit does not matter"). Residuals: jassdoc documents a
+                // 256x256-sector filter order the port does not follow, and that corpses are
+                // included (the port removes dead bodies, so none is offered).
+                let keys: Vec<u64> = self.units.iter().filter(|u| pick(u)).map(|u| u.key).collect();
+                let cands: Vec<u32> = keys.iter().filter_map(|k| st.host_units.get(k).copied()).collect();
+                ex.group_enum(self, st, &arg(0), cands, &filter)?;
+                Value::Null
+            }
+            // FOUNDATION checkpoint 33: `GetUnitLoc(null)` answers a null location, the engine
+            // behaviour Hive 274152 names ("null ... will be returned by many natives when a
+            // reasonable location is not possible (eg the position of a null unit)"). The map's
+            // machine stores hit it whenever a slot's unit handle was never saved
+            // (`LoadUnitHandle(KR,0,as*500)`), and the location is then read as the origin by
+            // `GetLocationX`/`GetLocationY`. `GetUnitX/Y/Facing` keep refusing a null unit: the
+            // citation covers the location, not the coordinate readers.
+            "GetUnitLoc" => match st.unit(&arg(0)) {
+                Some(u) => Value::Handle(st.alloc(HandleObj::Location(u.x, u.y))),
+                None if matches!(arg(0), Value::Null) => Value::Null,
+                None => return Err(st.rt("unit read of a non-unit")),
+            },
+            "GetUnitX" => Value::Real(self.xy(st, &arg(0))?.0),
+            "GetUnitY" => Value::Real(self.xy(st, &arg(0))?.1),
+            "GetUnitFacing" => Value::Real(self.xy(st, &arg(0))?.2),
+            "GetOwningPlayer" => match st.unit(&arg(0)) {
+                Some(u) => st.player(u.owner),
+                None => Value::Null,
+            },
+            "GetUnitTypeId" => Value::Int(st.unit(&arg(0)).map(|u| u.type_id).unwrap_or(0)),
+            "SetUnitFacing" | "SetUnitFacingTimed" | "BlzSetUnitFacingEx"
+                if self.caps.unit_position && (name != "BlzSetUnitFacingEx" || self.caps.facing_ex) =>
+            {
+                let target = arg(0);
+                match st.unit(&target).map(|u| u.host_key) {
+                    // FOUNDATION checkpoint 30: a **script dummy's** facing is the VM's own value, the
+                    // same split checkpoint 23 made for a dummy's fly height; `GetUnitFacing` of such a
+                    // dummy already answers it. A world body's facing is the episode's geometry
+                    // (`spell_world` facing the attacker at its target), so a script write to it would
+                    // fight the model and stays unmodelled. The `duration` argument is a turn
+                    // interpolation the port does not animate: the write lands at once.
+                    // FOUNDATION checkpoint 36 carries a world body's write the way checkpoint 28
+                    // carried its prop window: the body keeps facing what the script set (`Caps::body_facing`,
+                    // `Effect::Facing`), and the episode presents that value to the next dispatch. The
+                    // map's two sites (`LWo` :19335's timer and `lgt` :58959) turn the body toward a
+                    // spell's own direction while the animation runs; nothing here re-aims the lane.
+                    Some(Some(key)) if self.caps.body_facing => {
+                        let facing = r(1);
+                        self.facing_set.insert(key, facing);
+                        for u in self.units.iter() {
+                            if u.key == key {
+                                self.effects.push(Effect::Facing { target: u.body, key, value: facing });
+                                break;
+                            }
+                        }
+                        return Ok(Value::Null);
+                    }
+                    Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
+                    Some(None) => {
+                        if self.caps.facing {
+                            let facing = r(1);
+                            if let Some(u) = st.unit_mut(&target) {
+                                u.facing = facing;
+                            }
+                        } else {
+                            return Err(VmError::Unsupported(name.to_owned()));
+                        }
+                    }
+                    None => {}
+                }
+                Value::Null
+            }
+            "GetUnitAbilityLevel" => Value::Int(st.unit(&arg(0)).and_then(|u| u.abilities.get(&n(1)).copied()).unwrap_or(0)),
+            // FOUNDATION checkpoint 37: `SetUnitLookAt` (common.j :17447) aims a bone of the unit at a
+            // target (`whichBone`, `lookAtTarget`, an offset); common.j's own note is that the result
+            // follows "animation speed and blend time", and the script holds no reader of it, so the
+            // call is accepted and stores nothing - no `Effect`, no per-unit field, the shape
+            // checkpoint 36's `ShowUnit` took. A null unit is the no-op the same arm takes.
+            "SetUnitLookAt" | "ResetUnitLookAt" if self.caps.unit_look => {
+                if st.unit(&arg(0)).is_none() && !matches!(arg(0), Value::Null) {
+                    return Err(st.rt("unit read of a non-unit"));
+                }
+                Value::Null
+            }
+            "UnitAddAbility" | "SetUnitAbilityLevel" => {
+                let (ability, unit) = (n(1), arg(0));
+                let Some(u) = st.unit(&unit) else { return Ok(Value::Bool(false)) };
+                let have = u.abilities.get(&ability).copied().unwrap_or(0);
+                let host = u.host_key.is_some();
+                // FOUNDATION checkpoint 17: a dummy may hold the castable bases (`CastKind`); any
+                // other ability on a dummy, and any non-`A04M` ability on a world unit, is not
+                // modelled.
+                let castable = !host && self.casts.contains_key(&ability);
+                // FOUNDATION checkpoint 24: the two abilities a stage body carries, written by the
+                // script's own spawn function (`Z7F` :34051-:34052) on the stage body it just
+                // created. The body is presented with them already (`spell_world`: `A904` 1,
+                // `A04Q` `story::rv_level`), and the map's `Rv` reads 21 after `main`, so the
+                // script's write lands on the level the body already has and is a no-op. (`Rv` is
+                // not the spawn counter: `rv` (:640) and `Rv` (:641) are two globals, because JASS
+                // variable names are case-sensitive - see the checkpoint-25 correction in the
+                // notes and `engine-external:jass-case-sensitive`.)
+                let stage_ability = host
+                    && self.caps.stage_script
+                    && (ability == A904 || ability == A04Q)
+                    && self.world(st, &unit).is_some_and(|w| matches!(w.body, Body::Stage));
+                // FOUNDATION checkpoint 29: the three level-carrying rows a handler writes to a body
+                // ([`A04P`], [`A04R`], [`A11S`]). Each one's script role is its level, so the write is
+                // the whole answer: the level is clamped to the row's `alev` (from `war3map.w3a`, in the
+                // caller's `max_level`), recorded as [`Effect::Level`], and kept per body key so a later
+                // `GetUnitAbilityLevel` answers it. What the port does not claim is each row's own
+                // engine effect - A04P's armour ladder and A11S's damage-taken scale are terms of the
+                // episode's abstract lane model, which still reads only the `A04M` ladder and the round
+                // stamp (checkpoint 29 residuals); A04R's `isr2` magic-damage ladder has no term at all.
+                let body_level = (host && self.caps.body_ability_write && matches!(ability, A04P | A04R | A11S))
+                    || (host && self.caps.lane_stacks && matches!(ability, A04N | A04O | A04Q))
+                    || (host && self.caps.ability_rows && matches!(ability, A0V2 | A0V3 | A0V8 | A0V9 | A0A1));
+                // FOUNDATION checkpoint 31: an `AOae` aura row on a **script dummy** - the marker the
+                // map's aura carriers are built from (`UnitAddAbility(d,A0SK)` and 11 more rows). The
+                // row's own effect is the area [`Self::collect_auras`] turns into an [`Effect::Aura`]
+                // when the dispatch ends, so the level here is just what the dummy holds.
+                let dummy_aura = !host && self.caps.dummy_aura && self.auras.contains_key(&ability);
+                // FOUNDATION checkpoint 33: an [`ORDER_ONLY_BASES`] row added at runtime to a script
+                // dummy - `jko` (:21549-:21555) gives the map's per-player helper `h068` an `Ainf`
+                // row and an `Arej` row beside two `AUfa` rows. The row is inert until ordered, and
+                // every order that names one is refused in [`Self::order`], so admitting the write
+                // adds nothing the port would have to simulate; refusing it only left the creating
+                // handler one row short of the ones the port already places.
+                let order_only_add = !host && self.caps.dummy_order_add && self.order_only_rows.contains_key(&ability);
+                if ability != A04M && !castable && !dummy_aura && !stage_ability && !body_level && !order_only_add {
+                    let on = if host { "a world unit" } else { "a dummy" };
+                    return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
+                }
+                let max = match self.casts.get(&ability) {
+                    Some(spec) if castable => spec.levels.len().max(1) as i32,
+                    _ => self.max_level.get(&ability).copied().unwrap_or(1).max(1),
+                };
+                let (level, ret) = if name == "UnitAddAbility" {
+                    if have > 0 {
+                        (have, Value::Bool(false))
+                    } else {
+                        (1, Value::Bool(true))
+                    }
+                } else if have > 0 {
+                    // The engine clamps a level write to the ability's `alev`.
+                    let l = n(2).clamp(1, max);
+                    (l, Value::Int(l))
+                } else {
+                    (0, Value::Int(0))
+                };
+                if level > 0 && level != have {
+                    if let Some(u) = st.unit_mut(&unit) {
+                        u.abilities.insert(ability, level);
+                    }
+                    if host {
+                        if let Some(w) = self.world(st, &unit) {
+                            let (target, key) = (w.body, w.key);
+                            self.effects.push(Effect::Level { target, key, ability, level });
+                        }
+                    }
+                }
+                ret
+            }
+            // FOUNDATION checkpoint 30: the two level natives the hero handlers use.
+            //
+            // `UnitRemoveAbility` (common.j :18739: "Removes the ability from target unit", true when
+            // the unit had it, false otherwise) is exact wherever the port holds the level: a body's
+            // rows are kept per body key and a dummy's on the VM unit, so the row is gone and a later
+            // `GetUnitAbilityLevel` answers 0. The two documented exceptions are not modelled: the
+            // name-equivalence note ("all different building ability codes like 'AHbu', 'ANbu' are
+            // considered equivalent") and the removal-during-cast bug, and neither applies to the rows
+            // a handler removes. A row the episode's damage model reads ([`DAMAGE_MODEL_ROWS`]) stays
+            // unmodelled: removing `A04M`/`A11S` from a lane row or `A04Q` from the stage would have to
+            // unwind that model, so the port refuses rather than reporting a level 0 it does not apply.
+            //
+            // `IncUnitAbilityLevel` (:17785) returns the new level: one level up, clamped to the row's
+            // `alev`. An absent ability is not raised (the level natives cannot add one - :17788 says so
+            // for `SetUnitAbilityLevel`), and the documented `maxlevel+1` bug (:17774) is not modelled;
+            // the map's one site (`:13908`) raises a `alev` 2 row from 1 to 2, where neither applies.
+            "UnitRemoveAbility" | "IncUnitAbilityLevel" if self.caps.ability_rows => {
+                let (ability, unit) = (n(1), arg(0));
+                let Some(u) = st.unit(&unit) else { return Ok(Value::Bool(false)) };
+                let have = u.abilities.get(&ability).copied().unwrap_or(0);
+                let host = u.host_key.is_some();
+                if host && DAMAGE_MODEL_ROWS.contains(&ability) {
+                    return Err(VmError::Unsupported(format!("{name} {} on a world unit", rawcode(ability))));
+                }
+                let level = if name == "UnitRemoveAbility" {
+                    if let Some(u) = st.unit_mut(&unit) {
+                        u.abilities.remove(&ability);
+                    }
+                    0
+                } else if have == 0 {
+                    return Ok(Value::Int(0));
+                } else {
+                    let max = self.max_level.get(&ability).copied().unwrap_or(have).max(1);
+                    let level = (have + 1).min(max);
+                    if let Some(u) = st.unit_mut(&unit) {
+                        u.abilities.insert(ability, level);
+                    }
+                    level
+                };
+                if host && level != have {
+                    if let Some(w) = self.world(st, &unit) {
+                        let (target, key) = (w.body, w.key);
+                        self.effects.push(Effect::Level { target, key, ability, level });
+                    }
+                }
+                if name == "UnitRemoveAbility" {
+                    Value::Bool(have > 0)
+                } else {
+                    Value::Int(level)
+                }
+            }
+            // FOUNDATION checkpoint 18: common.j `GetPlayerStartLocation`: "If the player has a start
+            // location on the map ... it will return the player's ID ... If the player does not have
+            // a start location on the map, it will return -1"; the map's `config` assigns them.
+            "GetPlayerStartLocation" => Value::Int(arg(0).handle().and_then(|_| st.player_index(&arg(0))).and_then(|p| st.player_starts.get(&p).copied()).unwrap_or(-1)),
+            "GetStartLocationX" | "GetStartLocationY" | "GetStartLocationLoc" => {
+                let Some(&(x, y)) = st.start_locs.get(&n(0)) else {
+                    return Err(VmError::Unsupported(format!("{name} of an undefined start location")));
+                };
+                match name {
+                    "GetStartLocationX" => Value::Real(x),
+                    "GetStartLocationY" => Value::Real(y),
+                    _ => Value::Handle(st.alloc(HandleObj::Location(x, y))),
+                }
+            }
+            // FOUNDATION checkpoint 18: sounds are presentation. The script's one
+            // `GetSoundFileDuration` (`DGo` :4183) feeds only `SetSoundDuration` (:4188/:4198) and no
+            // site reads a duration back (no `GetSoundDuration`), so its value cannot reach the
+            // simulation; jassdoc marks it `@async` (it "might return different values for different
+            // players"). Pinned by `tests::the_sound_duration_feeds_only_the_sound`.
+            "GetSoundFileDuration" => Value::Int(0),
+            // FOUNDATION checkpoint 18: common.j `GetLocalPlayer` (`@async`) is the client's own
+            // player. The simulator is a solo game of `Player(0)` (the only user slot,
+            // `GetPlayerSlotState` above), so its client is `Player(0)`; a local-only block runs as
+            // that one client would run it.
+            "GetLocalPlayer" => st.player(0),
+            // common.j `StringHash` = `SStrHash2` ([`crate::jass_vm::string_hash`]).
+            "StringHash" => match crate::jass_vm::string_hash(&arg(0).string()) {
+                Some(v) => Value::Int(v),
+                None => return Err(VmError::Unsupported("StringHash of a non-ASCII string".into())),
+            },
+            "CreateSound" => Value::Handle(st.alloc(HandleObj::Opaque(name.to_owned()))),
+            "SetSoundDuration" | "SetSoundChannel" | "SetSoundVolume" | "SetSoundPitch" | "SetSoundDistances" | "SetSoundDistanceCutoff"
+            | "SetSoundConeAngles" | "SetSoundConeOrientation" | "SetSoundPosition" | "AttachSoundToUnit" | "StartSound" | "StopSound"
+            | "KillSoundWhenDone" => Value::Null,
+            // FOUNDATION checkpoint 18: common.j `GetHeroStr/Agi/Int(whichHero, includeBonuses)` and
+            // `GetHeroLevel`. The base value is the level's natural attribute plus permanent script
+            // changes (`hero.rs`).
+            //
+            // FOUNDATION checkpoint 32: `includeBonuses` is answered under [`Caps::hero_bonus`]. The
+            // engine adds the attribute bonuses of the hero's items, abilities and buffs to that
+            // base, and this map holds no such source: no `war3map.w3a` row is on an attribute-bonus
+            // base (`AIam`/`AIsm`/`AIi*`/`Aamk`), none of the 15 `war3map.w3t` items sets an
+            // attribute field (`Istr`/`Iagi`/`Iint`; all 15 are `soul`-parented, whose base row the
+            // Step43 decode records as a charge counter), and the script never calls `SetHeroStr`,
+            // `SetHeroAgi` or `SetHeroInt`. (`ModifyHeroStat`, which it does call 24 times, sets the
+            // **base** attributes - a `SET` from another hero or `AIF`'s +10 - and both forms read
+            // that base.) So the bonus the port can establish is 0 for every body, and both forms
+            // answer the base; a source added later (an attribute item, an `Aamk` skill) would have
+            // to be modelled here instead of silently ignored.
+            "GetHeroStr" | "GetHeroAgi" | "GetHeroInt" | "GetHeroLevel" => {
+                let Some((level, attrs)) = self.world(st, &arg(0)).and_then(|w| w.hero) else {
+                    return Err(VmError::Unsupported(format!("{name} of a body without hero state")));
+                };
+                match name {
+                    "GetHeroLevel" => Value::Int(level),
+                    _ if arg(1).truthy() && !self.caps.hero_bonus => return Err(VmError::Unsupported(format!("{name} with bonuses"))),
+                    "GetHeroStr" => Value::Int(attrs[0] as i32),
+                    "GetHeroAgi" => Value::Int(attrs[1] as i32),
+                    _ => Value::Int(attrs[2] as i32),
+                }
+            }
+            "IsUnitInRangeLoc" if self.caps.unit_range => {
+                // FOUNDATION checkpoint 32: `IsUnitInRangeLoc(whichUnit, whichLocation, distance)`
+                // (common.j :18637) is true when the unit's **origin** is within `distance` plus the
+                // unit's own collision size of the location. The collision term is the whole point
+                // of the family (Hive "Disparity between AoE" 311344, Dr Super Good: "The unit in
+                // range of point function does factor in the passed unit's collision size when
+                // performing the test"; Hive "[Trigger] Range Indicator!" 347895 uses
+                // `IsUnitInRangeLoc(u, p, aoe + source collision)`), and the radius is the type's
+                // `ucol` ([`crate::unit::BASE_COLLISION_ROWS`] for a parent). FOUNDATION checkpoint
+                // 33: a null location is the map origin, like every other location read
+                // (`engine-external:null-location-is-origin`).
+                let (x, y) = match st.location(&arg(1)) {
+                    Some(point) => point,
+                    None if matches!(arg(1), Value::Null) => (0.0, 0.0),
+                    None => return Err(st.rt("IsUnitInRangeLoc of a non-location")),
+                };
+                let distance = r(2);
+                let (ux, uy, radius) = match st.unit(&arg(0)) {
+                    Some(u) => {
+                        let radius = self
+                            .collisions
+                            .get(&u.type_id)
+                            .copied()
+                            .ok_or_else(|| VmError::Unsupported("IsUnitInRangeLoc of a type with no collision size".into()))?;
+                        (u.x, u.y, radius)
+                    }
+                    None => return Ok(Value::Bool(false)),
+                };
+                let dist = ((ux - x).powi(2) + (uy - y).powi(2)).sqrt();
+                Value::Bool(dist <= distance + radius)
+            }
+            "GetUnitState" | "GetWidgetLife" => {
+                let state = if name == "GetWidgetLife" { 0 } else { n(1) };
+                match self.world(st, &arg(0)) {
+                    // common.j: `UNIT_STATE_LIFE` = ConvertUnitState(0), `MAX_LIFE` 1, `MANA` 2,
+                    // `MAX_MANA` 3.
+                    Some(w) if state <= 1 && !w.life_known => {
+                        return Err(VmError::Unsupported(format!("GetUnitState {state} of an unmodelled unit")))
+                    }
+                    Some(w) if state == 0 => Value::Real(self.life_set.get(&w.key).copied().unwrap_or(w.life)),
+                    Some(w) if state == 1 => Value::Real(w.max_life),
+                    Some(w) if (state == 2 || state == 3) && w.mana.is_some() => {
+                        let (mana, max) = w.mana.unwrap_or_default();
+                        Value::Real(if state == 3 { max } else { self.mana_set.get(&w.key).copied().unwrap_or(mana) })
+                    }
+                    Some(_) => return Err(VmError::Unsupported(format!("GetUnitState {state}"))),
+                    None => Value::Real(0.0),
+                }
+            }
+            "SetUnitState" => {
+                let state = n(1);
+                match self.world(st, &arg(0)) {
+                    Some(w) if state == 2 && w.mana.is_some() => {
+                        let max = w.mana.unwrap_or_default().1;
+                        let value = r(2).clamp(0.0, max.max(0.0));
+                        let (key, target) = (w.key, w.body);
+                        self.mana_set.insert(key, value);
+                        self.effects.push(Effect::Mana { target, value });
+                    }
+                    // Army units only as a counter that stays alive (a kill is not modelled).
+                    Some(w) if state == 0
+                        && w.life_known
+                        && (matches!(w.body, Body::Lane(_)) || (matches!(w.body, Body::Army(_)) && r(2) > 0.405)) =>
+                    {
+                        let value = r(2).clamp(0.0, w.max_life);
+                        let (key, target) = (w.key, w.body);
+                        self.life_set.insert(key, value);
+                        self.effects.push(Effect::Life { target, value });
+                    }
+                    Some(_) => return Err(VmError::Unsupported(format!("SetUnitState {state}"))),
+                    None => {}
+                }
+                Value::Null
+            }
+            "IsUnitType" => {
+                let class = self.unit_types.get(&n(1)).copied();
+                match (self.world(st, &arg(0)), class) {
+                    (Some(w), Some("dead")) => Value::Bool(w.life <= 0.405),
+                    (Some(w), Some(c)) => Value::Bool(w.classes.contains(c)),
+                    // FOUNDATION checkpoint 23: a killed script dummy is dead (common.j :16810). Before
+                    // checkpoint 23 no dummy could die, so this arm never answered differently.
+                    (None, Some("dead")) => Value::Bool(st.unit(&arg(0)).is_some_and(|u| u.dead)),
+                    (None, Some(_)) => Value::Bool(false),
+                    (_, None) => return Err(VmError::Unsupported(format!("IsUnitType {}", n(1)))),
+                }
+            }
+            "UnitDamageTarget" => {
+                if let Some(w) = self.world(st, &arg(1)) {
+                    let (body, life) = (w.body, self.life_set.get(&w.key).copied().unwrap_or(w.life));
+                    if life > 0.405 {
+                        self.damage(body, r(2), n(5), n(6));
+                    }
+                }
+                Value::Bool(true)
+            }
+            "UnitDamagePoint" => {
+                // common.j `UnitDamagePoint(source, delay, radius, x, y, amount, ...)`: the area hit
+                // lands `delay` seconds later at the point; the timer queue runs it then.
+                if r(1) > 0.0 {
+                    st.timer_seq += 1;
+                    let seq = st.timer_seq;
+                    let mut args = a.to_vec();
+                    args[1] = Value::Real(0.0);
+                    st.delayed.push((st.now + f64::from(r(1)), seq, args));
+                    return Ok(Value::Bool(true));
+                }
+                let (radius, x, y, amount) = (r(2), r(3), r(4), r(5));
+                let hit: Vec<Body> = self
+                    .units
+                    .iter()
+                    .filter(|u| u.life > 0.405 && ((u.x - x).powi(2) + (u.y - y).powi(2)).sqrt() <= radius)
+                    .map(|u| u.body)
+                    .collect();
+                for body in hit {
+                    self.damage(body, amount, n(8), n(9));
+                }
+                Value::Bool(true)
+            }
+            "CreateUnit" | "CreateUnitAtLoc" => {
+                let ty = n(1);
+                let owner = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                // FOUNDATION checkpoint 24: while the script's own spawn function for stage `k`
+                // runs, its `CreateUnit(Player(5),$6e30..,GetRectCenterX(Oc),GetRectCenterY(Oc),
+                // bj_UNIT_FACING)` (`Z7F` :34048 and the other thirteen, all `CreateUnit`) **is**
+                // the creation of that stage body. The episode's body is already presented, so the
+                // call interns its handle (`stage_body_key`) and returns it: everything the spawn
+                // function then does - the two ability writes, the `EVENT_UNIT_DAMAGED`
+                // registration, the `KMo` timer - happens to the body the episode simulates, and
+                // the trigger the script registered is the one a stage hit fires.
+                if self.caps.stage_script && name == "CreateUnit" && owner == 5 {
+                    let adopts = self.stage_index.filter(|k| {
+                        crate::story::STAGES.get(*k).is_some_and(|s| type_id(s.unit) == ty)
+                    });
+                    if let Some(index) = adopts {
+                        let key = stage_body_key(index);
+                        if let Some(&h) = st.host_units.get(&key) {
+                            return Ok(Value::Handle(h));
+                        }
+                        return Ok(st.host_unit(key, VmUnit { type_id: ty, owner, x: r(2), y: r(3), facing: r(4), ..Default::default() }));
+                    }
+                }
+                // FOUNDATION checkpoint 32: a type whose kit carries an order-only active
+                // (`ORDER_ONLY_BASES`) may be placed too - it does nothing until ordered, and every
+                // order for one of its rows is refused in [`Self::order`].
+                let kit = self
+                    .kits
+                    .get(&ty)
+                    .or_else(|| if self.caps.dummy_order_only { self.order_only_kits.get(&ty) } else { None })
+                    .or_else(|| if self.caps.dummy_noop_kit { self.noop_kits.get(&ty) } else { None });
+                if !self.inert.contains(&ty) && kit.is_none() {
+                    return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(ty))));
+                }
+                let abilities: BTreeMap<i32, i32> = kit.into_iter().flatten().map(|a| (*a, 1)).collect();
+                let (x, y, facing) = if name == "CreateUnit" {
+                    (r(2), r(3), r(4))
+                } else {
+                    // A null location (a global the unmodelled init never set, e.g. `mEF`'s
+                    // `LoadLocationHandle(ZR,..)` `:60497`) stays refused. FOUNDATION checkpoint 33
+                    // answers a null **read** as the map origin, but the citation is about reads
+                    // ("most natives treat null as a location of (0,0)"), and placing a dummy at
+                    // the origin is a number the port would be guessing at, not reading.
+                    // FOUNDATION checkpoint 36 answers the creation too: the engine keeps the unit
+                    // and puts it at the map's centre (Hive 352045: "when you attempt to create a
+                    // Unit at a Point that doesn't exist ... it'll instead default to the center of
+                    // the map. This is a safety precaution that ensures that you always Create the
+                    // unit"), so the port places it at the origin - the same point a null location
+                    // reads as (checkpoint 33). The four sites the census names are all effect
+                    // dummies whose slot units were null (`jBF(as,2,GetUnitLoc(LoadUnitHandle(..)))`
+                    // writes a null location, `:24630`-`:24631`), and the dummy's position after the
+                    // creation is read nowhere in those paths.
+                    match st.location(&arg(2)) {
+                        Some(xy) => (xy.0, xy.1, r(3)),
+                        None if self.caps.null_create => (0.0, 0.0, r(3)),
+                        None => return Err(VmError::Unsupported("CreateUnitAtLoc of a null location".into())),
+                    }
+                };
+                st.new_unit(VmUnit { type_id: ty, owner, x, y, facing, abilities, ..Default::default() })
+            }
+            "UnitApplyTimedLife" => {
+                if let Some(u) = st.unit_mut(&arg(0)) {
+                    if u.host_key.is_some() {
+                        return Err(VmError::Unsupported("timed life on a world unit".into()));
+                    }
+                    u.timed_life = Some(r(2));
+                }
+                Value::Null
+            }
+            // FOUNDATION checkpoint 22: the unit-event dispatcher and the body-state natives. Every
+            // arm is gated by `Caps`, so under the pinned configuration these names keep answering
+            // `Unsupported` exactly as they did before checkpoint 22 and no measured set can move.
+            "TriggerRegisterUnitEvent" if self.caps.unit_events => {
+                // common.j :15715 `TriggerRegisterUnitEvent(whichTrigger, whichUnit, whichEvent)`:
+                // the trigger is dispatched for that one unit's event. All 22 map sites (`:4174`,
+                // `:7514`, `:7849`, `:10080`, `:12327-:12328`, `:34055`, `:34071`, ...) are `call`
+                // statements, so the returned `event` handle is never read; it is still allocated
+                // as its declared type.
+                if let (Some(t), Some(u)) = (arg(0).handle(), arg(1).handle()) {
+                    let event = n(2);
+                    if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
+                        tr.unit_events.push((u, event));
+                    }
+                }
+                Value::Handle(st.alloc(HandleObj::Opaque("unitevent".to_owned())))
+            }
+            "GetEventDamage" if self.caps.unit_events => Value::Real(st.ctx.damage),
+            "GetEventDamageSource" if self.caps.unit_events => st.ctx.damage_source.map(Value::Handle).unwrap_or(Value::Null),
+            "GetOrderedUnit" if self.caps.unit_events => st.ctx.trigger_unit.map(Value::Handle).unwrap_or(Value::Null),
+            "GetIssuedOrderId" if self.caps.unit_events => Value::Int(st.ctx.order),
+            "GetOrderTargetUnit" if self.caps.unit_events => st.ctx.order_target.map(Value::Handle).unwrap_or(Value::Null),
+            "GetOrderPointX" if self.caps.unit_events => Value::Real(st.ctx.order_point.map_or(0.0, |p| p.0)),
+            "GetOrderPointY" if self.caps.unit_events => Value::Real(st.ctx.order_point.map_or(0.0, |p| p.1)),
+            "SetUnitX" | "SetUnitY" if self.caps.unit_position => {
+                let target = arg(0);
+                match st.unit(&target).map(|u| u.host_key) {
+                    // common.j :16905 `SetUnitX`/`:16920 `SetUnitY`: "This is a low level call and
+                    // ignores all pathing". A script dummy's position is the VM's own, so the write
+                    // is exact. A world body's is the episode's, and the FOUNDATION checkpoint-37
+                    // answer splits by body (see [`Caps::body_motion`]): an army body's coordinate is
+                    // a two-number station the episode owns, so the write lands there; a lane row
+                    // walks a one-number track ([`crate::spell::Body::Lane`] -> `pos_at`) and the
+                    // stage stands at the layer's own point, so neither can hold an arbitrary (x, y)
+                    // and both keep refusing rather than being moved to a guessed station.
+                    Some(Some(key)) if self.caps.body_motion => {
+                        let Some((body, x, y)) = self
+                            .units
+                            .iter()
+                            .find(|u| u.key == key)
+                            .map(|u| (u.body, u.x, u.y))
+                        else {
+                            return Err(VmError::Unsupported(format!("{name} on a world unit")));
+                        };
+                        if !matches!(body, Body::Army(_)) {
+                            let what = if matches!(body, Body::Lane(_)) { "lane body" } else { "stage body" };
+                            return Err(VmError::Unsupported(format!("{name} on a {what}")));
+                        }
+                        // The other coordinate is the body's *current* one, which may be a write
+                        // earlier in this dispatch (the world list still holds the episode's own).
+                        let current = st.unit(&target).map(|u| (u.x, u.y)).unwrap_or((x, y));
+                        let value = r(1);
+                        let (nx, ny) = if name == "SetUnitY" { (current.0, value) } else { (value, current.1) };
+                        if let Some(u) = st.unit_mut(&target) {
+                            u.x = nx;
+                            u.y = ny;
+                        }
+                        self.effects.push(Effect::Position { target: body, key, x: nx, y: ny });
+                    }
+                    Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} on a world unit"))),
+                    Some(None) => {
+                        let value = r(1);
+                        if let Some(u) = st.unit_mut(&target) {
+                            if name == "SetUnitY" {
+                                u.y = value;
+                            } else {
+                                u.x = value;
+                            }
+                        }
+                    }
+                    // A null unit is a no-op, the way the pinned `SetUnitUserData` arm treats one:
+                    // the map's `:5201` passes a unit local that a failed creation left null.
+                    None => {}
+                }
+                Value::Null
+            }
+            "SetUnitUserData" if self.caps.user_data => {
+                let target = arg(0);
+                match st.unit(&target).map(|u| u.host_key) {
+                    Some(Some(_)) => {
+                        let value = n(1);
+                        if let Some(u) = st.unit_mut(&target) {
+                            u.user_data = value;
+                        }
+                        if let Some(w) = self.world(st, &target) {
+                            let (body, key) = (w.body, w.key);
+                            self.effects.push(Effect::UserData { target: body, key, value });
+                        }
+                    }
+                    Some(None) => {
+                        if let Some(u) = st.unit_mut(&target) {
+                            u.user_data = n(1);
+                        }
+                    }
+                    // A null unit is a no-op (the pinned arm below does the same).
+                    None => {}
+                }
+                Value::Null
+            }
+            "GetUnitMoveSpeed" if self.caps.move_speed => match self.world(st, &arg(0)).map(|w| (w.type_id, w.move_speed, w.buffs.values().any(|b| matches!(b.kind, BuffKind::Slow { .. })))) {
+                // The port holds its own `Aslo` slows, so a slowed body's speed is not the type's
+                // base value; how the engine composes the two is not established here.
+                Some((_, _, true)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a slowed body".into())),
+                Some((_, Some(speed), false)) => Value::Real(speed),
+                // FOUNDATION checkpoint 34: a type that leaves `umvs` alone stands in its
+                // parent's `UnitBalance.slk` `spd` row (Hive "Movement Speed Issues", 256128:
+                // "base: spd value in the object editor", `GetUnitMoveSpeed` returns that base
+                // while no bonus applies). The 16 base rows are [`crate::unit::BASE_SPEED_ROWS`];
+                // a parent outside them still rolls back.
+                Some((ty, None, false)) if self.caps.speed_base => match self.speeds.get(&ty) {
+                    Some(speed) => Value::Real(*speed),
+                    None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no speed row".into())),
+                },
+                Some((_, None, false)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no umvs".into())),
+                None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a non-world unit".into())),
+            }
+            // FOUNDATION checkpoint 34: all five map sites (`CFF` :7955-:7991) write the effect
+            // dummies they created lines earlier, and no site reads a dummy's speed back (all nine
+            // `GetUnitMoveSpeed` sites read a world body - pinned by
+            // `spell::tests::every_move_speed_read_site_targets_a_world_body`), so the write is
+            // accepted and read by nothing, the shape checkpoint 29's body pause took. A world
+            // body keeps refusing: its speed is the episode's geometry, and no map site names one.
+            "SetUnitMoveSpeed" if self.caps.speed_write => {
+                if self.world(st, &arg(0)).is_some() {
+                    return Err(VmError::Unsupported("SetUnitMoveSpeed of a world unit".into()));
+                }
+                if arg(0).handle().is_none() {
+                    return Err(VmError::Unsupported("SetUnitMoveSpeed of a null unit".into()));
+                }
+                Value::Null
+            }
+            // FOUNDATION checkpoint 26: `GetUnitAcquireRange` (:17065) of a world body, the read
+            // `fPt` (:5228) makes to turn the attacker's order into a target check.
+            "GetUnitAcquireRange" if self.caps.acquire_range => match self.world(st, &arg(0)) {
+                Some(w) => match w.acquire_range {
+                    Some(range) => Value::Real(range),
+                    None => return Err(VmError::Unsupported("GetUnitAcquireRange of a type with no uacq".into())),
+                },
+                // A script dummy's type is a weaponless base (`ewsp`), whose row carries no
+                // acquisition range; nothing in the sample reads one either.
+                None => return Err(VmError::Unsupported("GetUnitAcquireRange of a non-world unit".into())),
+            },
+            // FOUNDATION checkpoint 29: common.j :17090 `GetUnitDefaultAcquireRange` - the range the
+            // unit *type* carries, which `:36777` (`R2I(TJt)-2`) and `:74648`
+            // (`R2I(vJt)-Mto(3,5)`) turn into a spawn-row/level index. The port models no
+            // `SetUnitAcquireRange` (the script holds no such call), so the body's current range and
+            // its default are the same number here; the arm says that rather than inventing a
+            // difference. A type with no `uacq` and no weapon row, and a script dummy, stay
+            // unmodelled exactly as in the `GetUnitAcquireRange` arm above.
+            "GetUnitDefaultAcquireRange" if self.caps.default_values => match self.world(st, &arg(0)) {
+                Some(w) => match w.acquire_range {
+                    Some(range) => Value::Real(range),
+                    None => return Err(VmError::Unsupported("GetUnitDefaultAcquireRange of a type with no uacq".into())),
+                },
+                None => return Err(VmError::Unsupported("GetUnitDefaultAcquireRange of a non-world unit".into())),
+            },
+            // FOUNDATION checkpoint 29: common.j :17109 `GetUnitDefaultPropWindow`, "a unit's default
+            // propulsion window angle in degrees" - the one prop-window native that is not in
+            // radians (`:17105` spells the conversion out). Answered from the same row the
+            // checkpoint-28 pair resolves, in that row's own unit, with no script write applied.
+            "GetUnitDefaultPropWindow" if self.caps.default_values => match self.world(st, &arg(0)) {
+                Some(w) => match w.prop_window_default {
+                    Some(degrees) => Value::Real(degrees),
+                    None => return Err(VmError::Unsupported("GetUnitDefaultPropWindow of a type with no prop window".into())),
+                },
+                None => return Err(VmError::Unsupported("GetUnitDefaultPropWindow of a non-world unit".into())),
+            },
+            // FOUNDATION checkpoint 28: common.j :17073-:17079 `GetUnitPropWindow` of a world body,
+            // "a unit's propulsion window angle in radians". The eight map reads are the freeze
+            // guard `GetUnitPropWindow(u)*bj_RADTODEG != 64.` (:7749, :17235, :27600, :31079,
+            // :32920, :74553, :77516, :77572), so the answer is the value the episode presents: the
+            // value a write in this dispatch set, else the body's own ([`WorldUnit::prop_window`],
+            // the type's `uprw` or its parent's `propWin` in radians).
+            "GetUnitPropWindow" if self.caps.prop_window => match self.world(st, &arg(0)) {
+                Some(w) => match self.prop_window_set.get(&w.key).copied().or(w.prop_window) {
+                    Some(value) => Value::Real(value),
+                    None => return Err(VmError::Unsupported("GetUnitPropWindow of a type with no prop window".into())),
+                },
+                // A script dummy's prop window is not read anywhere in the script (all 8 reads are
+                // of `GetTriggerUnit()`, a world body), so a dummy read stays unmodelled.
+                None => return Err(VmError::Unsupported("GetUnitPropWindow of a non-world unit".into())),
+            },
+            // FOUNDATION checkpoint 28: common.j :17014-:17037 `SetUnitPropWindow(u, radians)`. The
+            // map calls it only as Blizzard.j `SetUnitPropWindowBJ(u, degrees)` (:8380-:8390), which
+            // clamps to [1, 359] and converts; the write lands on the body and is carried back as
+            // [`Effect::PropWindow`] so a later attack's guard reads the same value.
+            "SetUnitPropWindow" if self.caps.prop_window => {
+                match self.world(st, &arg(0)) {
+                    Some(w) => {
+                        let (key, body) = (w.key, w.body);
+                        let value = r(1);
+                        self.prop_window_set.insert(key, value);
+                        self.effects.push(Effect::PropWindow { target: body, key, value });
+                    }
+                    // A script dummy's window is not a state the port holds (a dummy has no
+                    // movement gate to read it back from); a null unit is a no-op.
+                    None if arg(0).handle().is_some() => {
+                        return Err(VmError::Unsupported("SetUnitPropWindow of a non-world unit".into()))
+                    }
+                    None => {}
+                }
+                Value::Null
+            }
+            "GetUnitCurrentOrder" if self.caps.current_order => {
+                let target = arg(0);
+                match st.unit(&target).map(|u| (u.host_key, u.order)) {
+                    // `GetUnitCurrentOrder` (common.j :19184) of a world body. Since checkpoint 26
+                    // the answer is the order the episode holds for that body
+                    // ([`WorldUnit::order`]): the script's own last write to it, or 0 when the
+                    // port, which issues an attack order to nobody, has nothing else to report.
+                    Some((Some(_), _)) if self.caps.body_order => {
+                        match self.world(st, &target).and_then(|w| w.order) {
+                            Some(id) => Value::Int(id),
+                            // The episode is walking this body under the player's own order, so the
+                            // engine's answer would be that order and the port does not hold its id.
+                            None => return Err(VmError::Unsupported("GetUnitCurrentOrder of a body the episode is moving".into())),
+                        }
+                    }
+                    // Under an earlier caps set a body's order is not answered at all.
+                    Some((Some(_), _)) => return Err(VmError::Unsupported("GetUnitCurrentOrder of a world body".into())),
+                    Some((None, order)) => Value::Int(order),
+                    // A null unit has no order.
+                    None => Value::Int(0),
+                }
+            }
+            "SetUnitUserData" => {
+                if let Some(u) = st.unit_mut(&arg(0)) {
+                    if u.host_key.is_some() {
+                        return Err(VmError::Unsupported("SetUnitUserData on a world unit".into()));
+                    }
+                    u.user_data = n(1);
+                }
+                Value::Null
+            }
+            "GetUnitUserData" => Value::Int(st.unit(&arg(0)).map(|u| u.user_data).unwrap_or(0)),
+            // FOUNDATION checkpoint 25: the order-id family ([`CP25_NATIVES`]). The encoding is
+            // [`order_id`]'s, the same one the initialisation host answers 0 for (common.j :1749:
+            // "Do not use this in a global initialisation (map init) as it returns 0 there").
+            "OrderId" if self.caps.order_ids => Value::Int(order_id(&arg(0).string())),
+            "String2OrderIdBJ" if self.caps.order_ids => Value::Int(string2_order_id(&arg(0).string())),
+            "UnitId" if self.caps.order_ids => Value::Int(unit_id(&arg(0).string())),
+            // common.j :1772 / :1790: both `*2String` natives carry `@bug Always returns null after
+            // the game is loaded`, and `OrderId2String`'s body adds "Returns empty string in this
+            // case" for an id with no text form. A dispatch runs after the map is loaded, so the
+            // empty string is the documented answer.
+            "OrderId2String" | "UnitId2String" if self.caps.order_ids => Value::Str(Arc::from("")),
+            "IssueTargetOrderById" | "IssuePointOrderById" | "IssueImmediateOrderById" if self.caps.order_ids => {
+                let id = n(1);
+                // The engine looks the order up by id. The port owns every id the script can
+                // compute, so the six registered engine orders come from the table and every other
+                // id from the script's own literals ([`order_names`]); an id neither names (the
+                // unit-id form, or a value read back from the engine) rolls back.
+                let order: String = match order_name(id) {
+                    Some(name) => name.to_owned(),
+                    None => match self.order_names.get(&id) {
+                        Some(name) => name.clone(),
+                        None => return Err(VmError::Unsupported(format!("{name} of the id {id}"))),
+                    },
+                };
+                // Only the unit-target form has a modelled cast ([`WorldHost::order`]); the point
+                // and immediate forms are unmodelled there for every order string too, so they
+                // report the same reason their string counterparts do. FOUNDATION checkpoint 27:
+                // the immediate form is now routed as its string counterpart, because a world
+                // body answers one immediate order (`metamorphosis`, and `holdposition` since
+                // checkpoint 26). FOUNDATION checkpoint 30: the point form is routed too - the map's
+                // `dreadlordinferno` casts are all `IssuePointOrderById(d,OrderId("dreadlordinferno"),x,y)`.
+                let plain = match name {
+                    "IssueTargetOrderById" => "IssueTargetOrder",
+                    "IssueImmediateOrderById" => "IssueImmediateOrder",
+                    "IssuePointOrderById" => "IssuePointOrder",
+                    _ => return Err(VmError::Unsupported(format!("{name} {order}"))),
+                };
+                let mut by_string = a.to_vec();
+                by_string[1] = Value::Str(Arc::from(order.as_str()));
+                self.order(st, plain, &by_string)?
+            }
+            "IssueTargetOrder" | "IssuePointOrder" | "IssuePointOrderLoc" | "IssueImmediateOrder" => self.order(st, name, a)?,
+            "UnitRemoveBuffs" => {
+                let (positive, negative) = (a.get(1).is_some_and(|v| matches!(v, Value::Bool(true))), a.get(2).is_some_and(|v| matches!(v, Value::Bool(true))));
+                if let Some(w) = self.world(st, &arg(0)) {
+                    // Positive buffs the port does not hold as `Buff`s (berserk, auras, item
+                    // buffs) would be stripped too; only a negative strip is modelled.
+                    if positive {
+                        return Err(VmError::Unsupported("UnitRemoveBuffs of positive buffs".into()));
+                    }
+                    let (key, target) = (w.key, w.body);
+                    let mut held: BTreeMap<i32, Buff> = w.buffs.clone();
+                    for (id, b) in self.buff_set.get(&key).into_iter().flatten() {
+                        match b {
+                            Some(b) => held.insert(*id, *b),
+                            None => held.remove(id),
+                        };
+                    }
+                    let now = st.now;
+                    let gone: Vec<i32> = held.iter().filter(|(_, b)| b.active(now) && b.kind.negative() && negative).map(|(id, _)| *id).collect();
+                    for id in gone {
+                        self.buff_set.entry(key).or_default().insert(id, None);
+                        if id != 0 {
+                            if let Some(u) = st.unit_mut(&arg(0)) {
+                                u.abilities.remove(&id);
+                            }
+                        }
+                    }
+                    if negative {
+                        self.effects.push(Effect::Unbuff { target, key, positive, negative });
+                    }
+                }
+                Value::Null
+            }
+            // FOUNDATION checkpoint 23: the natives a dispatch answers from the port's own objects,
+            // or that nothing in the script reads back. Each arm is gated by `Caps`, so a
+            // configuration without them answers `Unsupported` exactly as before.
+            "IsUnitOwnedByPlayer" if self.caps.ownership => {
+                // common.j :18556: `IsUnitOwnedByPlayer(whichUnit, whichPlayer)` is the owner
+                // comparison; both values are the port's own.
+                match (st.unit(&arg(0)).map(|u| u.owner), st.player_index(&arg(1))) {
+                    (Some(owner), Some(p)) => Value::Bool(owner == p),
+                    // A null unit is owned by nobody, and a non-player cannot be an owner.
+                    _ => Value::Bool(false),
+                }
+            }
+            // FOUNDATION checkpoint 24: common.j :18690 `GetPlayerController` answers from the
+            // map's own `SetPlayerController` writes in `config` (`:84125`-`:84134`); the stage
+            // body's damage meter `b7F` (`:36289`) branches on it.
+            "GetPlayerController" if self.caps.player_controller => {
+                let p = st.player_index(&arg(0)).unwrap_or(-1);
+                Value::Enum(st.player_controllers.get(&p).copied().unwrap_or(0))
+            }
+            // FOUNDATION checkpoint 33: the player-state store's two money counters, the only
+            // `SetPlayerState`/`GetPlayerState` pair the port owns.
+            //
+            // `p = -1` is not a player (the map passes a player local, `Gso`'s `Lso`, that its own
+            // branch always fills) - refused rather than stored under a key no player has.
+            "GetPlayerState" if self.caps.player_state => {
+                let p = st.player_index(&arg(0));
+                let state = n(1);
+                match (p, state) {
+                    (Some(p), PLAYER_STATE_RESOURCE_GOLD | PLAYER_STATE_RESOURCE_LUMBER) => Value::Int(st.player_state(p, state)),
+                    (Some(_), other) => {
+                        return Err(VmError::Unsupported(format!("GetPlayerState of state {other}")));
+                    }
+                    (None, _) => return Err(VmError::Unsupported("GetPlayerState of a non-player".into())),
+                }
+            }
+            "SetPlayerState" if self.caps.player_state => {
+                let p = st.player_index(&arg(0));
+                let state = n(1);
+                let value = n(2);
+                match (p, state) {
+                    (Some(p), PLAYER_STATE_RESOURCE_GOLD | PLAYER_STATE_RESOURCE_LUMBER) => {
+                        st.set_player_state(p, state, value);
+                        self.effects.push(Effect::PlayerState { player: p, state, value });
+                        Value::Null
+                    }
+                    (Some(_), other) => {
+                        return Err(VmError::Unsupported(format!("SetPlayerState of state {other}")));
+                    }
+                    (None, _) => return Err(VmError::Unsupported("SetPlayerState of a non-player".into())),
+                }
+            }
+
+            // FOUNDATION checkpoint 35: the tech pair over the VM's per-player tech store. common.j
+            // `GetPlayerTechCount` (:19733) answers "For an upgrade: returns player's upgrade level, or
+            // 0 if the player has not researched the upgrade at all" (:19703), and
+            // `GetPlayerTechResearched` (:19698) is the same lookup as a boolean. Only a rawcode the
+            // map's `war3map.w3q` defines as an upgrade is answered: for a **unit type** the same
+            // native counts the units a player owns (:19704), which the port does not hold, so an id
+            // outside the table keeps rolling back instead of reading 0.
+            //
+            // `specificonly` changes nothing here: it selects whether dependency equivalents count
+            // (`udep`, common.j :19720-:19724), and no `war3map.w3q` row of this map writes `udep` at
+            // all (pinned by `spell::tests::no_upgrade_in_the_map_has_dependency_equivalents`), so
+            // the two values answer the same level.
+            "GetPlayerTechCount" if self.caps.tech_reads => {
+                let id = n(1);
+                match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
+                    (Some(p), true) => Value::Int(st.player_tech(p, id)),
+                    (Some(_), false) => return Err(VmError::Unsupported(format!("GetPlayerTechCount of {}", rawcode(id)))),
+                    (None, _) => return Err(VmError::Unsupported("GetPlayerTechCount of a non-player".into())),
+                }
+            }
+            "GetPlayerTechResearched" if self.caps.tech_reads => {
+                let id = n(1);
+                match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
+                    (Some(p), true) => Value::Bool(st.player_tech(p, id) > 0),
+                    (Some(_), false) => return Err(VmError::Unsupported(format!("GetPlayerTechResearched of {}", rawcode(id)))),
+                    (None, _) => return Err(VmError::Unsupported("GetPlayerTechResearched of a non-player".into())),
+                }
+            }
+            // A write is the player's level in the upgrade, carried back as [`Effect::Tech`] so the
+            // episode can mirror a write to `Player(0)` on the level table it owns.
+            "SetPlayerTechResearched" if self.caps.tech_reads => {
+                let id = n(1);
+                let level = n(2);
+                match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
+                    (Some(p), true) => {
+                        st.set_player_tech(p, id, level);
+                        self.effects.push(Effect::Tech { player: p, upgrade: id, level });
+                        Value::Null
+                    }
+                    (Some(_), false) => return Err(VmError::Unsupported(format!("SetPlayerTechResearched of {}", rawcode(id)))),
+                    (None, _) => return Err(VmError::Unsupported("SetPlayerTechResearched of a non-player".into())),
+                }
+            }
+            // FOUNDATION checkpoint 34: the item-charges pair (common.j :16634/:16641). The map's
+            // per-player counters (`st`/`on`/`KN`/`mn`/`Yp`) are items, and every read a sampled
+            // dispatch makes finds the global still null - the creation sites (`CreateItem` in the
+            // exchange handlers, :7556, :25831, :54910, :5630, :66300) are not dispatched - so the
+            // engine's null reading is what a dispatch needs: Hive "Zero Item Charges" (352363),
+            // Nichilus: "will be evaluated as '(Charges remaining in (No item))' which will evaluate
+            // as 0". A write to a null item does nothing the port could read back, the same no-op a
+            // null unit's `SetUnitMoveSpeed` is. The dispatch holds no item handle yet (`CreateItem`
+            // is not a dispatch answer), so a non-null item still refuses rather than half-answer.
+            "GetItemCharges" if self.caps.item_charges => {
+                if arg(0).handle().is_none() {
+                    Value::Int(0)
+                } else {
+                    return Err(VmError::Unsupported("GetItemCharges of an item the port does not hold".into()));
+                }
+            }
+            "SetItemCharges" if self.caps.item_charges => {
+                if arg(0).handle().is_some() {
+                    return Err(VmError::Unsupported("SetItemCharges of an item the port does not hold".into()));
+                }
+                Value::Null
+            }
+            "KillUnit" | "RemoveUnit" | "PauseUnit" | "BlzPauseUnitEx" | "ShowUnit" if self.caps.dummy_lifecycle => {
+                let target = arg(0);
+                match st.unit(&target).map(|u| u.host_key) {
+                    // FOUNDATION checkpoint 29: `PauseUnit`/`BlzPauseUnitEx` of a **world body**: the
+                    // map's GX phase machines pause the body a spell's animation machine owns and
+                    // unpause it at phase 4 (`:6209`/`:6238`, `:7221`/`:7289`, ...), and 28 mentions in
+                    // the census stop there. The port accepts the call and stores nothing, which is the
+                    // safe structure the checkpoint set out to look for: a paused body has no activity
+                    // gate here (the port's lane damage is not per-attack, the same residual checkpoint
+                    // 28 recorded for the prop window), so there is nothing a mid-machine rollback could
+                    // leave frozen; and no dispatch reads a body's pause state - the script's only two
+                    // `IsUnitPaused` reads (`:27133`, `:27142`) sit inside the group-enum action `S1o`
+                    // and no handler in the 400-dispatch sample reaches one (the census never names
+                    // `IsUnitPaused`) - so there is no value to answer either. `IsUnitPaused` stays
+                    // unmodelled, so a path that did read one would roll back rather than be told a
+                    // guess.
+                    Some(Some(_)) if self.caps.body_pause && matches!(name, "PauseUnit" | "BlzPauseUnitEx") => {}
+                    // FOUNDATION checkpoint 36: `ShowUnit` of a world body. The map pauses a body and
+                    // hides it while a spell's animation owns it (`:54367`-`:54368`), and `ShowUnit` on
+                    // a body is the same kind of write the pause above already accepts: the port holds
+                    // no visibility state and no script site reads one back - no `IsUnitHidden`,
+                    // `IsUnitDetected` or `IsUnitVisible` call exists in the script (pinned by
+                    // `spell::tests::no_site_reads_a_units_visibility`) - so the call is accepted and
+                    // stores nothing. What stays outside the model is the engine's own consequence of
+                    // hiding (a hidden body is not seen, not selected and not attacked; every site
+                    // that hides a body also kills or re-shows it).
+                    Some(Some(_)) if self.caps.body_show && name == "ShowUnit" => {}
+                    // A world body's death or visibility is the episode's (`SetUnitState` above already
+                    // refuses a lane row's life write), so those stay unmodelled on one.
+                    Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
+                    _ => {
+                        if let Some(u) = st.unit_mut(&target) {
+                            match name {
+                                // common.j :16810: the dummy dies and its corpse stays, so
+                                // `removed` is untouched; `IsUnitType(UNIT_TYPE_DEAD)` is the reader.
+                                "KillUnit" => u.dead = true,
+                                // common.j :16820: the dummy leaves the world, so a later order to
+                                // it answers false (`WorldHost::order` reads `removed`).
+                                "RemoveUnit" => u.removed = true,
+                                // :17887 / :28729 / :16825: pause and hide. The port's dummy carries
+                                // no buff, effect or visibility state and the script reads none of
+                                // them back (no `IsUnitPaused`, no `IsUnitHidden`), so the write is
+                                // recorded nowhere. Residual: common.j's "orders are stored when
+                                // paused and fired on unpause" (:17882) has nothing to act on,
+                                // because the port's dummy cast is instantaneous.
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                Value::Null
+            }
+            "GetUnitFlyHeight" if self.caps.fly_height => match st.unit(&arg(0)) {
+                Some(u) if u.host_key.is_some() => return Err(VmError::Unsupported("GetUnitFlyHeight of a world unit".into())),
+                Some(u) => Value::Real(u.fly_height),
+                None => Value::Real(0.0),
+            },
+            "SetUnitFlyHeight" if self.caps.fly_height => {
+                // common.j :17084's setter, which the pinned layer already accepts as presentation.
+                // Carrying the value lets a script's own arc read back what it wrote.
+                let target = arg(0);
+                if st.unit(&target).is_some_and(|u| u.host_key.is_none()) {
+                    let value = r(1);
+                    if let Some(u) = st.unit_mut(&target) {
+                        u.fly_height = value;
+                    }
+                }
+                Value::Null
+            }
+            // The client's own camera view and a queued animation: nothing in the script reads any
+            // of them back (see [`CP23_NATIVES`]).
+            "CameraSetSourceNoise" | "CameraSetTargetNoise" | "CameraSetSourceNoiseEx" | "CameraSetTargetNoiseEx" | "QueueUnitAnimation"
+                if self.caps.presentation =>
+            {
+                Value::Null
+            }
+            "AddSpecialEffectTarget" | "AddSpecialEffect" | "AddSpecialEffectLoc" => Value::Handle(st.alloc(HandleObj::Opaque(name.to_owned()))),
+            "SetUnitAnimation" | "SetUnitAnimationByIndex" | "SetUnitFlyHeight" | "SetUnitScale" | "SetUnitVertexColor" | "SetUnitTimeScale" | "DestroyEffect" => {
+                Value::Null
+            }
+            _ => return Err(VmError::Unsupported(name.to_owned())),
+        })
+    }
+}

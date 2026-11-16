@@ -1,0 +1,1456 @@
+//! The round simulator: the tick's constants, `advance`/`run_round`, [`RoundCombat`]'s tick,
+//! the a11y phase machine, the boss reward, and proc damage. Its spell half lives in
+//! `spell_bridge` so the layer seam reads as one file.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+
+/// The map's `.5` second clocks, none of which is a cast clock.
+///
+/// * `Tk` is the spawn countdown: `:28078` `set Tk=35` (or `1` on a boss round), consumed by
+///   `l0o` at `:58286` `set Tk=Tk-1` and stopped at `:58279` `if Tk==0 then`.
+/// * `Rk` is the round clock: `:16553` `call TriggerRegisterTimerEvent(Rk,.5,true)` runs
+///   `jH`, bound at `:79521` `set jH=function n0o`; `n0o` (`:29287`) evaluates the line limit and
+///   spends a death credit at `:29318` `set wp[v0o]=wp[v0o]-1`. It never fires a spell event.
+/// * the evolution fade is the unrelated `.02` timer (`:49403`).
+///
+/// Casts are not timer-driven at all. The script registers one SPELL_EFFECT handler
+/// (`:85466` `call TriggerRegisterAnyUnitEventBJ(mdt,EVENT_PLAYER_UNIT_SPELL_EFFECT)`, condition
+/// `Yb`, bound at `:79185` `set Yb=function gdt`) and `gdt` (`:53120`) dispatches by ability id at
+/// :53121 `call TriggerEvaluate(LoadTriggerHandle(RF,12,GetSpellAbilityId()))`. The landing time
+/// (`acas` + `ucpt`) and the cooldown (`acdn`) come from `war3map.w3a`/`war3map.w3u` plus the
+/// engine's own cast timeline, so no map timer can advance a pending cast. That engine timeline is
+/// why `env::apply_action_with` refuses `wait`.
+pub(crate) const SPAWN_TICK: f64 = 0.5;
+pub(crate) const CHECK_DELAY: f64 = 0.5;
+// w3u H0AZ usma=7
+pub(crate) const HIGH_STOCK: i64 = 7;
+// w3u H0AZ usrg=9
+pub(crate) const HIGH_RESTOCK: f64 = 9.0;
+// w3u H0AZ ugol=500
+pub(crate) const HIGH_COST: i64 = 500;
+pub(crate) const HIGH_CAP: i64 = 35_000;
+// w3u h06F usrg=11
+pub(crate) const CHEAP_RESTOCK: f64 = 11.0;
+// w3u h06F ugol=10
+pub(crate) const CHEAP_COST: i64 = 10;
+
+pub(crate) const DC: (f64, f64) = (-4960.0, 5632.0);
+pub(crate) const LC: (f64, f64) = (-4992.0, 3456.0);
+pub(crate) const AC: (f64, f64) = (-2560.0, 3456.0);
+pub(crate) const VC: (f64, f64) = (-2560.0, 5632.0);
+
+pub(crate) fn loop_segments() -> [((f64, f64), (f64, f64)); 4] {
+    [(DC, LC), (LC, AC), (AC, VC), (VC, DC)]
+}
+
+pub(crate) fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// The `ATTACK_TYPE_*` constant a handler passed (`ConvertAttackType(n)`, common.j order).
+pub(crate) fn spell_attack_kind(attack: i32) -> Option<crate::misc::AttackKind> {
+    use crate::misc::AttackKind;
+    Some(match attack {
+        0 => AttackKind::Spells,
+        1 => AttackKind::Normal,
+        2 => AttackKind::Pierce,
+        3 => AttackKind::Siege,
+        4 => AttackKind::Magic,
+        5 => AttackKind::Chaos,
+        6 => AttackKind::Hero,
+        _ => return None,
+    })
+}
+
+/// `DAMAGE_TYPE_NORMAL` (`ConvertDamageType(4)`): the one damage type armour reduces. Hive "WC3's
+/// Damage System": "Normal Physical ... takes Defense Value into account"; enhanced, universal
+/// and magical damage types ignore it (Liquipedia "Damage Calculation" agrees for universal and
+/// magic). FOUNDATION checkpoint 15.
+pub(crate) const SPELL_DAMAGE_TYPE_NORMAL: i32 = 4;
+
+/// FOUNDATION checkpoint 37: the `Aegr` row a JASS attack type takes - the same mapping the stage
+/// body uses (`spell_damage`'s stage branch), so a lane row carrying `A04Q` is scaled by the same
+/// `Def1`/`Def5` columns (base ability text: "damage taken from Piercing attacks ... and spells and
+/// Magic attacks").
+pub(crate) fn spell_incoming(attack: i32) -> crate::story::IncomingAttack {
+    match spell_attack_kind(attack) {
+        Some(crate::misc::AttackKind::Spells | crate::misc::AttackKind::Magic) => crate::story::IncomingAttack::Magic,
+        Some(crate::misc::AttackKind::Pierce) => crate::story::IncomingAttack::Piercing,
+        _ => crate::story::IncomingAttack::Other,
+    }
+}
+
+/// Triggered damage before the target's own damage-taken modifiers: the attack type against the
+/// defence type (`DamageBonus*`), then armour when the damage type is `DAMAGE_TYPE_NORMAL`.
+pub(crate) fn spell_damage(map: &MapData, amount: f32, attack: i32, damage: i32, target_raw: &str, armor: f64) -> f64 {
+    let bonus = match (spell_attack_kind(attack), map.defense_kind(target_raw)) {
+        (Some(kind), Some(defense)) => map.misc.damage_bonus(kind, defense),
+        _ => 1.0,
+    };
+    let reduce = if damage == SPELL_DAMAGE_TYPE_NORMAL {
+        crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
+    } else {
+        1.0
+    };
+    f64::from(amount) * bonus * reduce
+}
+
+/// `episode.pos_at`.
+pub fn pos_at(distance: f64) -> (f64, f64) {
+    let segments = loop_segments();
+    let perimeter: f64 = segments.iter().map(|(a, b)| dist(*a, *b)).sum();
+    let mut s = distance % perimeter;
+    for (a, b) in segments {
+        let length = dist(a, b);
+        if s <= length {
+            let t = s / length;
+            return (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        }
+        s -= length;
+    }
+    DC
+}
+
+/// `EpisodeEnv._advance`: one whole round, then the round-end bookkeeping.
+pub fn advance(state: &mut EpisodeState) {
+    run_round(state);
+    advance_end(state);
+}
+
+/// `RoundCombat` constructor + `advance_to(inf)` + `finish()` (round step mode).
+pub fn run_round(state: &mut EpisodeState) {
+    state.combat_log.clear();
+    state.boss_damage_split = (0.0, 0.0);
+    // `qfo` (`:66157`, round-start handler): `elseif Hfo==15 then` grants `R00G` to every player and
+    // announces "깅 제압 미션 활성화" (`:66166-:66171`). `Dk` is the round about to be played, so the
+    // 깅 ticket `H0AU` (w3u `ureq=R00G`) becomes purchasable from round 15 on.
+    if state.round == 15 {
+        state.mission_techs.insert("R00G".to_owned());
+    }
+    // `Sj`'s timer (`:77155`/`:77152`) runs on the map clock, so a round either finishes the
+    // 포네그리프 channel or charges it. `Aao` (`:6060-:6078`) is the completion body.
+    if state.ponegryph_in_progress {
+        let round_seconds = f64::from(state.config.round_seconds(state.round));
+        state.ponegryph_seconds_left -= round_seconds;
+        if state.ponegryph_seconds_left <= 0.0 {
+            crate::env::finish_glyph_channel(state);
+        }
+    }
+    let mut combat = RoundCombat::new(state);
+    combat.advance_to(state, f64::INFINITY);
+    combat.finish(state);
+}
+
+/// One resumable combat round: `episode.RoundCombat`.
+///
+/// The constructor binds the army, resources and line by reference (Python shares those
+/// containers live); every scalar the oracle only writes back in `finish()` is kept here until
+/// then, so an event-mode observation between decisions sees exactly the oracle's values.
+#[derive(Debug, Clone)]
+pub struct RoundCombat {
+    pub(crate) map: &'static MapData,
+    pub r: u32,
+    pub(crate) difficulty: Difficulty,
+    pub(crate) dt: f64,
+    pub(crate) length: f64,
+    /// Next tick time (the tick grid is t = 0, dt, 2dt, ...).
+    pub t: f64,
+    /// Latest advance_to target; targets may not go backwards.
+    pub requested: f64,
+    pub loop_done: bool,
+    pub(crate) finished: bool,
+    pub(crate) spawns: Vec<(String, f64, f64, i64)>,
+    pub(crate) next_spawn: f64,
+    pub(crate) spawn_i: usize,
+    pub(crate) boss_raw: Option<String>,
+    /// The boss's full health for this round, kept so `finish()` can report the remaining fraction
+    /// instead of a raw HP number the learner has no table for.
+    pub(crate) boss_max_hp: f64,
+    pub(crate) check_t: f64,
+    pub(crate) checked: bool,
+    pub(crate) cap_t: f64,
+    pub(crate) auto_shop: bool,
+    pub(crate) multi_cache: BTreeMap<String, (i64, f64)>,
+    pub(crate) auras: Vec<(String, DataAura)>,
+    pub(crate) aura_extents: Vec<(String, DataAuraExtent, f64)>,
+    pub(crate) aura_dirty: bool,
+    pub(crate) ub: BTreeMap<String, f64>,
+    pub(crate) bpos: BTreeMap<UnitId, (f64, f64)>,
+    pub(crate) max_count: i64,
+    pub(crate) deaths: i64,
+    pub(crate) deaths_lost: i64,
+    pub(crate) lost: bool,
+    pub(crate) high: i64,
+    pub(crate) high_t: f64,
+    pub(crate) high_won: i64,
+    pub(crate) cheap: i64,
+    pub(crate) cheap_t: f64,
+    pub(crate) graduated: bool,
+    pub(crate) have_r00h: bool,
+    pub researched: i64,
+    pub(crate) boss_timeout: bool,
+    /// Game time at the round start, for the evolution timer's decision-point advances.
+    pub round_game_t0: f64,
+    /// `self.story_need` (`ordr/episode.py:2095`): the cited walk to the stage, snapshotted at round
+    /// start from the slowest positive `umvs`. `None` when the track is not `cited-route` or no unit
+    /// is mobile; the story phase then never engages.
+    pub(crate) story_need: Option<f64>,
+}
+
+impl RoundCombat {
+    /// `episode.RoundCombat.__init__` for the subset the compat profile reaches.
+    pub fn new(state: &mut EpisodeState) -> Self {
+        let map = state.map;
+        let r = state.round;
+        let difficulty = state.config.difficulty;
+        let dt = state.config.dt;
+        let length = f64::from(state.config.round_seconds(r));
+        let spawns = match map.round_spawn_units(r, difficulty) {
+            Ok(spawns) => spawns,
+            Err(error) => panic!("round {r} spawns: {error}"),
+        };
+        let n_spawn = spawns.len();
+        let boss_raw = if (r <= 50 && r.is_multiple_of(10)) || (r > 50 && r.is_multiple_of(5)) {
+            map.boss_ids.get(&r).cloned()
+        } else {
+            None
+        };
+        let check_t = SPAWN_TICK * (n_spawn as f64 + 1.0) + CHECK_DELAY;
+        let auto_research = state.config.auto_research;
+        let auto_shop = state.config.auto_shop;
+        let mut researched = state.researched;
+        if auto_research {
+            researched += buy_upgrades(state);
+        }
+        // `self.story_need = story_walk_seconds(army) if story_track == 'cited-route' else None`
+        // (`ordr/episode.py:2095`). The walk is measured at round start against the army that exists
+        // then, exactly like the oracle (units bought mid-round are not retro-charged).
+        let story_need = if state.config.story_track == "cited-route" {
+            state.story_walk_seconds()
+        } else {
+            None
+        };
+        for attacker in &mut state.army.units {
+            attacker.ready = 0.0;
+            // The round clock `t` restarts at zero, so rebase an outstanding stun onto it rather than
+            // dropping it: `remaining` is the duration the buff still owes, and a cast made between
+            // rounds has to hold into this one. `ready` is reset, because it is the round's own
+            // cooldown grid; a stun is a duration the map applied and is not.
+            let remaining = attacker.stun.remaining(attacker.stun.now());
+            attacker.stun = crate::lane::Stun::at(0.0);
+            attacker.stun.apply(remaining);
+        }
+        let multi_cache: BTreeMap<String, (i64, f64)> = state
+            .army
+            .units
+            .iter()
+            .map(|unit| {
+                (
+                    unit.raw.clone(),
+                    map.multis.get(&unit.raw).copied().unwrap_or((0, 0.0)),
+                )
+            })
+            .collect();
+        let mut combat = Self {
+            map,
+            r,
+            difficulty,
+            dt,
+            length,
+            t: 0.0,
+            requested: 0.0,
+            loop_done: false,
+            finished: false,
+            spawns,
+            next_spawn: SPAWN_TICK,
+            spawn_i: 0,
+            boss_raw,
+            check_t,
+            checked: false,
+            cap_t: 0.0,
+            auto_shop,
+            multi_cache,
+            auras: Vec::new(),
+            aura_extents: Vec::new(),
+            aura_dirty: true,
+            ub: BTreeMap::new(),
+            bpos: BTreeMap::new(),
+            max_count: state.max_count,
+            deaths: state.deaths,
+            deaths_lost: state.deaths_lost,
+            lost: state.lost,
+            high: state.high,
+            high_t: state.high_t,
+            high_won: state.high_won,
+            cheap: state.cheap,
+            cheap_t: state.cheap_t,
+            graduated: state.graduated,
+            have_r00h: state.have_r00h,
+            researched,
+            boss_timeout: state.boss_timeout,
+            boss_max_hp: 0.0,
+            round_game_t0: state.game_time,
+            story_need,
+        };
+        // Python is `if not (self.t < self.length)`. The NaN guard keeps that exact
+        // three-valued behaviour while making the comparison explicit.
+        if combat.t.is_nan() || combat.t >= combat.length {
+            combat.loop_done = true;
+        }
+        combat
+    }
+
+    /// `advance_to`: run every remaining tick whose tick time is below min(t_stop, length).
+    pub fn advance_to(&mut self, state: &mut EpisodeState, t_stop: f64) {
+        if self.finished {
+            panic!("round already finished");
+        }
+        if t_stop < self.requested {
+            panic!("cannot advance backwards: {t_stop} < {}", self.requested);
+        }
+        self.requested = t_stop;
+        while !self.loop_done && self.t < t_stop {
+            if self.tick(state) {
+                self.loop_done = true;
+                break;
+            }
+            // Python: `if not (self.t < self.length)`. NaN counts as reached, like Python.
+            if self.t.is_nan() || self.t >= self.length {
+                self.loop_done = true;
+            }
+        }
+    }
+
+    /// Everything a lane body's death runs once it has left `state.line` (FOUNDATION checkpoint 12
+    /// moved this out of the attack loop unchanged so the `A11Y` blast shares it): the evolution
+    /// clock, the boss payout, the kill-gold roll and `p0o`.
+    pub(crate) fn lane_row_died(&mut self, state: &mut EpisodeState, dead: &LaneRow, t: f64) {
+        let r = self.r;
+        let owner_rank = dead.a9a1;
+        state.evolution_kill_at(dead.a9a1, self.round_game_t0 + t);
+        if let Some(boss) = &dead.boss_raw {
+            if let Some((gold, wood, tech)) = boss_reward(boss) {
+                state.gold += gold as i32;
+                state.lumber += wood as i32;
+                state.lumber_gathered += wood;
+                self.have_r00h |= tech == Some("R00H");
+                if boss == "o01V" {
+                    state.search_unlocked = true;
+                    state.dig_stack = (state.dig_stack + 1).min(10);
+                }
+            }
+        }
+        if state.rng.randint(1, 4) == 3 {
+            let r_f = r as f64;
+            let kill = (1.0 + 2.0 * (r_f / 5.0) + 3.0 * (r_f / 6.0) - r_f / 10.0) as i64;
+            let kill = (kill as f64 * 2.0 * (1.0 + state.line_gold_mult)) as i64;
+            state.gold += kill as i32;
+        }
+        // `p0o` `:63841-:63863` is a Player(6) unit-death event (`rF` registration
+        // `:85458`), so `GetTriggerUnit()` (`:63842`) is the DYING LANE UNIT, not the
+        // attacker. `:8592-8593` stamps every spawned body with `A901` at level
+        // `mZo+1`, so `N0o = GetUnitAbilityLevel(x0o,$41393031)` (`:63843`) minus one
+        // (`:63851`) is the OWNING PLAYER index, and `vv[N0o]==2` (`:63857`) is the
+        // per-player gate. `Mto(1,$2710)<=1+Zp[N0o]` (`:63858`) resets the pity and
+        // creates `$68303735`=`h075`; otherwise the counter grows by
+        // `BOUNTY_PITY_STEP` (`:63863`).
+        if state.config.profile == "autonomous" {
+            let owner_rank = u32::from(owner_rank);
+            let pity = state.bounty_pity.get(&owner_rank).copied().unwrap_or(0);
+            let roll = state.shared.mto(1, crate::nav::BOUNTY_DENOMINATOR);
+            let result = crate::nav::bounty_roll(roll, pity);
+            state.bounty_pity.insert(owner_rank, result.next_pity);
+            if result.success {
+                state.bounties += 1;
+                // `:63851` `set N0o=N0o-1`: `a9a1` is the A901 level, so the
+                // body's player index is the tag minus one and `vj[N0o]`
+                // (`:63860`) indexes the four start rects from 0.
+                let _ = state.spawn_bounty_chest(owner_rank.saturating_sub(1));
+            }
+            // `:63866` `ForGroup(cO[gv[N0o]],OH)`, `OH` = `h0o` (`:53501`):
+            // `AddHeroXP(hero, 1+WJ[p])` on every hero of the player's group. `WJ`
+            // only grows in `QhF` (`:25281-:25336`), which the port does not run,
+            // so it stays 0 here (FOUNDATION checkpoint 11).
+            state.hero_xp_group(1.0);
+        }
+    }
+
+    /// FOUNDATION checkpoint 12: run every `o3o` timer expiry due by this tick's game time.
+    ///
+    /// Each expiry is one [`crate::traits::apply_a11y_entry`] call (`GX[as]` dispatch :62349,
+    /// :62355, :62389) followed by the next timer (`.05` after phase 1 :62387, `.15` after phase 2
+    /// :62396), so one cycle is .20 s and every tenth phase-1 entry blasts (:62361). The 875 radius
+    /// (:62359, :62380, :62391) is measured from `LC`, the station the lane attacks measure from in
+    /// this port. A blast runs `I3o` (:15484-:15489) on every enemy in range, in line order: one
+    /// `A04M` stack (`LEt` :15486) and then `aVo(caster,target,350000.,1.,1.50,CHAOS,NORMAL)`
+    /// (:15487), whose `yto` roll the entry already drew; `DAMAGE_TYPE_NORMAL` is reduced by armour
+    /// (the row's armour plus its `A04M` `Idef`) at the map's `DefenseArmor`, and the chaos row of
+    /// the map's damage table applies. A caster that left the army fails `Npo` (:62384, :62393) and
+    /// its instance ends (`KaF`). Entries due between combat ticks run at the next tick.
+    pub(crate) fn run_a11y(&mut self, state: &mut EpisodeState, t: f64) {
+        let map = self.map;
+        let now = self.round_game_t0 + t;
+        let mut casters = std::mem::take(&mut state.a11y_casters);
+        casters.retain(|caster| state.army.get(caster.uid).is_some());
+        for caster in &mut casters {
+            while caster.due <= now + 1e-9 {
+                // The expiry's own game time: marks and durations start there, not at the tick.
+                let at = caster.due;
+                let in_range: Vec<usize> = (0..state.line.len())
+                    .filter(|&index| {
+                        dist(pos_at(state.line[index].position), LC) <= crate::traits::A11Y_RADIUS
+                    })
+                    .collect();
+                // Every lane body is an enemy of the caster's owner (`IsUnitEnemy` :11173, :77830).
+                // FOUNDATION checkpoint 14-D: `B07S`, `A11Z` and the `.49` turn lock are the row's
+                // `A11yMarks` (`A11Z` is added only together with the first `berserk`, :20998).
+                let mut enemies: Vec<crate::traits::A11yTarget> = in_range
+                    .iter()
+                    .map(|&index| {
+                        let marks = state.line[index].a11y;
+                        crate::traits::A11yTarget {
+                            is_enemy: true,
+                            armor_break_level: state.line[index].a04m,
+                            turn_speed_milli: if marks.turn_locked { 490 } else { 0 },
+                            has_mark_buff: marks.berserk_until > at,
+                            has_marker: marks.berserk_until > 0.0,
+                        }
+                    })
+                    .collect();
+                let phase_one = caster.pulse.phase == crate::traits::A11yPhase::One;
+                // The `Condition(PH)` group runs before the blast (:62359 before :62361), on the
+                // flags read above. Phase 1 `N3o` (:20994-:21014): a body without `B07S` gets `A11Z`,
+                // loses its negative buffs (its stun: `A0VF` or a dummy `firebolt`) and casts `berserk`
+                // (`A11Z` cost 0, cooldown 0) for `adur` seconds. Phase 2 `A3o` (:4629-:4639): a
+                // `B07S` body is the `firebolt` target of `D6o`'s `h04V` (`A0VF` 0 damage, `adur`
+                // stun, range and missile speed 99999, so it lands at once; base `Awfb` targets
+                // need `organic`, which excludes `mechanical` bodies) and its turn speed is locked.
+                for (slot, &index) in in_range.iter().enumerate() {
+                    let target = enemies[slot];
+                    if !target.admitted() {
+                        continue;
+                    }
+                    let mechanical = map.is_mechanical(&match &state.line[index].boss_raw {
+                        Some(boss) => boss.clone(),
+                        None => map.round_unit(self.r).unwrap_or_default(),
+                    });
+                    let row_key = crate::spell::lane_key(index, state.line[index].sid);
+                    if phase_one && !target.has_mark_buff {
+                        // `UnitRemoveBuffs(s3o,false,true)` (:21005): the row's negative buffs
+                        // go before `berserk` lands — the dummy-cast stuns (FOUNDATION checkpoint
+                        // 17) and an `A0VF` stun that outlived its `B07S` (`adur` 500 > 300).
+                        if let Some(m) = state.spell_buffs.get_mut(&row_key) {
+                            m.retain(|_, b| !(b.kind.negative() && b.from <= at));
+                        }
+                    }
+                    let marks = &mut state.line[index].a11y;
+                    if phase_one {
+                        if !target.has_mark_buff {
+                            marks.stunned_until = marks.stunned_until.min(at);
+                            marks.berserk_until = at + map.a11z_duration;
+                        }
+                    } else if target.has_mark_buff {
+                        if !mechanical {
+                            marks.stunned_until = at + map.a0vf_stun;
+                        }
+                        marks.turn_locked = true;
+                    }
+                }
+                let entry = crate::traits::apply_a11y_entry(
+                    &mut caster.pulse,
+                    &mut state.shared,
+                    &mut enemies,
+                );
+                state.oi = state.shared.state();
+                if entry.blast {
+                    let mut dead: Vec<usize> = Vec::new();
+                    for (&index, blast) in in_range.iter().zip(&entry.blasts) {
+                        let target_raw = match &state.line[index].boss_raw {
+                            Some(boss) => boss.clone(),
+                            None => map.round_unit(self.r).unwrap_or_default(),
+                        };
+                        let row = &mut state.line[index];
+                        row.a04m = map.a04m_after_stack(row.a04m);
+                        let armor = row.armor + map.a04m_armor(row.a04m);
+                        let chaos = map.defense_kind(&target_raw).map_or(1.0, |defense| {
+                            map.misc
+                                .damage_bonus(crate::misc::AttackKind::Chaos, defense)
+                        });
+                        let amount = blast.damage
+                            * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
+                            * chaos
+                            * row.a11y.damage_taken(at);
+                        row.hp -= amount;
+                        state.combat_log.push(crate::lane::CombatHit {
+                            attacker: 0,
+                            target: index as u32,
+                            damage: amount as f32,
+                        });
+                        if state.line[index].hp <= 0.0 {
+                            dead.push(index);
+                        }
+                    }
+                    dead.sort_unstable_by(|a, b| b.cmp(a));
+                    for index in dead {
+                        let row = state.line.remove(index);
+                        self.lane_row_died(state, &row, t);
+                    }
+                }
+                caster.due += if phase_one {
+                    A11Y_AFTER_PHASE_ONE
+                } else {
+                    A11Y_AFTER_PHASE_TWO
+                };
+            }
+        }
+        // `use_trait` runs between rounds, so nothing joined the list while it was taken.
+        casters.append(&mut state.a11y_casters);
+        state.a11y_casters = casters;
+    }
+
+    /// One former loop iteration. Returns true on the in-loop loss break.
+    pub(crate) fn tick(&mut self, state: &mut EpisodeState) -> bool {
+        let map = self.map;
+        let r = self.r;
+        let difficulty = self.difficulty;
+        let dt = self.dt;
+        let t = self.t;
+        // `UnitApplyTimedLife` runs on the game clock; the round tick is the clock the episode
+        // charges bodies on (`entity::Spawns::tick`). Bodies created in this tick are charged
+        // from the next one.
+        state.spawns.tick(dt);
+        let trait_track =
+            parse_trait_track(&state.config.trait_effect_track).unwrap_or(TraitTrack::Verified);
+        while !self.spawns.is_empty() && self.next_spawn <= t {
+            let (_raw, hp, armor, speed) = self.spawns.remove(0);
+            let boss = if self.spawn_i == 0 {
+                self.boss_raw.clone()
+            } else {
+                None
+            };
+            // The first spawn of a boss round is the boss itself, so its `hp` is the full bar the
+            // `boss_progress` score term measures the residue against.
+            if boss.is_some() {
+                self.boss_max_hp = hp;
+            }
+            state.line.push(LaneRow {
+                hp,
+                armor,
+                speed,
+                position: 0.0,
+                boss_raw: boss,
+                a11s: state.a11s_level,
+                // The env spawns only Player(6)'s lane 0, so the stamp is `mZo+1` with `mZo=0`
+                // (`:8592-:8593`; the other stamp sites are `:36720-:36721`, `:52241-:52242`,
+                // `:58298-:58299`).
+                a9a1: LANE_ZERO_TAG,
+                a04m: 0,
+                a11y: Default::default(),
+                max_hp: hp,
+                sid: {
+                    state.lane_sid += 1;
+                    state.lane_sid
+                },
+            });
+            self.spawn_i += 1;
+            self.next_spawn += SPAWN_TICK;
+        }
+
+        if !self.checked && t >= self.check_t {
+            self.checked = true;
+            self.max_count = self.max_count.max(state.line.len() as i64);
+        }
+
+        if t + 1e-9 >= self.cap_t {
+            self.cap_t += SPAWN_TICK;
+            if state.line.len() as u32 >= difficulty.line_limit(r) {
+                self.deaths -= 1;
+                self.deaths_lost += 1;
+                if self.deaths <= 0 {
+                    self.lost = true;
+                    return true;
+                }
+            }
+        }
+
+        if state.config.profile == "autonomous" && (!state.item_aura_extents.is_empty() || !state.spell_auras.is_empty()) {
+            // `A0KS` (`AOae` `Oae1` -0.3 at `aare` 1850) is an enemy MOVEMENT slow: a body inside
+            // the radius advances `speed * (1 + delta) * dt`. The radius test is the attack-speed
+            // sum's (`dist(pos_at(position), LC) <= radius`), measured before the step moves the
+            // row, so the distance is computed in an immutable pass first.
+            //
+            // Only `item_aura_extents` is summed. `self.aura_extents` is the flattened attack-time
+            // table and also carries unit-carried `AOae` rows (h0C8's `A0II` is `Oae1` -0.1 at
+            // 850); those are keyed by ability id with no carrier position, so charging them to a
+            // lane body near `LC` would be a different aura than the map runs.
+            let scales: Vec<(f64, bool)> = state
+                .line
+                .iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    let p = pos_at(row.position);
+                    let d = dist(p, LC);
+                    let mut delta = 0.0;
+                    for (_, extent, radius) in &state.item_aura_extents {
+                        if d <= *radius {
+                            delta += extent.movement_speed;
+                        }
+                    }
+                    // FOUNDATION checkpoint 31: a script dummy's `AOae` aura, at the dummy's own
+                    // point rather than at `LC` - the carrier the map places is what the engine
+                    // measures from.
+                    delta += state.spell_aura_move(p.0, p.1, self.round_game_t0 + t);
+                    // Safety floor, not a map constant: the engine clamps a unit's movespeed at a
+                    // positive minimum, and nothing else advances `row.position`, so a zero-speed
+                    // body would deadlock the line. A stacked slow therefore bottoms out at 10% of
+                    // base instead of stopping or reversing the body.
+                    let key = crate::spell::lane_key(index, row.sid);
+                    let now = self.round_game_t0 + t;
+                    ((1.0 + delta - state.spell_move_slow(key, now)).max(0.1), state.spell_stunned(key, now))
+                })
+                .collect();
+            let now = self.round_game_t0 + t;
+            for (row, (scale, spell_stun)) in state.line.iter_mut().zip(scales) {
+                // FOUNDATION checkpoint 14-D: a `firebolt`-stunned body does not walk (the A11Y
+                // `A0VF` stun, or a dummy cast's since checkpoint 17).
+                if row.a11y.stunned(now) || spell_stun {
+                    continue;
+                }
+                row.position += row.speed as f64 * scale * dt;
+            }
+        } else {
+            let now = self.round_game_t0 + t;
+            // FOUNDATION checkpoint 17: a dummy `slow` (autonomous only; the buffs exist only
+            // there) scales the walk under the same floor as the aura branch.
+            let scales: Vec<(f64, bool)> = (0..state.line.len())
+                .map(|i| match state.spell_buffs.is_empty() {
+                    true => (1.0, false),
+                    false => {
+                        let key = crate::spell::lane_key(i, state.line[i].sid);
+                        ((1.0 - state.spell_move_slow(key, now)).max(0.1), state.spell_stunned(key, now))
+                    }
+                })
+                .collect();
+            for (row, (scale, spell_stun)) in state.line.iter_mut().zip(scales) {
+                if row.a11y.stunned(now) || spell_stun {
+                    continue;
+                }
+                row.position += row.speed as f64 * scale * dt;
+            }
+        }
+        state.advance_army_order(dt);
+        if state.config.profile == "autonomous" && !state.a11y_casters.is_empty() {
+            self.run_a11y(state, t);
+        }
+
+        // FOUNDATION checkpoint 16: spell-layer timers and delayed point damage due by now.
+        // FOUNDATION checkpoint 24: a stage body the episode spawned runs the map's own spawn
+        // function first, so its script subscription exists before this tick's attacks.
+        self.spell_stage_spawn(state, t);
+        self.spell_timers(state, t);
+        if !state.line.is_empty() {
+            let ds_common: Vec<f64> = state
+                .line
+                .iter()
+                .map(|row| dist(pos_at(row.position), LC))
+                .collect();
+            if self.aura_dirty {
+                self.auras.clear();
+                self.aura_extents.clear();
+                // Item auras (dig / story grants) precede the army auras in Python.
+                for aura in &state.item_auras {
+                    if let Some(slot) = self
+                        .auras
+                        .iter_mut()
+                        .find(|(name, _)| name == &aura.ability)
+                    {
+                        slot.1 = aura.clone();
+                    } else {
+                        self.auras.push((aura.ability.clone(), aura.clone()));
+                    }
+                }
+                for (ability, extent, radius) in &state.item_aura_extents {
+                    if let Some(slot) = self
+                        .aura_extents
+                        .iter_mut()
+                        .find(|(name, _, _)| name == ability)
+                    {
+                        slot.1 = *extent;
+                        slot.2 = *radius;
+                    } else {
+                        self.aura_extents.push((ability.clone(), *extent, *radius));
+                    }
+                }
+                for attacker in &state.army.units {
+                    if let Some(rows) = map.auras.get(&attacker.raw) {
+                        for aura in rows {
+                            // Python: self.auras[au.ability] = au - a repeated id overwrites
+                            // the value and keeps the first insertion position.
+                            if let Some(slot) = self
+                                .auras
+                                .iter_mut()
+                                .find(|(name, _)| name == &aura.ability)
+                            {
+                                slot.1 = aura.clone();
+                            } else {
+                                self.auras.push((aura.ability.clone(), aura.clone()));
+                            }
+                        }
+                    }
+                    if let Some(rows) = map.aura_extents.get(&attacker.raw) {
+                        for (ability, extent, radius) in rows {
+                            // Same overwrite rule as the armour table: one row per ability id.
+                            if let Some(slot) = self
+                                .aura_extents
+                                .iter_mut()
+                                .find(|(name, _, _)| name == ability)
+                            {
+                                slot.1 = *extent;
+                                slot.2 = *radius;
+                            } else {
+                                self.aura_extents.push((ability.clone(), *extent, *radius));
+                            }
+                        }
+                    }
+                }
+                self.aura_dirty = false;
+            }
+            let chase = self.boss_raw.is_some();
+            let mut chase_positions: Vec<(f64, f64)> = if chase {
+                state.line.iter().map(|row| pos_at(row.position)).collect()
+            } else {
+                Vec::new()
+            };
+            let mut boss_index: Option<usize> = if chase {
+                state
+                    .line
+                    .iter()
+                    .position(|row| row.boss_raw == self.boss_raw)
+            } else {
+                None
+            };
+            let mut ds = ds_common;
+            let army_len = state.army.units.len();
+            for army_index in 0..army_len {
+                if state.line.is_empty() {
+                    break;
+                }
+                let raw = state.army.units[army_index].raw.clone();
+                let uid = state.army.units[army_index].uid;
+                if state.army.units[army_index].has_ability("A0TJ") {
+                    continue;
+                }
+                if state.hidden_air_raid.contains(&uid) {
+                    continue;
+                }
+                // A stun's only observable effect in this port: the unit does not act this tick.
+                // The map's War Stomp (`A0JW`, base `AOws`) suspends the target's actions for the
+                // stun duration; nothing else about the unit changes here.
+                if state.army.units[army_index].stun.is_stunned(t) {
+                    continue;
+                }
+                let target = if chase {
+                    let me = self.bpos.get(&uid).copied().unwrap_or(LC);
+                    let index = boss_index.unwrap_or_else(|| {
+                        (0..state.line.len())
+                            .min_by(|&a, &b| {
+                                dist(chase_positions[a], me)
+                                    .partial_cmp(&dist(chase_positions[b], me))
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                            .unwrap_or(0)
+                    });
+                    let d = dist(me, chase_positions[index]);
+                    if d > state.army.units[army_index].rng {
+                        let speed = map.real_or(&raw, "umvs", 0.0);
+                        let step = (speed * dt).min(d - state.army.units[army_index].rng);
+                        let target_xy = chase_positions[index];
+                        self.bpos.insert(
+                            uid,
+                            (
+                                me.0 + (target_xy.0 - me.0) * step / d,
+                                me.1 + (target_xy.1 - me.1) * step / d,
+                            ),
+                        );
+                        if d - step > state.army.units[army_index].rng + 1e-6 {
+                            continue;
+                        }
+                    }
+                    if state.army.units[army_index].ready > t {
+                        continue;
+                    }
+                    index
+                } else {
+                    if state.army.units[army_index].ready > t {
+                        continue;
+                    }
+                    let index = (0..ds.len())
+                        .min_by(|&a, &b| {
+                            ds[a]
+                                .partial_cmp(&ds[b])
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .unwrap_or(0);
+                    if ds[index] > state.army.units[army_index].rng {
+                        continue;
+                    }
+                    index
+                };
+
+                let bonus = *self
+                    .ub
+                    .entry(raw.clone())
+                    .or_insert_with(|| map.upgrades.bonus(&raw, &state.levels));
+                let dice = state.army.units[army_index].dice;
+                let sides = state.army.units[army_index].sides;
+                let mut base = state.army.units[army_index].dmg as f64 + bonus;
+                // `war3map.w3a` A0VQ `Iatt@1 = 25000`: the royal bonus attack the ability carries. The
+                // combat model reads `unit.dmg` (the w3u `ua1b`), so the bonus has to be added here.
+                if state.config.profile == "autonomous"
+                    && state.army.units[army_index].has_ability("A0VQ")
+                {
+                    base += 25_000.0;
+                }
+                // FOUNDATION checkpoint 11: a hero's primary attribute times `StrAttackBonus` (800).
+                base += hero_damage(
+                    &state.army.units[army_index],
+                    map,
+                    state.config.profile == "autonomous",
+                );
+                for _ in 0..dice {
+                    base += state.rng.randint(1, sides) as f64;
+                }
+                if let Some(hits) = map.hits.get(&raw) {
+                    for hit in hits {
+                        if state.rng.random() < hit.chance {
+                            base = base * hit.mult + hit.bonus;
+                        }
+                    }
+                }
+                let mut armor = state.line[target].armor;
+                for (aura_id, aura) in &self.auras {
+                    if ds[target] > aura.radius {
+                        continue;
+                    }
+                    let level = state.army.units[army_index]
+                        .ability_levels
+                        .get(aura_id)
+                        .copied()
+                        .unwrap_or(1);
+                    armor += aura_level_value(aura, level);
+                }
+                // `ACac` `Cac1` (A0KR +0.3): the aura's allies hit harder, so the lane body in range
+                // takes that much more. Only the autonomous profile ever fills `aura_extents`, and
+                // the term is additive on an already-empty sum in compat, so the goldens are
+                // bit-identical.
+                let mut damage_taken = 0.0;
+                let armed = state.config.profile == "autonomous";
+                if armed {
+                    for (_, extent, radius) in &self.aura_extents {
+                        if ds[target] <= *radius {
+                            damage_taken += extent.damage_taken;
+                        }
+                    }
+                }
+                // FOUNDATION checkpoint 11: the map's gameplay constants (`war3mapMisc.txt`) set
+                // `DefenseArmor=0.02` and all seven `DamageBonus*` rows, so the autonomous profile
+                // reduces by the map's armour constant and multiplies by the attack-type x
+                // defence-type table. Checkpoint 12 adds the row's `A04M` `Idef` to the armour.
+                // Compat keeps the oracle's stock 0.06, no table and no `A04M`.
+                let (armor_factor, type_factor) = if armed {
+                    let target_raw = match &state.line[target].boss_raw {
+                        Some(boss) => boss.clone(),
+                        None => map.round_unit(r).unwrap_or_default(),
+                    };
+                    let armor = armor + map.a04m_armor(state.line[target].a04m);
+                    (
+                        crate::misc::armor_multiplier_with(armor, map.misc.defense_armor()),
+                        map.type_multiplier(&raw, &target_raw),
+                    )
+                } else {
+                    (armor_multiplier(armor), 1.0)
+                };
+                let hit = base
+                    * armor_factor
+                    * type_factor
+                    * (1.0 + state.item_dmg)
+                    * (1.0 + damage_taken)
+                    * damage_scale(effective_a11s_level(state.line[target].a11s));
+                let cd = state.army.units[army_index].cd;
+                // FOUNDATION checkpoint 11: AGI times `AgiAttackSpeedBonus` (0.01) joins the sum.
+                let mut aura_as = hero_attack_speed(&state.army.units[army_index], map, armed);
+                if armed {
+                    for (_, extent, radius) in &self.aura_extents {
+                        if ds[target] <= *radius {
+                            aura_as += extent.attack_speed;
+                        }
+                    }
+                }
+                let spell_as = state.spell_attack_speed(state.army.units[army_index].uid, self.round_game_t0 + t);
+                let ready = attack_interval(
+                    &state.army.units[army_index],
+                    cd,
+                    state.item_as,
+                    aura_as,
+                    spell_as,
+                    state.config.profile == "autonomous",
+                );
+                state.army.units[army_index].ready = t + ready;
+
+                let mut hits: BTreeMap<usize, f64> = BTreeMap::new();
+                hits.insert(target, hit);
+                // The auto-attack share per target, kept apart from `hits` so the boss-damage split
+                // below can tell a carried hit from a proc on the same row. Diagnostic only.
+                let mut auto_hits: BTreeMap<usize, f64> = BTreeMap::new();
+                auto_hits.insert(target, hit);
+                let (multi_targets, multi_radius) =
+                    self.multi_cache.get(&raw).copied().unwrap_or((0, 0.0));
+                if multi_targets > 0 && multi_radius > 0.0 {
+                    let source = pos_at(state.line[target].position);
+                    let mut extra = 0i64;
+                    for (index, row) in state.line.iter().enumerate() {
+                        if extra >= multi_targets {
+                            break;
+                        }
+                        if index == target {
+                            continue;
+                        }
+                        if dist(pos_at(row.position), source) <= multi_radius {
+                            *hits.entry(index).or_insert(0.0) += hit;
+                            *auto_hits.entry(index).or_insert(0.0) += hit;
+                            extra += 1;
+                        }
+                    }
+                }
+
+                // FOUNDATION checkpoint 15: a ported map handler replaces the fixed proc row.
+                let spelled = self.spell_on_attack(
+                    state,
+                    army_index,
+                    crate::spell::Body::Lane(target),
+                    &mut hits,
+                    self.round_game_t0 + t,
+                );
+                let skill = if spelled {
+                    None
+                } else {
+                    attacker_skill(&state.army.units[army_index], &map.skills, trait_track)
+                };
+                // `NPo GX==2` `:21444-:21467`: a `h0C8` carrier lands the A0II rider on every attack.
+                // The counter lives in `SetUnitUserData` on the attacker, so it advances per hit.
+                // `ability_level` reads a missing entry back as 1, so presence is checked first.
+                // Gated to the autonomous profile: the Python oracle has no rider, so offering it
+                // under `compat` would break the golden replay this port is pinned to.
+                let carrier = &state.army.units[army_index];
+                let rider_level =
+                    if state.config.profile == "autonomous" && carrier.has_ability("A0II") {
+                        carrier.ability_level("A0II")
+                    } else {
+                        0
+                    };
+                if rider_level > 0 {
+                    let hits_so_far = state.army.units[army_index].a0ii_hits;
+                    if let Some((radius, damage, next)) =
+                        crate::nav::a0ii_rider(rider_level, hits_so_far)
+                    {
+                        state.army.units[army_index].a0ii_hits = next;
+                        let point = pos_at(state.line[target].position);
+                        for (index, row) in state.line.iter().enumerate() {
+                            if dist(pos_at(row.position), point) > radius {
+                                continue;
+                            }
+                            *hits.entry(index).or_insert(0.0) +=
+                                proc_amount(damage, row.armor, Some("DAMAGE_TYPE_UNIVERSAL"));
+                        }
+                    }
+                }
+                // `sPo` `:69668-:69690` via the royal attack: an `A0IW` carrier rolls `Mto(1,100)<=8`
+                // (`:69683`) and pays 255000 flat or the cooldown slope, capped by `acd*255000/.38`
+                // (`:69679-:69681`), as CHAOS/UNIVERSAL over 400 radius (`:69689`).
+                let royal = &state.army.units[army_index];
+                if state.config.profile == "autonomous" && royal.has_ability("A0IW") {
+                    let roll = state.shared.mto(1, 100);
+                    if roll <= crate::nav::ROYAL_PROC_PCT {
+                        if let Some(damage) = crate::nav::royal_proc_damage(Some(royal.cd)) {
+                            let point = pos_at(state.line[target].position);
+                            for (index, row) in state.line.iter().enumerate() {
+                                if dist(pos_at(row.position), point) > crate::nav::ROYAL_PROC_RADIUS
+                                {
+                                    continue;
+                                }
+                                *hits.entry(index).or_insert(0.0) +=
+                                    proc_amount(damage, row.armor, Some("DAMAGE_TYPE_UNIVERSAL"));
+                            }
+                        }
+                    }
+                }
+                if let Some(skill) = skill {
+                    if state.rng.random() < skill.chance {
+                        state.procs += 1;
+                        let count = state.line.len();
+                        if skill.radius != 0.0 && skill.roll_once {
+                            let point = pos_at(state.line[target].position);
+                            let inside: Vec<usize> = (0..count)
+                                .filter(|&index| {
+                                    dist(pos_at(state.line[index].position), point) <= skill.radius
+                                })
+                                .collect();
+                            let armors: Vec<f64> = inside
+                                .iter()
+                                .map(|&index| state.line[index].armor)
+                                .collect();
+                            let factor = rolled_factor(skill.lo, skill.hi, &mut state.shared);
+                            for (index, armor) in inside.iter().zip(armors) {
+                                *hits.entry(*index).or_insert(0.0) += proc_amount(
+                                    skill.damage * factor + skill.flat,
+                                    armor,
+                                    skill.damage_type.as_deref(),
+                                );
+                            }
+                        } else if skill.radius != 0.0 {
+                            let point = pos_at(state.line[target].position);
+                            for (index, row) in state.line.iter().enumerate() {
+                                if dist(pos_at(row.position), point) > skill.radius {
+                                    continue;
+                                }
+                                if skill.secondary == 0.0 {
+                                    *hits.entry(index).or_insert(0.0) +=
+                                        proc_combat_damage(&skill, row.armor, &mut state.shared);
+                                } else if index == target {
+                                    *hits.entry(index).or_insert(0.0) +=
+                                        proc_combat_damage(&skill, row.armor, &mut state.shared)
+                                            + proc_amount(
+                                                skill.secondary,
+                                                row.armor,
+                                                skill.secondary_type.as_deref(),
+                                            );
+                                } else {
+                                    *hits.entry(index).or_insert(0.0) += proc_amount(
+                                        skill.secondary,
+                                        row.armor,
+                                        skill.secondary_type.as_deref(),
+                                    );
+                                }
+                            }
+                        } else {
+                            *hits.entry(target).or_insert(0.0) += proc_combat_damage(
+                                &skill,
+                                state.line[target].armor,
+                                &mut state.shared,
+                            );
+                        }
+                        // `Vqt` `:31653` pays `UNIT_STATE_LIFE * .01 * 2.5` when the target carries one
+                        // of the boss-tier abilities. Read the boss row's current health here, before
+                        // this round's damage lands, and add the fraction as UNIVERSAL damage.
+                        if skill.boss_pct > 0.0 {
+                            if let Some(boss) = boss_index {
+                                let current = state.line[boss].hp;
+                                if current > 0.0 {
+                                    *hits.entry(boss).or_insert(0.0) +=
+                                        current * skill.boss_pct;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let mut indices: Vec<usize> = hits.keys().copied().collect();
+                indices.sort_unstable_by(|a, b| b.cmp(a));
+                for index in indices {
+                    // FOUNDATION checkpoint 14-D: `B07S` (berserk) raises every damage taken.
+                    let amount = hits[&index]
+                        * state.line[index].a11y.damage_taken(self.round_game_t0 + t);
+                    state.combat_log.push(crate::lane::CombatHit {
+                        attacker: 0,
+                        target: index as u32,
+                        damage: amount as f32,
+                    });
+                    state.line[index].hp -= amount;
+                    if state.line[index].boss_raw.is_some() {
+                        let auto = auto_hits.get(&index).copied().unwrap_or(0.0);
+                        let applied = amount.min(state.line[index].hp + amount);
+                        let auto_share = if amount > 0.0 {
+                            applied * (auto / amount).min(1.0)
+                        } else {
+                            0.0
+                        };
+                        state.boss_damage_split.0 += auto_share;
+                        state.boss_damage_split.1 += applied - auto_share;
+                    }
+                    if state.line[index].hp <= 0.0 {
+                        let dead = state.line.remove(index);
+                        ds.remove(index);
+                        if chase {
+                            chase_positions.remove(index);
+                            boss_index = state
+                                .line
+                                .iter()
+                                .position(|row| row.boss_raw == self.boss_raw);
+                        }
+                        self.lane_row_died(state, &dead, t);
+                    }
+                }
+            }
+        }
+
+        // Story track: timers run on game time, then the units whose cooldown is still idle after
+        // the lane phase hit the stage body. Python's story loop runs after the lane loop, skips
+        // `a.ready > t` (`ordr/episode.py:2330`) and shares the one `ready` clock with the lane, so
+        // a unit that attacked the lane this tick cannot also attack the stage.
+        if state.story_enabled() {
+            let now = self.round_game_t0 + t;
+            state.story_tick(now);
+            if state.lost {
+                return true;
+            }
+            // `ordr/episode.py:2181-2189`: the gate is computed once per tick, before the attack
+            // loops. `cited-route` charges `dt` of the cited walk (`story_need`, snapshotted at
+            // round start like `ordr/episode.py:2095`) while a stage remains; an army with no
+            // mobile unit never engages (`need is None`), and every completion resets the walk.
+            let story_gate = if state.story_stage < 14 || state.story_pending >= 0 {
+                match self.story_need {
+                    Some(need) => {
+                        state.story_travel += dt;
+                        state.story_travel + 1e-9 >= need
+                    }
+                    None => false,
+                }
+            } else {
+                false
+            };
+            if story_gate && state.story_stage < 14 && state.story_pending < 0 {
+                let army_len = state.army.units.len();
+                for army_index in 0..army_len {
+                    let uid = state.army.units[army_index].uid;
+                    if state.army.units[army_index].ready > t {
+                        continue;
+                    }
+                    if state.army.units[army_index].stun.is_stunned(t) {
+                        continue;
+                    }
+                    if state.hidden_air_raid.contains(&uid) {
+                        continue;
+                    }
+                    let raw = state.army.units[army_index].raw.clone();
+                    let bonus = *self
+                        .ub
+                        .entry(raw.clone())
+                        .or_insert_with(|| map.upgrades.bonus(&raw, &state.levels));
+                    let dice = state.army.units[army_index].dice;
+                    let sides = state.army.units[army_index].sides;
+                    let mut base = state.army.units[army_index].dmg as f64 + bonus;
+                    base += hero_damage(
+                        &state.army.units[army_index],
+                        map,
+                        state.config.profile == "autonomous",
+                    );
+                    for _ in 0..dice {
+                        base += state.rng.randint(1, sides) as f64;
+                    }
+                    // `ordr/episode.py:2338-2341`: the same w3a Bash/Crit rolls the lane path uses
+                    // (`DATA_SKILLS`), one engine draw per row in table order.
+                    if let Some(hits) = map.hits.get(&raw) {
+                        for hit in hits {
+                            if state.rng.random() < hit.chance {
+                                base = base * hit.mult + hit.bonus;
+                            }
+                        }
+                    }
+                    // `ordr/episode.py:2342`: the map's story stage takes armour-mitigated damage
+                    // only. `A11S` (lane line units) and `item_dmg` are not applied to the stage.
+                    // FOUNDATION checkpoint 11: autonomous uses the map's `DefenseArmor` and the
+                    // `DamageBonus*` table against the stage body's own defence type.
+                    let hit = if state.config.profile == "autonomous" && state.story_stage >= 0 {
+                        let stage_raw = STAGES[state.story_stage as usize].unit;
+                        base * crate::misc::armor_multiplier_with(
+                            state.story_armor,
+                            map.misc.defense_armor(),
+                        ) * map.type_multiplier(&raw, stage_raw)
+                    } else {
+                        base * armor_multiplier(state.story_armor)
+                    };
+                    // `ua1t` override, else the parent's base `atkType1` (FOUNDATION 2026-11-15).
+                    // FOUNDATION checkpoint 13: `Aegr`'s `Def5` is the Magic/spell multiplier (base
+                    // ability text: "spells and Magic attacks"), so a `magic`/`spells` attack type
+                    // takes it generically; no current row resolves to either
+                    // (story_combat::no_unit_attacks_the_stage_with_a_magic_attack_type).
+                    let attack = crate::story::incoming_for_attack_type(&map.attack_type(&raw));
+                    // FOUNDATION checkpoint 24: the stage body's own damage event first (registered
+                    // by its spawn function), then the hit. `base` is the attack's damage before
+                    // this port's armour and type multipliers.
+                    self.spell_stage_damaged(state, Some(army_index), base, now);
+                    let killed = state.damage_story_at(hit, attack, now);
+                    // `ordr/episode.py:2343`: the cooldown is spent before the proc roll, and it is
+                    // the same `a.ready` the lane loop charged.
+                    // The aura deltas are radius-scoped against the lane body's distance
+                    // (`ds[target]`, the armour sum's own measure). A stage body has no distance in
+                    // this port, so no radius can be evaluated here and no aura term is applied.
+                    let cd = state.army.units[army_index].cd;
+                    let ready = attack_interval(
+                        &state.army.units[army_index],
+                        cd,
+                        state.item_as,
+                        hero_attack_speed(
+                            &state.army.units[army_index],
+                            map,
+                            state.config.profile == "autonomous",
+                        ),
+                        state.spell_attack_speed(state.army.units[army_index].uid, now),
+                        state.config.profile == "autonomous",
+                    );
+                    state.army.units[army_index].ready = t + ready;
+                    // `attacker_skill(a, skills(), config.trait_effect_track)`: the trait track is
+                    // the same one the lane path resolves, not the raw type-level proc.
+                    // FOUNDATION checkpoint 15: a ported map handler fires on the stage too
+                    // (`ILt` registers `Player(5)`, `:85273`), replacing the fixed proc row.
+                    let mut lane_side = BTreeMap::new();
+                    let spelled = self.spell_on_attack(
+                        state,
+                        army_index,
+                        crate::spell::Body::Stage,
+                        &mut lane_side,
+                        now,
+                    );
+                    if !lane_side.is_empty() {
+                        state
+                            .spell_errors
+                            .push(format!("{raw}: stage-side handler reached the lane"));
+                    }
+                    let skill = if spelled {
+                        None
+                    } else {
+                        attacker_skill(&state.army.units[army_index], &map.skills, trait_track)
+                    };
+                    if let Some(skill) = skill {
+                        if state.rng.random() < skill.chance {
+                            let proc =
+                                proc_combat_damage(&skill, state.story_armor, &mut state.shared);
+                            self.spell_stage_damaged(state, Some(army_index), proc, now);
+                            state.damage_story_at(proc, IncomingAttack::Magic, now);
+                        }
+                    }
+                    // `ordr/episode.py:2348-2352`, `:2374`: a completion ends the tick's story
+                    // phase, so at most one stage falls per tick even with many idle attackers.
+                    if killed {
+                        break;
+                    }
+                }
+            }
+        }
+
+        // In-combat shops.
+        if !self.graduated {
+            if self.high < HIGH_STOCK && t - self.high_t >= HIGH_RESTOCK {
+                self.high += 1;
+                self.high_t = t;
+            }
+            if self.auto_shop && self.high > 0 && i64::from(state.gold) >= HIGH_COST {
+                if self.high == HIGH_STOCK {
+                    self.high_t = t;
+                }
+                self.high -= 1;
+                state.gold -= HIGH_COST as i32;
+                let won = high_gamble(&mut state.rng);
+                state.gold += won as i32;
+                self.high_won += won;
+                if self.high_won >= HIGH_CAP {
+                    self.graduated = true;
+                }
+            }
+        }
+        if !self.graduated && self.cheap < 1 && t - self.cheap_t >= CHEAP_RESTOCK {
+            self.cheap = 1;
+        }
+        if self.auto_shop
+            && !self.graduated
+            && self.cheap > 0
+            && i64::from(state.gold) >= CHEAP_COST
+        {
+            self.cheap = 0;
+            self.cheap_t = t;
+            state.gold += (cheap_gamble(&mut state.rng) - CHEAP_COST) as i32;
+        }
+
+        // The 미션 shop's two timers run on game time and poll the boss row, so they advance at
+        // every tick like the map's `Gg`/`mg` timers. A row the 60 s deadline kills runs the same
+        // death handlers a `KillUnit` would (`tso` `:19411` is `ShowUnit`+`KillUnit`).
+        let now = self.round_game_t0 + t;
+        for dead in state.mission_tick(now) {
+            self.lane_row_died(state, &dead, t);
+        }
+
+        self.t = t + dt;
+        // The stun shares the round clock: `is_stunned(t)` is read against the tick time, so every
+        // army stun advances one `dt` per tick exactly like `ready`.
+        for attacker in &mut state.army.units {
+            attacker.stun.tick(dt);
+        }
+        // The map's 0.02 s activation timer runs on game time, so it is advanced at every simulated
+        // tick (not only at the round boundary); the replacement joins the army at the next tick.
+        state.advance_evolution_to(self.round_game_t0 + self.t);
+        false
+    }
+
+    /// `finish()`: write the round scalars back exactly once.
+    pub fn finish(&mut self, state: &mut EpisodeState) {
+        if self.finished {
+            panic!("round already finished");
+        }
+        if !self.loop_done {
+            panic!("finish() before the round loop completed");
+        }
+        self.finished = true;
+        let length = self.length;
+        if let Some(boss) = &self.boss_raw {
+            let row = state
+                .line
+                .iter()
+                .find(|row| row.boss_raw.as_deref() == Some(boss.as_str()));
+            state.boss_hp_left = row.map(|row| row.hp);
+            state.boss_max_hp = self.boss_max_hp;
+            if state.boss_hp_left.is_some() {
+                self.boss_timeout = true;
+                // `Vfo` (:31503-:31515), a condition of the round-end trigger `yk` (:84031): on a
+                // boss round every player whose `Ct` counter is still non-zero is eliminated
+                // ("보스를 시간내에 잡지 못해 패배"). `Ct` is +1 at the boss spawn (:52235 /
+                // :58292) and -1 only in the boss death handler (:74252, trigger `rF` :84032 /
+                // :85458), so a boss row still in the line at round end is exactly `Ct != 0`.
+                if !self.lost && !state.config.oracle_compat {
+                    self.lost = true;
+                }
+            }
+        }
+        self.high_t -= length;
+        self.cheap_t -= length;
+        state.deaths = self.deaths;
+        state.deaths_lost = self.deaths_lost;
+        state.lost = self.lost;
+        if self.lost {
+            // `Ult` `:30458-:30492` runs for the eliminated player; player 0 is lane 0.
+            state.evolution_eliminate(0);
+        }
+        state.boss_timeout = self.boss_timeout;
+        state.max_count = self.max_count;
+        state.high = self.high;
+        state.high_t = self.high_t;
+        state.high_won = self.high_won;
+        state.cheap = self.cheap;
+        state.cheap_t = self.cheap_t;
+        state.graduated = self.graduated;
+        state.have_r00h = self.have_r00h;
+        state.researched = self.researched;
+    }
+
+    /// The values the mask needs while a round is live (`available_research` reads them).
+    pub fn have_r00h(&self) -> bool {
+        self.have_r00h
+    }
+}
+
+pub(crate) fn boss_reward(boss: &str) -> Option<(i64, i64, Option<&'static str>)> {
+    match boss {
+        "o01V" => Some((600, 2, None)),
+        "o01W" => Some((1500, 2, Some("R00H"))),
+        "o01X" => Some((2500, 3, None)),
+        "o01Y" => Some((4000, 4, None)),
+        "o01Z" => Some((4500, 4, None)),
+        _ => None,
+    }
+}
+
+pub(crate) fn proc_amount(amount: f64, armor: f64, damage_type: Option<&str>) -> f64 {
+    let reduces = damage_type.is_none()
+        || damage_type == Some("DAMAGE_TYPE_NORMAL")
+        || damage_type == Some("DAMAGE_TYPE_ENHANCED");
+    amount
+        * if reduces {
+            armor_multiplier(armor)
+        } else {
+            1.0
+        }
+}
+
+pub(crate) fn proc_combat_damage(skill: &ProcSkill, armor: f64, shared: &mut SharedOi) -> f64 {
+    let factor = rolled_factor(skill.lo, skill.hi, shared);
+    proc_amount(skill.damage * factor, armor, skill.damage_type.as_deref())
+}
+
+/// `env._advance_end`: round increment then income for the next round.
+pub fn advance_end(state: &mut EpisodeState) {
+    if state.lost {
+        return;
+    }
+    let played = state.round;
+    // Round-35 story deadline (`o0o` `ffo==35`, `ffo=Dk` :62224; :62253-:62302). Easy and normal
+    // have no branch; hard/hell/god/nightmare are eliminated at the END of round 35 unless `rv` has
+    // passed 9/11/12/13. Only meaningful with the story simulated -- with the story off no stage is
+    // ever cleared, so the check would be an unconditional round-35 loss (the oracle gates it the
+    // same way, `ordr/episode.py:2035-2036`).
+    if state.config.story_track != "off" && played == 35 {
+        if let Some(threshold) = story_deadline(state.config.difficulty) {
+            if state.story_rv <= threshold {
+                state.lost = true;
+                return;
+            }
+        }
+    }
+    state.round += 1;
+    // The round-end handler's `ffo==30` and `ffo==40` branches (`o0o`, `:62245-:62250` and
+    // `:62311-:62316`), keyed on the round just played: round 30 grants `R00I` (the 바제스 ticket
+    // `H0AO`'s `ureq`) and retires `H0AQ` (`SetPlayerUnitAvailableBJ($48304151,false,...)`), round 40
+    // grants `R018` (피카 `H0AR`'s) and retires `H0AO`. That is the tips' 와포루 `21 ~ 30 라운드` and
+    // 바제스 `31 ~ 40 라운드`.
+    match played {
+        30 => {
+            state.mission_techs.insert("R00I".to_owned());
+            state.mission_retired.insert("H0AQ".to_owned());
+        }
+        40 => {
+            state.mission_techs.insert("R018".to_owned());
+            state.mission_retired.insert("H0AO".to_owned());
+        }
+        _ => {}
+    }
+    // `o0o` :62327 `if ffo==65 then` / :62332 `set qp[t0o]=iv[t0o]`: the line count is copied
+    // into `qp` once, when the round just played was 65 and the next round is 66. The oracle
+    // snapshots at the same point (`env.py` `self.r == UCZ_SNAPSHOT_DK + 1`), so the value both
+    // sides read at the clear transition is identical.
+    if state.round == 66 {
+        state.qp = state.line.len() as i64;
+    }
+    state.fuses_this_round = 0;
+    // The round's whole length has now elapsed on the game clock (evolution contract section 2).
+    state.game_time += f64::from(state.config.round_seconds(played));
+    state.advance_evolution();
+    state.story_tick(state.game_time);
+    // `M0o` (:19844-:19859) runs on the round-start trigger `bk` at `Dk==50`, and only when `gp`
+    // (Lp>=3: :5033/:5059/:5092/:5127): `set wp[u0o]=0` zeroes the death credits, so the next
+    // over-cap evaluation eliminates (:29318-:29322). Nothing restores them afterwards.
+    if state.round == 50
+        && matches!(
+            state.config.difficulty,
+            Difficulty::Hard | Difficulty::Hell | Difficulty::God | Difficulty::Nightmare
+        )
+    {
+        state.deaths = 0;
+    }
+    // `o0o` `:62234-:62242`: `elseif ffo==24 then` with `if (not Wv[t0o])and CO[t0o]then call mco(t0o)`.
+    // `mco` `:62207-:62222` sets Av=1 and pays the `pPo` retro grant `:5679-:5685`; a chosen 항법
+    // (`navigation` Some) is `Wv` true, so it is skipped. It runs before the income pass, as in the
+    // oracle's `_advance_end` (mco at `env.py:2418`, income after it).
+    if played == crate::nav::TIMEOUT_ROUND && state.navigation.is_none() {
+        state.mco_default();
+    }
+    if state.round < state.end_round() {
+        state.income();
+    }
+    // `T0o`/`L0o` pay the 도움소's per-round mana (`:22162-:22164`); `kc_mana_gain` owns the formula.
+    // `:22164` adds `sro` to the live value; only the per-grant `sro` is clamped, and the `if sro>$64
+    // then set sro=$64` guard sits at `:22162`. The pool bound is the engine's `umpm`, which
+    // `war3map.w3u` gives h08A as 10000.
+    if let Some(gain) = crate::nav::kc_mana_gain("e0ix", Some(state.round)) {
+        state.kc.mana = (state.kc.mana + gain).min(crate::episode::H08A_MANA_POOL);
+    }
+}

@@ -35,14 +35,35 @@ use or_ordr_core::episode::EpisodeStatus;
 use crate::linear::{prioritize, ActionId, Observation, UnitObs};
 use crate::sim::{Sim, StepInfo, StepResult};
 
-/// The three core files the simulator seam depends on, compiled into this binary so the status
-/// query cannot go stale: the stub count is re-read from the sources on every build.
-const SIMULATOR_SOURCES: [(&str, &str); 3] = [
-    (
-        "episode.rs",
-        include_str!("../../or-ordr-core/src/episode.rs"),
-    ),
-    ("env.rs", include_str!("../../or-ordr-core/src/env.rs")),
+/// The core sources the simulator seam depends on, compiled into this binary so the status query
+/// cannot go stale: the stub count is re-read from the sources on every build.
+///
+/// `episode` and `env` are directories of parts, so every part is listed: the report names the
+/// file that owns a stub, which is exactly what a reader needs to open.
+const SIMULATOR_SOURCES: [(&str, &str); 24] = [
+    ("episode/difficulty.rs", include_str!("../../or-ordr-core/src/episode/difficulty.rs")),
+    ("episode/py_random.rs", include_str!("../../or-ordr-core/src/episode/py_random.rs")),
+    ("episode/data.rs", include_str!("../../or-ordr-core/src/episode/data.rs")),
+    ("episode/map_data.rs", include_str!("../../or-ordr-core/src/episode/map_data.rs")),
+    ("episode/parse.rs", include_str!("../../or-ordr-core/src/episode/parse.rs")),
+    ("episode/config.rs", include_str!("../../or-ordr-core/src/episode/config.rs")),
+    ("episode/state.rs", include_str!("../../or-ordr-core/src/episode/state.rs")),
+    ("episode/draw.rs", include_str!("../../or-ordr-core/src/episode/draw.rs")),
+    ("episode/damage.rs", include_str!("../../or-ordr-core/src/episode/damage.rs")),
+    ("episode/combat.rs", include_str!("../../or-ordr-core/src/episode/combat.rs")),
+    ("episode/spell_bridge.rs", include_str!("../../or-ordr-core/src/episode/spell_bridge.rs")),
+    ("episode/lanes.rs", include_str!("../../or-ordr-core/src/episode/lanes.rs")),
+    ("env/action.rs", include_str!("../../or-ordr-core/src/env/action.rs")),
+    ("env/observe.rs", include_str!("../../or-ordr-core/src/env/observe.rs")),
+    ("env/shop.rs", include_str!("../../or-ordr-core/src/env/shop.rs")),
+    ("env/events.rs", include_str!("../../or-ordr-core/src/env/events.rs")),
+    ("env/quests.rs", include_str!("../../or-ordr-core/src/env/quests.rs")),
+    ("env/navi.rs", include_str!("../../or-ordr-core/src/env/navi.rs")),
+    ("env/gamble.rs", include_str!("../../or-ordr-core/src/env/gamble.rs")),
+    ("env/fuse.rs", include_str!("../../or-ordr-core/src/env/fuse.rs")),
+    ("env/mask.rs", include_str!("../../or-ordr-core/src/env/mask.rs")),
+    ("env/step.rs", include_str!("../../or-ordr-core/src/env/step.rs")),
+    ("env/subsystems.rs", include_str!("../../or-ordr-core/src/env/subsystems.rs")),
     ("lane.rs", include_str!("../../or-ordr-core/src/lane.rs")),
 ];
 
