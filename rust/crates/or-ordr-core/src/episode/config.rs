@@ -198,6 +198,44 @@ pub struct A11yCaster {
     pub due: f64,
 }
 
+/// FOUNDATION checkpoint 44: one live attack channel of a script dummy - an armed body the map
+/// created, ordered to attack a world body, with the weapon row it swings
+/// ([`crate::spell::Effect::ScriptAttack`]).
+///
+/// The channel is the engine's attack loop for a unit the script owns: the first swing is charged at
+/// `next`, one every `interval` after that, and the channel ends when the dummy's timed life runs
+/// out (`until`) or its target is gone. The target is kept by the lane row's spawn id (`sid`, the
+/// key the episode already uses to address a row across deaths) or by the stage body's own kind, so
+/// a row that dies and shifts the vector cannot be hit by a channel aimed at another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptAttacker {
+    /// The dummy's VM identity (its index in the interpreter's unit list), for the record.
+    pub unit: u64,
+    /// The dummy's type: the attack type (`ua1t` through the `w3u` parent) is resolved from it at
+    /// every swing, the way a lane body's attack resolves its own.
+    pub type_id: i32,
+    /// Where the dummy stands. It does not move (the port has no walk for a script body), so the
+    /// swing's range test is measured from here.
+    pub x: f64,
+    pub y: f64,
+    /// The body it was ordered to attack.
+    pub target: crate::spell::Body,
+    /// The target lane row's spawn id, when the target is a lane row.
+    pub target_sid: u64,
+    /// Game time of the next swing.
+    pub next: f64,
+    /// Game time the dummy's timed life runs out.
+    pub until: f64,
+    /// Seconds between swings.
+    pub interval: f64,
+    /// `ua1r`: a swing only lands while the target is this close to the dummy.
+    pub range: f64,
+    /// One swing before the dice: `ua1b`, `ua1d`, `ua1s`.
+    pub dmg: i64,
+    pub dice: i64,
+    pub sides: i64,
+}
+
 /// `NdF(as,.03)` :62354.
 pub const A11Y_FIRST_DELAY: f64 = 0.03;
 /// `tdF(as,.05,2)` :62387: phase 1 re-arms phase 2.

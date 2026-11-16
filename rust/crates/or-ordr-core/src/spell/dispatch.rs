@@ -125,7 +125,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -142,10 +142,16 @@ impl SpellLayer {
             6 => &self.attack_triggers[1],
             _ => &[],
         };
-        let r = Exec { prog: &self.prog }.fire_triggers(&mut host, vm, triggers, self.attacked, owner, ctx);
+        // FOUNDATION checkpoint 44: the player's hero group as a world snapshot, before the
+        // handler runs (the map's own `xWo` fills it on entry, which is a moment before every one
+        // of its readers).
+        let r = match self.seed_hero_group(&mut host, vm, units) {
+            Ok(()) => Exec { prog: &self.prog }.fire_triggers(&mut host, vm, triggers, self.attacked, owner, ctx),
+            Err(e) => Err(e),
+        };
         // FOUNDATION checkpoint 31: a dummy the handler left carrying an aura becomes an area.
         let r = match r {
-            Ok(_) => host.collect_auras(vm),
+            Ok(_) => host.collect_auras(vm).and_then(|_| host.check_armed(vm)),
             Err(e) => Err(e),
         };
         let mut out = Dispatch::default();
@@ -200,12 +206,15 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
-        let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
+        let r = match self.seed_hero_group(&mut host, vm, units) {
+            Ok(()) => Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new()),
+            Err(e) => Err(e),
+        };
         let r = match r {
-            Ok(_) => host.collect_auras(vm),
+            Ok(_) => host.collect_auras(vm).and_then(|_| host.check_armed(vm)),
             Err(e) => Err(e),
         };
         match r {
@@ -261,10 +270,13 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
-        let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
+        let r = match self.seed_hero_group(&mut host, vm, units) {
+            Ok(()) => Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx),
+            Err(e) => Err(e),
+        };
         let r = match r {
             Ok(fired) => host.collect_auras(vm).map(|_| fired),
             Err(e) => Err(e),
@@ -290,6 +302,73 @@ impl SpellLayer {
         out
     }
 
+    /// FOUNDATION checkpoint 44: present `Player(0)`'s **hero group** - `cO[gv[0]]` - the way
+    /// `xWo` (`:77014-:77026`) fills it, so `ForGroup(cO[gv[p]], body)` walks real members instead of
+    /// an empty group.
+    ///
+    /// `xWo` is a unit-enters-region action (`TriggerRegisterEnterRegion` on `vI`, the map's own
+    /// hero region): `local integer tWo=GetPlayerId(NI)` (**the entering unit's owner**),
+    /// `GetUnitAbilityLevel(oWo,$4130374f)>0 and IsUnitType(oWo,UNIT_TYPE_HERO) and tWo<4`, then
+    /// `if gv[tWo]==0 then set gv[tWo]=K6F()` and `GroupAddUnit(cO[gv[tWo]],oWo)`. The port does not
+    /// dispatch region events, so the same membership is presented from the bodies the episode
+    /// simulates, at the moment a dispatch starts:
+    ///
+    /// * the slot is the script's own: `gv[0]` when `xWo` already allocated one, else the number
+    ///   `K6F` (:5781-:5799) returns - **the map's own pool allocator, called as the script calls
+    ///   it**, not a slot this port invents, and it creates `cO[slot]` when that entry is still null
+    ///   (`:5796-:5798`). A pool exhausted (`K6F` answering 0 at `:5795`) leaves the group
+    ///   unallocated, exactly as the script's own `if e6F>$1ffe then set T6F=0` does;
+    /// * the members are the presented bodies with `owner == 0` (`tWo<4` with the army on
+    ///   `Player(0)`), a `hero` class ([`WorldUnit::classes`], the CASC-verified `upro` proxy of
+    ///   `IsUnitType(u,UNIT_TYPE_HERO)`) and `A07O` at level 1 or more (`GetUnitAbilityLevel>0`),
+    ///   tested in that order;
+    /// * the group is **cleared and refilled** from that view on every call. The engine's group is
+    ///   accumulated by enter events and `GroupRemoveUnit`s; the port has neither, so the honest
+    ///   presentation of "who is in the group now" is the membership the rule gives for the bodies
+    ///   that exist now - a unit the episode stopped simulating is not in it, and one it started
+    ///   simulating is.
+    ///
+    /// Everything written here is journaled (`gv`, the group handle, the group's membership), so a
+    /// dispatch that rolls back leaves the layer's state exactly as it was. The four re-create
+    /// `GroupAddUnit`s (`:13153`, `:37955`, `:53973`, `:76880`) are the other half of the rule and are
+    /// already the episode's own (`EpisodeState::hero_group`).
+    pub(crate) fn seed_hero_group(&self, host: &mut WorldHost, vm: &mut VmState, units: &[WorldUnit]) -> Result<(), VmError> {
+        if !host.caps.hero_group {
+            return Ok(());
+        }
+        // A map without both globals is not this map; claiming a group there would be an invention.
+        if self.prog.global_index.get("cO").is_none() || self.prog.global_index.get("gv").is_none() {
+            return Ok(());
+        }
+        let mut slot = vm.global_elem(&self.prog, "gv", 0).map(|v| v.int()).unwrap_or(0);
+        if slot == 0 {
+            let Some(k6f) = self.prog.func("K6F") else { return Ok(()) };
+            vm.ops = 0;
+            slot = Exec { prog: &self.prog }.call(host, vm, k6f, Vec::new())?.int();
+            if slot == 0 {
+                return Ok(());
+            }
+            vm.set_global_elem(&self.prog, "gv", 0, Value::Int(slot));
+        }
+        let group = vm.global_elem(&self.prog, "cO", slot).unwrap_or(Value::Null);
+        let Some(g) = group.handle() else { return Ok(()) };
+        if let Some(HandleObj::Group(v)) = vm.handle_mut(g) {
+            v.clear();
+        }
+        for u in units {
+            if u.owner != 0 || !u.classes.contains("hero") {
+                continue;
+            }
+            if u.abilities.get(&A07O).copied().unwrap_or(0) <= 0 {
+                continue;
+            }
+            if let Some(&h) = vm.host_units.get(&u.key) {
+                vm.group_add_unit(&group, &Value::Handle(h));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the episode dispatches `unit`'s handler (statically complete or in
     /// [`SAMPLED_CLEAN`]).
     pub fn enabled(&self, unit: &str) -> bool {
@@ -313,8 +392,26 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         let mut presented = false;
+        // FOUNDATION checkpoint 44: the hero group is part of the world snapshot, so it is
+        // presented once for the whole call rather than inside a callback's journal. Its own
+        // `begin`/`commit` means a failure leaves nothing behind and refuses the call the way a
+        // rolled-back callback is refused (the same error channel, `rolled_back`/`error`).
+        vm.begin();
+        Self::present(vm, units);
+        match self.seed_hero_group(&mut host, vm, units) {
+            Ok(()) => vm.commit(),
+            Err(e) => {
+                vm.rollback();
+                match e {
+                    VmError::Unsupported(n) => out.rolled_back.push(n),
+                    e => out.error = Some(e.to_string()),
+                }
+                out.effects = host.effects;
+                return out;
+            }
+        }
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
             let delayed = vm
@@ -349,7 +446,7 @@ impl SpellLayer {
                 (ex.fire_next_timer(&mut host, vm, until).map(|_| ()), t)
             };
             let r = match r {
-                Ok(()) => host.collect_auras(vm),
+                Ok(()) => host.collect_auras(vm).and_then(|_| host.check_armed(vm)),
                 Err(e) => Err(e),
             };
             match r {

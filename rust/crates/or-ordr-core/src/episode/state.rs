@@ -243,6 +243,11 @@ pub struct EpisodeState {
     /// checkpoint 12. Runtime-only like the hero state.
     #[serde(skip, default)]
     pub a11y_casters: Vec<A11yCaster>,
+    /// FOUNDATION checkpoint 44: the attack channels of script dummies an armed type was created for
+    /// and ordered to attack (`Effect::ScriptAttack`). Runtime-only, like the a11y instances: the
+    /// golden round snapshots are scalars and must not gain a key.
+    #[serde(skip, default)]
+    pub script_attackers: Vec<ScriptAttacker>,
     /// FOUNDATION checkpoint 15: the map's interpreter state (`crate::spell`), cloned from the
     /// post-`main` snapshot on the first on-attack dispatch. Autonomous only, runtime-only.
     #[serde(skip, default)]
@@ -639,6 +644,7 @@ impl EpisodeState {
             pc_hero: None,
             hero_group: BTreeSet::new(),
             a11y_casters: Vec::new(),
+            script_attackers: Vec::new(),
             spell_vm: None,
             spell_dispatches: 0,
             spell_errors: Vec::new(),

@@ -246,11 +246,28 @@ pub struct WorldUnit {
 /// (`episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` pins that:
 /// `h01J` 75 and `h023` 109 of 600 ticks, because the episode presents a body at its own lane
 /// station while the row it attacks is drawn at `pos_at`).
-pub const SAMPLED_CLEAN: [&str; 213] = [
+///
+/// FOUNDATION checkpoint 44 admits a script dummy type whose payload is its **own auto-attack**
+/// ([`Caps::dummy_attack`], [`ArmedDummy`]) and lands the swings its `attack` order asks for
+/// ([`Effect::ScriptAttack`]), and re-measured the 400-dispatch sample under `Caps::CP44`, finding
+/// **215**: `H09F` (`uGF` :71686) and `H0BT` (`TGF` :28454) are the two the model finishes (200 -> 400
+/// each: both create an armed dummy, give it a timed life and order it at the body they hit).
+/// Nothing dropped. The armed types themselves are 43 (`MapData::spell_armed_dummies`), 9 of them
+/// the census's 22 armed `hrif` children; the eight handlers that still stop on an armed dummy stop
+/// on its **second** wall, and each is named in the `trait`/`advance` entries of `audit.rs`:
+/// `h02N` (`puo` :65014) on `h05D` and `h05A` (`put` :65051) on `h076`/`h077` are created and never
+/// ordered (the engine's own acquisition, refused rather than guessed), `h067`/`h0AF` (`vUF`
+/// :73878) on the `h04O` kit's `Apiv`, `h049` (`cHo` :37738) on `h056`/`h05J`'s `AHpx`/`AHbh`,
+/// `h08M` (`sct` :69863) and `h0C2` (`nLF` :61694) on `h0CG`'s `AHpx`, `h0CC` (`VPF` :31097) on
+/// `h0CD`'s `AIcb`, and `h039` (`eFF` :49921) on `h07F`'s `A051`+`A07E`. The same run shows the
+/// model's depth effect on the rest: `h05A` 312 -> 348, `h04D` (`XVt` :33104) 364 -> 364 now on
+/// `holdposition` of a dummy rather than on the acquire-range read it was stopped at, and `h027`
+/// (`AWF` :5973) 360 -> 360 now on the `selfdestruct` order the `h06O` kit's row names.
+pub const SAMPLED_CLEAN: [&str; 215] = [
     "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094", "H095",
-    "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AA",
+    "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AA",
     "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL",
-    "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00U", "h00W", "h012", "h013", "h01J", "h01L",
+    "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00U", "h00W", "h012", "h013", "h01J", "h01L",
     "h01M", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h023", "h025", "h026", "h028", "h029", "h02A", "h02B",
     "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02M", "h02O", "h02P", "h02Q", "h02R",
     "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
@@ -332,6 +349,37 @@ pub enum Effect {
     /// and reads the body where the script put it. A lane row and the stage keep refusing the write
     /// ([`Caps::body_motion`]).
     Position { target: Body, key: u64, x: f32, y: f32 },
+    /// FOUNDATION checkpoint 44: an armed script dummy (`Caps::dummy_attack`) was ordered to
+    /// attack a world body - the weapon row, the target and the dummy's own identity.
+    ///
+    /// FOUNDATION checkpoint 44's model: `IssueTargetOrder(d,"attack",target)` on a body the script
+    /// created (the map's armed `hrif` children, `:49921` `eFF`, `:65379` `qFF`, `:73930` `vUF`,
+    /// ...). The engine turns the order into an attack whose swings land on the target for the
+    /// dummy's weapon damage; the port keeps the swing channel open here and charges it on the
+    /// combat clock ([`crate::episode::RoundCombat::run_script_attackers`]). `until` is the dummy's
+    /// timed life (`UnitApplyTimedLife`), which is what bounds the number of swings.
+    ScriptAttack {
+        /// The dummy's identity in the VM's append-only unit list (the same key
+        /// [`Effect::Aura`] uses).
+        unit: u64,
+        /// The dummy's type, so the episode can resolve the attack type (`ua1t` through the
+        /// parent) against the target's defence type.
+        type_id: i32,
+        /// Where the dummy stands - the swing is measured from here (`ua1r`, no chase).
+        x: f32,
+        y: f32,
+        target: Body,
+        /// Game time the dummy's timed life runs out.
+        until: f64,
+        /// One swing, before the dice roll: `ua1b`, `ua1d`, `ua1s`.
+        dmg: i64,
+        dice: i64,
+        sides: i64,
+        /// Seconds between swings (`ua1c / (1 + Isx1)`).
+        interval: f64,
+        /// `ua1r`.
+        range: f64,
+    },
     /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write - the player's level in an
     /// upgrade. The VM's store already holds it (`VmState::player_techs`), so a later read in the same
     /// dispatch sees it; this carries it to the episode, which mirrors a write to `Player(0)` (the
@@ -416,6 +464,14 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 25: the ids the script can compute, decoded to their order strings
     /// ([`SpellLayer::order_names`]).
     pub order_names: &'w BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 44: script dummy types whose payload is their own auto-attack
+    /// ([`SpellLayer::armed`]). A `CreateUnit` of one is admitted, and an `attack` order from one
+    /// becomes [`Effect::ScriptAttack`].
+    pub armed: &'w BTreeMap<i32, ArmedDummy>,
+    /// FOUNDATION checkpoint 44: the VM units (indices in `VmState::units`) of this dispatch that an
+    /// `attack` order armed - the set [`WorldHost::check_armed`] checks the dispatch's armed dummies
+    /// against.
+    pub armed_ordered: BTreeSet<u32>,
 }
 
 /// Targets allowed (Hive "Targets Allowed - Categorized", thread 370653) of `flags` for `t`, cast
