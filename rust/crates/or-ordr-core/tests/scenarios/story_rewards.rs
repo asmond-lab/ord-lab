@@ -731,14 +731,22 @@ fn compat_does_not_place_h05y() {
 }
 
 #[test]
-fn the_h0aw_ticket_stock_saturates_at_sixteen() {
+fn the_h0aw_ticket_counter_is_the_shop_stock_not_a_saturated_one() {
+    // `IUt` :4645-:4650 passes `Hx` as `AddUnitToStock`'s current stock; the 16 is the native's
+    // `stockMax` (`war3map.w3u H0AW usma=16`), the ceiling the shop replenishes to, so the counter
+    // itself is not clamped. (Step47 corrected the earlier reading that saturated at 16.)
     let mut state = story_state(Difficulty::Easy, "autonomous", "held");
     state.h0aw_tickets = 16;
     assert!(state.pay_story_reward(7), "n008 carries one IUt");
     assert_eq!(
-        state.h0aw_tickets, 16,
-        "AddUnitToStock(...,16) caps the stock"
+        state.h0aw_tickets, 17,
+        "the grant adds to Hx instead of saturating at usma"
     );
+    // `pv==1` is the 카지노 항법 (`PPo` :5580): `if pv[FUt]==1 then set QUt=QUt+1` grants two.
+    state.pv = 1;
+    let before = state.h0aw_tickets;
+    assert!(state.pay_story_reward(7), "n008 again");
+    assert_eq!(state.h0aw_tickets, before + 2, "카지노 doubles one IUt");
 }
 
 #[test]

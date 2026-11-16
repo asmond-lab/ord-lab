@@ -1874,3 +1874,25 @@ fn compat_round_ignores_the_one_piece_auras() {
     );
     assert!(state.line[0].hp < hp_before, "compat still attacks");
 }
+
+/// `IUt` `:4645-:4650`: `if pv[FUt]==1 then set QUt=QUt+1 endif` before `Hx[FUt]=Hx[FUt]+QUt`.
+///
+/// `pv==1` is the 카지노 항법 (`PPo` :5580), so one ticket becomes two there and stays one under
+/// every other 항법; the `AddUnitToStock(...,Hx,16)` argument is `currentStock` and is taken as
+/// given, so the counter is not clamped at the shop's `usma=16`.
+#[test]
+fn every_isekai_ticket_grant_carries_the_casino_bonus() {
+    let mut state = EpisodeState::new(EpisodeConfig::golden(500));
+    state.pv = 2;
+    assert_eq!(state.grant_h0aw_tickets(1), 1, "리스크헷지 adds nothing");
+    assert_eq!(state.h0aw_tickets, 1);
+    state.pv = 1;
+    assert_eq!(state.grant_h0aw_tickets(1), 2, "카지노 grants one more");
+    assert_eq!(state.h0aw_tickets, 3);
+    // The map's own `Hx` is the shop's current stock, so a counter already at the `usma=16`
+    // ceiling of the native's fourth argument keeps counting instead of saturating.
+    state.h0aw_tickets = 16;
+    state.pv = 0;
+    assert_eq!(state.grant_h0aw_tickets(1), 1);
+    assert_eq!(state.h0aw_tickets, 17);
+}

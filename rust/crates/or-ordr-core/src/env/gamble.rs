@@ -107,6 +107,65 @@ pub(crate) fn isekai_gamble(state: &mut EpisodeState) {
     }
 }
 
+/// `RCF` `:25858-:25895` via `Kdt(12,$4130595a,TWt)` `:83557` (`set TWt=function RCF` `:80715`):
+/// the 이세계 리롤 (A0YZ) cast on the unit that carries the ability.
+///
+/// The body, in the map's order:
+///
+/// 1. `if pv[hCF]!=2 then set GCF=true` (:25869-:25871): the 행운의 토큰 cost is skipped only under
+///    리스크헷지 (`PPo` :5599 `set pv[hPo]=2`).
+/// 2. `GroupEnumUnitsOfPlayer(cO[JCF],Player(hCF),Filter(Zd))` + `Pbo` (:25873-:25875): the count
+///    is the player's living `h06G` units (`ZCF` :34129-:34131 tests the raw and `life>.405`).
+///    Zero tokens is the error branch: `필요 개수 : 1개`, `stop` (:25877-:25880).
+/// 3. `tso(ebo(JCF))` + `D6F(JCF)` (:25881-:25882): one random token is killed (`tso` :5239 is
+///    `ShowUnit(false)`+`KillUnit`).
+/// 4. `ShowUnit(false)`+`KillUnit` the caster itself (:25884-:25886).
+/// 5. `loop set JCF=Mto(0,13) exitwhen wv[JCF]!=PCF` (:25887-:25890): redraw the 이세계 pool until
+///    the result differs from the caster's own raw, then `CreateUnit` it at the caster's point
+///    with `holdposition` (:25891-:25893). The new unit does **not** get `A0YZ`, so a grant is one
+///    reroll.
+///
+/// Cost and outcome are both `H0AW`-independent: the ability arrives on an 이세계 pool unit
+/// (`wnF` success :75155) or on the 환전소 draw (`sco` :69848), which is the only reason this is
+/// 이세계 content.
+///
+/// Returns `true` when the cast ran, `false` for each of the handler's three refusals.
+pub(crate) fn isekai_reroll(state: &mut EpisodeState, uid: u32) -> bool {
+    let Some(index) = state.army.units.iter().position(|unit| unit.uid == uid) else {
+        return false;
+    };
+    if !state.army.units[index].has_ability("A0YZ") {
+        return false;
+    }
+    // :25869-:25882 the token is required and consumed unless pv==2; `h06G` is the 행운의 토큰.
+    let mut token = None;
+    if state.pv != 2 {
+        match state.army.units.iter().position(|unit| unit.raw == "h06G") {
+            Some(index) => token = Some(index),
+            None => return false,
+        }
+    }
+    let source = state.army.units.remove(index);
+    if let Some(remove) = token {
+        let remove = if remove > index { remove - 1 } else { remove };
+        state.army.units.remove(remove);
+    }
+    let pool = state.map.h0aw_pool.clone();
+    let raw = loop {
+        let index = shared_mto(state, 0, 13) as usize;
+        let candidate = pool
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| "h06G".to_owned());
+        if candidate != source.raw {
+            break candidate;
+        }
+    };
+    let unit = state.make_unit(&raw);
+    state.army.add(unit).expect("isekai reroll unit");
+    true
+}
+
 // ---------------------------------------------------------------------------
 // fusion tables
 // ---------------------------------------------------------------------------

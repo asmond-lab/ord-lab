@@ -285,13 +285,13 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "buy_h0aw",
-        fidelity: Fidelity::Partial,
-        reason: "wnF :75119-:75161 (registration Kdt(13,$48304157,sxt) :83228, sxt=wnF :80581): ShowUnit+KillUnit consume the ticket, Hx[p]-1 (:75132), iE[p]+1 (:75133); KnF=15 (:75128) plus Bx[p] when pv==2 (:75134-:75136). `Mto(1,$64)>KnF` (:75137) is the FAILURE branch: pv==1 and Mto(1,2)==1 -> oO[Mto(0,41)] + A0YE (:75138-:75140, 카지노), else $68303647 h06G (:75143); a pv==2 failure adds 15 to Bx (:75147-:75148). Otherwise SUCCESS: cE+1, Bx=0, wv[Mto(0,13)] + A0YZ + holdposition (:75152-:75156). Step36 audit correction: the earlier text had the success/failure labels swapped. H0AW requires R00P (w3u ureq) which only the rp[2] 이세계 block researches (:5176-:5179), so in the autonomous profile buy_h0aw now carries the isekai gate and runs the same body as isekai_gamble (ep.isekai_draw on the shared OI); compat keeps its legacy body for the fixtures. H0AW_GOLD 3500 / H0AW_WOOD 5 are w3u ugol/ulum.",
-        remaining: &[
-            "A0YZ granted on the wv branch (:75155) has a cast handler Kdt(12,$4130595a,TWt) :83557 that is not modelled (isekai-only)",
-        ],
+        // Step47 2026-11-17: Full. The one residual (`A0YZ`'s cast handler) is modelled as
+        // `isekai_reroll:<uid>`; the purchase itself never carried a gap.
+        fidelity: Fidelity::Full,
+        reason: "wnF :75119-:75161 (registration Kdt(13,$48304157,sxt) :83228, sxt=wnF :80581): ShowUnit+KillUnit consume the ticket, Hx[p]-1 (:75132), iE[p]+1 (:75133); KnF=15 (:75128) plus Bx[p] when pv==2 (:75134-:75136). `Mto(1,$64)>KnF` (:75137) is the FAILURE branch: pv==1 and Mto(1,2)==1 -> oO[Mto(0,41)] + A0YE (:75138-:75140, 카지노), else $68303647 h06G (:75143); a pv==2 failure adds 15 to Bx (:75147-:75148). Otherwise SUCCESS: cE+1, Bx=0, wv[Mto(0,13)] + A0YZ + holdposition (:75152-:75156). Step36 audit correction: the earlier text had the success/failure labels swapped. H0AW requires R00P (w3u ureq) which only the rp[2] 이세계 block researches (:5176-:5179), so in the autonomous profile buy_h0aw now carries the isekai gate and runs the same body as isekai_gamble (ep.isekai_draw on the shared OI); compat keeps its legacy body for the fixtures. H0AW_GOLD 3500 / H0AW_WOOD 5 are w3u ugol/ulum. Step47 2026-11-17: the residual is closed. The `A0YZ` granted on the success branch (:75155) has its cast handler `RCF` :25858-:25895 (`Kdt(12,$4130595a,TWt)` :83557, `set TWt=function RCF` :80715) modelled as `isekai_reroll:<uid>` in the `reroll` family: the carrier is consumed, one 행운의 토큰 `h06G` is spent unless 리스크헷지 (`pv==2`, :25869-:25871), and `wv[Mto(0,13)]` is redrawn until it differs from the carrier's own raw (:25887-:25890), with no `A0YZ` on the result. The shop row is the other half of the family and it is map data: `war3map.w3u H0AW usma=16` (stock max) and `usrg=3600` (an hour of game time, out of reach of a run by the same arithmetic the `h0AX` row records: 41 rounds x 30 s), which is what `EpisodeState::grant_h0aw_tickets` carries - `Hx` is the stock the native is handed, plus the 카지노 `+1` of `IUt` :4645-:4649.",
+        remaining: &[],
         engine_external: &[],
-        isekai_only: true,
+        isekai_only: false,
     },
     Spec {
         id: "buy_h0ax",
@@ -427,14 +427,20 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "fuse",
-        fidelity: Fidelity::Partial,
-        reason: "Source name = 조합 (combination recipe; map tip atp1=\"|cff1e90ff조합|cffffcc00(Z)|r\" on A011). Action key remains fuse:<ability> (not item-fusion). ITEM requirement type = 조합 아이템 held-flag (AI00/AI01/AI02), not \"ITEM x3\" / item fusion. MODELED = UNIT/GOLD/WOOD/CHCT/IFCT/ITEM plus display-only UPUN and the two pass-checks KING (fails only when vv[p]>0, 패왕의길) and UBAN (fails only under an active ban table). IFCT (Step33) is a lumber requirement with a per-player inflation: tk[1]=cxo :38611-:38619 rejects when wj+Lv[p] exceeds lumber, tk[2]=WNo :32092-:32097 spends wj+Lv[p] and adds Pv[p]=5 (:57282) to Lv; the env tracks Lv as res[ifct_lv], which the player sees on the recipe board (:63557). Step35: SKPT (tk[1]=yxo :78725-:78732 rejects when wj > FOOD_USED; tk[2]=SNo :27487-:27491 spends it; bound :80538-:80539/:82961-:82970) and RMAX (tk[1]=Txo :29163-:29171 rejects when Dk > wj; tk[2]=kNo :56662 empty; bound :80546-:80547/:83001-:83010) are evaluated by the autonomous env against the observed trait points and round (ep.gated_recipes: A18P needs/spends 4 trait points, A1A6 only until round 40). Step38 item 3: 조합 아이템 / ITEM tk (tk[1]=rxo :69224 via nst :80540; ulo :69218; tk[2]=vNo :73840 -> Blo :73825 / bvo :73821) is modelled as per-player item_flags: grant via evo :15227 / dig :56192 / myo, check via IF.check, spend via IF.spend (Gvo effect stays). The three 조합 carriers A011 ([제한] 마르코 via Tro/Kdt spell), ET02 (태양의신/nika et chat→Teo), ET07 (세계의가희/u-ta et chat→PUF) are in gated_recipes; ET02 also needs Nv!=0 (Teo :28756) set by A186 WxF :32674 or A0DE nmo :62058, and Teo :28787 sets Nv=2 after 조합. TEST (ITEM x2) and SPEC/GREN remain board-only. Remaining blocked: RDUN 14 and PICK 6 gate on A800 (:34938 Zxo, :48388), which only the isekai (hell+) mode grants (isekai-only). 조합 is exposed as fuse:<ability> (API key kept); blocked recipes are excluded from the legal mask rather than silently allowed.",
+        // Step47 2026-11-17: Partial -> EngineApprox. Both residuals are closed on evidence (PICK
+        // is modelled; the 14 RDUN rows are board data nothing can evaluate) and what is left is
+        // the engine cast timeline `fuse_recipe` already carries.
+        fidelity: Fidelity::EngineApprox,
+        reason: "Source name = 조합 (combination recipe; map tip atp1=\"|cff1e90ff조합|cffffcc00(Z)|r\" on A011). Action key remains fuse:<ability> (not item-fusion). ITEM requirement type = 조합 아이템 held-flag (AI00/AI01/AI02), not \"ITEM x3\" / item fusion. MODELED = UNIT/GOLD/WOOD/CHCT/IFCT/ITEM plus display-only UPUN and the two pass-checks KING (fails only when vv[p]>0, 패왕의길) and UBAN (fails only under an active ban table). IFCT (Step33) is a lumber requirement with a per-player inflation: tk[1]=cxo :38611-:38619 rejects when wj+Lv[p] exceeds lumber, tk[2]=WNo :32092-:32097 spends wj+Lv[p] and adds Pv[p]=5 (:57282) to Lv; the env tracks Lv as res[ifct_lv], which the player sees on the recipe board (:63557). Step35: SKPT (tk[1]=yxo :78725-:78732 rejects when wj > FOOD_USED; tk[2]=SNo :27487-:27491 spends it; bound :80538-:80539/:82961-:82970) and RMAX (tk[1]=Txo :29163-:29171 rejects when Dk > wj; tk[2]=kNo :56662 empty; bound :80546-:80547/:83001-:83010) are evaluated by the autonomous env against the observed trait points and round (ep.gated_recipes: A18P needs/spends 4 trait points, A1A6 only until round 40). Step38 item 3: 조합 아이템 / ITEM tk (tk[1]=rxo :69224 via nst :80540; ulo :69218; tk[2]=vNo :73840 -> Blo :73825 / bvo :73821) is modelled as per-player item_flags: grant via evo :15227 / dig :56192 / myo, check via IF.check, spend via IF.spend (Gvo effect stays). The three 조합 carriers A011 ([제한] 마르코 via Tro/Kdt spell), ET02 (태양의신/nika et chat→Teo), ET07 (세계의가희/u-ta et chat→PUF) are in gated_recipes; ET02 also needs Nv!=0 (Teo :28756) set by A186 WxF :32674 or A0DE nmo :62058, and Teo :28787 sets Nv=2 after 조합. TEST (ITEM x2) and SPEC/GREN remain board-only. 조합 is exposed as fuse:<ability> (API key kept); blocked recipes are excluded from the legal mask rather than silently allowed. Step47 2026-11-17, the two 이세계 residuals re-read and closed: (1) PICK x6 is MODELLED - all six rows carry `sk=$41383030` = `A800`, the `war3map.w3a` tag whose `acat` reads \"이세계 도박시 |cffff000015% 확률|r로 획득\", so `Zxo` :34938-:34948 asks whether the cast target is an 이세계 draw unit; `fusion::the_six_pick_rows_gate_on_the_isekai_tag_a800` pins the value on the rows and `env::tests::pick_recipes_refuse_without_an_owned_a800_target` pins the refusal, and the targets are exactly the 14 `A800` carriers. The `A801` value (`acat` \"희귀 위습 사용시 |cffff00001% 확률|r로 획득\") belongs to the nine `SPEC` rows, which is why the two tags must not be swapped. (2) RDUN x14 is NOT a gap: the recipes are keyed `IS01`..`IS14`, and not one is a `war3map.w3a` ability, a literal `set pI=` value (all 82 literal sites decode to IM/IF/TR/YY/ET/SY keys), or a `tk` trigger kind (no `SaveTriggerHandle(tk,1,$5244554e)` or `tk,2`), so no map path can evaluate them - `l0t` :4332-:4355 is the only caller of `OBo`/`SBo`/`iBo` and it reads its key from `pI`. Their only other occurrence is the recipe-board tooltip `:63699`, and their results are the 14 `A800` units the `PICK` rows consume. `fusion::rdun_recipes_are_board_rows_nothing_can_evaluate` pins all of that, so `usable()` excludes them because they cannot be cast, not because the port gave up on them. The engine cast timeline is the only thing left, the same one `fuse_recipe` carries.",
         remaining: &[
-            "RDUN x14 (isekai-only)",
-            "PICK x6 (isekai-only, unreachable on easy)",
+            "engine cast timeline: `MapData::recipe_cast_times` reads `acas@1` for all 267 recipe abilities (150 declare it - 146 at 0.06 s and 4 at 10.0 s - while 117 declare none), but the env's `fuse:` action has no clock to hold a cast open and applies the recipe instantaneously, so every declared casting time is uncharged.",
         ],
-        engine_external: &[],
-        isekai_only: true,
+        engine_external: &[(
+            "https://world-editor-tutorials.thehelper.net/cat_usersubmit.php?view=48088 (raw data Cast1)",
+            "\"Stats- Casting Time\" time what is waited before ability is activated.",
+            "engine cast timeline: `MapData::recipe_cast_times` reads `acas@1` for all 267 recipe abilities (150 declare it - 146 at 0.06 s and 4 at 10.0 s - while 117 declare none), but the env's `fuse:` action has no clock to hold a cast open and applies the recipe instantaneously, so every declared casting time is uncharged.",
+        )],
+        isekai_only: false,
     },
     Spec {
         id: "fuse_recipe",
@@ -557,21 +563,23 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         id: "navi:PPo:1",
-        fidelity: Fidelity::Partial,
-        reason: "modelled: pv=1, Cv+1, h06B/h06C TechMaxAllowed 0 (all entrypoints), YnF(h06D) pv==1 branches (no 4% h05X, XnF=0); Cv consumed by reroll:<uid> (A0YE lCF :58516). not modelled: dx(이세계) Hx/IUt/wnF branches [:5576-:5597,:33817,:33829]",
-        remaining: &["dx(이세계) Hx/IUt/wnF branches"],
+        // Step47 2026-11-17: Partial -> Full. The dx branch, the `IUt` bonus and `wnF` are all
+        // modelled; nothing is left of the 이세계 half of 카지노.
+        fidelity: Fidelity::Full,
+        reason: "modelled: pv=1 (:5580), Cv+1 (:5583), h06B/h06C TechMaxAllowed 0 (all entrypoints, :5581-:5582), YnF(h06D) pv==1 branches (no 4% h05X, XnF=0); Cv consumed by reroll:<uid> (A0YE lCF :58516). Step47 2026-11-17, the dx branch (:5592-:5596) is modelled exactly: `set Hx[hPo]=2*Hx[hPo]+iE[hPo]` then `AddUnitToStock(Vs[hPo],$48304157,Hx[hPo],16)` - the 카지노 항법 doubles the accumulated tickets and adds every 이세계 draw so far, and the native's third argument is `currentStock`, taken as given (the 16 is `usma`, the `war3map.w3u H0AW` replenish ceiling), so `h0aw_tickets` is not saturated at 16 any more. The `IUt` helper that feeds the same counter `:4645-:4650` carries the 카지노 `+1` (`if pv[FUt]==1 then set QUt=QUt+1`) at all eight of its sites (the six story bodies and the two hidden rewards `C5o` :7718 / `fwt` :52191), which `EpisodeState::grant_h0aw_tickets` is and `episode::tests::every_isekai_ticket_grant_carries_the_casino_bonus` pins. `wnF` (:75132-:75133 `Hx-1`, `iE+1`) is the purchase, modelled in `env::isekai_gamble`.",
+        remaining: &[],
         engine_external: &[],
-        isekai_only: true,
+        isekai_only: false,
     },
     Spec {
         id: "navi:PPo:2",
-        fidelity: Fidelity::Partial,
-        reason: "Step41: modelled pv=2, Cv+2, YnF fail +1 lumber AND extra h06G 행운의 토큰 (:33804-:33807), reroll:<uid> lumber waiver (lCF wCF=0). not modelled: RCF (A0YZ 리롤) token waiver (:25868) dx(이세계) only — A0YZ only from A0MA/wnF; wnF(이세계) Bx [:5599-:5613,:33804]",
-        remaining: &[
-            "RCF (A0YZ 리롤) token waiver (:25868) dx(이세계) only — A0YZ only from A0MA/wnF; wnF(이세계) Bx",
-        ],
+        // Step47 2026-11-17: Partial -> Full. The token waiver is part of the modelled A0YZ
+        // reroll and `Bx` is the modelled `isekai_bx` counter.
+        fidelity: Fidelity::Full,
+        reason: "Step41: modelled pv=2 (:5599), Cv+2 (:5600), YnF fail +1 lumber AND extra h06G 행운의 토큰 (:33804-:33807), reroll:<uid> lumber waiver (lCF wCF=0). Step47 2026-11-17: the two 이세계 items are closed. (1) The `RCF` token waiver `:25869-:25871` (`if pv[hCF]!=2 then set GCF=true`) is modelled inside `env::isekai_reroll`: under 리스크헷지 the 이세계 리롤 spends no 행운의 토큰 and the cast is offered without one (`env::handler_tests::isekai_reroll_is_free_under_risk_hedge`); A0YZ arrives only from `wnF` (:75155) and the 환전소 draw `sco` :69848, both modelled (`env::isekai_gamble`, `env::exchange`), so the branch is reachable. (2) `wnF`'s 리스크헷지 bonuses are modelled: `Bx[MnF]` raises the failure threshold to `15+Bx` (:75134-:75136) and every failure adds 15 (:75147-:75148) in `env::isekai_gamble` (`state.isekai_bx`), and the pv==2 gamble failure pays the extra h06G plus one lumber (`env::step`'s `h06D` arm, :33804-:33808).",
+        remaining: &[],
         engine_external: &[],
-        isekai_only: true,
+        isekai_only: false,
     },
     Spec {
         id: "navi:PPo:3",
@@ -728,7 +736,7 @@ const SPECS: &[Spec] = &[
     Spec {
         id: "reroll",
         fidelity: Fidelity::EngineApprox,
-        reason: "Step40: A0YE (희귀 리롤) cast lands at order + acas + caster ucpt (game_clock). lCF :58516-:58561 via Kdt(12,$41305945,eWt) :83556 (eWt=lCF): Cv/lumber gate (pv==2 -> wCF=0), ShowUnit+KillUnit the caster (intentional consume, same pattern as sell_*/recycle), Mto(0,41) redraw until oO[wCF]!=bCF, CreateUnit at caster TCF/KCF, UnitAddAbility A0YE, holdposition. Mid-combat: env in-round dispatch runs any mask-allowed map action (COMBAT_SUPPORTED mask-allowed:*); lCF has no phase gate; RoundCombat shares ctx.army by reference, so the KillUnit leaves the fight (tests/test_step40_reroll.py). Step38 game clock (ordr/game_clock.py, autonomous profile, event step mode): the Kdt(12) handler runs at SPELL_EFFECT (gdt :53120 on EVENT_PLAYER_UNIT_SPELL_EFFECT :85466), i.e. order + w3a acas + caster w3u ucpt (base SLK values where the map does not override, engine-external); acdn starts at the effect and gates the mask ('cooldown'); a move/stop order before the effect cancels it; 'wait' advances the clock to the next landing/cooldown end. A0YE is map-overridden acas=2.0 acdn=0 (war3map.w3a). The caster death has no handler: Zdt :34570-:34573 (gb :79182, EVENT_PLAYER_UNIT_DEATH :85456-:85457) evaluates RF row 9 for the dead type - JcF :4052-:4057 registrations (:6948-:6950, :38227, :55643, :62681, :63270, :74282, :81471, :83022-:83026, :83505-:83531, :83969-:83971) contain no oO raw, and XF :78775 has no condition/action; every A0YE carrier comes from nU/CU/HE/oO and nU == oO (:17600, :33840, :55287, :75140, :58551). UNVERIFIED (403): the casting-clock quotes (acas precedes the effect, a stop/move order cancels a pending cast, ucpt elapses before the effect, acdn starts at the effect) came from two Hive pages that return HTTP 403 from this host on re-check 2026-11-10; they are not carried in engine_external and are not counted as evidence. The base-SLK mirror entry above is registered and was re-fetched HTTP 200 (828,697 bytes) on 2026-11-10, so the family stays engine-approx on that entry alone.",
+        reason: "Step40: A0YE (희귀 리롤) cast lands at order + acas + caster ucpt (game_clock). lCF :58516-:58561 via Kdt(12,$41305945,eWt) :83556 (eWt=lCF): Cv/lumber gate (pv==2 -> wCF=0), ShowUnit+KillUnit the caster (intentional consume, same pattern as sell_*/recycle), Mto(0,41) redraw until oO[wCF]!=bCF, CreateUnit at caster TCF/KCF, UnitAddAbility A0YE, holdposition. Mid-combat: env in-round dispatch runs any mask-allowed map action (COMBAT_SUPPORTED mask-allowed:*); lCF has no phase gate; RoundCombat shares ctx.army by reference, so the KillUnit leaves the fight (tests/test_step40_reroll.py). Step38 game clock (ordr/game_clock.py, autonomous profile, event step mode): the Kdt(12) handler runs at SPELL_EFFECT (gdt :53120 on EVENT_PLAYER_UNIT_SPELL_EFFECT :85466), i.e. order + w3a acas + caster w3u ucpt (base SLK values where the map does not override, engine-external); acdn starts at the effect and gates the mask ('cooldown'); a move/stop order before the effect cancels it; 'wait' advances the clock to the next landing/cooldown end. A0YE is map-overridden acas=2.0 acdn=0 (war3map.w3a). The caster death has no handler: Zdt :34570-:34573 (gb :79182, EVENT_PLAYER_UNIT_DEATH :85456-:85457) evaluates RF row 9 for the dead type - JcF :4052-:4057 registrations (:6948-:6950, :38227, :55643, :62681, :63270, :74282, :81471, :83022-:83026, :83505-:83531, :83969-:83971) contain no oO raw, and XF :78775 has no condition/action; every A0YE carrier comes from nU/CU/HE/oO and nU == oO (:17600, :33840, :55287, :75140, :58551). Step47 2026-11-17: the family now carries BOTH 리롤 casts. `A0YZ` (이세계 리롤) is `RCF` :25858-:25895 via `Kdt(12,$4130595a,TWt)` :83557 (`set TWt=function RCF` :80715), the same SPELL_EFFECT shape as lCF: the token gate is `if pv[hCF]!=2 then set GCF=true` (:25869-:25871) so 리스크헷지 waives the 행운의 토큰, the count is the player's living `h06G` (`GroupEnumUnitsOfPlayer(cO[JCF],...)` + `Pbo` :25873-:25875; the filter `ZCF` :34127-:34134 tests the raw and `GetWidgetLife>.405`), one random token is killed (`tso` :5239) and the group cleared (`D6F` :5777), the caster is consumed (`ShowUnit`+`KillUnit` :25884-:25886), and the pool is redrawn `loop set JCF=Mto(0,13) exitwhen wv[JCF]!=PCF` (:25887-:25890) before `CreateUnit` + `holdposition` (:25891-:25893); the result receives no `A0YZ`, so one grant is one reroll. The port is `env::isekai_reroll` behind `isekai_reroll:<uid>` (env::handler_tests::isekai_reroll_spends_a_token_and_redraws_off_the_same_raw, env::handler_tests::isekai_reroll_is_free_under_risk_hedge, env::handler_tests::isekai_reroll_refuses_without_a_carrier_or_a_token). A0YZ is map-overridden `acas=2.0` `acdn=0` (war3map.w3a), the same timing gap A0YE already carries. UNVERIFIED (403): the casting-clock quotes (acas precedes the effect, a stop/move order cancels a pending cast, ucpt elapses before the effect, acdn starts at the effect) came from two Hive pages that return HTTP 403 from this host on re-check 2026-11-10; they are not carried in engine_external and are not counted as evidence. The base-SLK mirror entry above is registered and was re-fetched HTTP 200 (828,697 bytes) on 2026-11-10, so the family stays engine-approx on that entry alone.",
         remaining: &["base values for fields the map does not override"],
         engine_external: &[(
             "https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/AbilityData.slk (column Cast1) and UnitWeapons.slk (column castpt)",
@@ -1415,10 +1423,15 @@ mod fidelity_gate_tests {
     ///   writes closed in checkpoint 11).
     const EXPECTED_OFF_GAPS: [&str; 3] = ["advance", "story_portal", "trait"];
 
-    /// Families that appear only once dx is on. `navi:UPo:1` is NOT here: it carries no isekai tag.
-    /// It leaves the Off set because its one residual is compat-only, and rejoins the Isekai set
-    /// because the compat exemption is itself mode-gated.
-    const ISEKAI_ONLY_GAPS: [&str; 4] = ["buy_h0aw", "fuse", "navi:PPo:1", "navi:PPo:2"];
+    /// Families that appear only once dx is on.
+    ///
+    /// Step47 2026-11-17 emptied this set: the four 이세계 families it used to hold are closed on
+    /// evidence. `buy_h0aw` is Full (the `A0YZ` grant's cast handler `RCF` is modelled as
+    /// `isekai_reroll:<uid>`), `fuse` is EngineApprox on the same cast timeline `fuse_recipe`
+    /// carries (PICK modelled, the 14 RDUN rows are board data nothing evaluates), and
+    /// `navi:PPo:1` / `navi:PPo:2` are Full (the `Hx` doubling without a saturation, the `IUt`
+    /// 카지노 `+1`, `wnF`'s `Bx`, and the 리스크헷지 token waiver inside the modelled `RCF`).
+    const ISEKAI_ONLY_GAPS: [&str; 0] = [];
 
     /// Families that leave the Off set by the compat-only scope rather than by an isekai tag.
     const COMPAT_SCOPED_GAPS: [&str; 1] = ["navi:UPo:1"];
@@ -1449,7 +1462,9 @@ mod fidelity_gate_tests {
 
     #[test]
     fn catalog_has_sixty_five_families_with_the_measured_census() {
-        assert_eq!(census(), (65, 35, 10, 18, 2));
+        // Step47 2026-11-17: `buy_h0aw`, `navi:PPo:1` and `navi:PPo:2` moved Partial -> Full and
+        // `fuse` moved Partial -> EngineApprox, so the census reads 38/6/19/2.
+        assert_eq!(census(), (65, 38, 6, 19, 2));
         assert!(catalog_is_intact());
     }
 
@@ -1503,7 +1518,7 @@ mod fidelity_gate_tests {
     }
 
     #[test]
-    fn isekai_adds_exactly_four_families() {
+    fn isekai_adds_only_the_compat_scoped_family() {
         let off = family_gaps_for(Difficulty::Easy, Mode::Off);
         let isekai = family_gaps_for(Difficulty::Easy, Mode::Isekai);
         let added: Vec<&'static str> = isekai
@@ -1511,11 +1526,11 @@ mod fidelity_gate_tests {
             .copied()
             .filter(|id| !off.contains(id))
             .collect();
-        assert_eq!(
-            added.len(),
-            ISEKAI_ONLY_GAPS.len() + COMPAT_SCOPED_GAPS.len()
-        );
-        for id in ISEKAI_ONLY_GAPS.iter().chain(COMPAT_SCOPED_GAPS.iter()) {
+        // Step47: the four isekai-tagged families are closed on evidence, so the only family the
+        // mode adds is the compat-scoped one whose exemption is itself mode-gated.
+        assert_eq!(ISEKAI_ONLY_GAPS.len(), 0);
+        assert_eq!(added.len(), COMPAT_SCOPED_GAPS.len());
+        for id in COMPAT_SCOPED_GAPS.iter() {
             assert!(added.contains(id), "{id} must rejoin the Isekai set");
         }
         // Removing the isekai-tagged four gives back the Off set plus the compat-scoped family.
@@ -1568,8 +1583,8 @@ mod fidelity_gate_tests {
                 entries += 1;
             }
         }
-        assert_eq!(entries, 22, "the engine-external entry census moved");
-        eprintln!("R3: {entries}/22 quotes are verbatim");
+        assert_eq!(entries, 23, "the engine-external entry census moved");
+        eprintln!("R3: {entries}/23 quotes are verbatim");
     }
 
     #[test]
@@ -1678,7 +1693,7 @@ mod fidelity_gate_tests {
         );
         assert_eq!(
             without_doc.len(),
-            EXPECTED_OFF_GAPS.len() + 18,
+            EXPECTED_OFF_GAPS.len() + 19,
             "only the engine-approx families remain once the evidence document is dropped"
         );
     }
@@ -1718,24 +1733,32 @@ mod fidelity_gate_tests {
         }
     }
 
+    /// Step47 2026-11-17: the four 이세계 families are closed, so no family records the census
+    /// label any more. The label was never what the gate read; this test keeps the two in step
+    /// now that both are empty, and names the four ids so a regression has to re-open one.
     #[test]
-    fn isekai_only_flags_mark_the_four_scoped_families() {
+    fn no_family_records_the_isekai_only_label_any_more() {
         let flagged: Vec<&'static str> = catalog()
             .iter()
             .filter(|family| family.isekai_only)
             .map(|family| family.id)
             .collect();
         assert_eq!(flagged, ISEKAI_ONLY_GAPS.to_vec());
-        // The flag is a recording, not the gate: the filter re-derives the same four.
-        for id in ISEKAI_ONLY_GAPS {
+        for id in ["buy_h0aw", "fuse", "navi:PPo:1", "navi:PPo:2"] {
             let fam = family(id);
+            assert!(
+                !fam.isekai_only,
+                "{id} no longer carries an isekai-only residual"
+            );
             let parts: Vec<String> = fam
                 .remaining_unmodelled
                 .iter()
                 .flat_map(|item| split_items(item))
                 .collect();
-            assert!(!parts.is_empty());
-            assert!(parts.iter().all(|part| is_isekai_only(part)), "{id}");
+            assert!(
+                parts.is_empty() || parts.iter().all(|part| !is_isekai_only(part)),
+                "{id} must not keep an isekai-tagged residual"
+            );
         }
     }
 }

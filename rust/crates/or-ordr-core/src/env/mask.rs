@@ -460,6 +460,18 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
             }
         }
     }
+    // `RCF` :25858-:25895 (registration `Kdt(12,$4130595a,TWt)` :83557): the 이세계 리롤 is offered
+    // for every `A0YZ` carrier while the token it spends exists. `pv==2` (리스크헷지) waives the
+    // token (:25869-:25871), so the 이세계 pool is the only other condition.
+    if !terminated
+        && (state.pv == 2 || state.army.units.iter().any(|unit| unit.raw == "h06G"))
+    {
+        for unit in &state.army.units {
+            if unit.has_ability("A0YZ") {
+                mask.insert(format!("isekai_reroll:{}", unit.uid), "allowed");
+            }
+        }
+    }
     if !terminated && state.wildcard_charges > 0 {
         for unit in &state.army.units {
             if is_special(state, &unit.raw) {
