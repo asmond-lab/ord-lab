@@ -2206,3 +2206,156 @@ current order, and changes no number. The three checks the engine makes before t
 * The static literal rule still lists a non-`A04M` ability write and a dummy with abilities as
   violations, so `ported()` - the pinned static notion - does not move; the dispatchable set is the
   measurement, as at every checkpoint since 22.
+
+## Checkpoint 36 (2026-11-16): a creation with no location, a body's hide, and a body's facing
+
+### The levers this batch was aimed at
+
+Checkpoint 35 closed with the census naming `dummy <type> carries abilities` over 30 types,
+`UnitAddAbility <base> on a dummy` over 21 bases, `UnitCountBuffsEx`, `SetUnitX` of a world body,
+`CreateUnitAtLoc` of a null location, `UnitAddAbility A04Q on a world unit`, `ShowUnit` /
+`SetUnitFacingTimed` of a world body, `KillUnit of a world unit` and the two new damage refusals.
+This checkpoint took the three of those that a citation closes exactly, and left the two big
+clusters - the dummy kits and the ability writes - with a reason recorded below.
+
+### 1. `CreateUnitAtLoc(p, id, null, face)`: the creation the engine keeps
+
+**What the engine does.** A `location` handle that holds no object is a value, not a fault, and a
+creation is not one of the natives that drops the call: Hive thread 352045 (Uncle) answers a map
+whose spawn trigger creates units at the centre of a region variable that was never set - "when you
+attempt to create a Unit at a Point that doesn't exist (the center of a non-existent region) it'll
+instead default to the center of the map. **This is a safety precaution that ensures that you always
+Create the unit even if you fail to provide a valid Point to create it at**", confirmed in the same
+thread by Gnuoy ("if it's in the middle of the map then the point variable is null") and reproduced
+by the asker on the latest patch. Hive thread 274152 (Dr Super Good) is the general statement the
+port already cites for reads: "null is a valid value and will be returned by many natives when a
+reasonable location is not possible (eg the position of a null unit). For robustness most natives
+treat null as a location of (0,0) which is usually the middle of the playfield." See
+`docs/engine-external-evidence.md` `engine-external:null-location-is-origin`, which this checkpoint
+extends from the reads to the creation.
+
+**Why the map reaches one.** The map's effect system stores points in hashtable `ZR` (`ABF`
+:4590-:4593, `SaveLocationHandle(ZR,0,index*500+slot,loc)`) and its stage machines refresh a slot
+with `jBF(as,2,GetUnitLoc(LoadUnitHandle(KR,0,as*500+1)))` - and `GetUnitLoc` of a **null** unit is a
+null location (checkpoint 33, the same Hive post). So a slot is overwritten with null whenever the
+unit handle it reads is null, and the next `CreateUnitAtLoc(..., LoadLocationHandle(ZR,0,...), ...)`
+passes null. The census names the four sites that actually get there: `mEF` :60497 (the on-attack
+handler `H09C`, 400 of 400 rollbacks), `pjo` :24631, `Ogo` :38063 and the branch `S8o` :27180 takes
+after its tech reads (`h0CJ` stopped at 380 of 400 on exactly this). Every one of them is a
+presentation dummy: it is created, given a timed life, animated, scaled, given a vertex colour and
+read by nothing that depends on where it stands.
+
+**What the port claims.** Under `Caps::null_create` the dummy is created at `(0.0, 0.0)` - the
+origin, which is the point a null location already answers to a read (checkpoint 33) - and the
+handle is returned as usual. A location that holds a point is unchanged. The residual: the engine's
+fallback is named as "the centre of the map", and the port takes the origin as that centre rather
+than deriving it from the map's bounds (this map's terrain is 193x193 tiles with its left/bottom
+edges at `(-12800, -13312)`, so its geometric centre is `(-448, -1216)` and the origin sits 1,296
+units from it inside the same playfield). No sampled dispatch reads the position of a dummy created
+this way, which is what makes the difference unobservable in the model rather than merely small.
+
+**What it moved.** `H09C` (`mEF` :60494) goes **0 -> 400**, `h0CJ` (`S8o` :27180) **380 -> 400** and
+`h09R` (`pjo` :64598) **392 -> 400**. `h09W` (`Ogo` :23368) is the one of the four that stays short:
+396 -> 396, because its next stop is a body's `SetUnitX` (below).
+
+### 2. `ShowUnit(u, false)` of a world body: the hide with nothing behind it
+
+**What the map does with it.** The phase machines take a body off the field while a spell's
+animation owns it: `LQo`'s phase 1 calls `BlzPauseUnitEx(body,true)` and then
+`ShowUnit(body,false)` (`:54367`-`:54368`), shows it again at `:54392`, and two more handlers reach
+the same pair (`h088` `nUF` :61730, `h0AD` `pko` :64648). Checkpoint 29 already accepts the pause
+half of that pair and stores nothing, for the reason that no body has an activity gate to switch off.
+
+**Why the hide half is the same shape.** The port holds no visibility state for any unit and the
+script has no reader of one at all: `IsUnitHidden`, `IsUnitVisible`, `IsUnitDetected`, `IsUnitFogged`
+and `IsVisibleToPlayer` appear **0** times in `war3map-recovered.j` (pinned by
+`spell::tests::no_site_reads_a_units_visibility`). So under `Caps::body_show` the call is accepted
+and stores nothing - no `Effect`, no per-body field - and a mid-machine rollback cannot leave a body
+hidden. What the port does *not* claim is recorded where the answer sits: the engine's own
+consequences of hiding (a hidden unit is not seen, not selected and not attacked) are outside the
+model, and the map re-shows or kills every body it hides.
+
+**What it moved.** Not one handler finished, and the census says exactly why: `h040` (`oJt` :62793)
+stays at 394 of 400 and its six remaining rollbacks are now the `KillUnit of a world unit` in the same
+machine, `h088` (`nUF` :61730) stays at 200 and its 200 are that same `KillUnit`, and `h0AD` (`pko`
+:64648) moves on to `UnitAddAbility A04N on a world unit` (`:9950`). The answer buys the native, not a
+clean handler - which is the honest account of a call that sits beside ones the port still refuses.
+
+### 3. `SetUnitFacing` / `SetUnitFacingTimed` of a world body: carried, not refused
+
+**What the map does with it.** The machines turn a body toward a spell's own direction while the
+animation runs: `lgt` :58959 writes the angle from one point to another on each phase (`h09N`), and
+`LWo`'s timer (:19335) writes `SetUnitFacingTimed` on the attacker `H08X`. Checkpoint 30 already
+answers the write for a **script dummy** (the VM's own value) and refused a body's with "its facing
+is the episode's geometry".
+
+**What the port claims.** Under `Caps::body_facing` the write takes checkpoint 28's prop-window
+shape: the host keeps the value per world key (`WorldHost::facing_set`), `GetUnitFacing` answers it
+for the rest of the dispatch (`WorldHost::xy`), the write comes back as [`Effect::Facing`], the
+episode keeps it (`EpisodeState::spell_facings`) and `spell_world` presents it to the next dispatch,
+so a body the script turned keeps facing that way. The `duration` argument is the engine's turn
+interpolation, which the port does not animate - the write lands at once, the reading checkpoint 30
+already recorded for a dummy. A body the script never wrote is unchanged: the geometry still aims the
+attacking army at its target. `GetUnitFacing` of a dummy is untouched.
+
+**What it moved.** `H08X` (`LWo` :19335) goes **200 -> 400**; `h09N` (`lgt` :58959) is 308 -> 308 and
+its next stop is a body's `SetUnitX`, which stays refused.
+
+### The measurement (probe `spell_cp36_report`)
+
+* The 400-dispatch sample goes **179 -> 183** under `Caps::CP36`: `added = ["H08X", "H09C", "h09R",
+  "h0CJ"]`, `dropped = []`. A handler the checkpoint-35 set holds cannot call one of these three
+  natives without rolling back, so its path is byte-identical - which is why the additions were
+  measured over the 93 handlers the previous set does not hold (the probe's `CP36_SHORT_ONLY` slice,
+  deterministic like the whole run) and the full sample is re-measured by the pin itself on CI.
+* The lane-tick pins moved honestly: `with_timers` 103 -> **106** (`H08X`, `h09R`, `h0CJ`; `H09C`
+  starts no timer on that lane) and `with_buffs` 82 -> **83** (`h0CJ`'s `S8o` body casts its `B09B`
+  frost armour on the row once its null-location branch runs). The pinned rollback map is unchanged -
+  still exactly `h0A1`'s 44 `UnitAddAbility A04Q on a world unit`.
+* [`LAYER_CAPS`] is `Caps::CP36` and [`SAMPLED_CLEAN`] the measured 183.
+* Four new tests: the null creation (with a real point unchanged), the body's hide beside a kill
+  that still refuses, the facing write read back and carried, and the static pin that no site reads a
+  unit's visibility.
+* Windows note: per the 2026-11-16 decision the self-hosted `Fast Test` runner is reserved for the
+  training lane; every measurement and the final gate in this checkpoint ran on the Ubuntu `CI`
+  workflow alone.
+
+### Inside an episode
+
+* An effect dummy whose slot was never written exists at the origin instead of destroying the
+  dispatch, so the map's own presentation machines run their whole phase ladder.
+* A body the map turns toward a spell keeps that facing for the next dispatch, and a body it hides
+  behaves exactly as before - the port has no visibility to lose.
+
+### Residuals recorded
+
+* The engine's fallback point for a null location is "the centre of the map", and the port answers
+  the origin (§1). A dispatch that read the position of a dummy created this way would see the
+  difference; none in the sample does.
+* The kit clusters this checkpoint did **not** open, and why:
+  * `dummy <type> carries abilities` (30 types). Dumping each type's kit from `war3map.w3u`/`w3a`
+    shows they are almost all **cast kits**, not stat-free kits: `e099` carries `A097` (an `AHbz`
+    Blizzard, `Hbz1` 2), `e023` an `AOcl` chain lightning (`Ocl1` 6,000), `e00U` an `AEfk` fan of
+    knives (`Efk1` 10,000), `e0FY` an `ANst` stampede the script orders at :65608, `h0CG`/`h056` an
+    `AHpx` phoenix. Two carry an **aura** (`e05Q`'s `A05Y` and `e03D`'s `A0GU` are `AHad` devotion
+    auras at -10 and -18 armour): admitting the creation without modelling the aura would silently
+    drop a real armour change, which is the one thing a dummy admission must never do. The rest are
+    split by whether the dummy can act on its own at all - a `hrif` child with no `uaen 0` keeps its
+    weapon and auto-acquires (the reason `spell_inert` demands attacks off), so `h07G`, `h088`,
+    `h04O`, `h086`, `h06N`, `h06O`, `h05J` and `h0CD` are refused on that ground, not on the kit's.
+    Opening them needs a cast model per base (the shape checkpoints 30 and 35 took one at a time).
+  * `UnitAddAbility <base> on a dummy` (21 bases). The sites are the cast-kit pattern itself -
+    `Ldt` :19489-:19493 creates `h0465`, adds `A086`, gives it a timed life and orders
+    `forkedlightning` - so admitting the write alone only moves the rollback to the order, and the
+    row's own payload is unmodelled either way.
+  * `SetUnitX`/`SetUnitY` of a world body: the map's sites teleport the body it attacks with (`rTt`
+    :68545-:68546 moves the attacker 300 units to a random angle; `vFo` :37719 moves a lane body),
+    which is the episode's geometry, not a presentation value. A carried write would fight the lane
+    model, so it stays refused.
+  * `KillUnit` of a world body (`rTt` :68534). Killing a body is a life write the episode's death
+    handling would have to own for the army, the lane and the stage alike; `Effect::Life` exists for
+    a lane row only, and the port has no army-death path to route it through.
+  * `UnitAddAbility A04Q on a world unit` (5 handlers), `UnitAddAbility A04N on a world unit`,
+    `SetUnitAbilityLevel AIsr`, `BlzGetUnitArmor`, `CreateTextTag`, `IsUnitType 17`,
+    `dreadlordinferno out of range`, `thunderbolt damage`, `carrionswarm damage` and
+    `UnitCountBuffsEx` keep the reasons checkpoints 30, 32, 34 and 35 recorded.

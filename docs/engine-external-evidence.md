@@ -1136,6 +1136,28 @@ keeps refusing. Placing a dummy at the origin is a number the port would be inve
 `(0,0)` is the one the citation names. The map has three such creations in the remaining handlers
 (`mEF` :60497, `pjo` :24631, `Ogo` :38063) and they stay recorded as residuals.
 
+#### Checkpoint 36 extension: the creation keeps the unit
+
+A second Hive thread answers the creation half. Thread 352045 ("Why are these triggers spawning the
+Orcs in the center of the map?", 2023-12-27) is a spawn trigger creating units at `Center of
+BaseOrcSpawn` where that region variable was never set: the units appear in the map's centre anyway.
+Uncle: "Then when you attempt to create a Unit at a Point that doesn't exist (the center of a
+non-existent region) it'll instead default to the center of the map. **This is a safety precaution
+that ensures that you always Create the unit even if you fail to provide a valid Point to create it
+at**." Gnuoy, same thread: "Not sure I fully understand the problem but if it's in the middle of the
+map then the point variable is null." The asker reproduced it on the latest patch, and the responder
+who tested the surrounding trigger shape confirmed region arrays themselves work - so the observed
+centre-of-map placement is the null point, not a broken trigger.
+
+What the port takes from it: `CreateUnitAtLoc(p, id, null, face)` **creates the unit**, at the same
+`(0,0)` a null location reads as above, so the two citations agree on one point. Under
+`Caps::null_create` (checkpoint 36) the four sites this map reaches (`mEF` :60497, `pjo` :24631,
+`Ogo` :38063, `S8o` :27180's later branch) answer that way, and the note records the residual that
+"the centre of the map" is the engine's own words rather than a coordinate: this map's terrain is
+193x193 tiles whose left/bottom edges are `(-12800, -13312)`, so its geometric centre is
+`(-448, -1216)` and the origin is 1,296 units from it, inside the same playfield. No sampled
+dispatch reads the position of a dummy created this way.
+
 ### engine-external:player-state-store
 
 `GetPlayerState`/`SetPlayerState` are the engine's per-player counters, and common.j fixes the two
@@ -1290,3 +1312,27 @@ configuration (`Caps::CP34` at authoring time) answers none of them.
   damage rows would be the only ones whose payload is nothing, but no map site orders one: the five
   `carrionswarm` sites (`:16806`, `:19376`, `:26269`, `:49303`, `:55348`) name `A0ES` 850, `A0VS` 150,
   `A08D` 600, `A0H1` 0/70,000,000 and `A0TP` 6000. Only the bolt is modelled.
+
+### engine-external:unit-visibility (decision record)
+
+No new source: the answer rests on the **absence** of a reader, not on an engine citation. The port
+answers `ShowUnit` of a world body with nothing stored under `Caps::body_show` (checkpoint 36) because
+(a) the port holds no visibility state for any unit - a `WorldUnit` has life, mana, position, facing,
+abilities, buffs and an order, and no visibility flag - and (b) the map's script never asks for one:
+`IsUnitHidden`, `IsUnitVisible`, `IsUnitDetected`, `IsUnitFogged` and `IsVisibleToPlayer` appear **0**
+times in `war3map-recovered.j`, pinned by `spell::tests::no_site_reads_a_units_visibility`. The
+citation for the *call* itself is common.j :16825 (`ShowUnit`), and the map's own use is the pair
+`BlzPauseUnitEx(body,true)` + `ShowUnit(body,false)` at `:54367`-`:54368` with the re-show at
+`:54392` - the same "take the body off the field while a spell's animation owns it" shape checkpoint
+29 accepted for the pause.
+
+What the port does **not** take: the engine's own consequences of hiding (a hidden unit is not seen,
+is not selected and stops being attacked). Those are unmodelled rather than denied - every site that
+hides a body either kills it, removes it or shows it again, and a body's death still refuses
+(`KillUnit of a world unit`). A future checkpoint that needs the consequence would have to model a
+visibility flag and its targeting effect, and this record is what would have to be reopened.
+
+The same shape covers a body's facing write (`Caps::body_facing`, `Effect::Facing`): `SetUnitFacing`
+is common.j :16963 and `SetUnitFacingTimed` :17001, and the value the engine keeps is the one the port
+now carries per body key - no new citation is needed because the native's own answer is the value
+written, which `GetUnitFacing` (:18434) reads back.
