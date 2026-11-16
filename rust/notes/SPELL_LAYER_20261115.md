@@ -2174,9 +2174,12 @@ current order, and changes no number. The three checks the engine makes before t
   `dreadlordinferno out of range`, the two new damage refusals (`thunderbolt damage` 2,
   `carrionswarm damage` 4), and the smaller timer natives (`BlzGetUnitArmor`, `CreateTextTag`,
   `IsUnitType 17`, `SetUnitAbilityLevel AIsr`).
-* The spell tests are green after the pin: **64 passed, 0 failed, 13 ignored** under `spell::`
+* The spell tests are green after the pin: **64 passed, 0 failed, 14 ignored** under `spell::`
   (checkpoint 34's 60 plus this checkpoint's four - the tech pair, the `udep`/read-site pin, the bolt
-  and the wave), CI run 43781215150 for the report and the final run for the pin.
+  and the wave - and the report probe back behind `#[ignore]`); the crate's own run reports 352
+  passed / 14 ignored. CI run 43781215150 measured the sample, 43787814483 ran the whole suite
+  against the pin (the one failure there is this checkpoint's own report probe, which printed and
+  then failed on purpose while it was still un-ignored).
 * Windows note: per the 2026-11-16 decision the self-hosted `Fast Test` runner is reserved for the
   training lane; every probe and the final gate in this checkpoint ran on the Ubuntu `CI` workflow
   alone.

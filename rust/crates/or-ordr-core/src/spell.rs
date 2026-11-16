@@ -6624,10 +6624,16 @@ mod tests {
         print!("{lines}");
     }
 
-    // TEMPORARY checkpoint 35 report (removed before the pin): the 400-dispatch sample under
-    // `Caps::CP35` next to `Caps::CP34`, the census of the rollbacks that remain, and the JASS line
-    // each remaining handler first stops at.
+    /// FOUNDATION checkpoint 35 report: the 400-dispatch sample under [`Caps::CP35`] next to
+    /// [`Caps::CP34`], the census of the rollbacks that remain, the JASS line each remaining handler
+    /// first stops at, and - for each handler the configuration newly finishes - which of the three
+    /// answers it needed.
+    ///
+    /// ```text
+    /// cargo test -p or-ordr-core --lib spell_cp35_report -- --ignored --nocapture
+    /// ```
     #[test]
+    #[ignore]
     fn spell_cp35_report() {
         let layer = layer_for_tests();
         let max_level = layer.body_ability_levels.clone();
@@ -6653,20 +6659,18 @@ mod tests {
                 for key in rolled.keys() {
                     *census.entry(key.clone()).or_insert(0) += 1;
                 }
-                let mut units = sample_world(layer, &h.unit, false);
-                let _ = &mut units;
+                let units = sample_world(layer, &h.unit, false);
                 let mut vm = (*layer.init).clone();
                 let mut oi = 1;
                 let d = layer.on_attack_with(Caps::CP35, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
-                let (mut where_, mut why, mut line) = ("attack", d.unsupported.clone().unwrap_or_else(|| d.error.clone().unwrap_or_default()), vm.line);
+                let (mut where_, mut line) = ("attack", vm.line);
                 if d.unsupported.is_none() && d.error.is_none() {
                     let mut tt = 0.0;
                     while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
                         tt += 0.1;
                         let td = layer.run_timers_with(Caps::CP35, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
-                        if let Some(u) = td.rolled_back.first() {
+                        if td.rolled_back.first().is_some() {
                             where_ = "timer";
-                            why = u.clone();
                             line = vm.line;
                             break;
                         }
@@ -6674,7 +6678,6 @@ mod tests {
                 }
                 let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
                 lines.push_str(&format!("SPELLCP35\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n", h.unit, h.name, h.line, cp34, cp35, where_, line, errors.first(), rolled.join(";")));
-                let _ = why;
             }
         }
         let added: Vec<&str> = clean35.iter().copied().filter(|u| !clean34.contains(u)).collect();
@@ -6695,7 +6698,6 @@ mod tests {
                 println!("CP35ATTR\t{unit}\t{label}\t{n}\t{keys:?}");
             }
         }
-        panic!("cp35 report printed");
     }
 
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
