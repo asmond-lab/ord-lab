@@ -1522,3 +1522,88 @@ No new source: the same CASC 3.0.1.24371 `AbilityData.slk` (`scratch/cp31/Abilit
 - Established: placing a kit of these rows changes no number the port holds, and every order naming
   one of their rows is refused instead of answered `false` - the checkpoint-32 shape, now covering
   the fifteen `ewsp` kit types the census still listed.
+
+## Foundation checkpoint 40 (2026-11-16): an ability's own damage, and the wave's channel
+
+Two registrations, each answered only under `spell::Caps::CP40`; the measured configuration before
+it (`Caps::CP39`) answers neither.
+
+### engine-external:ability-damage-type — what an ability's damage is, in the engine
+
+- common.j :27290-:27294 (`BlzGetEventAttackType`, patch 1.31.0.11889): "Returns attacktype of the
+  damage being taken. **Spell-damage is `ATTACK_TYPE_NORMAL`.**" - and its sibling :27301-:27304
+  (`BlzGetEventDamageType`): "Returns damagetype of the damage being taken. **Regular attack is
+  `DAMAGE_TYPE_NORMAL`.**" Two halves of one statement, from Blizzard's own header: a spell's damage
+  is the `Spells` attack type and is *not* the damage type a regular attack uses. `ATTACK_TYPE_NORMAL`
+  is `ConvertAttackType(0)` (:2227), the column the object editor calls "Spells";
+  `DAMAGE_TYPE_NORMAL` is `ConvertDamageType(4)` (:2268).
+- Hive "WC3's Damage System" (thread 279673, Wareditor, 2016-05-30, crediting the wc3c.net damage
+  table) gives the order of operations and which damage type takes armour: "Step 1: Attacker's attack
+  value gets multiplied with its AT bonus/penalty against the target's Defense Type. Step 2:
+  Attacker's DT is checked. If the DT is one that ignores armor, the multiplied damage from Step 1
+  is applied. Otherwise, the multiplied damage is further reduced by the target's Defense Value
+  before applying." It also names the attack type: "**Spells** ... It's an attack type for SPELLS.
+  Understandably, it's used by all default spells in this game ... JASS value `ATTACK_TYPE_NORMAL`",
+  and separates "Normal Physical (Normal): Physical damage type which takes Defense Value into
+  account" from the rest.
+- Hive "Spell/Ability Damage Types and what they mean" (thread 316271, Wareditor/Bribe, 2019-06-13)
+  fixes the **per-base** damage type, and that a row cannot choose one: "Ability damage types cannot
+  be changed via Object Editor tweaks". Its table's rows for the bases this map casts -
+  `Carrion Swarm` and `Storm Bolt` (= `AHtb`, the Mountain King's Thunder Bolt) under **Sonic**,
+  `Firebolt` under **Fire** - all read "Same as Magic: **bypasses Armor**". (The same table puts
+  `Phoenix Fire` under Fire, `Cluster Rockets` and `Impale` under Force, `Chain Lightning` under
+  Lightning, `Blizzard` under Cold - every one of them in the armour-bypassing family.)
+- What the port takes from it, and only this: an ability's own damage is
+  `ATTACK_TYPE_NORMAL` (`spell::ATTACK_TYPE_SPELLS` = 0) with a damage type that is **not**
+  `DAMAGE_TYPE_NORMAL`, so `episode::spell_damage` applies the attack-vs-defence multiplier and **no**
+  armour multiplier, and `episode::spell_incoming` reads it as the magic/spells column (`Def5` on a
+  lane row or the stage, `A04R`'s `isr2` delta). The type the port carries per base is the engine's
+  own: `spell::DAMAGE_TYPE_FIRE` (8, common.j :2278) for `Awfb`, `spell::DAMAGE_TYPE_SONIC` (15,
+  :2313) for `AHtb`/`AUcs`. Nothing in the pipeline distinguishes those two, which is the point: the
+  port asks the column only "is it `DAMAGE_TYPE_NORMAL`".
+- What it still does **not** say: how much a target resists through *spell damage reduction* items
+  or auras (`AIsr` and friends) - the port holds no such term for any body - and whether an
+  ethereal or spell-immune body would take it (the map's targets are creeps and the stage, and the
+  port models neither class). Both are residuals rather than claims.
+
+### engine-external:carrion-wave — the `AUcs` channel's geometry
+
+- The vendored 1.31 JASS hints (`scratch/cp31/common.lua`, the same file the checkpoint-31/29 blocks
+  cite) name the four fields the map writes:
+  `ABILITY_RLF_DAMAGE_UCS1` (:1105), `ABILITY_RLF_MAX_DAMAGE_UCS2` (:1106),
+  `ABILITY_RLF_DISTANCE_UCS3` (:1107), `ABILITY_RLF_FINAL_AREA_UCS4` (:1108). So `Ucs1` is the
+  damage, `Ucs2` a **maximum damage** for the wave as a whole, `Ucs3` the distance it travels and
+  `Ucs4` its final area.
+- CASC 3.0.1.24371 `AbilityData.slk` (local extraction `scratch/cp31/AbilityData.slk`) `AUcs`
+  ("Dreadlord - Carrion Swarm"): `Area1` 100, `Rng1` 700, `DataA1` 75, `DataB1` 300, `DataC1` 800,
+  `DataD1` 300 - the base's numbers for the fields a map row leaves alone (`DataA`..`DataD` are
+  `Ucs1`..`Ucs4` by `AbilityMetaData.slk`). The base's `DataB1` 300 is four hits of its `DataA1` 75,
+  i.e. the total bound, which is why the port reads `Ucs2` as a bound **across bodies**.
+- What the two areas mean, in Blizzard's own words (Warcraft III: Reforged patch notes 2.0.3,
+  2025-07-17, on the same widening-channel family): "The area of effect parameter controls the
+  initial width of the Breath, while the **final area of effect controls the radius at the tail end
+  of the spell**." So the wave starts at `aare` and widens to `Ucs4` by the end of `Ucs3`.
+- Direction: Hive "Making Carrion Swarm an air attack" (thread 172936) describes the shape from the
+  mapping side ("`Change 700 for the distance the swarm will "fly"`"; the trigger builds the angle
+  from the caster to the target point), and Hive "Need a spell that uses MissileArt and targets a
+  point" (thread 251939, aple): "Shockwave and Carrion Swarm are 'Wave' spells ... they just send
+  something out that **travels as long as it can in the direction of the target point**."
+- A wave ordered onto the caster's **own** point: Hive "Spell that not required turning" (thread
+  301397, -Manuel-, 2017-12-06) is a mapper debugging exactly this shape: a dummy moved with
+  `SetUnitPosition` and then ordered to `carrionswarm` "always throws it the current facing". The
+  map relies on the same reading at four of its six sites (`y0t` :77797-:77800, `LXt`
+  :19368-:19376 and their two siblings): it creates the dummy with `GetUnitFacing(attacker)` and
+  then orders the wave at the dummy's own location. (A contrary report exists for a *portrait* cast -
+  Hive 227832, "the angle is null, the angle will be set to 0, hence east" - which is a different
+  path: the portrait sends no point at all.) The port takes the facing, which the script itself
+  wrote, and records the disagreement here rather than hiding it.
+- What the port takes: a corridor from the caster toward the ordered point (or along the caster's
+  facing when that point is its own location), `Ucs3` long, its radius growing linearly from `aare`
+  to `Ucs4`; every body whose centre is inside takes `Ucs1` once, and the total is bounded by
+  `Ucs2` (a wave that would exceed the bound is refused: what the engine does when the bound bites
+  is not registered, and no map row's bound can bite).
+- What it does **not** claim: the wave's travel time (the hits land with the cast, so a body that
+  walks into the corridor afterwards is not hit), the engine's per-tick sweep, and a body whose
+  position the port holds only abstractly. The map's damage numbers are far above every lane body's
+  own life, so the difference between "once, at the cast" and "once, as the wave arrives" is a
+  timing residual rather than a term that changes a sampled number.

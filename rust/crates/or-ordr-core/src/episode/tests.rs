@@ -771,9 +771,16 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // to `IssueTargetOrder(Mo,"innerfire",u)` (`:12079`) on an `Ainf` row the port refuses at the
     // order, and `h0CB` (`vFo` :73681), whose dash machine ends by killing the body it moved
     // (`KillUnit` of a world unit) - a death the port has no army path for.
+    // FOUNDATION checkpoint 40: the wave's damage is modelled, so two machines that used to stop on
+    // `carrionswarm damage` now reach the cast's own range check on this lane - `h01J` (`JEt`
+    // :16795) 75 and `h023` (`mko` :61087) 109 of the 600 ticks. The distance is the port's own
+    // presentation: a body stands at its lane station while the row it attacks is drawn at
+    // `pos_at(row.position)`, which can be farther apart than the `AUcs` cast's 1700 units.
     let expected: std::collections::BTreeMap<(String, String), u64> = [
         (("h0AD".to_owned(), "IssueTargetOrder innerfire on an ability the port does not model".to_owned()), 45),
         (("h0CB".to_owned(), "KillUnit of a world unit".to_owned()), 290),
+        (("h01J".to_owned(), "carrionswarm out of range".to_owned()), 75),
+        (("h023".to_owned(), "carrionswarm out of range".to_owned()), 109),
     ]
     .into_iter()
     .collect();
@@ -812,12 +819,16 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // adds the three of its six that start a timer here - `H092`/`H094` (the buff count) and
     // `h0CI` (the `A0H9` armour-aura write) - for 118 of the 200; `h03N` (the `A0GN` write),
     // `h09O` (the text tags) and `H0AA` (`UNIT_TYPE_SAPPER`) run no timer on this lane.
+    // Checkpoint 40 adds the two of its five that start a timer here - `h02M` (`sLt` :69630) and
+    // `h03R` (`OJF` :22481), the bolts whose damage now lands - for 120 of the 213; `h04C` (a
+    // firebolt) and the two wave handlers run no timer on this lane, and `h01J`/`h023` dispatch but
+    // roll back on the cast's range (see the rollback pin above).
     assert_eq!(
         with_timers,
         [
             "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H092", "H094", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AE",
             "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
-            "h01T", "h01X", "h01Y", "h02E", "h02F", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03S", "h03V", "h043",
+            "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
             "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
             "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
             "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CB",
@@ -855,7 +866,9 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // `h03X` a `Bslo` slow (0.3) and `h057` an unnamed stun beside a `B03P` frost armour, for 91
     // of the 194 (`h09N`, `h05E` and `h0CB` land no buff on this lane). Checkpoint 38 adds three
     // more - `H092` (a stun plus its own `B042` frost armour and `Bslo` slow), `H094` and `h0CI`
-    // (unnamed stuns) - for 94 of the 200.
+    // (unnamed stuns) - for 94 of the 200. Checkpoint 40 adds three: `h02M` and `h03R` reach the
+    // unnamed stun their `AHtb` bolt lands now that the bolt's damage is modelled, and `h04C` a
+    // `B064` bloodlust (0.45) from the machine's own `Ablo` cast - for 97 of the 213.
     assert_eq!(
         with_buffs,
         [
@@ -901,6 +914,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h02E", stun.clone()),
             ("h02F", stun.clone()),
             ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
+            ("h02M", stun.clone()),
             ("h02O", stun.clone()),
             ("h02S", stun.clone()),
             ("h02W", stun.clone()),
@@ -912,6 +926,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
             ("h03L", stun.clone()),
             ("h03O", stun.clone()),
+            ("h03R", stun.clone()),
             ("h03V", stun.clone()),
             ("h03X", "Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
             ("h03Y", stun.clone()),
@@ -919,6 +934,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h041", stun.clone()),
             ("h047", stun.clone()),
             ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h04C", "B064:Bloodlust { attack_speed: 0.45 }".to_owned()),
             ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
             ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
