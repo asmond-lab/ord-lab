@@ -39,7 +39,11 @@
 //! 5. **Trajectory.** The labelled action is taken when it is legal (teacher forcing, which is what
 //!    makes the run's gold flow follow the clearer's), otherwise the policy's argmax is taken so the
 //!    episode keeps moving. Only `advance` plays a round, so a state that repeats twice without
-//!    changing forces `advance` -- the same failure mode `reinforce::rollout_argmax` documents.
+//!    changing forces `advance` outright -- the same failure mode `reinforce::rollout_argmax`
+//!    documents. The forcing is unconditional rather than a tie-break: a learned preference for an
+//!    action that leaves every tracked field untouched (`story_attack`, `move:*`, `stop:*`) would
+//!    otherwise sit in round 1 for the whole decision budget, and round 1 is where no corpus order
+//!    is legal yet.
 //!
 //! # What a BC checkpoint is not
 //!
@@ -192,6 +196,25 @@ impl RoundBucket {
     pub fn rank_of(&self, order: &str) -> Option<usize> {
         self.ranked.iter().position(|(raw, _)| raw == order)
     }
+
+    /// True when at least one order this bucket issued maps to a simulator action. A bucket that
+    /// holds none cannot label a decision no matter what is legal.
+    pub fn holds_mapped_order(&self, map: &OrderMap) -> bool {
+        self.ranked
+            .iter()
+            .any(|(order, _count)| map.lookup(order).is_some())
+    }
+}
+
+/// Where a decision's bucket came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BucketSource {
+    /// The round the decision was played in.
+    Round,
+    /// A recorded round within `bucket_window` of it.
+    Neighbour,
+    /// No recorded round was near enough: the corpus-wide bucket answered.
+    Corpus,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -308,11 +331,31 @@ impl TimelineBuckets {
     /// The bucket the trainer should use for a round: the round itself, else its neighbourhood, else
     /// the corpus-wide bucket.
     pub fn target_bucket(&self, round: u32, window: u32) -> Option<&RoundBucket> {
-        match self.at(round, window) {
-            Some(bucket) => Some(bucket),
-            None if !self.global.is_empty() => Some(&self.global),
-            None => None,
+        self.resolve_bucket(round, window)
+            .map(|(bucket, _source)| bucket)
+    }
+
+    /// [`Self::target_bucket`] with where the bucket came from, so a report can say whether a
+    /// decision was labelled from its own round, from a neighbouring round, or from the corpus.
+    pub fn resolve_bucket(&self, round: u32, window: u32) -> Option<(&RoundBucket, BucketSource)> {
+        if let Some(bucket) = self.buckets.get(&round) {
+            return Some((bucket, BucketSource::Round));
         }
+        for distance in 1..=window {
+            if let Some(bucket) = round
+                .checked_sub(distance)
+                .and_then(|candidate| self.buckets.get(&candidate))
+            {
+                return Some((bucket, BucketSource::Neighbour));
+            }
+            if let Some(bucket) = round
+                .checked_add(distance)
+                .and_then(|candidate| self.buckets.get(&candidate))
+            {
+                return Some((bucket, BucketSource::Neighbour));
+            }
+        }
+        (!self.global.is_empty()).then_some((&self.global, BucketSource::Corpus))
     }
 
     /// Orders the map has an action for, with how often the corpus issued them.
@@ -353,6 +396,32 @@ impl TimelineBuckets {
 /// tests and maps `h06B` to `buy_h0aw`, which is not the action that buys `h06B`. A caller may extend
 /// or override any entry (`--order-map`), which is how an unmapped rawcode a first run reports gets
 /// covered without a rebuild.
+///
+/// # What is deliberately not in the table
+///
+/// `H0AO`, `H0AP`, `H0AQ`, `H0AR`, `H0AS`, `H0AT` and `H0AU` are the seven mission tickets the 미션
+/// shop `h07A` sells, and they stay unmapped on purpose. The evidence, so nobody "fixes" them into a
+/// shop row later:
+///
+/// * `war3map.w3u` `h07A` carries `useu` (units sold) `H0AS,H0AU,H0AP,H0AR,H0AT,H0AO,H0AQ` --
+///   exactly these seven -- and `war3map.wts` names them 미션 - 바제스 처치 (`H0AO` :14093), 거프
+///   저지 (`H0AP` :14068), 폭군 와포루 처치 (`H0AQ` :14050), 피카 처치 (`H0AR` :14032), 그림자를
+///   흡수한 모리아 처치 (`H0AS` :14007), 클리크 제압 (`H0AT` :13982) and 깅 제압 (`H0AU` :13957).
+/// * Each is registered as a sold unit: `call Kdt(13,$4830414f,pNt)` :83358 and the six lines above
+///   it (:83352-:83357) bind `H0AU`/`H0AT`/`H0AQ`/`H0AP`/`H0AO`/`H0AR`/`H0AS`, and the handler
+///   (e.g. `pNt=function jZo` :80637, body :55781-:55788) hides and kills the ticket and calls `YZo`.
+/// * `YZo` :8561-:8614 is the mission body: it creates the target unit for `Player(6)` at the centre
+///   of the buyer's lane rect (`cJ[mZo]`), arms a 60 s deadline (`TimerStart(Gg[uZo],60.,false,ql)`)
+///   and a 0.5 s ticker, and the tips carry the payout -- `H0AO` 3000 gold + 3 lumber + one select
+///   wisp, `H0AU` 1500 gold + 2 lumber, both one-shot ("|cffFF0000[단발미션]|r").
+/// * `ugol` on all seven is 0 in `war3map.w3u`, so the ticket itself is free.
+///
+/// A purchase is therefore a real, free, one-shot *mission* command -- spawn a boss into your own
+/// lane, kill it inside 60 s for gold and lumber -- and the simulator has no action family for it
+/// (its `quest:*` rows are fail-closed in the autonomous mask, `env.rs::build_mask_with`, and no row
+/// names a mission purchase). Mapping them onto `buy_h06f`-shaped rows would invent a mechanic that
+/// pays a clear-rate number the map does not; they stay unmapped, and a run reports them as
+/// `unmapped_orders` (216 of the committed corpus's 10,111 orders, 2.1%).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderMap {
     entries: BTreeMap<String, String>,
@@ -425,6 +494,22 @@ impl OrderMap {
         self.entries.is_empty()
     }
 
+    /// True when some replay order could name this action token: an explicit entry produces it, or
+    /// it has the `research:<id>` shape [`Self::lookup`] builds for any research rawcode.
+    pub fn action_is_reachable(&self, action: &str) -> bool {
+        if self.entries.values().any(|mapped| mapped == action) {
+            return true;
+        }
+        let Some(id) = action.strip_prefix("research:") else {
+            return false;
+        };
+        let bytes = id.as_bytes();
+        bytes.len() == 4
+            && bytes[0] == b'R'
+            && bytes[1].is_ascii_digit()
+            && bytes[2..].iter().all(|byte| byte.is_ascii_alphanumeric())
+    }
+
     /// The action for one rawcode: an exact entry, then a case-insensitive one, then the research
     /// shape (`R` + a digit + two alphanumerics -> `research:<id>`, which is how every research token
     /// is spelled: the map's ids are `R000`, `R00H`, `R004` and so on). A hero-ability order such as
@@ -494,6 +579,93 @@ impl Default for BcConfig {
     }
 }
 
+/// Why a decision went unlabelled, counted per epoch.
+///
+/// The stages are the ones a decision actually passes through in [`train_bc`], so the counters are
+/// mutually exclusive on the way in and exhaustive on the way out: every `unlabelled` decision lands
+/// in exactly one of the three drop rows, and within `mapped_but_illegal_now` in exactly one of the
+/// two legality rows. A run therefore names its own bottleneck instead of leaving a 1.4% label rate
+/// to guesswork:
+///
+/// * every drop in `bucket_without_mapped_order` is a **corpus/table** gap (the round's orders have
+///   no action, so `--order-map` or a new action family is the fix);
+/// * every drop in `mapped_but_illegal_now_without_any_mapped_legal` is a **state** gap (the bucket
+///   named actions the simulator could afford and the state offered none of them, which is the
+///   economy, stock or gate side);
+/// * every drop in `mapped_but_illegal_now_with_other_mapped_legal` is a **timing** gap (the state
+///   offered a mapped action, just not one this round's bucket ranks), and
+///   `corpus_bucket_would_have_labelled` measures how many of the drops widening the source would
+///   recover.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct LabelDropReport {
+    /// Decisions with no bucket at all. The corpus-wide bucket is non-empty whenever the corpus is,
+    /// so this stays zero unless the corpus drained; it is counted so that a future change to the
+    /// fallback cannot hide behind the other rows.
+    pub no_bucket: usize,
+    /// Decisions whose bucket held orders but not one of them maps to a simulator action: an
+    /// `unmapped_order` drop.
+    pub bucket_without_mapped_order: usize,
+    /// Decisions whose bucket held mapped orders but none of their tokens was legal at the decision:
+    /// a `mapped_but_illegal_now` drop.
+    pub mapped_but_illegal_now: usize,
+    /// Of [`Self::mapped_but_illegal_now`], the decisions where the legal set did offer a mapped
+    /// action (so the state was buyable, but not this round's order): a timing drop.
+    pub mapped_but_illegal_now_with_other_mapped_legal: usize,
+    /// Of [`Self::mapped_but_illegal_now`], the decisions where the legal set offered no mapped
+    /// action at all (only `advance`/`noop`-shaped rows): a state drop.
+    pub mapped_but_illegal_now_without_any_mapped_legal: usize,
+    /// Decisions whose bucket was the round's own (`BucketSource::Round`).
+    pub bucket_round: usize,
+    /// Decisions whose bucket was a neighbouring round (`BucketSource::Neighbour`).
+    pub bucket_neighbour: usize,
+    /// Decisions whose bucket was the corpus-wide one (`BucketSource::Corpus`).
+    pub bucket_corpus: usize,
+    /// Decisions the round's bucket could not label while the corpus-wide bucket could have: the
+    /// measured size of the timing window, and what falling back to the corpus would recover.
+    pub corpus_bucket_would_have_labelled: usize,
+    /// Unlabelled decisions per round, so a run shows where in the map the drops sit.
+    pub unlabelled_by_round: BTreeMap<u32, usize>,
+}
+
+impl LabelDropReport {
+    /// Every decision that reached the label stage without a label.
+    pub fn dropped(&self) -> usize {
+        self.no_bucket + self.bucket_without_mapped_order + self.mapped_but_illegal_now
+    }
+}
+
+/// Classify one unlabelled decision and count it.
+fn count_drop(
+    drops: &mut LabelDropReport,
+    dataset: &TimelineBuckets,
+    resolved: Option<(&RoundBucket, BucketSource)>,
+    map: &OrderMap,
+    legal: &[ActionId],
+    round: u32,
+) {
+    *drops.unlabelled_by_round.entry(round).or_insert(0) += 1;
+    let Some((bucket, source)) = resolved else {
+        drops.no_bucket += 1;
+        return;
+    };
+    if !bucket.holds_mapped_order(map) {
+        drops.bucket_without_mapped_order += 1;
+        return;
+    }
+    drops.mapped_but_illegal_now += 1;
+    if legal
+        .iter()
+        .any(|action| map.action_is_reachable(action.as_str()))
+    {
+        drops.mapped_but_illegal_now_with_other_mapped_legal += 1;
+    } else {
+        drops.mapped_but_illegal_now_without_any_mapped_legal += 1;
+    }
+    if source != BucketSource::Corpus && label_index(&dataset.global, map, legal).is_some() {
+        drops.corpus_bucket_would_have_labelled += 1;
+    }
+}
+
 /// One epoch's numbers: the cross-entropy the run is minimising, and how much of it was labelable.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BcEpochReport {
@@ -516,6 +688,8 @@ pub struct BcEpochReport {
     pub accuracy: f64,
     /// `|w|` at the end of the epoch.
     pub param_l2: f64,
+    /// Why the unlabelled decisions were unlabelled, by stage.
+    pub label_drops: LabelDropReport,
 }
 
 /// A whole BC run.
@@ -610,6 +784,7 @@ where
         let mut nll_total = 0.0f64;
         let mut probability_total = 0.0f64;
         let mut hits = 0usize;
+        let mut drops = LabelDropReport::default();
 
         for seed in &config.seeds {
             let mut sim = make_sim(*seed);
@@ -634,9 +809,25 @@ where
                     .collect();
                 let (scores, probabilities) = policy.probabilities(&phis)?;
 
-                let label = dataset
-                    .target_bucket(round, config.bucket_window)
-                    .and_then(|bucket| label_index(bucket, &config.order_map, &legal));
+                let resolved = dataset.resolve_bucket(round, config.bucket_window);
+                match resolved {
+                    Some((_, BucketSource::Round)) => drops.bucket_round += 1,
+                    Some((_, BucketSource::Neighbour)) => drops.bucket_neighbour += 1,
+                    Some((_, BucketSource::Corpus)) => drops.bucket_corpus += 1,
+                    None => {}
+                }
+                let label = resolved
+                    .and_then(|(bucket, _source)| label_index(bucket, &config.order_map, &legal));
+                if label.is_none() {
+                    count_drop(
+                        &mut drops,
+                        &dataset,
+                        resolved,
+                        &config.order_map,
+                        &legal,
+                        round,
+                    );
+                }
 
                 if let Some(index) = label {
                     let probability = probabilities[index].max(1e-12);
@@ -666,9 +857,12 @@ where
                 }
 
                 // Take the label when it is legal (teacher forcing), else the policy's own argmax so
-                // the trajectory keeps moving. Only `advance` plays a round, so a repeated state
-                // forces it: a stalling label loop would otherwise burn the whole decision budget in
-                // round 1 and teach nothing about the later rounds.
+                // the trajectory keeps moving. Only `advance` plays a round, so a state that repeats
+                // twice without changing forces it -- and forces it outright, not on a score tie:
+                // a learned preference for an action that leaves every observed field untouched
+                // (`story_attack`, `move:*`, `stop:*`, `select_wisp:*`) otherwise spends the whole
+                // decision budget in round 1, where no corpus order is legal, which is exactly what
+                // the first measured run did (4,037 of 4,096 decisions unlabelled, all in round 1).
                 let key = ObservationKey::of(&observation);
                 repeat = if previous_key.as_ref() == Some(&key) {
                     repeat + 1
@@ -677,10 +871,7 @@ where
                 };
                 previous_key = Some(key);
                 let forced = repeat >= 2;
-                let chosen = match label {
-                    Some(index) if !forced => legal[index].clone(),
-                    _ => legal[argmax_with_advance(&scores, &legal)].clone(),
-                };
+                let chosen = legal[choose_action(label, forced, &scores, &legal)].clone();
                 if forced {
                     repeat = 0;
                 }
@@ -728,6 +919,7 @@ where
                 hits as f64 / labelled as f64
             },
             param_l2,
+            label_drops: drops,
         });
     }
 
@@ -767,6 +959,27 @@ fn argmax(scores: &[f64]) -> usize {
     best
 }
 
+/// The index `advance` occupies in the legal list, so a stalled state can force the round to play.
+/// When `advance` is not legal nothing can play it, so the score argmax stands.
+fn advance_index(scores: &[f64], legal: &[ActionId]) -> usize {
+    match legal.iter().position(|action| action.as_str() == "advance") {
+        Some(index) => index,
+        None => argmax(scores),
+    }
+}
+
+/// The action one decision takes: the forced `advance` when the state has repeated twice, else the
+/// teacher-forced label, else the policy's argmax (with a tie broken toward `advance`).
+fn choose_action(label: Option<usize>, forced: bool, scores: &[f64], legal: &[ActionId]) -> usize {
+    if forced {
+        return advance_index(scores, legal);
+    }
+    match label {
+        Some(index) => index,
+        None => argmax_with_advance(scores, legal),
+    }
+}
+
 /// The argmax with a tie broken toward `advance`, the only action that plays a round.
 fn argmax_with_advance(scores: &[f64], legal: &[ActionId]) -> usize {
     let mut best: Option<usize> = None;
@@ -795,8 +1008,15 @@ fn advance_rank(token: &str) -> u8 {
     }
 }
 
-/// The part of an observation a repeated action would have to move. Only these fields are compared,
-/// so two decisions count as "the same state" exactly when nothing a legal action can change moved.
+/// The part of an observation a repeated action would have to move: the economy a purchase moves,
+/// the round clock, and the army/wisp/fusion counters.
+///
+/// Timers (`combat_time`, `on_cooldown`, `pending_casts`) and the story body (`story_stage`,
+/// `story_hp_frac`) are deliberately *not* tracked. They move without opening a single label -- the
+/// corpus never orders `story_attack` or a cast, and no round is played -- so treating them as "the
+/// state moved" disarms the stall guard exactly where it is needed: measured on the committed
+/// corpus, a policy that learned to prefer `story_attack` spent 504 of 512 decisions in round 1,
+/// damaging the story body, and never reached a round where a replay order is legal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ObservationKey {
     round: u32,
@@ -847,6 +1067,18 @@ mod tests {
                     ActionId::from("buy_h06f"),
                     ActionId::from("advance"),
                 ],
+            }
+        }
+
+        /// A simulator fixed at `round` with exactly this legal list: the fixture a drop counter is
+        /// read from.
+        fn with_legal(round: f64, legal: &[&str]) -> Self {
+            Self {
+                observation: Observation {
+                    round,
+                    ..Observation::default()
+                },
+                legal: legal.iter().map(|token| ActionId::from(*token)).collect(),
             }
         }
     }
@@ -901,6 +1133,40 @@ mod tests {
             player: None,
             order_map: OrderMap::simulator(),
         }
+    }
+
+    /// The command time round `round` starts at, on the map's own clock.
+    fn round_start_ms(round: u32) -> u32 {
+        (1..round)
+            .map(|earlier| or_ordr_core::episode::round_seconds(earlier) * 1000)
+            .sum()
+    }
+
+    /// A one-epoch run whose every decision sits at one round, for reading the drop counters.
+    fn drop_run(
+        orders: &[(u32, u8, &str)],
+        round: f64,
+        legal: &[&str],
+    ) -> (BcReport, BcEpochReport) {
+        let timelines = corpus(orders);
+        let config = BcConfig {
+            epochs: 1,
+            learning_rate: 2.0,
+            seeds: vec![2000],
+            max_steps: 16,
+            max_decisions: 4,
+            bucket_window: 2,
+            weight_decay: 0.0,
+            player: None,
+            order_map: OrderMap::simulator(),
+        };
+        let mut policy = LinearSoftmaxPolicy::new();
+        let report = train_bc(&mut policy, &timelines, &config, |_seed| {
+            ScriptSim::with_legal(round, legal)
+        })
+        .expect("BC run");
+        let epoch = report.epochs[0].clone();
+        (report, epoch)
     }
 
     // ---- round bucketing ---------------------------------------------------------------------
@@ -1154,5 +1420,161 @@ mod tests {
         assert_eq!(argmax_with_advance(&scores, &legal), 2);
         let weighted = vec![1.0, 2.0, 0.5];
         assert_eq!(argmax_with_advance(&weighted, &legal), 1);
+    }
+
+    #[test]
+    fn a_repeated_state_forces_advance_even_over_a_label_and_a_higher_score() {
+        let legal = vec![
+            ActionId::from("noop"),
+            ActionId::from("buy_h06f"),
+            ActionId::from("advance"),
+        ];
+        // Forced: `advance` wins outright, so neither a label (index 1) nor a higher score keeps the
+        // episode in a state that has already repeated twice.
+        let scores = vec![0.0, 9.0, 0.0];
+        assert_eq!(choose_action(Some(1), true, &scores, &legal), 2);
+        // Not forced: the label, then the argmax.
+        assert_eq!(choose_action(Some(1), false, &scores, &legal), 1);
+        assert_eq!(choose_action(None, false, &scores, &legal), 1);
+        assert_eq!(choose_action(None, false, &[0.0, 0.0, 0.0], &legal), 2);
+        // With `advance` absent nothing can play the round, so the argmax stands.
+        let no_advance = vec![ActionId::from("noop"), ActionId::from("buy_h06f")];
+        assert_eq!(choose_action(None, true, &[1.0, 4.0], &no_advance), 1);
+        assert_eq!(advance_index(&[1.0, 4.0], &no_advance), 1);
+        assert_eq!(advance_index(&scores, &legal), 2);
+    }
+
+    #[test]
+    fn the_repeat_key_ignores_a_timer_and_the_story_body() {
+        let base = Observation {
+            round: 1.0,
+            ..Observation::default()
+        };
+        // The economy and the clock are what the guard watches.
+        let mut richer = base.clone();
+        richer.gold = 40.0;
+        assert_ne!(ObservationKey::of(&base), ObservationKey::of(&richer));
+        // A timer and a story body moving are not progress the corpus can label, so they must not
+        // keep the round from playing.
+        let mut moved = base.clone();
+        moved.combat_time = 7.5;
+        moved.story_hp_frac = 0.5;
+        moved.story_stage = 3.0;
+        moved.pending_casts = 2.0;
+        assert_eq!(ObservationKey::of(&base), ObservationKey::of(&moved));
+    }
+
+    // ---- label-drop counters -----------------------------------------------------------------
+
+    #[test]
+    fn resolve_bucket_says_where_the_bucket_came_from() {
+        let timelines = corpus(&[(0, 0, "h06F"), (round_start_ms(6), 0, "H0AZ")]);
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let (bucket, source) = buckets.resolve_bucket(1, 2).expect("round bucket");
+        assert_eq!(bucket.round, 1);
+        assert_eq!(source, BucketSource::Round);
+        // Round 2 is unrecorded but round 1 is one step away.
+        let (bucket, source) = buckets.resolve_bucket(2, 2).expect("neighbour bucket");
+        assert_eq!(bucket.round, 1);
+        assert_eq!(source, BucketSource::Neighbour);
+        // Round 60 is past every recorded round: the corpus-wide bucket answers, exactly as
+        // `target_bucket` always did.
+        let (bucket, source) = buckets.resolve_bucket(60, 2).expect("corpus bucket");
+        assert_eq!(bucket.round, 0);
+        assert_eq!(source, BucketSource::Corpus);
+        assert!(std::ptr::eq(
+            bucket,
+            buckets.target_bucket(60, 2).expect("target_bucket agrees")
+        ));
+    }
+
+    #[test]
+    fn a_research_token_counts_as_a_reachable_action() {
+        let map = OrderMap::simulator();
+        assert!(map.action_is_reachable("buy_h06f"));
+        assert!(map.action_is_reachable("buy_rare"));
+        assert!(map.action_is_reachable("research:R000"));
+        assert!(map.action_is_reachable("research:R00H"));
+        assert!(!map.action_is_reachable("research:Rhfc"));
+        assert!(!map.action_is_reachable("advance"));
+        assert!(!map.action_is_reachable("noop"));
+        assert!(!map.action_is_reachable("select_wisp:h06A"));
+    }
+
+    #[test]
+    fn drop_counters_name_a_state_that_offers_nothing_the_corpus_bought() {
+        // The corpus only ever bought `h06F`, and this state can neither afford it nor do anything
+        // but advance: the drop is the state's, not the bucket's.
+        let (report, epoch) = drop_run(&[(0, 0, "h06F")], 2.0, &["noop", "advance"]);
+        let drops = &epoch.label_drops;
+        assert_eq!(epoch.labelled, 0);
+        assert_eq!(drops.bucket_without_mapped_order, 0);
+        assert_eq!(drops.mapped_but_illegal_now, epoch.unlabelled);
+        assert_eq!(
+            drops.mapped_but_illegal_now_without_any_mapped_legal,
+            epoch.unlabelled
+        );
+        assert_eq!(drops.mapped_but_illegal_now_with_other_mapped_legal, 0);
+        // Round 2 is unrecorded, so round 1 answers two rounds away.
+        assert_eq!(drops.bucket_neighbour, epoch.decisions);
+        assert_eq!(drops.corpus_bucket_would_have_labelled, 0);
+        assert_eq!(drops.dropped(), epoch.unlabelled);
+        assert_eq!(report.epochs.len(), 1);
+    }
+
+    #[test]
+    fn drop_counters_name_a_timing_window_that_is_too_narrow() {
+        // Round 40's own bucket holds `H0AZ` only, while the state offers `buy_h06f`: the label
+        // existed in the corpus, in a round this bucket does not rank.
+        let orders = [(0, 0, "h06F"), (round_start_ms(40), 0, "H0AZ")];
+        let (_, epoch) = drop_run(&orders, 40.0, &["noop", "buy_h06f", "advance"]);
+        let drops = &epoch.label_drops;
+        assert_eq!(epoch.labelled, 0);
+        assert_eq!(drops.bucket_round, epoch.decisions);
+        assert_eq!(drops.mapped_but_illegal_now, epoch.unlabelled);
+        assert_eq!(
+            drops.mapped_but_illegal_now_with_other_mapped_legal,
+            epoch.unlabelled
+        );
+        assert_eq!(drops.mapped_but_illegal_now_without_any_mapped_legal, 0);
+        // And the counter says the corpus-wide bucket would have labelled every one of them.
+        assert_eq!(drops.corpus_bucket_would_have_labelled, epoch.unlabelled);
+    }
+
+    #[test]
+    fn drop_counters_name_an_unmapped_bucket() {
+        // Round 40's bucket holds one order the table has no action for, so no legality can save it.
+        let orders = [(0, 0, "h06F"), (round_start_ms(40), 0, "A0IW")];
+        let (_, epoch) = drop_run(&orders, 40.0, &["noop", "buy_h06f", "advance"]);
+        let drops = &epoch.label_drops;
+        assert_eq!(epoch.labelled, 0);
+        assert_eq!(drops.bucket_without_mapped_order, epoch.unlabelled);
+        assert_eq!(drops.mapped_but_illegal_now, 0);
+        assert_eq!(drops.no_bucket, 0);
+        assert_eq!(drops.dropped(), epoch.unlabelled);
+    }
+
+    #[test]
+    fn a_round_the_corpus_never_reached_is_counted_as_the_corpus_bucket() {
+        // Round 60 is outside both the corpus and the window, so the corpus-wide bucket answers and
+        // no round-specific widening is implied.
+        let (_, epoch) = drop_run(&[(0, 0, "h06F")], 60.0, &["noop", "advance"]);
+        let drops = &epoch.label_drops;
+        assert_eq!(drops.bucket_corpus, epoch.decisions);
+        assert_eq!(drops.bucket_round, 0);
+        assert_eq!(drops.bucket_neighbour, 0);
+        assert_eq!(drops.no_bucket, 0, "the corpus bucket always exists");
+        assert_eq!(drops.corpus_bucket_would_have_labelled, 0);
+    }
+
+    #[test]
+    fn a_labelled_decision_is_not_counted_as_a_drop() {
+        let (_, epoch) = drop_run(&[(0, 0, "h06F")], 1.0, &["noop", "buy_h06f", "advance"]);
+        assert_eq!(epoch.labelled, epoch.decisions);
+        assert_eq!(epoch.unlabelled, 0);
+        let drops = &epoch.label_drops;
+        assert_eq!(drops.dropped(), 0);
+        assert_eq!(drops.bucket_round, epoch.decisions);
+        assert!(drops.unlabelled_by_round.is_empty());
     }
 }

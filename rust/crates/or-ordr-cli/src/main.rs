@@ -3764,6 +3764,25 @@ fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>> {
             epoch.clears,
             epoch.param_l2
         );
+        // Why the unlabelled decisions were unlabelled: without this a 1.4% label rate cannot be
+        // attributed to the corpus, the round buckets, or the state the simulator offered.
+        let drops = &epoch.label_drops;
+        if drops.dropped() > 0 {
+            println!(
+                "  label drops: no_bucket={} bucket_without_mapped_order={} mapped_but_illegal_now={} \
+                 (other_mapped_legal={} none_mapped_legal={}) buckets(round/neighbour/corpus)={}/{}/{} \
+                 corpus_bucket_would_have_labelled={}",
+                drops.no_bucket,
+                drops.bucket_without_mapped_order,
+                drops.mapped_but_illegal_now,
+                drops.mapped_but_illegal_now_with_other_mapped_legal,
+                drops.mapped_but_illegal_now_without_any_mapped_legal,
+                drops.bucket_round,
+                drops.bucket_neighbour,
+                drops.bucket_corpus,
+                drops.corpus_bucket_would_have_labelled
+            );
+        }
     }
     std::fs::write(out, policy.to_json()?)?;
     println!(
