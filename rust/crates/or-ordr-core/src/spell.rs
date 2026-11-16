@@ -7466,7 +7466,7 @@ mod tests {
             .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(0.0), Value::Real(0.0), Value::Real(0.0)])
             .expect("a kit of castable rows is the checkpoint-17 admission");
         for order in ["carrionswarm", "thunderbolt"] {
-            match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from(order)), target.clone()]) {
+            match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from(order)), Value::Null]) {
                 Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{order}: {why}"),
                 other => panic!("{order} under the checkpoint-31 caps: {other:?}"),
             }
