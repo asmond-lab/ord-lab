@@ -355,21 +355,30 @@ impl MapData {
     }
 
     /// `episode.make_attacker(raw)` under the frozen oracle's weapon policy.
+    ///
+    /// This is the compat reading: an absent `ua1b`/`ua1r` keeps the `UA1B_MISSING`/`UA1R_MISSING`
+    /// sentinel, exactly as the frozen golden recorded it. A run on the live simulator resolves
+    /// those fields through the unit's `w3u` parent instead ([`Self::make_attacker_with`],
+    /// [`WeaponPolicy::ParentChain`]), which is what the engine does; `EpisodeState::make_unit`
+    /// picks between the two by profile.
     pub fn make_attacker(&self, raw: &str) -> Result<Attacker, EpisodeError> {
+        self.make_attacker_with(raw, WeaponPolicy::PythonCompat)
+    }
+
+    /// `episode.make_attacker(raw)` under an explicit weapon policy.
+    pub fn make_attacker_with(
+        &self,
+        raw: &str,
+        policy: WeaponPolicy,
+    ) -> Result<Attacker, EpisodeError> {
         let index = *self
             .entry_index
             .get(raw)
             .ok_or_else(|| EpisodeError::UnknownUnit(raw.to_owned()))?;
         let entry = &self.entries[index];
         let mut missing = self.missing.lock().expect("missing registry");
-        let mut attacker = Attacker::from_entry(
-            raw,
-            entry,
-            &self.base,
-            WeaponPolicy::PythonCompat,
-            &mut missing,
-        )
-        .map_err(|e| EpisodeError::Unit(e.to_string()))?;
+        let mut attacker = Attacker::from_entry(raw, entry, &self.base, policy, &mut missing)
+            .map_err(|e| EpisodeError::Unit(e.to_string()))?;
         attacker.hero = self.hero_stats(raw);
         Ok(attacker)
     }

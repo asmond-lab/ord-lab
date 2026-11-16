@@ -855,6 +855,13 @@ impl RoundCombat {
                 // bit-identical.
                 let mut damage_taken = 0.0;
                 let armed = state.config.profile == "autonomous";
+                // FOUNDATION 2026-11-17: the armour constant every proc/ rider reduces with. The
+                // map's `DefenseArmor` (0.02) for a policy run, the stock 0.06 for compat.
+                let proc_k = if armed {
+                    map.misc.defense_armor()
+                } else {
+                    crate::misc::STOCK_DEFENSE_ARMOR
+                };
                 if armed {
                     for (_, extent, radius) in &self.aura_extents {
                         if ds[target] <= *radius {
@@ -970,7 +977,7 @@ impl RoundCombat {
                                 continue;
                             }
                             *hits.entry(index).or_insert(0.0) +=
-                                proc_amount(damage, row.armor, Some("DAMAGE_TYPE_UNIVERSAL"));
+                                proc_amount_with(damage, row.armor, Some("DAMAGE_TYPE_UNIVERSAL"), proc_k);
                         }
                     }
                 }
@@ -989,7 +996,7 @@ impl RoundCombat {
                                     continue;
                                 }
                                 *hits.entry(index).or_insert(0.0) +=
-                                    proc_amount(damage, row.armor, Some("DAMAGE_TYPE_UNIVERSAL"));
+                                    proc_amount_with(damage, row.armor, Some("DAMAGE_TYPE_UNIVERSAL"), proc_k);
                             }
                         }
                     }
@@ -1011,10 +1018,11 @@ impl RoundCombat {
                                 .collect();
                             let factor = rolled_factor(skill.lo, skill.hi, &mut state.shared);
                             for (index, armor) in inside.iter().zip(armors) {
-                                *hits.entry(*index).or_insert(0.0) += proc_amount(
+                                *hits.entry(*index).or_insert(0.0) += proc_amount_with(
                                     skill.damage * factor + skill.flat,
                                     armor,
                                     skill.damage_type.as_deref(),
+                                    proc_k,
                                 );
                             }
                         } else if skill.radius != 0.0 {
@@ -1025,20 +1033,22 @@ impl RoundCombat {
                                 }
                                 if skill.secondary == 0.0 {
                                     *hits.entry(index).or_insert(0.0) +=
-                                        proc_combat_damage(&skill, row.armor, &mut state.shared);
+                                        proc_combat_damage(&skill, row.armor, &mut state.shared, proc_k);
                                 } else if index == target {
                                     *hits.entry(index).or_insert(0.0) +=
-                                        proc_combat_damage(&skill, row.armor, &mut state.shared)
-                                            + proc_amount(
+                                        proc_combat_damage(&skill, row.armor, &mut state.shared, proc_k)
+                                            + proc_amount_with(
                                                 skill.secondary,
                                                 row.armor,
                                                 skill.secondary_type.as_deref(),
+                                                proc_k,
                                             );
                                 } else {
-                                    *hits.entry(index).or_insert(0.0) += proc_amount(
+                                    *hits.entry(index).or_insert(0.0) += proc_amount_with(
                                         skill.secondary,
                                         row.armor,
                                         skill.secondary_type.as_deref(),
+                                        proc_k,
                                     );
                                 }
                             }
@@ -1047,6 +1057,7 @@ impl RoundCombat {
                                 &skill,
                                 state.line[target].armor,
                                 &mut state.shared,
+                                proc_k,
                             );
                         }
                         // `Vqt` `:31653` pays `UNIT_STATE_LIFE * .01 * 2.5` when the target carries one
@@ -1233,8 +1244,19 @@ impl RoundCombat {
                     };
                     if let Some(skill) = skill {
                         if state.rng.random() < skill.chance {
-                            let proc =
-                                proc_combat_damage(&skill, state.story_armor, &mut state.shared);
+                            // FOUNDATION 2026-11-17: a story proc reduces with the same constant
+                            // the stage hit above uses.
+                            let proc_k = if state.config.profile == "autonomous" {
+                                map.misc.defense_armor()
+                            } else {
+                                crate::misc::STOCK_DEFENSE_ARMOR
+                            };
+                            let proc = proc_combat_damage(
+                                &skill,
+                                state.story_armor,
+                                &mut state.shared,
+                                proc_k,
+                            );
                             self.spell_stage_damaged(state, Some(army_index), proc, now);
                             state.damage_story_at(proc, IncomingAttack::Magic, now);
                         }
@@ -1369,20 +1391,51 @@ pub(crate) fn boss_reward(boss: &str) -> Option<(i64, i64, Option<&'static str>)
 }
 
 pub(crate) fn proc_amount(amount: f64, armor: f64, damage_type: Option<&str>) -> f64 {
+    proc_amount_with(
+        amount,
+        armor,
+        damage_type,
+        crate::misc::STOCK_DEFENSE_ARMOR,
+    )
+}
+
+/// [`proc_amount`] with an explicit `DefenseArmor` constant.
+///
+/// The map's `war3mapMisc.txt` sets `DefenseArmor=0.02`, and the direct lane hit already reduces
+/// with that constant ([`crate::misc::armor_multiplier_with`]). A policy run reduces a proc with
+/// it too (FOUNDATION 2026-11-17): the engine's armour reduction is one rule whatever deals the
+/// damage, so the stock 0.06 here was the port's own reading, not the map's. `compat` keeps the
+/// stock constant to stay bit-identical to the frozen oracle.
+pub(crate) fn proc_amount_with(
+    amount: f64,
+    armor: f64,
+    damage_type: Option<&str>,
+    k: f64,
+) -> f64 {
     let reduces = damage_type.is_none()
         || damage_type == Some("DAMAGE_TYPE_NORMAL")
         || damage_type == Some("DAMAGE_TYPE_ENHANCED");
     amount
         * if reduces {
-            armor_multiplier(armor)
+            crate::misc::armor_multiplier_with(armor, k)
         } else {
             1.0
         }
 }
 
-pub(crate) fn proc_combat_damage(skill: &ProcSkill, armor: f64, shared: &mut SharedOi) -> f64 {
+pub(crate) fn proc_combat_damage(
+    skill: &ProcSkill,
+    armor: f64,
+    shared: &mut SharedOi,
+    k: f64,
+) -> f64 {
     let factor = rolled_factor(skill.lo, skill.hi, shared);
-    proc_amount(skill.damage * factor, armor, skill.damage_type.as_deref())
+    proc_amount_with(
+        skill.damage * factor,
+        armor,
+        skill.damage_type.as_deref(),
+        k,
+    )
 }
 
 /// `env._advance_end`: round increment then income for the next round.
