@@ -91,6 +91,10 @@ pub struct MapData {
     /// FOUNDATION checkpoint 31: the `AOae` rows that may sit on a script dummy as an aura
     /// (`spell_dummy_auras`): an enemy movement slow, by id.
     pub dummy_auras: BTreeMap<i32, crate::spell::AuraSpec>,
+    /// The map's own walk grid (`war3map.wpm` over the `war3map.w3e` origin, `crate::pathing`), or
+    /// `None` when either member file cannot be read. Routed walks read it; a missing grid leaves
+    /// every walk on the straight legs it had before, so a partial unpack still runs.
+    pub pathing: Option<crate::pathing::PathGrid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -335,6 +339,7 @@ impl MapData {
             order_only_kits,
             noop_kits,
             order_only_rows,
+            pathing: crate::pathing::PathGrid::load(unpack).ok(),
         })
     }
 
@@ -352,6 +357,11 @@ impl MapData {
             Ok(data) => Ok(data),
             Err(error) => Err(error.clone()),
         }
+    }
+
+    /// The map's own walk grid, when `war3map.wpm` and `war3map.w3e` both parsed.
+    pub fn pathing(&self) -> Option<&crate::pathing::PathGrid> {
+        self.pathing.as_ref()
     }
 
     /// `episode.make_attacker(raw)` under the frozen oracle's weapon policy.

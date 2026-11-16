@@ -73,10 +73,24 @@
 //! # What this module deliberately does not claim
 //!
 //! The *path search* below is this simulator's deterministic choice over map walkability (breadth
-//! first over 8-connected walkable cells, ties broken by scan order). Warcraft III's own
-//! repath, collision and unit-crowding behaviour is not modelled and no claim is made about it: no
-//! public source describes those algorithms completely. Terrain height, layer and ramp traversal are
-//! not modelled either, and the file above says why: the map has no ramp tilepoint to traverse.
+//! first over walkable cells, ties broken by scan order). Warcraft III's own repath, collision and
+//! unit-crowding behaviour is not modelled and no claim is made about it: no public source describes
+//! those algorithms completely. Terrain height, layer and ramp traversal are not modelled either,
+//! and the file above says why: the map has no ramp tilepoint to traverse.
+//!
+//! # Two searches, and why they differ
+//!
+//! [`PathGrid::path_cells`] is the *reachability probe*: 8-connected, diagonal steps allowed even
+//! when both shared orthogonal neighbours are blocked. Its numbers are the census this module's
+//! documentation quotes (69 cells `lc`->`Sc`, 41 `hc`->`Oc`) and the component test labels
+//! components 4-connected independently, so the probe stays exactly as measured.
+//!
+//! [`PathGrid::walk_route`] is the *walk a unit takes*, and it refuses that diagonal: a diagonal
+//! step between two walkable cells whose shared orthogonal neighbours are both blocked passes
+//! through the one point where the two blockers meet, which no body with a radius can occupy. The
+//! chain is then straightened into world waypoints (each straight piece is re-checked against the
+//! grid, corner cells included), because a unit walks corners, not a staircase of cell centres.
+//! Both rules are this simulator's choice; only the walk-ok flags they read are map data.
 //!
 //! [`Cite`]: crate::cite::Cite
 use std::collections::VecDeque;
@@ -92,6 +106,8 @@ pub const W3E_FILE: &str = "war3map.w3e";
 pub const WPM_HEADER_BYTES: usize = 16;
 /// One pathing cell covers `128 / 4` world units.
 pub const CELL_UNITS: f64 = 32.0;
+/// How many cells ahead of a corner the straightener looks for a longer straight walk.
+pub const STRAIGHTEN_LOOKAHEAD: usize = 64;
 /// `0x02` set means the cell cannot be walked.
 pub const NO_WALK: u8 = 0x02;
 /// Bytes per `war3map.w3e` tilepoint: two `short`s, three `byte`s.
@@ -501,7 +517,7 @@ impl PathGrid {
             .count()
     }
 
-    fn neighbours(&self, col: u32, row: u32) -> Vec<(u32, u32)> {
+    fn neighbours_with(&self, col: u32, row: u32, corner_safe: bool) -> Vec<(u32, u32)> {
         let mut out = Vec::with_capacity(8);
         for (dc, dr) in [
             (-1i32, 0i32),
@@ -519,23 +535,33 @@ impl PathGrid {
                 continue;
             }
             let (nc, nr) = (nc as u32, nr as u32);
-            if self.walkable_cell(nc, nr) {
-                out.push((nc, nr));
+            if !self.walkable_cell(nc, nr) {
+                continue;
             }
+            if corner_safe && dc != 0 && dr != 0 {
+                // Both shared orthogonal neighbours must be walkable: otherwise the diagonal
+                // squeezes through the single point where two blocked cells meet.
+                let side_col = (col as i32 + dc) as u32;
+                let side_row = (row as i32 + dr) as u32;
+                if !self.walkable_cell(side_col, row) || !self.walkable_cell(col, side_row) {
+                    continue;
+                }
+            }
+            out.push((nc, nr));
         }
         out
     }
 
-    /// Breadth-first shortest path in cells between two world points.
+    /// Breadth-first shortest chain between two cells, in the neighbour order above.
     ///
-    /// Returns the cell chain inclusive of both ends, or `None` when either endpoint is off the
-    /// grid or unwalkable, or when the destination is not connected to the source.
-    pub fn path_cells(&self, from: (f64, f64), to: (f64, f64)) -> Option<Vec<(u32, u32)>> {
-        let start = self.cell_of(from.0, from.1)?;
-        let goal = self.cell_of(to.0, to.1)?;
-        if !self.walkable_cell(start.0, start.1) || !self.walkable_cell(goal.0, goal.1) {
-            return None;
-        }
+    /// `corner_safe` is the only difference between the reachability probe and the walk: with it
+    /// set, a diagonal step needs both shared orthogonal neighbours walkable.
+    fn search_cells(
+        &self,
+        start: (u32, u32),
+        goal: (u32, u32),
+        corner_safe: bool,
+    ) -> Option<Vec<(u32, u32)>> {
         if start == goal {
             return Some(vec![start]);
         }
@@ -558,7 +584,7 @@ impl PathGrid {
                 chain.reverse();
                 return Some(chain);
             }
-            for next in self.neighbours(cell.0, cell.1) {
+            for next in self.neighbours_with(cell.0, cell.1, corner_safe) {
                 let slot = index(next);
                 if seen[slot] {
                     continue;
@@ -569,6 +595,95 @@ impl PathGrid {
             }
         }
         None
+    }
+
+    /// Breadth-first shortest path in cells between two world points.
+    ///
+    /// Returns the cell chain inclusive of both ends, or `None` when either endpoint is off the
+    /// grid or unwalkable, or when the destination is not connected to the source.
+    pub fn path_cells(&self, from: (f64, f64), to: (f64, f64)) -> Option<Vec<(u32, u32)>> {
+        let start = self.cell_of(from.0, from.1)?;
+        let goal = self.cell_of(to.0, to.1)?;
+        if !self.walkable_cell(start.0, start.1) || !self.walkable_cell(goal.0, goal.1) {
+            return None;
+        }
+        self.search_cells(start, goal, false)
+    }
+
+    /// The corner-safe cell chain a body walks between two world points.
+    ///
+    /// Same contract as [`PathGrid::path_cells`] (inclusive ends, `None` off the grid, on an
+    /// unwalkable cell or in another walk-ok component), but a diagonal step needs both shared
+    /// orthogonal neighbours walkable, so the chain never slips through a blocked corner.
+    pub fn walk_cells(&self, from: (f64, f64), to: (f64, f64)) -> Option<Vec<(u32, u32)>> {
+        let start = self.cell_of(from.0, from.1)?;
+        let goal = self.cell_of(to.0, to.1)?;
+        if !self.walkable_cell(start.0, start.1) || !self.walkable_cell(goal.0, goal.1) {
+            return None;
+        }
+        self.search_cells(start, goal, true)
+    }
+
+    /// The walk a body takes between two world points: its cell chain and the straightened polyline.
+    ///
+    /// `None` under the same conditions as [`PathGrid::walk_cells`]. The polyline starts at `from`
+    /// and ends at `to` exactly, so a caller can hand it straight to `advance_along`, whose first
+    /// point is the walker's current position.
+    pub fn walk_route(&self, from: (f64, f64), to: (f64, f64)) -> Option<WalkRoute> {
+        let cells = self.walk_cells(from, to)?;
+        let points = self.straighten(from, to, &cells);
+        Some(WalkRoute { cells, points })
+    }
+
+    /// World length of the walk between two points, or `None` when there is no walk.
+    pub fn route_length(&self, from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+        self.walk_route(from, to).map(|route| route.length())
+    }
+
+    /// Collapse a cell chain into the corners a body actually turns at.
+    ///
+    /// From each anchor, the farthest cell within [`STRAIGHTEN_LOOKAHEAD`] whose centre is reachable
+    /// by one straight walk becomes the next waypoint. Every emitted segment is therefore checked
+    /// against the grid ([`PathGrid::line_walkable`]); the last waypoint is `to` itself.
+    fn straighten(&self, from: (f64, f64), to: (f64, f64), cells: &[(u32, u32)]) -> Vec<(f64, f64)> {
+        let mut points = vec![from];
+        let mut at = 0usize;
+        while at + 1 < cells.len() {
+            let limit = (at + STRAIGHTEN_LOOKAHEAD).min(cells.len() - 1);
+            let mut reach = at + 1;
+            for next in (at + 1..=limit).rev() {
+                if self.line_walkable(cells[at], cells[next]) {
+                    reach = next;
+                    break;
+                }
+            }
+            let point = if reach + 1 == cells.len() {
+                to
+            } else {
+                self.centre(cells[reach].0, cells[reach].1)
+            };
+            if points.last() != Some(&point) {
+                points.push(point);
+            }
+            at = reach;
+        }
+        if points.last() != Some(&to) {
+            points.push(to);
+        }
+        points
+    }
+
+    /// `true` when a straight world segment from cell `a`'s centre to cell `b`'s centre crosses only
+    /// walkable cells.
+    ///
+    /// The crossed cells are the exact supercover of the segment: every cell it enters, and - where
+    /// it passes exactly through a shared corner - the two side cells that meet there.
+    pub fn line_walkable(&self, a: (u32, u32), b: (u32, u32)) -> bool {
+        supercover_cells(a, b).into_iter().all(|(col, row)| {
+            col >= 0
+                && row >= 0
+                && self.walkable_cell(col as u32, row as u32)
+        })
     }
 
     /// Total world distance along a cell chain, counting each step's real cell-centre separation.
@@ -584,6 +699,69 @@ impl PathGrid {
             })
             .sum()
     }
+}
+
+/// The walk a routed order takes over the map's walk grid.
+///
+/// The chain is the search's answer; the polyline is that chain with every straight-visible
+/// shortcut taken. Both are this simulator's deterministic choice over the map's walk-ok flags.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WalkRoute {
+    /// Cells the walk passes through, `from`'s cell first and `to`'s cell last.
+    pub cells: Vec<(u32, u32)>,
+    /// World waypoints: `from` first, then the corners the walk turns at, then `to`.
+    pub points: Vec<(f64, f64)>,
+}
+
+impl WalkRoute {
+    /// Total world length of the straightened walk.
+    pub fn length(&self) -> f64 {
+        self.points
+            .windows(2)
+            .map(|pair| {
+                ((pair[0].0 - pair[1].0).powi(2) + (pair[0].1 - pair[1].1).powi(2)).sqrt()
+            })
+            .sum()
+    }
+}
+
+/// Every grid cell a straight segment between two cell centres touches, corners included.
+///
+/// Walked cell by cell: each step advances the column, the row, or both, and a step that advances
+/// both means the segment passed exactly through the corner shared by four cells, so the two side
+/// cells are touched as well. Returned as `i64` because the side cells can fall one outside the
+/// grid at its edge, and the caller rejects those.
+fn supercover_cells(a: (u32, u32), b: (u32, u32)) -> Vec<(i64, i64)> {
+    let (x0, y0) = (i64::from(a.0), i64::from(a.1));
+    let (x1, y1) = (i64::from(b.0), i64::from(b.1));
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let (nx, ny) = (dx.abs(), dy.abs());
+    let (sx, sy) = (dx.signum(), dy.signum());
+    let mut out = Vec::with_capacity((nx + ny) as usize + 1);
+    let (mut x, mut y) = (x0, y0);
+    out.push((x, y));
+    let (mut ix, mut iy) = (0i64, 0i64);
+    while ix < nx || iy < ny {
+        let decision = (1 + 2 * ix) * ny - (1 + 2 * iy) * nx;
+        if decision == 0 {
+            x += sx;
+            y += sy;
+            out.push((x, y));
+            out.push((x - sx, y));
+            out.push((x, y - sy));
+            ix += 1;
+            iy += 1;
+        } else if decision < 0 {
+            x += sx;
+            out.push((x, y));
+            ix += 1;
+        } else {
+            y += sy;
+            out.push((x, y));
+            iy += 1;
+        }
+    }
+    out
 }
 
 /// The citations this module's rules carry.

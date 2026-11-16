@@ -392,9 +392,11 @@ pub enum OrderKind {
     Smart,
 }
 
-/// One army-wide move order. Only the movement component is modelled: a straight polyline from
-/// the army station to the requested world point, walked at the slowest mobile unit's `umvs`.
-/// Combat/acquisition, the patrol return leg and smart's contextual target are not modelled.
+/// One army-wide move order. Only the movement component is modelled: the polyline the map's walk
+/// grid gives from the army station to the requested world point
+/// ([`crate::pathing::PathGrid::walk_route`], or one straight leg where the grid has no route),
+/// walked at the slowest mobile unit's `umvs`. Combat/acquisition, the patrol return leg and smart's
+/// contextual target are not modelled.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArmyOrder {
     pub kind: OrderKind,

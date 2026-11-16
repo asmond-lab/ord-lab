@@ -80,7 +80,7 @@ fn a_round_advances_the_story_stage_through_the_normal_tick() {
     // is the only consumer of its cooldown. One huge hit per tick kills the live stage; hard has
     // no Egghead, so the chain ends at stage 14 after n00B (:29454).
     //
-    // The cited walk (`ordr/portals.py::story_engage_seconds`, 5.30 s at `umvs` 522) is charged
+    // The grid walk (`story::story_route_walk_on`, 5.5984 s at `umvs` 522) is charged
     // per stage and reset on each completion, so the chain needs more than one 35 s round. Rounds
     // are advanced until the chain ends; the loop is bounded so a regression fails loudly.
     let mut state = story_state(Difficulty::Hard);

@@ -256,11 +256,14 @@ episode effect). `hidden` and `move_stop` were re-labelled `EngineApprox` on the
 ### engine-external:w3x-format-wpm
 - URL: https://867380699.github.io/blog/2019/05/09/W3X_Files_Format (fetched 2026-11-15 KST from the ORD LAB box, HTTP 200; the page states "I did document here the current version used by Warcraft III Reforged"; last update 03/02/2020)
 - Verbatim: "Only one of these two file is used for pathing. Old War3 beta versions (<=1.21) use the "war3mapPath.tga". Since beta 1.30, Warcraft 3 uses a new file format instead: "war3map.wpm"."
-- Residual it documents (verbatim, the sentence the Rust catalog carries): "engine pathfinding: the engine routes unit movement over the `war3map.wpm` walk grid with collision and repath, while the port walks a straight polyline between cited rect centres at the slowest `umvs`"
-- What it does NOT establish: the engine's pathfinding algorithm, collision or repath timing. It establishes that walkability is
-  engine input read from `war3map.wpm` (the port parses the same grid in `pathing::PathGrid`), so routing over it is engine
-  runtime. The straight-line travel is an approximation of that runtime, which is what `EngineApprox` means; it is NOT Full.
-- Family: `move_stop` (also the travel residual of `story_portal`, which stays Partial for a map-data reason).
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "engine pathfinding: the engine routes unit movement over the `war3map.wpm` walk grid with collision and repath, while the port routes over the same grid with its own corner-safe search and no collision, and an order whose destination the grid cannot route keeps one straight leg"
+- What it does NOT establish: the engine's pathfinding algorithm, collision radius or repath timing. It establishes that walkability is
+  engine input read from `war3map.wpm` (the port parses the same grid in `pathing::PathGrid` and, since FOUNDATION 2026-11-17, routes
+  army orders and the story walk over it with `walk_route`), so routing over it is engine runtime. What remains approximate is the
+  search itself: the corner-safe breadth-first search, the straightening and the absence of collision are this simulator's choice,
+  which is what `EngineApprox` means; it is NOT Full.
+- Family: `move_stop` (the story walk of `story_portal` is measured on the same grid by `story::story_route_walk_on`; that family
+  stays Partial for a map-data reason, not for this one).
 
 ### engine-external:jassdoc-acquire-range / jassdoc-prop-window (re-used for move_stop)
 - Same URLs and verbatim quotes as the Step43 entries above.
