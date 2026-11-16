@@ -236,8 +236,114 @@ fn the_round_buckets_merge_a_corpus_and_prefer_the_round_itself() {
     );
 }
 
-// ---- the CLI keeps the two doors apart ---------------------------------------------------------
+// ---- why a decision went unlabelled ------------------------------------------------------------
 
+/// A simulator that can afford nothing: its legal set holds only the two rows every state carries,
+/// so the corpus' `h06F` label can never be legal.
+struct PoorSim {
+    observation: Observation,
+    legal: Vec<ActionId>,
+}
+
+impl PoorSim {
+    fn new() -> Self {
+        Self {
+            observation: Observation {
+                round: 1.0,
+                ..Observation::default()
+            },
+            legal: vec![ActionId::from("noop"), ActionId::from("advance")],
+        }
+    }
+}
+
+impl Sim for PoorSim {
+    fn observe(&mut self) -> Observation {
+        self.observation.clone()
+    }
+
+    fn legal_actions(&mut self) -> Vec<ActionId> {
+        self.legal.clone()
+    }
+
+    fn step(&mut self, _action: ActionId) -> StepResult {
+        StepResult {
+            reward: 0.0,
+            done: false,
+            info: StepInfo {
+                accepted: true,
+                won: false,
+                lost: false,
+            },
+        }
+    }
+
+    fn reset(&mut self, _seed: u64) {}
+}
+
+#[test]
+fn the_report_says_why_each_decision_went_unlabelled() {
+    let report = train_bc(
+        &mut LinearSoftmaxPolicy::new(),
+        &corpus(),
+        &config(),
+        |_seed| PoorSim::new(),
+    )
+    .expect("BC run");
+    let epoch = &report.epochs[0];
+    assert_eq!(epoch.labelled, 0, "nothing mappable is ever legal here");
+    let drops = &epoch.label_drops;
+    // Exhaustive: every unlabelled decision lands in exactly one drop row.
+    assert_eq!(drops.dropped(), epoch.unlabelled);
+    assert_eq!(drops.no_bucket, 0, "the corpus bucket always exists");
+    assert_eq!(
+        drops.bucket_without_mapped_order, 0,
+        "round 1's bucket holds `h06F`, which maps"
+    );
+    assert_eq!(drops.mapped_but_illegal_now, epoch.unlabelled);
+    // The state is the culprit here, not the round window: nothing mapped is legal at all.
+    assert_eq!(
+        drops.mapped_but_illegal_now_without_any_mapped_legal,
+        epoch.unlabelled
+    );
+    assert_eq!(drops.mapped_but_illegal_now_with_other_mapped_legal, 0);
+    assert_eq!(drops.corpus_bucket_would_have_labelled, 0);
+    assert_eq!(drops.bucket_round, epoch.decisions);
+
+    // And the same rows are what a run writes into its JSON report.
+    let json = serde_json::to_value(&report).expect("report json");
+    let reported = &json["epochs"][0]["label_drops"];
+    assert_eq!(
+        reported["mapped_but_illegal_now"].as_u64(),
+        Some(epoch.unlabelled as u64)
+    );
+    assert_eq!(
+        reported["mapped_but_illegal_now_without_any_mapped_legal"].as_u64(),
+        Some(epoch.unlabelled as u64)
+    );
+    assert_eq!(reported["no_bucket"].as_u64(), Some(0));
+}
+
+#[test]
+fn the_seven_mission_tickets_stay_unmapped() {
+    // `war3map.w3u` `h07A`'s `useu` row sells these seven, `war3map.wts` names them 미션 - ... and
+    // `YZo` (:8561) spawns the target into the buyer's lane for 60 s. They are a mission family the
+    // simulator has no action for, so no shop row may claim them.
+    let map = OrderMap::simulator();
+    for order in ["H0AO", "H0AP", "H0AQ", "H0AR", "H0AS", "H0AT", "H0AU"] {
+        assert_eq!(
+            map.lookup(order),
+            None,
+            "{order} is a mission purchase, not a shop purchase"
+        );
+        assert!(!map.action_is_reachable(order));
+    }
+    // The shops the mask really gates stay mapped, so the row above is not a blanket refusal.
+    assert_eq!(map.lookup("h06F").as_deref(), Some("buy_h06f"));
+    assert_eq!(map.lookup("H0B0").as_deref(), Some("buy_rare"));
+}
+
+// ---- the CLI keeps the two doors apart ---------------------------------------------------------
 #[test]
 fn the_cli_has_no_bc_door_into_the_pure_train_path() {
     let cli = include_str!("../../or-ordr-cli/src/main.rs");
