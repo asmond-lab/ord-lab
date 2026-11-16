@@ -13,3 +13,16 @@ thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+
+[features]
+# Off by default and never enabled by the CLI or CI: the manual `tests/diagnostic/*` measurements
+# print map facts for a human reader and are all `#[ignore]`d. One opt-in target keeps them out of
+# the default `--all-targets` build while leaving them runnable.
+diagnostic = []
+
+# The 30 manual diagnostics (every one `#[ignore]`d) build as a single target only when the feature
+# is on, instead of as 30 test binaries in `cargo test --workspace`.
+[[test]]
+name = "diagnostic"
+path = "tests/diagnostic/main.rs"
+required-features = ["diagnostic"]

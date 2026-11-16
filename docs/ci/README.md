@@ -103,7 +103,7 @@ always safe; the next run clones again.
 | `replays` | `../replays/nightmare_isekai_clears` | *train-bc only*: the `.w3g` corpus, as a path inside the checkout |
 | `mode` | `isekai` | *train-bc only*: the episode mode the corpus was recorded in. Keep it equal to the mode the clone will be measured in |
 | `bc_epochs` | `4` | *train-bc only*: passes over the replay corpus |
-| `allow_open_gates` | `false` | *train-bc only*: run as a **diagnostic** although the fidelity families are not all full (`--allow-open-gates`). The run then warns loudly, its summary carries `diagnostic_only: true`, and the checkpoint is not promotion evidence. Leave it off unless you know you want a diagnostic |
+| `allow_open_gates` | `false` | *train-bc and train-mlp*: run as a **diagnostic** although the fidelity families are not all full (`--allow-open-gates`). The run then warns loudly, its summary carries `diagnostic_only: true` (and a `train-mlp` checkpoint records the same flag in its provenance), and the checkpoint is not promotion evidence. Leave it off unless you know you want a diagnostic |
 | `device` | `auto` | *train-mlp only*: `auto` uses the RTX 3080 Ti when WGPU answers and falls back to the CPU; `gpu` **refuses** instead of falling back, which is how you prove the GPU is the thing training; `cpu` never probes. The log prints the resolved device and adapter |
 | `mlp_updates` | `50` | *train-mlp only*: PPO updates; each one collects `mlp_episodes_per_update` fresh episodes |
 | `mlp_episodes_per_update` | `4` | *train-mlp only*: episodes rolled out per update (the CPU fan-out width) |
@@ -141,13 +141,18 @@ linear lane: a `train-mlp` checkpoint (`kind: "ordr-mlp-policy-value-v1"`) is re
 expose stay at the CLI defaults — Adam `3e-4`, clip `0.2`, minibatch `64`, value coefficient `0.5`,
 entropy `0.0` — and are changed in `or-ordr-cli` when a run needs different ones.
 
-**The gate.** `train-mlp` runs the same `require_family_gaps` as `train`, in the same order, and it
-has **no bypass**: there is no `--allow-open-gates` on this subcommand (only `train-bc` carries that
-labelled diagnostic bypass). With the fidelity families currently open — `advance`, `story_portal`
-and `trait`, at every difficulty with 이세계 mode off — a `train-mlp` run refuses before its first
-step, exactly as `train` does. The lane therefore sits wired and ready for the checkpoint that
-closes those three families; exercising the GPU before then needs the same labelled bypass added to
-the neural lane in `or-ordr-cli` first.
+**The gate.** `train-mlp` runs the same `require_family_gaps` as `train`, in the same order. With a
+fidelity family open — `advance`, `story_portal` and `trait`, at every difficulty with 이세계 mode
+off — the default run refuses before its first step, exactly as `train` does.
+
+`allow_open_gates` is the one labelled exception, on `train-bc` and on `train-mlp`:
+`--allow-open-gates` turns the refusal into a diagnostic. The run warns on stderr with the open
+family names, its `summary` line carries `diagnostic_only: true` and the gap list, and (for the
+neural lane) the checkpoint's `provenance.diagnostic_only` records it, so a checkpoint produced
+against an incomplete simulator cannot be read later as promotion evidence. Nothing else changes:
+same seeds, same ordering gate, same win/loss reward. It exists so the 3080 Ti lane can be
+pre-flighted end to end — GPU adapter, rollout fan-out, checkpoint round trip — before the spell
+layer closes those three families.
 
 Two honest limits to know before relying on its numbers:
 

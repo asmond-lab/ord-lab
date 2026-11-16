@@ -49,7 +49,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::linear::{feature_vector, ActionId, LinearSoftmaxPolicy, Observation};
+use crate::linear::{
+    compute_state_features, feature_vector_with_state, ActionId, LinearSoftmaxPolicy, Observation,
+};
 use crate::sim::{Lcg, Sim, StepResult};
 use crate::LearnError;
 
@@ -489,9 +491,13 @@ pub fn rollout(
         if legal.is_empty() {
             return Err(LearnError::EmptyActions);
         }
+        // The state block is the same for every legal action, so it is measured once: this row set
+        // is stored in the trace, which needs a `Vec` per action, but the sweep behind it does not
+        // have to run per action.
+        let state = compute_state_features(&observation);
         let phis: Vec<Vec<f64>> = legal
             .iter()
-            .map(|action| feature_vector(&observation, action).to_vec())
+            .map(|action| feature_vector_with_state(&state, &observation, action).to_vec())
             .collect();
         let (index, _log_prob, probs) = policy.sample(&phis, uniform())?;
         let action: ActionId = legal[index].clone();
@@ -636,10 +642,10 @@ pub fn rollout_argmax(
         if legal.is_empty() {
             return Err(LearnError::EmptyActions);
         }
-        let phis: Vec<Vec<f64>> = legal
-            .iter()
-            .map(|action| feature_vector(&observation, action).to_vec())
-            .collect();
+        // An argmax rollout discards `phis` (see the `Transition` below), so the rows stay stack
+        // arrays: one state block per step, one allocation for the whole row set.
+        let state = compute_state_features(&observation);
+        let phis = state.vectors(&observation, legal.iter());
         let (scores, probs) = policy.probabilities(&phis)?;
         // A tie must not park the episode: the map's wave timer runs on its own clock (`:28079`
         // `TimerStart(Kk,.5,true,SH)`), so doing nothing is not a neutral choice -- it freezes the
@@ -744,7 +750,7 @@ impl EpisodeRollout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::linear::FEATURE_WIDTH;
+    use crate::linear::{feature_vector, FEATURE_WIDTH};
 
     fn one_hot(index: usize) -> Vec<f64> {
         let mut row = vec![0.0; FEATURE_WIDTH];

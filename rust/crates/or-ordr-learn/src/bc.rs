@@ -57,7 +57,7 @@ use or_ordr_core::episode::round_seconds;
 use serde::Serialize;
 
 use crate::curriculum::validate_seeds;
-use crate::linear::{feature_vector_str, ActionId, LinearSoftmaxPolicy, Observation};
+use crate::linear::{compute_state_features, ActionId, LinearSoftmaxPolicy, Observation};
 use crate::sim::Sim;
 use crate::LearnError;
 
@@ -813,10 +813,10 @@ where
                     return Err(LearnError::EmptyActions);
                 }
                 let round = observation.round.max(0.0) as u32;
-                let phis: Vec<Vec<f64>> = legal
-                    .iter()
-                    .map(|action| feature_vector_str(&observation, action.as_str()).to_vec())
-                    .collect();
+                // One state block per decision; the rows are stack arrays, and both the softmax and
+                // the cross-entropy gradient below read them through `AsRef<[f64]>`.
+                let state = compute_state_features(&observation);
+                let phis = state.vectors(&observation, legal.iter());
                 let (scores, probabilities) = policy.probabilities(&phis)?;
 
                 let resolved = dataset.resolve_bucket(round, config.bucket_window);
@@ -1370,10 +1370,8 @@ mod tests {
         let mut sim = ScriptSim::new();
         let observation = sim.observe();
         let legal = sim.legal_actions();
-        let phis: Vec<Vec<f64>> = legal
-            .iter()
-            .map(|action| feature_vector_str(&observation, action.as_str()).to_vec())
-            .collect();
+        let state = compute_state_features(&observation);
+        let phis = state.vectors(&observation, legal.iter());
         let index = policy.act_argmax(&phis).expect("argmax");
         assert_eq!(legal[index].as_str(), "buy_h06f");
     }

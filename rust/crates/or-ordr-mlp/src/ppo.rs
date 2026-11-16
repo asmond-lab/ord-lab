@@ -40,7 +40,7 @@ use or_ordr_core::episode::Difficulty;
 use or_ordr_learn::eval::Selection;
 use or_ordr_learn::reinforce::seed_stream;
 use or_ordr_learn::DifficultyLabel;
-use or_ordr_learn::{feature_vector, Lcg, Sim};
+use or_ordr_learn::{compute_state_features, feature_vector_with_state, Lcg, Sim};
 
 pub use crate::batch::Payload;
 use crate::batch::{build_payload, log_prob_of, sample_index, softmax, StepSample};
@@ -62,6 +62,10 @@ pub struct MlpTrainSpec {
     pub updates: usize,
     /// Step cap per episode. A capped episode is truncated and never trains.
     pub max_steps: usize,
+    /// The caller bypassed the difficulty's fidelity gate on purpose (`train-mlp
+    /// --allow-open-gates`). It changes nothing about the run; it stamps the checkpoint's provenance
+    /// so a diagnostic checkpoint cannot be mistaken for promotion evidence later.
+    pub diagnostic_only: bool,
 }
 
 /// PPO and optimiser hyper-parameters.
@@ -209,10 +213,13 @@ pub(crate) fn run_episode<S: Sim>(
         if legal.is_empty() {
             return Err(MlpError::EmptyActions);
         }
+        // The observation-only block is the same in every action's row, so it is measured once per
+        // decision and copied into each row (the `f32` tensor payload is still per action).
+        let state = compute_state_features(&observation);
         let rows: Vec<Vec<f32>> = legal
             .iter()
             .map(|action| {
-                feature_vector(&observation, action)
+                feature_vector_with_state(&state, &observation, action)
                     .iter()
                     .map(|v| *v as f32)
                     .collect()
@@ -440,6 +447,7 @@ where
     provenance.episodes = spec.seeds.len();
     provenance.updates = spec.updates;
     provenance.device = device_label.to_owned();
+    provenance.diagnostic_only = spec.diagnostic_only;
     let checkpoint = Checkpoint::new(params, provenance);
     Ok((
         checkpoint,
@@ -741,6 +749,7 @@ mod tests {
             episodes_per_update: 2,
             updates: 3,
             max_steps: 4,
+            diagnostic_only: false,
         };
         let config = PpoConfig {
             minibatch: 2,
@@ -796,6 +805,7 @@ mod tests {
             episodes_per_update: 1,
             updates: 2,
             max_steps: 4,
+            diagnostic_only: false,
         };
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)

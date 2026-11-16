@@ -53,7 +53,7 @@ on:
         type: number
         default: 4
       allow_open_gates:
-        description: "train-bc only: diagnostic run although fidelity families are open (not promotion evidence)"
+        description: "train-bc / train-mlp: diagnostic run although fidelity families are open; the run warns, its summary says diagnostic_only, and the checkpoint is not promotion evidence"
         type: boolean
         default: false
       device:
@@ -214,8 +214,12 @@ jobs:
             # The neural lane: a 1043 -> 128 -> 64 -> 1 MLP with a value head, PPO on the map's
             # win/loss only. The rollouts fan out over CPU threads; the gradient updates run on
             # `--device`, where `auto` resolves to the RTX 3080 Ti through WGPU and `gpu` refuses
-            # rather than quietly training on the CPU. `require_family_gaps` runs before the first
-            # step, exactly as it does for `train`, so an open fidelity family refuses the run.
+            # rather than quietly training on the CPU. The fidelity gate runs before the first step,
+            # exactly as it does for `train`, so an open fidelity family refuses the run unless
+            # `allow_open_gates` is set: that path is a labelled diagnostic (the run warns, the
+            # summary carries `diagnostic_only: true`, and the checkpoint's provenance records it),
+            # which is what lets the GPU lane be pre-flighted before the spell layer closes the last
+            # families.
             $mlpArgs = @(
               '--difficulty', "${{ inputs.difficulty }}",
               '--seed-start', "${{ inputs.seed_start }}",
@@ -231,6 +235,7 @@ jobs:
             if ("${{ inputs.prior_log }}" -ne '') { $mlpArgs += @('--prior-log', "${{ inputs.prior_log }}") }
             if ("${{ inputs.mlp_bc_dataset }}" -ne '') { $mlpArgs += @('--bc-dataset', "${{ inputs.mlp_bc_dataset }}") }
             if ('${{ inputs.mlp_dump_actions }}' -eq 'true') { $mlpArgs += @('--dump-actions', "train-mlp-${{ inputs.difficulty }}-actions.jsonl") }
+            if ('${{ inputs.allow_open_gates }}' -eq 'true') { $mlpArgs += '--allow-open-gates' }
             cargo run --release --locked -p or-ordr-cli -- train-mlp @mlpArgs 2>&1 | Tee-Object -FilePath "$env:MLP_LOG"
             if ($LASTEXITCODE -ne 0) { throw "train-mlp exited with $LASTEXITCODE" }
           } else {

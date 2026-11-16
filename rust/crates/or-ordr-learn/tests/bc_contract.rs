@@ -359,7 +359,23 @@ fn the_seven_mission_tickets_map_to_the_mission_family() {
 // ---- the CLI keeps the two doors apart ---------------------------------------------------------
 #[test]
 fn the_cli_has_no_bc_door_into_the_pure_train_path() {
-    let cli = include_str!("../../or-ordr-cli/src/main.rs");
+    // `or-ordr-cli` is one crate spread over one module per command family (the grammar in `cli`,
+    // the commands in `*_cmd`, the shared gates in `common`), so the scan embeds every source file:
+    // a door could otherwise hide in a file this test does not read.
+    let cli = concat!(
+        include_str!("../../or-ordr-cli/src/main.rs"),
+        include_str!("../../or-ordr-cli/src/cli.rs"),
+        include_str!("../../or-ordr-cli/src/common.rs"),
+        include_str!("../../or-ordr-cli/src/train_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/eval_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/mlp_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/bc_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/golden_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/audit_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/dump_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/status_cmd.rs"),
+        include_str!("../../or-ordr-cli/src/play.rs"),
+    );
     assert!(cli.contains("TrainBc {"), "the BC entry point must exist");
     assert!(
         cli.contains("TrainBcFt {"),
