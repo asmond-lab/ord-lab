@@ -2179,7 +2179,8 @@ current order, and changes no number. The three checks the engine makes before t
   and the wave - and the report probe back behind `#[ignore]`); the crate's own run reports 352
   passed / 14 ignored. CI run 43781215150 measured the sample, 43787814483 ran the whole suite
   against the pin (the one failure there is this checkpoint's own report probe, which printed and
-  then failed on purpose while it was still un-ignored).
+  then failed on purpose while it was still un-ignored), and run 43790804470 is the green gate on
+  the merged change - the Ubuntu workspace-wide **100% PASS**.
 * Windows note: per the 2026-11-16 decision the self-hosted `Fast Test` runner is reserved for the
   training lane; every probe and the final gate in this checkpoint ran on the Ubuntu `CI` workflow
   alone.
