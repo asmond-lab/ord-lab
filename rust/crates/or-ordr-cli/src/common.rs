@@ -206,7 +206,7 @@ pub(crate) fn read_prior_log(path: Option<&Path>) -> Result<Option<Vec<String>>,
 ///
 /// The BC path trains against the config `train`/`eval` use, except that the corpus was recorded in
 /// the map's `isekai` mode: that is the only switch that opens `isekai_gamble`
-/// (`or-ordr-core/src/env.rs::build_mask_with`), so a clone trained on those replays can be asked to
+/// (`or-ordr-core/src/env/mask.rs::build_mask_with`), so a clone trained on those replays can be asked to
 /// run in the mode they were played in. Keep `--mode` equal between `train-bc` and `eval`, or the
 /// checkpoint is measured in a mode it did not learn.
 pub(crate) fn order_config_with_mode(difficulty: Difficulty, seed: u64, mode: &str) -> EpisodeConfig {
