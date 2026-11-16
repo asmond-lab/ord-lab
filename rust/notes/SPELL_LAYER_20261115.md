@@ -2826,3 +2826,129 @@ creation. `e03T` and `e051` (which two checkpoints recorded as refused types) ar
 * The armed `hrif` children (12 kit types) and the stat-row kits (`AIsx`/`AIcb`/`AId1`) stay out for
   the reasons section 3 lists, and `e099` stays out because its kit is an active **plus** a stat row -
   a mixed kit is admitted only when every row is one of the admitted classes.
+
+## Checkpoint 40 (2026-11-16): an ability's own damage, and the wave's channel
+
+### The levers this batch was aimed at, and what the census answered
+
+Checkpoint 39 named three groups for this batch: the `thunderbolt`/`firebolt` damage and
+`dreadlordinferno out of range` (6 candidates), the `carrionswarm` wave (6), and the armed `hrif`
+children (12). The census first, and it said the three groups are **one wall with two faces**: every
+candidate in them stops because the port cannot state what an *engine* ability's damage does - which
+attack type and damage type it is applied with, and for the wave, what shape its channel is. The
+`hrif` children's face is a different one (an auto-attack model the port has no terms for) and is
+left standing, with the reason recorded below.
+
+Both faces of the first wall now have a registered source
+(`docs/engine-external-evidence.md` `engine-external:ability-damage-type` and
+`engine-external:carrion-wave`), so the batch lands the bolts and the wave. `dreadlordinferno out of
+range` is **not** one of them and stays refused: it is the engine's "walk the caster into range and
+cast later", which needs a body's walk, not a damage typing.
+
+### 1. An ability's damage: the bolt that carries it
+
+`common.j` itself names the two halves: "Spell-damage is `ATTACK_TYPE_NORMAL`" (:27294) and "Regular
+attack is `DAMAGE_TYPE_NORMAL`" (:27304). The per-base damage types and the fact that a `w3a` row
+cannot choose one come from Hive 316271; the order of operations and "only a Normal Physical damage
+type takes Defence Value" from Hive 279673. The port takes exactly one thing from it -
+`episode::spell_damage`'s existing pipeline with `attack` 0 and a `damage` that is not 4 - so
+`thunderbolt` and `firebolt` rows that carry `Htb1` land it through [`Effect::Damage`] instead of
+refusing:
+
+* `Awfb` carries `Fire` (common.j :2278), `AHtb` `Sonic` (:2313), the two the Hive table names for
+  those bases; the pipeline only asks whether the damage type is `DAMAGE_TYPE_NORMAL`, so the exact
+  column costs nothing and is what the record states (`CastKind::ability_damage_type`).
+* What the port still does not schedule is the bolt's **flight**: the stun lands at `now + travel`
+  (`Buff::from`, the shape checkpoint 35 set) and the damage lands with the dispatch. On this map
+  the difference is at most `dist / amsp` under half a second on a hit that is already fatal to the
+  row it lands on, and it is recorded rather than hidden.
+
+**What it moved.** `h02M` (`sLt` :69630) **336 -> 400**, `h03R` (`OJF` :22481) **184 -> 400** (both
+`thunderbolt damage`) and `h04C` (`f9o` :51439) **200 -> 400** (`firebolt damage`). The `AHtb` rows
+that carry it are `A0EQ` 10000, `A0DR` 1.0, `A0MO` 1.0 and `A0DT`/`A0BS` at the base's 100;
+`Awfb`'s are `A0SW` 5000, `A07W` 22500 and `A11H`/`A071` 1.0. Every zero-damage row the port already
+answered is unchanged.
+
+### 2. The `AUcs` wave: the corridor and its four numbers
+
+The 1.31 hints name the fields (`ABILITY_RLF_DAMAGE_UCS1`, `MAX_DAMAGE_UCS2`, `DISTANCE_UCS3`,
+`FINAL_AREA_UCS4`), the CASC row fills the ones the map leaves alone (100 wide, 800 long, 300 at the
+tail, 300 total for 4 hits), and Blizzard's own 2.0.3 patch note says what the two areas are: "area
+of effect ... the initial width ... final area of effect ... the radius at the tail end". So the
+wave is a corridor from the caster toward the ordered point, `Ucs3` long, its radius growing from
+`aare` to `Ucs4`, and every body inside takes `Ucs1` **once**, bounded by `Ucs2`.
+
+Two things this batch had to decide, and both are stated rather than assumed:
+
+* **the aim when the ordered point is the caster's own location.** Four of the map's six sites do
+  exactly that (`y0t` :77800, `LXt` :19376, `RLo` :26269-:26269, `ioF` :55348): they create the dummy
+  with `GetUnitFacing(attacker)` and then order the wave at the dummy's own point. The engine takes
+  the caster's facing there (Hive 301397, a mapper's own report of the same shape), which is the
+  number the script itself wrote - so the port takes it, and the record also holds the contrary
+  report for a *portrait* cast (Hive 227832).
+* **the bound that bites.** A wave whose hits would exceed `Ucs2` is refused. What the engine does at
+  that point (truncate the last hit, or stop) is not registered; no map row's bound can bite (they
+  are 70,000,000 against at most 8,000 a hit), so the branch is unreachable on this map and stated
+  for a future one.
+
+**What it moved.** `h01J` (`JEt` :16795) **340 -> 400** and `h023` (`mko` :61087) **344 -> 400**
+(their dummy casts at the body it attacks), and `h00A` (`y0t` :77790), `h00M` (`LXt` :19366),
+`h00R` (`RLo` :26259) and `h029` (`ioF` :55337) **360 -> 400** each (the facing shape). The six
+`carrionswarm` handlers checkpoint 39 recorded as the largest single reason left are gone.
+
+### 3. The stat-free `AId1` row in a mixed kit
+
+Checkpoint 34 admitted a kit whose rows are **all** stat-free `AId1` rows; checkpoint 39 admitted a
+kit of order-only actives. `e099` is neither: its kit is `A097` (an `AHbz` Blizzard) plus `A0ZQ` (an
+`AId1` whose every level writes `Idef` 0 and the attachment art the dummy hangs on itself). A
+stat-free row is inert wherever it sits - it changes no number the port holds - so
+`MapData::spell_order_only_kits` now accepts one beside an admitted active. `e099` is placed instead
+of refused, and its `blizzard` order (which the port refuses) is what stops `H08B`/`H08V` now.
+
+**What it moved.** No count: the two handlers that create `e099` moved from its creation
+(0 of 400) to its order (0 of 400). The same rule places `o032`, `o031`, `o02E`, `h089`, `h06P`,
+`e09A` and `e08B`, none of which a sampled handler creates.
+
+### The measurement (probe `spell_cp40_report`)
+
+* The 400-dispatch sample goes **204 -> 213** under `Caps::CP40`: `added = ["h00A", "h00M", "h00R",
+  "h029", "h01J", "h023", "h02M", "h03R", "h04C"]`, `dropped = []`.
+* Nothing dropped, by construction and by check: both widenings can only *admit* (a bolt's damage, a
+  wave's sweep, a kit's creation), and no previously-clean handler can reach a
+  `thunderbolt`/`firebolt`/`carrionswarm` cast - checked over two call levels of the script's call
+  graph - or create a kit the `AId1` rule adds.
+* The lane-tick pins move with the truth: `with_timers` 118 -> 120 (`h02M`, `h03R` now reach their
+  timers on that lane), `with_buffs` 94 -> 97 (`h02M`/`h03R`'s unnamed stun, `h04C`'s `B064`
+  bloodlust), and the episode's rollback pin gains `h01J` 75 and `h023` 109
+  (`carrionswarm out of range`: the episode presents a body at its own lane station while the row it
+  attacks is drawn at `pos_at`, so the two can be farther apart than the cast's 1700 units).
+* [`LAYER_CAPS`] is `Caps::CP40` and [`SAMPLED_CLEAN`] the measured 213.
+* Two new tests: the bolt (`AHtb`'s damage lands as `ATTACK_TYPE_NORMAL`/`Sonic`, the checkpoint-39
+  caps keep the checkpoint-35 refusal, and the two bases' damage types), and the wave (two bodies in
+  the corridor, the channel's `Ucs3` length, the facing shape, and the checkpoint-39 refusal).
+
+### Residuals recorded
+
+* `dreadlordinferno out of range` (`h04A`, `h0AV`, `h06A`; 3 handlers, 200/200/222 of 400) is the
+  engine walking the caster into range and casting later. It needs a body's walk, not a typing.
+* The armed `hrif` children (12 kit types, `h076`-`h079`, `h056`, `h05J`, `h0A9`, `h0CP`, `h086`,
+  `h04O`, `h088`, `h05D`, `h0CD`, `h06O`, `h08H`, `h06N`, `h07F`, `h085`, `h07G`) still refuse at
+  their creation: their payload is their own auto-attack (`ua1b` 30,000-250,000 damage, `ua1c` a
+  0.17-1.85 s cooldown, `uacq` 400-900), and the port has no auto-attack model for a *script* unit.
+  That is the next wall, and it is bigger than this batch.
+* The cast payloads behind the refused orders are untouched: `fanofknives` ×3, `purge` ×5,
+  `howlofterror` ×3, `stampede` ×3, `clusterrockets` ×2, `acidbomb` ×2, `blizzard` ×2, `roar`,
+  `chainlightning`, `silence`, `faeriefire`, `selfdestruct`, `impale`, `paralysis`'s `A0QD`/`A0SL`/
+  `A086`/`A08O`/`A0CA`/`A0SG`/`A10X`/`A03O` writes. Each is a payload the port would have to model
+  (a per-wave barrage, a jump count, a channel) rather than a typing, and checkpoint 40's typing
+  registration is what a future batch needs to start on them.
+* `BlzGetUnitArmor` (`h0C2`, 112) and `SetUnitAbilityLevel AIsr` (`h021`, 52) are body *stats* the
+  port does not hold for an army body (armour, spell resistance); the lane and stage bodies' armour
+  terms are the row's own ladders.
+* `KillUnit of a world unit` (3 handlers), `IssueTargetOrder attack to a world unit` (1),
+  `IssuePointOrderLoc move to a dummy` (1) and `SetUnitX on a lane body` (2) are the movement/death
+  model of a script unit, not the spell layer.
+* The brief's target for this batch was 215; the measured result is **213**. The two-handler gap is
+  `H08B`/`H08V` and their `blizzard` order: `AHbz`'s payload is `Hbz1` waves of `Hbz2` damage over a
+  duration (`A097`: 2 × 4000 in `aare` 800, `Hbz6` 7,000,000 total), which needs the same
+  scheduling the wave's flight residual names - a batch of its own rather than a number guessed here.

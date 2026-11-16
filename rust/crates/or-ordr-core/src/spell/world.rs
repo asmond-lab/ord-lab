@@ -227,16 +227,35 @@ pub struct WorldUnit {
 /// (`puo` :65014) 0 -> 0 and `h08R` (`gTo` :52999) 0 -> 200 now stop on the `h05D`/`e0MC` dummies
 /// their timers create rather than on `e03T`/`e0FY`, and five handlers stop on an order for a row
 /// the port refuses (`purge` ×5) instead of on the dummy's creation.
-pub const SAMPLED_CLEAN: [&str; 204] = [
+/// Checkpoint 40 answered an ability's own damage (`Caps::bolt_damage`/`Caps::wave_damage`) on the
+/// typing `engine-external:ability-damage-type` registers, the wave's channel
+/// (`engine-external:carrion-wave`), and the stat-free `AId1` row in a mixed kit
+/// (`MapData::spell_order_only_kits`), and re-measured, finding **213**: `h02M` (`sLt` :69630,
+/// 336 -> 400), `h03R` (`OJF` :22481, 184 -> 400) and `h04C` (`f9o` :51439, 200 -> 400) are the three
+/// the bolt damage finishes (their stop was `thunderbolt damage` and `firebolt damage`), and
+/// `h01J` (`JEt` :16795, 340 -> 400), `h023` (`mko` :61087, 344 -> 400), `h00A` (`y0t` :77790),
+/// `h00M` (`LXt` :19366), `h00R` (`RLo` :26269) and `h029` (`ioF` :55337) (360 of 400 each) are the
+/// six the wave finishes: four of them aim at the body the machine attacks, the other four order the
+/// wave at the caster's **own** point and rely on the caster's facing, which the script set to
+/// `GetUnitFacing(attacker)` when it created the dummy (`:77798`, `:19368`). Nothing dropped: both
+/// widenings can only admit, and no previously-clean handler can reach a
+/// `thunderbolt`/`firebolt`/`carrionswarm` cast (checked over two call levels of the script) or
+/// create a kit the `AId1` rule admits. The same run's depth moves: `H08B`/`H08V` (`PYo` :24434)
+/// place `e099` now and stop on its `blizzard` order instead of its creation, and the two episode
+/// dispatches that used to stop on the wave's *damage* now stop on its *range*
+/// (`episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` pins that:
+/// `h01J` 75 and `h023` 109 of 600 ticks, because the episode presents a body at its own lane
+/// station while the row it attacks is drawn at `pos_at`).
+pub const SAMPLED_CLEAN: [&str; 213] = [
     "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094", "H095",
     "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09G", "H09H", "H09I", "H0A5", "H0AA",
     "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL",
-    "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00P", "h00U", "h00W", "h012", "h013", "h01L",
-    "h01M", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h025", "h026", "h028", "h02A", "h02B",
-    "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02O", "h02P", "h02Q", "h02R",
+    "H0BO", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00U", "h00W", "h012", "h013", "h01J", "h01L",
+    "h01M", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h023", "h025", "h026", "h028", "h029", "h02A", "h02B",
+    "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02M", "h02O", "h02P", "h02Q", "h02R",
     "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
-    "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03S", "h03U",
-    "h03V", "h03W", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04E",
+    "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U",
+    "h03V", "h03W", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04C", "h04E",
     "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D",
     "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U",
     "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N",

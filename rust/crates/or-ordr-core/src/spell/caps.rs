@@ -1,4 +1,4 @@
-//! The capability envelope: what each checkpoint (`CP22`-`CP37`) added, and the [`Caps`]
+//! The capability envelope: what each checkpoint (`CP22`-`CP40`) added, and the [`Caps`]
 //! struct that answers `supports`.
 
 use super::*;
@@ -661,6 +661,23 @@ pub struct Caps {
     /// `f64::INFINITY`, which is the engine's answer stated exactly rather than a duration guessed.
     /// See [`WorldHost::collect_auras`].
     pub lasting_aura: bool,
+    /// FOUNDATION checkpoint 40: a `firebolt`/`thunderbolt` row that **carries** damage (`Htb1`
+    /// non-zero) lands it on the target, with the attack and damage types
+    /// `engine-external:ability-damage-type` registers - `ATTACK_TYPE_NORMAL` ("Spells",
+    /// common.j :27294) and the base's own damage type (`Awfb` fire, `AHtb` sonic; Hive 316271),
+    /// none of which armour reduces. Checkpoint 35 admitted only the zero-damage stun because a
+    /// damage number with no typing is a dropped term; the typing is now a registered source, so
+    /// the number lands instead of the cast refusing. Under the checkpoint-39 configuration the
+    /// same rows keep the checkpoint-35 refusal (the same string, so a measurement's census key
+    /// does not move).
+    pub bolt_damage: bool,
+    /// FOUNDATION checkpoint 40: an `AUcs` row that **carries** damage (`Ucs1` non-zero) sweeps its
+    /// channel - the segment from the caster toward the ordered point, `Ucs3` long, with the radius
+    /// growing from `aare` to `Ucs4` - and lands `Ucs1` on every body it covers, once each, bounded
+    /// by `Ucs2`. Checkpoint 35 admitted only the zero-damage shape. See
+    /// `docs/engine-external-evidence.md` `engine-external:carrion-wave` for the geometry and what
+    /// the port still does not claim.
+    pub wave_damage: bool,
 }
 
 impl Caps {
@@ -716,6 +733,8 @@ impl Caps {
         armor_aura: false,
         point_order_loc: false,
         lasting_aura: false,
+        bolt_damage: false,
+        wave_damage: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -768,6 +787,8 @@ impl Caps {
         armor_aura: false,
         point_order_loc: false,
         lasting_aura: false,
+        bolt_damage: false,
+        wave_damage: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -820,6 +841,8 @@ impl Caps {
         armor_aura: false,
         point_order_loc: false,
         lasting_aura: false,
+        bolt_damage: false,
+        wave_damage: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -874,6 +897,8 @@ impl Caps {
         armor_aura: false,
         point_order_loc: false,
         lasting_aura: false,
+        bolt_damage: false,
+        wave_damage: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1009,6 +1034,14 @@ impl Caps {
         lasting_aura: true,
         ..Caps::CP38
     };
+    /// FOUNDATION checkpoint 40: the checkpoint-39 answers, plus an ability's own damage - the `Awfb`
+    /// and `AHtb` bolts that carry it (`bolt_damage`) and the `AUcs` wave (`wave_damage`), both on the
+    /// attack/damage typing `engine-external:ability-damage-type` registers.
+    pub const CP40: Caps = Caps {
+        bolt_damage: true,
+        wave_damage: true,
+        ..Caps::CP39
+    };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -1132,6 +1165,15 @@ pub fn world_natives_cp38() -> Vec<&'static str> {
 /// checkpoint's other two answers add no name: `last_aura`-shaped structures (a lasting aura) and
 /// the order-only bases are table entries, not natives ([`ORDER_ONLY_BASES`]).
 pub const CP39_NATIVES: &[&str] = &["IssuePointOrderByIdLoc"];
+
+// FOUNDATION checkpoint 40: the ability-damage typing, the two casts that carry damage, and the
+// wave's channel. No native name is added (`CP40_NATIVES` is empty): `IssueTargetOrder`,
+// `IssuePointOrder`, `IssuePointOrderLoc` and the by-id forms are all already listed, and the
+// checkpoint widens what a cast *lands*, the shape checkpoints 26, 27, 31, 34 and 39 used.
+/// [`world_natives_cp39`] with the checkpoint-40 natives added (reporting only). Empty, by design.
+pub fn world_natives_cp40() -> Vec<&'static str> {
+    world_natives_cp39()
+}
 
 /// [`world_natives_cp38`] with the checkpoint-39 natives added (reporting only; see
 /// [`CP39_NATIVES`]).
@@ -1284,4 +1326,4 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP39;
+pub const LAYER_CAPS: Caps = Caps::CP40;

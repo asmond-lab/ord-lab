@@ -65,3 +65,17 @@ pub use dispatch::*;
 /// (registered in `docs/engine-external-evidence.md`, FOUNDATION checkpoint 15).
 pub const COMMON_J: &str = include_str!("../../vendor/common.j");
 pub const BLIZZARD_J: &str = include_str!("../../vendor/Blizzard.j");
+
+/// FOUNDATION checkpoint 40: `ATTACK_TYPE_NORMAL` (common.j :2227), the attack type the engine
+/// gives **spell** damage - "Spell-damage is `ATTACK_TYPE_NORMAL`" (:27294). The port's
+/// [`crate::episode::spell_damage`] maps it to `AttackKind::Spells`, so it takes the per-defence-
+/// type multiplier and, with a damage type outside `DAMAGE_TYPE_NORMAL`, no armour.
+pub const ATTACK_TYPE_SPELLS: i32 = 0;
+
+/// FOUNDATION checkpoint 40: `DAMAGE_TYPE_FIRE` (common.j :2278) - the damage type the engine's
+/// `Awfb` Firebolt fires (Hive 316271's per-base table, row "Fire").
+pub const DAMAGE_TYPE_FIRE: i32 = 8;
+
+/// FOUNDATION checkpoint 40: `DAMAGE_TYPE_SONIC` (common.j :2313) - the damage type the engine's
+/// `AHtb` Thunder Bolt and `AUcs` Carrion Swarm fire (Hive 316271's per-base table, row "Sonic").
+pub const DAMAGE_TYPE_SONIC: i32 = 15;

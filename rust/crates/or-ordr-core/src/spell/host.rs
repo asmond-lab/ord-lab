@@ -434,14 +434,29 @@ impl WorldHost<'_> {
         }
         let hero = w.classes.contains("hero");
         let now = st.now;
+        // FOUNDATION checkpoint 40: the row's own damage, landed on the target when the cast's
+        // payload lands. `engine-external:ability-damage-type` is the source: an ability's damage is
+        // `ATTACK_TYPE_NORMAL` ("Spells", common.j :27294) with a damage type of the "masterful"
+        // family its base carries - `Awfb` fire, `AHtb` sonic (Hive 316271) - none of which armour
+        // reduces, so `spell_damage` applies the defence-type bonus and no armour multiplier.
+        // What the port does not schedule: the bolt's flight. The stun lands at `now + travel`
+        // ([`Buff::from`]) and the damage lands with the dispatch; a residual recorded rather than
+        // guessed at.
+        let bolt_damage = |host: &mut Self, lv: &CastLevel| {
+            let damage_type = spec.kind.ability_damage_type();
+            if lv.data_a > 0.0 {
+                host.damage(w.body, lv.data_a, ATTACK_TYPE_SPELLS, damage_type);
+            }
+        };
         let (id, kind, dur) = match spec.kind {
             CastKind::Firebolt => {
-                if lv.data_a > 0.0 {
+                if lv.data_a > 0.0 && !self.caps.bolt_damage {
                     return Err(VmError::Unsupported("firebolt damage".into()));
                 }
                 if matches!(w.body, Body::Army(_)) {
                     return Err(VmError::Unsupported("stun on an army unit".into()));
                 }
+                bolt_damage(self, lv);
                 (lv.buff, BuffKind::Stun, if hero { lv.hero_dur } else { lv.dur })
             }
             CastKind::FrostArmor => {
@@ -468,16 +483,18 @@ impl WorldHost<'_> {
             CastKind::Inferno | CastKind::CarrionSwarm => {
                 return Err(VmError::Unsupported(format!("{order} needs a point")));
             }
-            // FOUNDATION checkpoint 35: `AHtb`'s zero-damage stun, the `Awfb` shape. A row that
-            // carries damage, or a target whose body is the army, stays unmodelled: the port models
-            // no stun on an army body (the `Awfb` arm's own rule) and no ability damage type.
+            // FOUNDATION checkpoint 35: `AHtb`'s stun, the `Awfb` shape. A row that carries no
+            // damage is the whole payload; checkpoint 40 lands a row's `Htb1` damage as the
+            // firebolt above does (the bolt's own damage typing is the same source). A target whose
+            // body is the army stays unmodelled: the port models no stun on an army body.
             CastKind::Thunderbolt => {
-                if lv.data_a > 0.0 {
+                if lv.data_a > 0.0 && !self.caps.bolt_damage {
                     return Err(VmError::Unsupported("thunderbolt damage".into()));
                 }
                 if matches!(w.body, Body::Army(_)) {
                     return Err(VmError::Unsupported("stun on an army unit".into()));
                 }
+                bolt_damage(self, lv);
                 (lv.buff, BuffKind::Stun, if hero { lv.hero_dur } else { lv.dur })
             }
         };
@@ -595,15 +612,26 @@ impl WorldHost<'_> {
         Ok(Value::Bool(true))
     }
 
-    /// FOUNDATION checkpoint 35: an `AUcs` point cast whose row deals no damage (see
-    /// [`CastKind::CarrionSwarm`]).
+    /// FOUNDATION checkpoint 35: an `AUcs` point cast (see [`CastKind::CarrionSwarm`]).
     ///
-    /// The wave is a channel from the caster toward the ordered point that damages every enemy in
-    /// `aare` it passes; with `Ucs1` 0 there is no damage to place, and no map row writes an `abuf`
-    /// or any other payload on an `AUcs` row, so nothing is left to land. What the port still checks
-    /// is what the engine checks before it runs the channel at all: the mana cost (`amcs`, 0 on
-    /// every row) and the range (`aran`, 1700 on the rows the map orders). The cast then answers
-    /// true and records the dummy's current order, exactly as the inferno arm does.
+    /// FOUNDATION checkpoint 40: the wave is now modelled in full. `engine-external:carrion-wave`
+    /// names every number: the channel runs from the caster toward the ordered point for `Ucs3`
+    /// (`ABILITY_RLF_DISTANCE_UCS3`) game units, its radius growing from `aare` (the object editor's
+    /// "area of effect", the width at the caster) to `Ucs4` (`ABILITY_RLF_FINAL_AREA_UCS4`, "the
+    /// radius at the tail end of the spell" - Blizzard's own 2.0.3 patch note for the same
+    /// widening-channel family), and every body inside it takes `Ucs1` (`ABILITY_RLF_DAMAGE_UCS1`)
+    /// once, bounded by `Ucs2` (`ABILITY_RLF_MAX_DAMAGE_UCS2`) across the whole wave.
+    ///
+    /// The cast is still refused in the cases the port cannot state honestly: a wave with no
+    /// distance or no radius (nothing to sweep), a channel whose `Ucs2` bound this wave would
+    /// exceed (the arithmetic of a bound that bites is not registered - no map row's bound can), and
+    /// a body whose targets-allowed class the port cannot read. A wave ordered onto the caster's own
+    /// point runs along the caster's facing (the four sites that do it create the dummy with
+    /// `GetUnitFacing(attacker)` for exactly that reason).
+    ///
+    /// Residuals: the wave's own flight time (the hits land with the cast, the same shape the
+    /// bolt's damage takes) and the engine's per-tick sweep, so a body that walks into the corridor
+    /// after the cast is not hit by the port.
     pub(crate) fn carrion_wave(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, level: i32, a: &[Value]) -> Result<Value, VmError> {
         let (x, y) = match (a.get(2), a.get(3)) {
             (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
@@ -614,13 +642,69 @@ impl WorldHost<'_> {
         if lv.cost > 0.0 {
             return Err(VmError::Unsupported(format!("{order} mana cost")));
         }
-        if lv.data_a != 0.0 {
+        if lv.data_a != 0.0 && !self.caps.wave_damage {
             return Err(VmError::Unsupported(format!("{order} damage")));
         }
         let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
         let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
         if dist > lv.range {
             return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        if lv.data_a != 0.0 {
+            // The channel's own numbers. A row the map leaves alone carries the base's (800 out,
+            // 300 at the tail), so 0 here means the table is missing rather than a zero-length
+            // wave - refused instead of swept as a point.
+            if lv.distance <= 0.0 || lv.area < 0.0 || lv.final_area < 0.0 {
+                return Err(VmError::Unsupported(format!("{order} without a channel")));
+            }
+            let (dx, dy) = if dist > 1e-6 {
+                (f64::from(x - caster.x) / f64::from(dist), f64::from(y - caster.y) / f64::from(dist))
+            } else {
+                // FOUNDATION checkpoint 40: a wave ordered onto the caster's **own** point. The
+                // engine resolves that aim along the caster's facing (a mapper's own report: a
+                // dummy ordered to `carrionswarm` after `SetUnitPosition` "always throws it the
+                // current facing"), and the map relies on exactly that: four of its six sites
+                // create the dummy with `GetUnitFacing(attacker)` and then order the wave at the
+                // dummy's own location (`y0t` :77797-:77800). The facing the port answers is the
+                // script's own write, so this is the map's number rather than a guess. Degrees,
+                // 0 = +x, the same convention `BlzSetUnitFacingEx`/`GetUnitFacing` carry.
+                let radians = f64::from(caster.facing).to_radians();
+                (radians.cos(), radians.sin())
+            };
+            let len = f64::from(lv.distance);
+            let (near, far) = (f64::from(lv.area), f64::from(lv.final_area));
+            let mut hit: Vec<(Body, f32)> = Vec::new();
+            for w in self.units.iter() {
+                let px = f64::from(w.x) - f64::from(caster.x);
+                let py = f64::from(w.y) - f64::from(caster.y);
+                let along = px * dx + py * dy;
+                if along < 0.0 || along > len {
+                    continue;
+                }
+                // The corridor's radius at this station, and the body's distance off the axis.
+                let radius = near + (far - near) * (along / len);
+                let off = (px * px + py * py - along * along).max(0.0).sqrt();
+                if off > radius {
+                    continue;
+                }
+                let ally = st.is_ally(caster.owner, w.owner);
+                let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+                match targets_allow(&lv.targets, caster.owner, w, ally, life > 0.405) {
+                    Ok(true) => hit.push((w.body, lv.data_a)),
+                    Ok(false) => {}
+                    Err(e) => return Err(VmError::Unsupported(e)),
+                }
+            }
+            if lv.max_damage > 0.0 {
+                let total: f32 = hit.iter().map(|(_, amount)| *amount).sum();
+                if total > lv.max_damage {
+                    return Err(VmError::Unsupported(format!("{order} over its maximum damage")));
+                }
+            }
+            let damage_type = spec.kind.ability_damage_type();
+            for (body, amount) in hit {
+                self.damage(body, amount, ATTACK_TYPE_SPELLS, damage_type);
+            }
         }
         if let Some(u) = st.unit_mut(caster_v) {
             u.order = order_id(order);

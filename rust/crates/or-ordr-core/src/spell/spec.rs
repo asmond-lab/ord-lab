@@ -33,11 +33,15 @@ pub enum CastKind {
     /// stun. Every map row leaves the damage at 0 (`A0MN`, `A0MO`, `A0EU`, `A0SI`, `A0UE`: `Htb1` 0)
     /// and the row's own `abuf` is unwritten, so the cast is the same zero-damage stun the `Awfb`
     /// arm already lands - the row's base `BuffID` (`BPSE`, a stock buff the map does not define and
-    /// the script never names) is not claimed as one, exactly as the inferno arm treats it. A row
-    /// that carries damage would refuse: the port has no registered source for an ability's own
-    /// damage typing (the same ground `AUin`'s non-zero impact damage refuses on).
+    /// the script never names) is not claimed as one, exactly as the inferno arm treats it.
+    /// FOUNDATION checkpoint 40: a row that **carries** `Htb1` damage lands it too (`A0DT`, `A0BS`
+    /// leave the base's 100, `A0EQ` writes 10000, `A0MO`/`A0DR` 1.0), which checkpoint 35 refused
+    /// for want of an ability-damage source - `engine-external:ability-damage-type` supplies it:
+    /// the bolt's damage is `ATTACK_TYPE_NORMAL` ("Spells", common.j :27294) with the `Sonic` damage
+    /// type this base's row carries in the engine (Hive 316271), so it takes the defence-type bonus
+    /// and no armour ([`super::ATTACK_TYPE_SPELLS`]).
     /// Sources: `docs/engine-external-evidence.md` `engine-external:order-only-ability` and the
-    /// checkpoint-35 block.
+    /// checkpoint-35/40 blocks.
     Thunderbolt,
     /// FOUNDATION checkpoint 35: `AUcs` (CASC `AbilityData.slk` comment "Dreadlord - Carrion Swarm"),
     /// a **point** cast - the wave travels from the caster toward the ordered point, `DataA` (`Ucs1`)
@@ -45,6 +49,13 @@ pub enum CastKind {
     /// whose damage is **0** is modelled: the two map rows that leave `Ucs1` 0 (`A0SI`, `A0H1`; no
     /// `abuf`, no other payload) land nothing, so the cast answers true and changes no number. The
     /// wave's channel geometry and its damage typing are what keep a damaging row refused.
+    /// FOUNDATION checkpoint 40: the wave's damage (`Ucs1`) is landed on every body the corridor
+    /// covers, once each, at `ATTACK_TYPE_NORMAL`/`Sonic` (`engine-external:ability-damage-type`),
+    /// bounded by the row's `Ucs2` total. The corridor is the segment from the caster toward the
+    /// ordered point, `Ucs3` long, its radius growing from `aare` to `Ucs4`
+    /// (`engine-external:carrion-wave`). What it still does **not** claim: the wave's own travel
+    /// time (the port lands the hits with the cast) and the engine's per-tick sweep, which the
+    /// record states as a residual.
     CarrionSwarm,
 }
 
@@ -79,6 +90,22 @@ impl CastKind {
     pub fn is_point(self) -> bool {
         matches!(self, Self::Inferno | Self::CarrionSwarm)
     }
+
+    /// FOUNDATION checkpoint 40: the **damage type** the engine's own row carries for this base.
+    ///
+    /// Hive 316271's per-base table (`engine-external:ability-damage-type`) lists `Awfb` under
+    /// `Fire` and `AHtb`/`AUcs` under `Sonic`, and every one of those types is in the family that
+    /// bypasses armour. The port only asks the column whether it is `DAMAGE_TYPE_NORMAL` or not
+    /// ([`crate::episode::spell_damage`]), so carrying the exact type costs nothing and keeps the
+    /// record honest as to which number the base names. A base whose row carries no damage at all
+    /// ([`Self::FrostArmor`] and friends) answers 0, and no arm reads it.
+    pub fn ability_damage_type(self) -> i32 {
+        match self {
+            Self::Firebolt => super::DAMAGE_TYPE_FIRE,
+            Self::Thunderbolt | Self::CarrionSwarm => super::DAMAGE_TYPE_SONIC,
+            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno => 0,
+        }
+    }
 }
 
 /// One level of a [`CastSpec`]: the `war3map.w3a` value, else the CASC base value.
@@ -103,6 +130,15 @@ pub struct CastLevel {
     /// FOUNDATION checkpoint 30: `Uin4` (base `UnitID`), the unit type the blast summons, 0 when the
     /// row names none. `DataB` ([`Self::data_b`]) is that summon's timed life.
     pub summon: i32,
+    /// FOUNDATION checkpoint 40: `Ucs2` (base `DataB` 300), the **maximum damage** a wave may deal
+    /// across the bodies it passes. 0 means the row names none.
+    pub max_damage: f32,
+    /// FOUNDATION checkpoint 40: `Ucs3` (`ABILITY_RLF_DISTANCE_UCS3`), how far the wave travels from
+    /// the caster. 0 for every base that has no channel.
+    pub distance: f32,
+    /// FOUNDATION checkpoint 40: `Ucs4` (`ABILITY_RLF_FINAL_AREA_UCS4`), the corridor's radius at
+    /// the far end of [`Self::distance`]. 0 for every base that has no channel.
+    pub final_area: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]

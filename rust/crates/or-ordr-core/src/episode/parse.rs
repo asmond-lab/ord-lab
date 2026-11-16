@@ -216,6 +216,12 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
     use crate::spell::{type_id, CastKind, CastLevel, CastSpec};
     // (levels, DataA by level, DataB by level, Dur, HeroDur, Cost, Rng, targs, BuffID, Area)
     type Base = (i32, &'static [f32], &'static [f32], f32, f32, f32, f32, &'static str, &'static str, f32);
+    // FOUNDATION checkpoint 40: the `AUcs` channel's three other numbers, as the CASC 3.0.1.24371
+    // `AbilityData.slk` row carries them (`DataB` 300 max damage, `DataC` 800 distance, `DataD` 300
+    // final area), with the JASS hints names the same sheet gives them
+    // (`ABILITY_RLF_MAX_DAMAGE_UCS2`, `ABILITY_RLF_DISTANCE_UCS3`, `ABILITY_RLF_FINAL_AREA_UCS4`,
+    // `scratch/cp31/common.lua` :1106-:1108).
+    const AUCS_CHANNEL: (f32, f32, f32) = (300.0, 800.0, 300.0);
     const AWFB: Base = (1, &[100.0], &[0.0], 2.0, 2.0, 75.0, 800.0, "air,ground,organic,enemy,neutral", "", 0.0);
     const AUFA: Base = (3, &[45.0], &[3.0, 5.0, 7.0, 7.0], 5.0, 5.0, 40.0, 800.0, "air,ground,friend,self,neutral", "BUfa", 0.0);
     const ABLO: Base = (1, &[0.4], &[0.25], 60.0, 60.0, 40.0, 600.0, "air,ground,friend,organic,self,neutral", "Bblo", 0.0);
@@ -238,7 +244,10 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
     // cost 110, range 700, targets "ground,air,organic", buff `BUcs` (again a stock buff the map does
     // not define, and no map row writes an `abuf`). Only the rows whose `Ucs1` is 0 are admitted by
     // the host (they land nothing); the rest refuse on their damage.
-    const AUCS: Base = (1, &[75.0], &[0.0], 0.0, 0.0, 110.0, 700.0, "ground,air,organic", "", 100.0);
+    // FOUNDATION checkpoint 40: `AUcs`'s channel is `Ucs2` max damage / `Ucs3` distance / `Ucs4`
+    // final area, all three read below; `data_b` stays 0 because no other base carries a second
+    // damage column.
+    const AUCS: Base = (1, &[75.0], &[300.0], 0.0, 0.0, 110.0, 700.0, "ground,air,organic", "", 100.0);
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         let Some(kind) = CastKind::from_base(original) else { continue };
@@ -250,6 +259,10 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
             CastKind::Inferno => (AUIN, "Uin1", "Uin2"),
             CastKind::Thunderbolt => (AHTB, "Htb1", ""),
             CastKind::CarrionSwarm => (AUCS, "Ucs1", ""),
+        };
+        let (wave_max, wave_distance, wave_final) = match kind {
+            CastKind::CarrionSwarm => AUCS_CHANNEL,
+            _ => (0.0, 0.0, 0.0),
         };
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
@@ -280,6 +293,9 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
                     area: num("aare", l, base.9),
                     impact_delay: num("Uin3", l, 0.0),
                     summon,
+                    max_damage: num("Ucs2", l, wave_max),
+                    distance: num("Ucs3", l, wave_distance),
+                    final_area: num("Ucs4", l, wave_final),
                 }
             })
             .collect();
@@ -581,6 +597,15 @@ pub(crate) fn spell_order_only_kits(
                     kit.push(type_id(a));
                     order_only = true;
                 }
+                // FOUNDATION checkpoint 40: a **stat-free** `AId1` row is inert wherever it sits, not
+                // only in a kit made of nothing else (checkpoint 34's `spell_noop_kits`). Its every
+                // level writes `Idef` 0 and the attachment art the dummy hangs on itself, so the row
+                // changes no number the port holds - the same reading that let checkpoint 34 admit
+                // such a kit whole. This is what admits `e099` (`A097` an `AHbz` Blizzard plus
+                // `A0ZQ`), the mixed kit checkpoint 39 recorded as staying out.
+                a if abilities.get(a).is_some_and(|(base, levels)| {
+                    base == "AId1" && levels.iter().all(|((field, _), value)| field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0)))
+                }) => kit.push(type_id(a)),
                 _ => ok = false,
             }
         }

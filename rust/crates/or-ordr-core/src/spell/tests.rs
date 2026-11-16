@@ -636,7 +636,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP39);
+    assert_eq!(LAYER_CAPS, Caps::CP40);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -3568,12 +3568,22 @@ fn a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused() {
     // FOUNDATION checkpoint 39: `e03T` (`A0AX` an `ACpa` Parasite) and `e051` (`A0MP` an `Aprg`
     // purge) join the table - both rows are actives the port refuses to cast, so the carrier is
     // placeable and each order for its row is refused. What still stays out is a kit with a row
-    // that acts **without** an order: `e099`'s `A0ZQ` is an `AId1` armour/art row, `h07G`'s `A090`
-    // an `Aimp` row on an armed `hrif` child (whose payload is its own auto-attack), `h06N` an
-    // armed child with no ability at all.
+    // that acts **without** an order: `h07G`'s `A090` an `Aimp` row on an armed `hrif` child (whose
+    // payload is its own auto-attack), `h06N` an armed child with no ability at all.
+    //
+    // FOUNDATION checkpoint 40: `e099` is placed now - its `A0ZQ` is an `AId1` row whose every
+    // level writes `Idef` 0 (stat-free), and a stat-free `AId1` row is inert wherever it sits, so
+    // the kit is `A097` (an `AHbz` order-only active) plus an inert row. Its `blizzard` order is
+    // what refuses, not its creation.
     assert_eq!(kits.get(&type_id("e03T")), Some(&vec![type_id("A0AX"), type_id("A0AV"), type_id("A0AW")]), "the ACpa kit is placed now");
     assert_eq!(kits.get(&type_id("e051")), Some(&vec![type_id("A0MP")]), "the Aprg kit is placed now");
-    for refused in ["e099", "h07G", "h06N"] {
+    assert_eq!(kits.get(&type_id("e099")), Some(&vec![type_id("A097"), type_id("A0ZQ")]), "the mixed kit is placed now");
+    // The same rule places every other type whose kit is an admitted active beside a stat-free
+    // `AId1` row. None of them is created by a sampled handler; the list is what the rule admits.
+    for placed in ["o032", "o031", "o02E", "h089", "h06P", "e09A", "e08B"] {
+        assert!(kits.contains_key(&type_id(placed)), "{placed} is a mixed kit the rule places");
+    }
+    for refused in ["h07G", "h06N"] {
         assert!(!kits.contains_key(&type_id(refused)), "{refused}");
         assert!(!map.spell_dummy_kits().contains_key(&type_id(refused)), "{refused}");
     }
@@ -4346,6 +4356,153 @@ fn no_upgrade_in_the_map_has_dependency_equivalents() {
     }
 }
 
+/// FOUNDATION checkpoint 40: a `thunderbolt` row that **carries** damage lands it on the target,
+/// with the ability-damage typing `engine-external:ability-damage-type` registers - `ATTACK_TYPE_NORMAL`
+/// (the "Spells" column, common.j :27294) and the base's own damage type (`Sonic` for `AHtb`,
+/// common.j :2313 / Hive 316271). Under the checkpoint-39 caps the same row keeps the checkpoint-35
+/// refusal, so the checkpoint-39 column of a measurement does not move.
+#[test]
+fn a_bolt_that_carries_damage_lands_it_on_its_target() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", true);
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    let handles = SpellLayer::present(&mut vm, &units);
+    let stage = Value::Handle(handles[&body_key(Body::Stage)].handle().expect("stage handle"));
+    let player = vm.player(0);
+    // `e02Q` carries `A0DR`, an `AHtb` row whose `Htb1` is 1.0: a bolt with damage. It is created on
+    // the stage's own point so the cast has no missile to fly (the base's `amsp` is not in the map's
+    // table, and a bolt that has to travel without one stays refused).
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP40);
+    let (sx, sy) = layer.stage_xy;
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e02Q")), Value::Real(sx), Value::Real(sy), Value::Real(0.0)])
+        .expect("e02Q is placed");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from("thunderbolt")), stage.clone()]).expect("thunderbolt"),
+        Value::Bool(true)
+    );
+    let hit = host
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Damage { target: Body::Stage, amount, attack, damage } => Some((*amount, *attack, *damage)),
+            _ => None,
+        })
+        .expect("the bolt's damage landed");
+    assert_eq!(hit, (1.0, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_SONIC), "{:?}", host.effects);
+    // The stun the same row carries still lands (its `adur`/`ahdu` are 0.01).
+    assert!(host.effects.iter().any(|e| matches!(e, Effect::Buff { target: Body::Stage, .. })), "{:?}", host.effects);
+    // Under the checkpoint-39 caps the bolt's damage is the checkpoint-35 refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP39);
+    let player = vm.player(0);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e02Q")), Value::Real(sx), Value::Real(sy), Value::Real(0.0)])
+        .expect("e02Q is placed");
+    match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy, Value::Str(Arc::from("thunderbolt")), stage]) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("thunderbolt damage"), "{why}"),
+        other => panic!("thunderbolt under the checkpoint-39 caps: {other:?}"),
+    }
+    // The two bases' damage types are the ones their engine rows carry (Hive 316271's table):
+    // `Awfb` fire, `AHtb`/`AUcs` sonic.
+    assert_eq!(CastKind::Firebolt.ability_damage_type(), DAMAGE_TYPE_FIRE);
+    assert_eq!(CastKind::Thunderbolt.ability_damage_type(), DAMAGE_TYPE_SONIC);
+    assert_eq!(CastKind::CarrionSwarm.ability_damage_type(), DAMAGE_TYPE_SONIC);
+    assert_ne!(DAMAGE_TYPE_SONIC, crate::episode::SPELL_DAMAGE_TYPE_NORMAL, "an ability's damage never takes armour");
+}
+
+/// FOUNDATION checkpoint 40: the `AUcs` wave sweeps its channel - the segment from the caster toward
+/// the ordered point for `Ucs3`, its radius growing from `aare` to `Ucs4` - and lands `Ucs1` on every
+/// body it covers, once each. `e01J`'s `A0TP` is 6000 damage, 1050 out, 250 wide at the caster and
+/// 375 at the far end (its `Ucs2` cap is 70,000,000, so the bound never bites).
+#[test]
+fn the_carrion_wave_sweeps_the_bodies_its_channel_covers() {
+    let layer = layer_for_tests();
+    let mut units = sample_world(layer, "h013", false);
+    // The two lane rows only: the stage and the army body are outside this test's question.
+    units.retain(|u| matches!(u.body, Body::Lane(_)));
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP40);
+    // A quarter of the way down the lane from the first row, aimed at it: the corridor runs
+    // 2050 -> 3100 along +x, 250 wide at the caster and 375 at the far end. The first row (2100, 0)
+    // sits on the axis and the second (2150, 50) is 50 off it, inside the widening radius.
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e01J")), Value::Real(2050.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e01J is placed");
+    let point = Value::Handle(vm.alloc(HandleObj::Location(2100.0, 0.0)));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy.clone(), Value::Str(Arc::from("carrionswarm")), point]).expect("the wave"),
+        Value::Bool(true)
+    );
+    let mut hits: Vec<(Body, f32, i32, i32)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Damage { target, amount, attack, damage } => Some((*target, *amount, *attack, *damage)),
+            _ => None,
+        })
+        .collect();
+    hits.sort_by_key(|(body, ..)| match body {
+        Body::Lane(index) => *index,
+        _ => usize::MAX,
+    });
+    assert_eq!(hits, vec![(Body::Lane(0), 6000.0, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_SONIC), (Body::Lane(1), 6000.0, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_SONIC)], "{:?}", host.effects);
+    // The channel is `Ucs3` long: aimed at the same point from 1000 units further back, the wave
+    // ends at 2050 and neither row is inside it.
+    host.effects.clear();
+    let far = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e01J")), Value::Real(1000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e01J is placed again");
+    let point = Value::Handle(vm.alloc(HandleObj::Location(2100.0, 0.0)));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[far.clone(), Value::Str(Arc::from("carrionswarm")), point]).expect("the wave"),
+        Value::Bool(true)
+    );
+    assert!(host.effects.is_empty(), "the channel stopped short: {:?}", host.effects);
+    // A wave ordered onto the caster's own point runs along the caster's facing - the shape four of
+    // the map's six sites use (the dummy is created facing `GetUnitFacing(attacker)`, then ordered to
+    // cast at its own location). The dummy created at (2050, 0) faces 0 = +x, so the same two rows
+    // are covered as when the point named the first of them.
+    host.effects.clear();
+    let own = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e01J")), Value::Real(2050.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e01J is placed facing east");
+    let point = Value::Handle(vm.alloc(HandleObj::Location(2050.0, 0.0)));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[own.clone(), Value::Str(Arc::from("carrionswarm")), point]).expect("the wave"),
+        Value::Bool(true)
+    );
+    let swept: Vec<Body> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Damage { target, .. } => Some(*target),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(swept, vec![Body::Lane(0), Body::Lane(1)], "{:?}", host.effects);
+    // Under the checkpoint-39 caps the same cast is the checkpoint-35 refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP39);
+    let player = vm.player(0);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(2050.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e01J is placed");
+    let point = Value::Handle(vm.alloc(HandleObj::Location(2100.0, 0.0)));
+    match host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy, Value::Str(Arc::from("carrionswarm")), point]) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("carrionswarm damage"), "{why}"),
+        other => panic!("carrionswarm under the checkpoint-39 caps: {other:?}"),
+    }
+}
+
 /// FOUNDATION checkpoint 35: an `AHtb` row is the zero-damage stun the `Awfb` arm already knows -
 /// `Htb1` 0 on every map row, the row's `adur`/`ahdu` the stun's length - so a dummy ordered
 /// `thunderbolt` lands it instead of rolling the machine back. Under the checkpoint-34 caps the
@@ -4503,3 +4660,93 @@ fn spell_cp39_report() {
     }
 }
 
+
+/// FOUNDATION checkpoint 40 report: the 400-dispatch sample under [`Caps::CP40`] next to
+/// [`Caps::CP40`], with the rollbacks that remain and the JASS line each remaining handler stops at.
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib spell_cp40_report -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp40_report() {
+    let layer = layer_for_tests();
+    let max_level = layer.body_ability_levels.clone();
+    let mut seed = 0x2545_f491u64;
+    let mut rng = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP40_FROM", 0), env_num("CP40_TO", usize::MAX));
+    let short_only = std::env::var("CP40_SHORT_ONLY").is_ok();
+    let clean_only = std::env::var("CP40_CLEAN_ONLY").is_ok();
+    let whole = from == 0 && to == usize::MAX && !short_only;
+    let mut clean_prev: Vec<&str> = Vec::new();
+    let mut clean_now: Vec<&str> = Vec::new();
+    let mut added: Vec<&str> = Vec::new();
+    let mut census: BTreeMap<String, u32> = BTreeMap::new();
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if clean_only && !SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let cp_prev = sample_handler_with(layer, Caps::CP39, &h.unit, 100).0;
+        let (cp_now, rolled, errors) = sample_handler_with(layer, Caps::CP40, &h.unit, 100);
+        if cp_prev == 400 {
+            clean_prev.push(h.unit.as_str());
+        }
+        if cp_now == 400 {
+            clean_now.push(h.unit.as_str());
+            if cp_prev != 400 {
+                added.push(h.unit.as_str());
+                println!("SPELLCP40ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp_prev, cp_now);
+            }
+            continue;
+        }
+        for key in rolled.keys() {
+            *census.entry(key.clone()).or_insert(0) += 1;
+        }
+        let units = sample_world(layer, &h.unit, false);
+        let mut vm = (*layer.init).clone();
+        let mut oi = 1;
+        let d = layer.on_attack_with(Caps::CP40, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+        let (mut where_, mut line) = ("attack", vm.line);
+        if d.unsupported.is_none() && d.error.is_none() {
+            let mut tt = 0.0;
+            while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                tt += 0.1;
+                let td = layer.run_timers_with(Caps::CP40, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                if td.rolled_back.first().is_some() {
+                    where_ = "timer";
+                    line = vm.line;
+                    break;
+                }
+            }
+        }
+        let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        println!("SPELLCP40\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp_prev, cp_now, where_, line, errors.first(), rolled.join(";"));
+    }
+    if whole {
+        let dropped: Vec<&str> = clean_prev.iter().copied().filter(|u| !clean_now.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP40ALL clean_prev={} clean_now={} added={added:?} dropped={dropped:?} census={}",
+            clean_prev.len(),
+            clean_now.len(),
+            census.join(" | ")
+        );
+    } else {
+        println!("SPELLCP40SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
+    }
+}
