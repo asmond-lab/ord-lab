@@ -252,11 +252,13 @@ pub(crate) fn hidden_reward(state: &mut EpisodeState, reward: &str) {
         "creep3" => {
             state.gold += 5000;
             state.lumber += 1;
-            state.h0aw_tickets = (state.h0aw_tickets + 1).min(16);
+            // `fwt` :52191 `call IUt(qwt,1)`.
+            state.grant_h0aw_tickets(1);
         }
         "seaking" => {
             state.gold += 3000;
-            state.h0aw_tickets = (state.h0aw_tickets + 1).min(16);
+            // `C5o` :7718 `call IUt(n5o,1)`.
+            state.grant_h0aw_tickets(1);
             state.select_wisps += 1;
         }
         "bell" => {

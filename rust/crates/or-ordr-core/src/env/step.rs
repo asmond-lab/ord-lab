@@ -359,6 +359,15 @@ pub fn apply_action_with(
             unit.abilities.insert("A0YE".to_owned());
             state.army.add(unit).expect("reroll unit");
         }
+        ActionKind::IsekaiReroll => {
+            let uid = action.uid_argument().unwrap_or(0);
+            // The handler refuses in three cases (no such uid, no `A0YZ`, no token under pv!=2);
+            // a refusal leaves the army untouched, so the token reports `rejected:` rather than
+            // accepting an action that changed nothing.
+            if !isekai_reroll(state, uid) {
+                return rejected(state, token);
+            }
+        }
         ActionKind::Exchange => {
             if let Some(ability) = token.strip_prefix("exchange:") {
                 exchange(state, ability);

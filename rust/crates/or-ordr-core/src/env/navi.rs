@@ -76,7 +76,11 @@ pub(crate) fn navigate(state: &mut EpisodeState, token: &str) {
                 .locked_shops
                 .extend(["h06B".to_owned(), "h06C".to_owned()]);
             if state.config.mode == "isekai" {
-                state.h0aw_tickets = (2 * state.h0aw_tickets + state.isekai_rolls).min(16);
+                // `PPo` :5593-:5595 `set Hx[hPo]=2*Hx[hPo]+iE[hPo]` then
+                // `AddUnitToStock(Vs[hPo],$48304157,Hx[hPo],16)`: the 카지노 항법 doubles the
+                // accumulated tickets and adds every 이세계 draw so far, and the native takes the
+                // counter as given (the 16 is `usma`, the shop's replenish ceiling).
+                state.h0aw_tickets = 2 * state.h0aw_tickets + state.isekai_rolls;
             }
         }
         "navi:PPo:2" => {

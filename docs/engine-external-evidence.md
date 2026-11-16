@@ -1607,3 +1607,39 @@ it (`Caps::CP39`) answers neither.
   position the port holds only abstractly. The map's damage numbers are far above every lane body's
   own life, so the difference between "once, at the cast" and "once, as the wave arrives" is a
   timing residual rather than a term that changes a sampled number.
+
+## Step47: the 이세계 (isekai) rule re-read (decision record, 2026-11-17 KST)
+
+Four families carried an 이세계 tag as their only block in `Mode::Isekai` (`buy_h0aw`, `fuse`,
+`navi:PPo:1`, `navi:PPo:2`). This pass re-read each residual against the code and the map. Nothing
+here is a new gate entry: `fuse` is the one family that moves to `EngineApprox`, and it is covered by
+the Step46 casting-time entry above verbatim, so the registered entry census moves by one reference
+and not by one sentence.
+
+Map half, per family:
+
+- `buy_h0aw`: the one residual was `A0YZ`'s cast handler, `RCF` :25858-:25895, and it is modelled
+  (`env::isekai_reroll`, token `isekai_reroll:<uid>`). The family's own shop row is `war3map.w3u
+  H0AW`: `usma=16`, `usrg=3600`, `ureq=R00P`.
+- `navi:PPo:1`: the dx branch :5593-:5595 doubles `Hx` and adds `iE`; the `IUt` helper :4645-:4650
+  grants `+1` under `pv==1` at all eight of its sites. Both are modelled.
+- `navi:PPo:2`: the `RCF` token waiver (:25869-:25871) is part of the modelled `RCF`; `wnF`'s `Bx`
+  threshold (:75134-:75136, :75147-:75148) is `EpisodeState::isekai_bx`.
+- `fuse`: `PICK` x6 is modelled (`Zxo` :34938-:34948, `sk=$41383030` = `A800` on all six rows), and
+  `RDUN` x14 is board data nothing in the map evaluates (`IS01`..`IS14` are not `w3a` abilities, not
+  literal `set pI=` values, and have no `tk` trigger).
+
+### engine-external:add-unit-to-stock-current-stock
+- URL: https://corepunch.github.io/open-realm/games/warcraft-3/neutral-shops/ (fetched 2026-11-17
+  from this host; a Warcraft III reimplementation's design document, **not** Blizzard's source and
+  not patch-labelled)
+- Verbatim: "Add natives use their explicit `currentStock` and `stockMax` immediately, intentionally
+  bypassing an authored `stockStart` delay for that runtime entry."
+- What it supports, and what it does not: the `AddUnitToStock` calls at `IUt` :4650 and `PPo` :5595
+  hand the script's `Hx` in as `currentStock`, so the port adds to `Hx` as given and reads the map's
+  16 as the native's `stockMax` (the `war3map.w3u H0AW` `usma=16`, i.e. the ceiling the shop's
+  `usrg=3600` replenish tops up to). It is **not** registered as gate evidence: no family's
+  `engine_external` cites it, and the `fuse` promotion rests on the Step46 casting-time entry.
+- What it does not claim: whether the engine trims a `currentStock` above `stockMax` at the call
+  itself. The port reads the argument as given, which is the only reading under which the map's own
+  `Hx` arithmetic (a script variable the map never clamps) and the shop agree.

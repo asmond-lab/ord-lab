@@ -983,6 +983,7 @@ pub fn action_supported(action: &str) -> bool {
     if let Some(uid) = action
         .strip_prefix("wildcard:")
         .or_else(|| action.strip_prefix("reroll:"))
+        .or_else(|| action.strip_prefix("isekai_reroll:"))
     {
         return uid.parse::<u32>().is_ok();
     }

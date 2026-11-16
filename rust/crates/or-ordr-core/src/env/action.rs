@@ -82,6 +82,10 @@ pub enum ActionKind {
     QuestSwap,
     Hidden,
     IsekaiGamble,
+    /// `RCF` `:25858-:25895`: the 이세계 리롤 (`A0YZ`) on one owned carrier. `isekai_reroll:<uid>`
+    /// spends one 행운의 토큰 (`h06G`) unless 리스크헷지 (`pv==2`), consumes the carrier and redraws
+    /// the 이세계 pool until the result differs from the carrier's own raw.
+    IsekaiReroll,
     TraitEngineering,
 }
 
@@ -205,6 +209,8 @@ impl Action {
             return Err(ActionError::Unknown(token.to_owned()));
         } else if token.starts_with("stop:") {
             ActionKind::Stop
+        } else if token.starts_with("isekai_reroll:") {
+            ActionKind::IsekaiReroll
         } else if token.starts_with("reroll:") {
             ActionKind::Reroll
         } else if token.starts_with("wildcard:") {
@@ -304,7 +310,9 @@ impl Action {
         let mut parts = self.token.split(':');
         let family = parts.next()?;
         match family {
-            "move" | "stop" | "reroll" | "wildcard" | "trait" => parts.next()?.parse().ok(),
+            "move" | "stop" | "reroll" | "isekai_reroll" | "wildcard" | "trait" => {
+                parts.next()?.parse().ok()
+            }
             _ => None,
         }
     }

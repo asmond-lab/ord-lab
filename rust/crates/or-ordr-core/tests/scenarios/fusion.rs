@@ -798,6 +798,124 @@ fn the_recipe_block_starts_at_39007() {
     assert_eq!(line(map, 45_245), "call SaveInteger(qj,Hj,dj,$53504543)");
 }
 
+/// Step47: the 14 `RDUN` recipes are board rows nothing in the map can evaluate.
+///
+/// A recipe is evaluated only by `l0t` :4332-:4355, which reads `pI` (the recipe key) and runs
+/// `OBo`/`SBo`/`iBo` over that key's rows. The key reaches `pI` from exactly two places: a
+/// `Set pI=GetSpellAbilityId()` cast (30 sites) or a literal `set pI=$<key>` (82 sites). So an
+/// `RDUN` recipe is reachable only if its key is a `war3map.w3a` ability or a literal `pI` value -
+/// and `IS01`..`IS14` are neither. What is left is the recipe board, which prints the `RDUN`/`PICK`
+/// row as an effect string (:63699). `usable()` therefore excludes them for the right reason, and
+/// the `fuse` family no longer carries them as an 이세계 gap.
+#[test]
+fn rdun_recipes_are_board_rows_nothing_can_evaluate() {
+    let Some(map) = map() else {
+        return skip("rdun_recipes_are_board_rows_nothing_can_evaluate");
+    };
+    let rdun: BTreeSet<String> = map
+        .recipes
+        .iter()
+        .filter(|(_, recipe)| recipe.req.iter().any(|row| row.kind == "RDUN"))
+        .map(|(key, _)| key.clone())
+        .collect();
+    let expected: BTreeSet<String> = (1..=14).map(|n| format!("IS{n:02}")).collect();
+    assert_eq!(rdun, expected, "the 14 RDUN recipes are IS01..IS14");
+
+    // (1) no `w3a` ability, so no `GetSpellAbilityId()` can ever return one.
+    let abilities = parse_w3a(&map.w3a).expect("w3a parses");
+    for key in &rdun {
+        assert!(
+            !abilities
+                .entries
+                .iter()
+                .any(|entry| &entry.new_id == key || &entry.original == key),
+            "{key} must not be a w3a ability"
+        );
+    }
+
+    // (2) no literal `set pI=` site names one, so the chat/unit-event paths do not fire them.
+    let literal_pi: BTreeSet<String> = map
+        .script
+        .lines()
+        .filter_map(|text| text.trim().strip_prefix("set pI=$"))
+        .filter_map(|hex| h(hex).ok())
+        .collect();
+    assert!(
+        literal_pi.len() >= 80,
+        "the literal `set pI=` census is {} sites",
+        literal_pi.len()
+    );
+    assert!(
+        literal_pi.is_disjoint(&rdun),
+        "no literal pI site names an IS key: {:?}",
+        literal_pi.intersection(&rdun).collect::<Vec<_>>()
+    );
+
+    // (3) the only reader of the recipe store is `l0t`, and it is reached only through `pI`.
+    assert_eq!(map.script.matches("OBo(pI,").count(), 1);
+    assert_eq!(map.script.matches("call SBo(pI,").count(), 1);
+    assert_eq!(map.script.matches("call iBo(pI,").count(), 1);
+
+    // (4) `spec` rows (`SP01`..`SP09`, the `A801` 희귀위습 recipes) are the same shape.
+    let spec: BTreeSet<String> = map
+        .recipes
+        .iter()
+        .filter(|(_, recipe)| recipe.req.iter().any(|row| row.kind == "SPEC"))
+        .map(|(key, _)| key.clone())
+        .collect();
+    assert_eq!(spec.len(), 9, "nine SPEC recipes");
+    assert!(spec.is_disjoint(&literal_pi));
+    for key in &spec {
+        assert!(!abilities
+            .entries
+            .iter()
+            .any(|entry| &entry.new_id == key || &entry.original == key));
+    }
+}
+
+/// Step47: `PICK`'s target ability is the row's own `sk` value, `A800` (`$41383030`) on all six
+/// rows - the tag `war3map.w3a` gives "이세계 도박시 15% 확률로 획득", i.e. "this unit came out of
+/// the 이세계 draw". `A801` is the 희귀위습 tag and belongs to the `SPEC` rows, not to `PICK`.
+#[test]
+fn the_six_pick_rows_gate_on_the_isekai_tag_a800() {
+    let Some(map) = map() else {
+        return skip("the_six_pick_rows_gate_on_the_isekai_tag_a800");
+    };
+    let picked: Vec<(&str, &str)> = map
+        .recipes
+        .iter()
+        .filter_map(|(key, recipe)| {
+            recipe
+                .req
+                .iter()
+                .find(|row| row.kind == "PICK")
+                .map(|row| (key.as_str(), row.value.as_str()))
+        })
+        .collect();
+    assert_eq!(picked.len(), 6, "six PICK recipes");
+    for (key, value) in &picked {
+        assert_eq!(*value, "41383030", "{key} PICK value is A800");
+    }
+    assert_eq!(PICK_TARGET_ABILITY, "A800");
+    // The targets are the 14 `RDUN` results, and the six PICK abilities ride on six of them.
+    let carriers: BTreeSet<&str> = carriers_of(map, "A800").into_iter().collect();
+    assert_eq!(carriers.len(), 14);
+    for (key, _) in &picked {
+        for carrier in carriers_of(map, key) {
+            assert!(
+                carriers.contains(carrier),
+                "{key} rides on {carrier}, which is an A800 target"
+            );
+        }
+    }
+    // `SPEC`'s value is the other tag.
+    for (key, recipe) in &map.recipes {
+        if let Some(row) = recipe.req.iter().find(|row| row.kind == "SPEC") {
+            assert_eq!(row.value, "41383031", "{key} SPEC value is A801");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The gated path, the PICK target and the cast time. These are the three
 // gaps that demoted `fuse_recipe`; the default `usable()` list and the compat

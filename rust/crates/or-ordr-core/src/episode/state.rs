@@ -1769,6 +1769,35 @@ impl EpisodeState {
         state.exp = 0;
     }
 
+    /// `IUt` `:4645-:4650`: the 이세계 뽑기 ticket grant, and the 카지노 bonus inside it.
+    ///
+    /// ```text
+    /// function IUt takes integer FUt,integer QUt returns nothing
+    /// if pv[FUt]==1 then
+    /// set QUt=QUt+1
+    /// endif
+    /// set Hx[FUt]=Hx[FUt]+QUt
+    /// call AddUnitToStock(Vs[FUt],$48304157,Hx[FUt],16)
+    /// endfunction
+    /// ```
+    ///
+    /// `pv==1` is the 카지노 navigation (`PPo` :5580 `set pv[hPo]=1`), so every `IUt` grants one
+    /// more ticket while that 항법 is active; that is the `IUt` half of the `navi:PPo:1` family.
+    /// The eight call sites are the six story-stage bodies (`I4F` :4830, `gtQ` :15287, `Z4F`
+    /// :28326, `W2F` :29421, `EoQ` :38338, `r8F` :71501) plus the two hidden-target rewards
+    /// (`C5o` :7718 해왕류, `fwt` :52191); `episode::pay_story_reward` and
+    /// `env::hidden_death_bodies` are the two port paths that run them.
+    ///
+    /// `Hx` is the shop's `currentStock` and the native's third argument is taken as given, so the
+    /// counter is not saturated here: the `16` is `stockMax` (`war3map.w3u H0AW usma=16`, the
+    /// ceiling the shop replenishes *to*), and `usrg=3600` (an hour of game time) is out of reach
+    /// of a run by the same arithmetic the `h0AX` row records (41 rounds x 30 s).
+    pub fn grant_h0aw_tickets(&mut self, amount: i64) -> i64 {
+        let granted = if self.pv == 1 { amount + 1 } else { amount };
+        self.h0aw_tickets += granted;
+        granted
+    }
+
     /// `UPo` SPo==1 (`:5688-:5693`) and `mco` (`:62207-:62222`): `Av=1` then the `pPo` retro grant
     /// (`:5679-:5685`), one e0IX per counted 조합 in the nine `xWo` counters. The round-end `o0o`
     /// hook calls this for a player who never picked a 항법 (`:62234-:62242`).

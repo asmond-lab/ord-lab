@@ -561,6 +561,105 @@ fn h069_gamble_spends_resources_and_grants_a_unit() {
     assert_eq!(env.state.army.len(), before + 1);
 }
 
+/// `RCF` :25858-:25895: the 이세계 리롤 consumes the carrier and one 행운의 토큰, and redraws the
+/// pool `wv[0..13]` until the result differs from the carrier's own raw (`:25887-:25890`).
+#[test]
+fn isekai_reroll_spends_a_token_and_redraws_off_the_same_raw() {
+    let mut env = rich_env("autonomous", false, false);
+    let carrier = push(&mut env, "h06U");
+    env.state
+        .army
+        .get_mut(carrier)
+        .unwrap()
+        .abilities
+        .insert("A0YZ".to_owned());
+    let token = push(&mut env, "h06G");
+    env.state.pv = 1;
+    let army_before = env.state.army.len();
+
+    assert!(
+        env.mask().contains(&format!("isekai_reroll:{carrier}")),
+        "a carrier plus one token offers the cast"
+    );
+    let outcome = step(&mut env, &format!("isekai_reroll:{carrier}"));
+    assert!(outcome.accepted, "{}", outcome.info);
+    // One carrier and one token leave, one pool unit arrives.
+    assert_eq!(env.state.army.len(), army_before - 1);
+    assert!(env.state.army.get(carrier).is_none(), "the carrier is consumed");
+    assert!(
+        env.state.army.get(token).is_none(),
+        "one h06G token is consumed under pv!=2"
+    );
+    let drawn = env.state.army.units.last().expect("redraw");
+    assert_ne!(drawn.raw, "h06U", "the redraw excludes the carrier's own raw");
+    assert!(
+        env.state.map.h0aw_pool.iter().any(|raw| raw == &drawn.raw),
+        "the redraw comes from the map's wv pool"
+    );
+    assert!(
+        !drawn.has_ability("A0YZ"),
+        "`RCF` grants no A0YZ on the result, so one grant is one reroll"
+    );
+}
+
+/// `:25869-:25871`: `if pv[hCF]!=2 then set GCF=true` - 리스크헷지 waives the token entirely.
+#[test]
+fn isekai_reroll_is_free_under_risk_hedge() {
+    let mut env = rich_env("autonomous", false, false);
+    let carrier = push(&mut env, "h06U");
+    env.state
+        .army
+        .get_mut(carrier)
+        .unwrap()
+        .abilities
+        .insert("A0YZ".to_owned());
+    env.state.pv = 2;
+    let army_before = env.state.army.len();
+
+    assert!(
+        env.mask().contains(&format!("isekai_reroll:{carrier}")),
+        "pv==2 offers the cast with no token in the army"
+    );
+    let outcome = step(&mut env, &format!("isekai_reroll:{carrier}"));
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.army.len(), army_before, "carrier out, unit in");
+    assert!(env.state.army.get(carrier).is_none());
+}
+
+/// The three refusals: no such uid, a carrier without `A0YZ`, and `pv!=2` with no token.
+#[test]
+fn isekai_reroll_refuses_without_a_carrier_or_a_token() {
+    let mut env = rich_env("autonomous", false, false);
+    let plain = push(&mut env, "h06U");
+    env.state.pv = 1;
+    assert!(
+        !env.mask().contains(&format!("isekai_reroll:{plain}")),
+        "a unit without A0YZ is not offered"
+    );
+    assert!(!step(&mut env, &format!("isekai_reroll:{plain}")).accepted);
+    assert!(!step(&mut env, "isekai_reroll:99999").accepted);
+
+    // The carrier alone is not enough: with no `h06G` and pv!=2 the handler stops at :25877.
+    env.state
+        .army
+        .get_mut(plain)
+        .unwrap()
+        .abilities
+        .insert("A0YZ".to_owned());
+    assert!(
+        !env.state.army.units.iter().any(|unit| unit.raw == "h06G"),
+        "the fixture starts with no token"
+    );
+    assert!(
+        !env.mask().contains(&format!("isekai_reroll:{plain}")),
+        "no token means no row"
+    );
+    let army_before = env.state.army.len();
+    assert!(!step(&mut env, &format!("isekai_reroll:{plain}")).accepted);
+    assert_eq!(env.state.army.len(), army_before, "a refused cast changes nothing");
+    assert!(env.state.army.get(plain).unwrap().has_ability("A0YZ"));
+}
+
 #[test]
 fn hidden_and_isekai_stay_refused_off_their_tracks() {
     let mut env = env(500);
@@ -1051,6 +1150,7 @@ fn every_kind_is_either_effective_or_refused() {
         (ActionKind::PatrolOrder, "patrol:-4960.0:5632.0"),
         (ActionKind::SmartOrder, "smart:-4960.0:5632.0"),
         (ActionKind::Reroll, "reroll"),
+        (ActionKind::IsekaiReroll, "isekai_reroll"),
         (ActionKind::Wildcard, "wildcard"),
         (ActionKind::WildcardBoard, "wildcard_board:h01K"),
         (ActionKind::Exchange, "exchange:A0CI"),
@@ -1103,6 +1203,17 @@ fn every_kind_is_either_effective_or_refused() {
             }
             "trait" => format!("trait:A0RN@{trait_uid}"),
             "reroll" => format!("reroll:{special_uid}"),
+            // `RCF` :25858-:25895 needs an `A0YZ` carrier and one `h06G` token (pv!=2).
+            "isekai_reroll" => {
+                env.state
+                    .army
+                    .get_mut(special_uid)
+                    .unwrap()
+                    .abilities
+                    .insert("A0YZ".to_owned());
+                push(&mut env, "h06G");
+                format!("isekai_reroll:{special_uid}")
+            }
             "wildcard" => format!("wildcard:{special_uid}"),
             "warehouse" => format!("warehouse:store:{warehouse_uid}"),
             other => (*other).to_owned(),

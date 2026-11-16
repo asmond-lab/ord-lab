@@ -1139,7 +1139,8 @@ impl crate::episode::EpisodeState {
     /// and the next `income()` folds into the held track. `e016`/`e017` are held wisps in the
     /// autonomous profile and pool draws (`oS`/`KE`) in compat, matching
     /// `episode._source_story_reward`; `e019`/`e01a` are held in autonomous and join
-    /// `select_wisps` in compat. `IUt` adds stock with the map's 16 cap; `h05Y` is a placed unit.
+    /// `select_wisps` in compat. `IUt` adds a ticket (two under 카지노) to `Hx`, the shop's
+    /// `currentStock`; `h05Y` is a placed unit.
     ///
     /// The map gates none of this on difficulty, and neither does this method.
     pub fn pay_story_reward(&mut self, index: usize) -> bool {
@@ -1156,9 +1157,10 @@ impl crate::episode::EpisodeState {
         }
         self.pay_reward_grant(all);
         if all.i_ut > 0 {
-            // `IUt`: `Hx[FUt]=Hx[FUt]+QUt` then `AddUnitToStock(...,Hx[FUt],16)` (`:4645-:4650`),
-            // so the effective ticket count saturates at 16 like `ordr/episode.py:H0AW_CAP`.
-            self.h0aw_tickets = (self.h0aw_tickets + i64::from(all.i_ut)).min(H0AW_CAP);
+            // `IUt` (`:4645-:4650`): an extra ticket under 카지노 (`pv==1`), and `Hx` is the shop's
+            // `currentStock`, so it is added as given - the map's 16 is the `stockMax` the shop
+            // replenishes to, not a clamp on the counter. See `EpisodeState::grant_h0aw_tickets`.
+            self.grant_h0aw_tickets(i64::from(all.i_ut));
         }
         if let Some(threshold) = row.threshold {
             if self.story_threshold_met(index) {
