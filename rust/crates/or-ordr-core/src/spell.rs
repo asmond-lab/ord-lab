@@ -2886,6 +2886,7 @@ impl WorldHost<'_> {
                 }
                 (lv.buff, BuffKind::Stun, if hero { lv.hero_dur } else { lv.dur })
             }
+        };
         if dur <= 0.0 {
             return Err(VmError::Unsupported(format!("{order} with duration {dur}")));
         }
