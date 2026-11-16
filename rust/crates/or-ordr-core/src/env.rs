@@ -138,6 +138,10 @@ pub enum ActionKind {
     /// `Kdt(12,...)` `:83279-:83289`: the 도움소's player casts. `kc_cast:<ability>:<x>:<y>` for the
     /// point casts, `kc_cast:<ability>` for the self cast.
     KcCast,
+    /// `mission:<ticket>`: buy one of the 미션 shop `h07A`'s seven 단발 tickets (`H0AO`..`H0AU`,
+    /// `crate::mission`). The ticket body is free (`ugol=0`), one in stock (`usma=1`), and the
+    /// purchase spawns the ticket's boss into the buyer's line rect for 60 s (`YZo` :8561-:8614).
+    Mission,
     Quest,
     QuestSwap,
     Hidden,
@@ -289,6 +293,13 @@ impl Action {
             ActionKind::ParseGlyph
         } else if token.starts_with("kc_cast:") {
             ActionKind::KcCast
+        } else if let Some(ticket) = token.strip_prefix("mission:") {
+            // Only the seven `war3map.w3u` `useu` rawcodes name a store row; any other fourcc is
+            // not an action.
+            if crate::mission::mission_for(ticket).is_none() {
+                return Err(ActionError::Unknown(token.to_owned()));
+            }
+            ActionKind::Mission
         } else if token.starts_with("quest:") {
             ActionKind::Quest
         } else if token.starts_with("quest_swap:") {
@@ -2534,6 +2545,16 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
         "buy_h0ax",
         status(!terminated && !state.graduated && state.h0ax_stock > 0 && gold >= 100),
     );
+    // `war3map.w3u` `h07A`'s seven `useu` rows. The shop charges nothing (`ugol=0`) and keeps one
+    // of each in stock (`usma=1`) on a 3,600 s replenish (`usrg=3600`), so the only gates are the
+    // ticket's `ureq` research, the two `SetPlayerUnitAvailableBJ` retirements (`:62248`, `:62314`)
+    // and whether the last purchase has restocked (`EpisodeState::mission_available`).
+    for mission in crate::mission::MISSIONS {
+        mask.insert(
+            format!("mission:{}", mission.ticket),
+            status(!terminated && state.mission_available(mission.ticket)),
+        );
+    }
     mask.insert("portal_story_entry", "unavailable");
     mask.insert("portal_story_return", "unavailable");
     // The story body is the only thing a stage kill can damage, so the family is offered exactly
@@ -3437,6 +3458,11 @@ pub fn apply_action_with(
         }
         ActionKind::ParseGlyph => parse_glyph(state),
         ActionKind::KcCast => kc_cast(state, token),
+        ActionKind::Mission => {
+            if let Some(ticket) = token.strip_prefix("mission:") {
+                state.buy_mission(ticket);
+            }
+        }
         // CKt :8135-:8157 (e018 handlers): select_wisps -1, unit created, qt +1.
         ActionKind::SelectWisp => {
             state.select_wisps -= 1;

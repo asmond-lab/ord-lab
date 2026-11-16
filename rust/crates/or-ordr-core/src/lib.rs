@@ -21,6 +21,7 @@ pub mod jass;
 pub mod jass_vm;
 pub mod lane;
 pub mod misc;
+pub mod mission;
 pub mod nav;
 pub mod objects;
 pub mod pathing;

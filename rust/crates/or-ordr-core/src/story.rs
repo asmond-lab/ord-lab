@@ -1154,7 +1154,7 @@ impl crate::episode::EpisodeState {
         if let Some(roll) = row.roll {
             self.pay_story_roll(roll);
         }
-        self.pay_story_grant(all);
+        self.pay_reward_grant(all);
         if all.i_ut > 0 {
             // `IUt`: `Hx[FUt]=Hx[FUt]+QUt` then `AddUnitToStock(...,Hx[FUt],16)` (`:4645-:4650`),
             // so the effective ticket count saturates at 16 like `ordr/episode.py:H0AW_CAP`.
@@ -1171,7 +1171,7 @@ impl crate::episode::EpisodeState {
                 }
             }
         }
-        self.pay_story_grant(row.mvp);
+        self.pay_reward_grant(row.mvp);
         if self.config.profile == "autonomous" {
             for _ in 0..all.h05y {
                 let unit = self.make_unit("h05Y");
@@ -1182,7 +1182,10 @@ impl crate::episode::EpisodeState {
     }
 
     /// Apply one gold/lumber/wisp payload, with the profile-dependent wisp hand (`episode.py`).
-    fn pay_story_grant(&mut self, grant: RewardGrant) {
+    ///
+    /// The story handlers and the 미션 reward conditions pay through the same map helpers (`CuF`,
+    /// `Z6F`, `XEt`, `yEt`, `mUt`, `hUt`/`DUt`), so `crate::mission` reuses this body.
+    pub(crate) fn pay_reward_grant(&mut self, grant: RewardGrant) {
         self.gold += grant.gold;
         self.lumber += grant.wood;
         self.lumber_gathered += i64::from(grant.wood);
