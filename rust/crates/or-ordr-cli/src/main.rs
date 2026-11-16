@@ -155,6 +155,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             allow_open_gates,
             out,
             report,
+            dump_mlp_dataset,
         } => run_train_bc(BcRequest {
             replays: &replays,
             player,
@@ -173,6 +174,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             allow_open_gates,
             out: &out,
             report: report.as_deref(),
+            dump_mlp_dataset: dump_mlp_dataset.as_deref(),
         }),
         Command::TrainBcFt {
             checkpoint,
@@ -211,6 +213,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }),
         Command::TrainMlp {
             difficulty,
+            mode,
             seed_start,
             episodes,
             updates,
@@ -234,6 +237,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             allow_open_gates,
         } => run_train_mlp(MlpTrainArgs {
             difficulty: &difficulty,
+            mode: &mode,
             seed_start,
             episodes,
             updates,
@@ -259,6 +263,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::EvalMlp {
             policy,
             difficulty,
+            mode,
             seed_start,
             episodes,
             max_steps,
@@ -270,6 +275,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         } => run_eval_mlp_command(MlpEvalArgs {
             policy: &policy,
             difficulty: &difficulty,
+            mode: &mode,
             seed_start,
             episodes,
             max_steps,

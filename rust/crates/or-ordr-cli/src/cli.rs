@@ -301,6 +301,16 @@ pub(crate) enum Command {
         /// Write the full BC report (per-epoch numbers, mapped and unmapped orders) as JSON.
         #[arg(long)]
         report: Option<PathBuf>,
+        /// Also write the clone's own play-through of the train seeds as a `train-mlp
+        /// --bc-dataset` file: the bridge from the replay clone to the neural lane.
+        ///
+        /// One JSON line per seed, in `train-mlp`'s action-log format, with the episode mode the
+        /// rollout ran under and a `labels` mask marking which decisions were replay labels rather
+        /// than filler the teacher forcing needed to keep the episode moving. Replayed through the
+        /// same simulator, the tokens reconstruct the same states, so `train-mlp` can warm-start on
+        /// the recorded play and continue with PPO from that checkpoint.
+        #[arg(long)]
+        dump_mlp_dataset: Option<PathBuf>,
     },
     /// Continue a `train-bc` checkpoint with REINFORCE on the train seeds.
     ///
@@ -355,6 +365,11 @@ pub(crate) enum Command {
         /// Map difficulty: English identifier or the map's Korean label.
         #[arg(long, default_value = "easy")]
         difficulty: String,
+        /// Episode mode: `off` (the config `train`/`eval` use) or `isekai` (the mode the clear
+        /// corpus was recorded in, which opens `isekai_gamble`). A `--bc-dataset` recorded in one
+        /// mode has to be replayed in that mode: the tokens were legal there.
+        #[arg(long, default_value = "off")]
+        mode: String,
         /// First train seed; the band must stay inside `2000..3000`.
         #[arg(long, default_value_t = 2000)]
         seed_start: u64,
@@ -426,6 +441,9 @@ pub(crate) enum Command {
         policy: PathBuf,
         #[arg(long, default_value = "easy")]
         difficulty: String,
+        /// Episode mode: keep it equal to the `--mode` the checkpoint was trained under.
+        #[arg(long, default_value = "off")]
+        mode: String,
         /// The final holdout is `3000..=3019`; model selection is `4000..=4019`.
         #[arg(long, default_value_t = 3000)]
         seed_start: u64,

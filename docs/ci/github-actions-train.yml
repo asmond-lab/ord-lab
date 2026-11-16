@@ -10,6 +10,10 @@ name: Train (self-hosted)
 # clone (`train-bc`, `.w3g` order timelines) and the neural lane (`train-mlp`: a burn MLP with a
 # value head and PPO, rollouts on the CPU threads and gradient updates on the RTX 3080 Ti through
 # WGPU). Each lane keeps its own checkpoint format, so a checkpoint from one never loads in another.
+# They are not sealed off from each other either: `train-bc --dump-mlp-dataset` writes the clone's
+# own play-through in `train-mlp --bc-dataset` form, so the replay clone can warm-start the neural
+# lane (`command: train-bc` with `bc_dump_mlp_dataset`, then `command: train-mlp` with
+# `mlp_bc_dataset` pointing at that file and the same `mode`).
 #
 # This file lives in `docs/ci/` rather than `.github/workflows/` because the GitHub App that
 # commits here does not hold the `workflows` permission (see `docs/ci/README.md`). Copy it into
@@ -44,7 +48,7 @@ on:
         type: string
         default: "../replays/nightmare_isekai_clears"
       mode:
-        description: "train-bc only: the episode mode the corpus was recorded in"
+        description: "the episode mode: train-bc records the corpus in it, train-mlp replays a --bc-dataset in it and trains in it, eval-mlp measures in it (keep it equal to the one the checkpoint learned)"
         type: choice
         default: isekai
         options: [off, isekai]
@@ -78,9 +82,13 @@ on:
         type: number
         default: 1200
       mlp_bc_dataset:
-        description: "train-mlp only: optional warm start, a JSON-lines action log written by an earlier train-mlp --dump-actions, as a path inside the checkout"
+        description: "train-mlp only: optional warm start, a JSON-lines action log written by an earlier train-mlp --dump-actions or by train-bc --dump-mlp-dataset, as a path inside the checkout; it must have been recorded in the same mode"
         type: string
         default: ""
+      bc_dump_mlp_dataset:
+        description: "train-bc only: also write the clone's own play-through of the train seeds as train-bc-<difficulty>-dataset.jsonl, i.e. the --bc-dataset of the next train-mlp run (one JSON line per seed, with a labels mask so filler decisions do not train)"
+        type: boolean
+        default: false
       mlp_dump_actions:
         description: "train-mlp only: also write the trained policy's own argmax play-through as the next run's --bc-dataset"
         type: boolean
@@ -208,6 +216,9 @@ jobs:
               '--report', "train-bc-${{ inputs.difficulty }}-report.json"
             )
             if ('${{ inputs.allow_open_gates }}' -eq 'true') { $bcArgs += '--allow-open-gates' }
+            # The bridge to the neural lane: the clone plays the train seeds out and writes the
+            # sequences in train-mlp's --bc-dataset format.
+            if ('${{ inputs.bc_dump_mlp_dataset }}' -eq 'true') { $bcArgs += @('--dump-mlp-dataset', "train-bc-${{ inputs.difficulty }}-dataset.jsonl") }
             cargo run --release --locked -p or-ordr-cli -- train-bc @bcArgs 2>&1 | Tee-Object -FilePath "train-bc-${{ inputs.difficulty }}.log"
             if ($LASTEXITCODE -ne 0) { throw "train-bc exited with $LASTEXITCODE" }
           } elseif ('${{ inputs.command }}' -eq 'train-mlp') {
@@ -222,6 +233,7 @@ jobs:
             # families.
             $mlpArgs = @(
               '--difficulty', "${{ inputs.difficulty }}",
+              '--mode', "${{ inputs.mode }}",
               '--seed-start', "${{ inputs.seed_start }}",
               '--episodes', "${{ inputs.episodes }}",
               '--updates', "${{ inputs.mlp_updates }}",
@@ -273,6 +285,7 @@ jobs:
           if ('${{ inputs.command }}' -eq 'train-mlp') {
             $mlpEvalArgs = @(
               '--difficulty', "${{ inputs.difficulty }}",
+              '--mode', "${{ inputs.mode }}",
               '--policy', "$env:MLP_CHECKPOINT",
               '--seed-start', "${{ inputs.eval_seed_start }}",
               '--selection', 'argmax',

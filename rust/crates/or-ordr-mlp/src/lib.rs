@@ -50,7 +50,7 @@ pub mod ppo;
 use thiserror::Error;
 
 pub use batch::{argmax, log_prob_of, sample_index, softmax, Payload, StepSample};
-pub use bc::{load_action_log, train_bc, ActionLog, BcConfig, BcReport};
+pub use bc::{load_action_log, train_bc, write_action_log, ActionLog, BcConfig, BcReport};
 pub use device::{resolve_device, DeviceRequest, ResolvedDevice};
 pub use eval::{run_eval, EvalReport, EvalSpec, MlEpisodeReport};
 pub use net::{

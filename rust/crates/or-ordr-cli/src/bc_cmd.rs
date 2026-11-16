@@ -176,6 +176,8 @@ pub(crate) struct BcRequest<'a> {
     pub(crate) allow_open_gates: bool,
     pub(crate) out: &'a Path,
     pub(crate) report: Option<&'a Path>,
+    /// Export the clone's play-through as a `train-mlp --bc-dataset` file.
+    pub(crate) dump_mlp_dataset: Option<&'a Path>,
 }
 
 pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>> {
@@ -197,6 +199,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         allow_open_gates,
         out,
         report,
+        dump_mlp_dataset,
     } = request;
     require_backend(backend)?;
     let difficulty = parse_difficulty(difficulty)?;
@@ -353,19 +356,87 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         std::fs::write(path, serde_json::to_vec_pretty(&bc_report)?)?;
         println!("wrote the BC report to {}", path.display());
     }
-    println!(
-        "summary {}",
-        serde_json::json!({
-            "command": "train-bc",
-            "difficulty_id": difficulty as u8,
-            "epochs": epochs,
-            "seeds": seeds.len(),
-            "labelled": bc_report.labelled(),
-            "diagnostic_only": !open_gaps.is_empty(),
-            "open_gates": open_gaps,
-            "note": "behaviour cloning is not promotion evidence: score the checkpoint on the holdout",
-        })
-    );
+    // The bridge to the neural lane: play the finished clone out on the same seeds and export the
+    // sequence it drove in `train-mlp --bc-dataset` shape. Nothing is retrained here -- the tokens
+    // are what the clone does, and the `labels` mask keeps the decisions the corpus did not label
+    // (the filler that had to play a round) out of the neural lane's objective.
+    let mut dataset_export: Option<(usize, usize, usize)> = None;
+    if let Some(path) = dump_mlp_dataset {
+        let rollouts = match backend {
+            "bandit" => or_ordr_learn::bc::collect_rollouts(
+                &policy,
+                &corpus.timelines,
+                &config,
+                |_seed| BanditSim::new(),
+            )?,
+            "ordr" => or_ordr_learn::bc::collect_rollouts(
+                &policy,
+                &corpus.timelines,
+                &config,
+                |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+            )?,
+            _ => unreachable!("require_backend validated the backend"),
+        };
+        let logs: Vec<or_ordr_mlp::ActionLog> = rollouts
+            .iter()
+            .map(|roll| or_ordr_mlp::ActionLog {
+                difficulty: difficulty.stage_label().to_owned(),
+                mode: mode.to_owned(),
+                seed: roll.seed,
+                actions: roll.actions.clone(),
+                labels: Some(roll.labelled.clone()),
+            })
+            .collect();
+        or_ordr_mlp::write_action_log(path, &logs)?;
+        let decisions: usize = rollouts.iter().map(|roll| roll.actions.len()).sum();
+        let labels: usize = rollouts.iter().map(|roll| roll.label_count()).sum();
+        let clears: usize = rollouts.iter().map(|roll| roll.clears).sum();
+        println!(
+            "mlp dataset: {} episode(s), {} decision(s), {} replay label(s) ({:.1}%), mode {mode} \
+             -> {}",
+            rollouts.len(),
+            decisions,
+            labels,
+            if decisions == 0 {
+                0.0
+            } else {
+                labels as f64 / decisions as f64 * 100.0
+            },
+            path.display()
+        );
+        if rollouts.len() < seeds.len() {
+            println!(
+                "mlp dataset: {} of {} seed(s) produced no decision and were left out",
+                seeds.len() - rollouts.len(),
+                seeds.len()
+            );
+        }
+        println!(
+            "mlp dataset: {} clear(s) in the exported play-through; warm-start with `train-mlp \
+             --bc-dataset {} --mode {mode}`",
+            clears,
+            path.display()
+        );
+        dataset_export = Some((rollouts.len(), decisions, labels));
+    }
+    let mut summary = serde_json::json!({
+        "command": "train-bc",
+        "difficulty_id": difficulty as u8,
+        "epochs": epochs,
+        "seeds": seeds.len(),
+        "labelled": bc_report.labelled(),
+        "diagnostic_only": !open_gaps.is_empty(),
+        "open_gates": open_gaps,
+        "note": "behaviour cloning is not promotion evidence: score the checkpoint on the holdout",
+    });
+    if let Some((exported, decisions, labels)) = dataset_export {
+        summary["mlp_dataset"] = serde_json::json!({
+            "episodes": exported,
+            "decisions": decisions,
+            "labels": labels,
+        });
+    }
+    println!("summary {summary}");
     Ok(())
 }
 

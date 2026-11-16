@@ -642,6 +642,25 @@ impl LabelDropReport {
     pub fn dropped(&self) -> usize {
         self.no_bucket + self.bucket_without_mapped_order + self.mapped_but_illegal_now
     }
+
+    /// Fold one episode's counters into an epoch total. The per-round map is summed, not replaced,
+    /// so an epoch reports where in the map every dropped decision sat.
+    pub fn absorb(&mut self, other: &LabelDropReport) {
+        self.no_bucket += other.no_bucket;
+        self.bucket_without_mapped_order += other.bucket_without_mapped_order;
+        self.mapped_but_illegal_now += other.mapped_but_illegal_now;
+        self.mapped_but_illegal_now_with_other_mapped_legal +=
+            other.mapped_but_illegal_now_with_other_mapped_legal;
+        self.mapped_but_illegal_now_without_any_mapped_legal +=
+            other.mapped_but_illegal_now_without_any_mapped_legal;
+        self.bucket_round += other.bucket_round;
+        self.bucket_neighbour += other.bucket_neighbour;
+        self.bucket_corpus += other.bucket_corpus;
+        self.corpus_bucket_would_have_labelled += other.corpus_bucket_would_have_labelled;
+        for (round, count) in &other.unlabelled_by_round {
+            *self.unlabelled_by_round.entry(*round).or_insert(0) += count;
+        }
+    }
 }
 
 /// Classify one unlabelled decision and count it.
@@ -720,27 +739,61 @@ impl BcReport {
     }
 }
 
-/// Clone the policy from a replay corpus.
+/// One episode of a BC rollout, as the action sequence it drove the simulator with.
 ///
-/// Starts from `LinearSoftmaxPolicy::new()`'s weights only if the caller passes such a policy; the
-/// supplied policy is updated in place, so a caller that wants a documented zero start (the CLI
-/// does) passes a fresh one. The simulator is built per seed through `make_sim`, exactly like
-/// `eval::run_training_capped`, so the same backend seam serves both.
-pub fn train_bc<S, F>(
-    policy: &mut LinearSoftmaxPolicy,
+/// This is the exchange format between the two BC lanes. The neural lane's dataset (`train-mlp
+/// --bc-dataset`) carries action tokens only and re-simulates them, because a decision's feature
+/// rows are 1,043 floats per legal action and the simulator is the cheaper — and single — source of
+/// them. So exactly this crosses the lane boundary: the token taken at each decision, in order, plus
+/// which of those decisions were replay labels rather than filler.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BcRollout {
+    pub seed: u64,
+    /// One action token per decision, in the order the simulator was driven.
+    pub actions: Vec<String>,
+    /// `true` where `actions[i]` is the replay label for that decision, `false` where the action
+    /// only kept the episode moving (the policy's argmax, or a forced `advance`). A consumer that
+    /// imitates this sequence must not treat filler as a supervised target.
+    pub labelled: Vec<bool>,
+    /// The map round of each decision.
+    pub rounds: Vec<u32>,
+    /// Decisions that ended in a clear (reported, never a BC objective).
+    pub clears: usize,
+}
+
+impl BcRollout {
+    /// Decisions that carried a replay label.
+    pub fn label_count(&self) -> usize {
+        self.labelled
+            .iter()
+            .filter(|labelled| **labelled)
+            .count()
+    }
+}
+
+/// One episode's outcome, as [`roll_episode`] returns it.
+#[derive(Debug, Default)]
+struct EpisodeRoll {
+    actions: Vec<String>,
+    labelled: Vec<bool>,
+    rounds: Vec<u32>,
+    decisions: usize,
+    labelled_count: usize,
+    accepted: usize,
+    clears: usize,
+    nll_total: f64,
+    probability_total: f64,
+    hits: usize,
+    drops: LabelDropReport,
+}
+
+/// The checks `train_bc` and [`collect_rollouts`] share, then the bucketed corpus they both read.
+fn prepare_dataset(
     timelines: &[ReplayTimeline],
     config: &BcConfig,
-    mut make_sim: F,
-) -> Result<BcReport, LearnError>
-where
-    S: Sim,
-    F: FnMut(u64) -> S,
-{
+) -> Result<TimelineBuckets, LearnError> {
     if config.seeds.is_empty() {
         return Err(LearnError::BadEpisodeCount(0));
-    }
-    if config.epochs == 0 {
-        return Err(LearnError::BadPassCount(0));
     }
     if !(config.learning_rate.is_finite() && config.learning_rate > 0.0) {
         return Err(LearnError::Contract(format!(
@@ -784,6 +837,190 @@ where
             unmapped.len()
         )));
     }
+    Ok(dataset)
+}
+
+/// Drive one episode of the BC rollout and return what it did.
+///
+/// `learn` applies the cross-entropy step at every labelled decision — what `train_bc` does, so its
+/// trajectory follows the policy it is training. With `learn` off the policy is left untouched,
+/// which is how a finished clone is played out for export. Either way the policy's own argmax picks
+/// the unlabelled decisions, and a state that repeats twice is forced onto `advance`.
+fn roll_episode<S: Sim>(
+    policy: &mut LinearSoftmaxPolicy,
+    dataset: &TimelineBuckets,
+    config: &BcConfig,
+    sim: &mut S,
+    learn: bool,
+) -> Result<EpisodeRoll, LearnError> {
+    let mut roll = EpisodeRoll::default();
+    let mut steps = 0usize;
+    let mut previous_key: Option<ObservationKey> = None;
+    let mut repeat = 0usize;
+
+    loop {
+        if steps >= config.max_steps || steps >= config.max_decisions {
+            break;
+        }
+        let observation = sim.observe();
+        let legal = sim.legal_actions();
+        if legal.is_empty() {
+            return Err(LearnError::EmptyActions);
+        }
+        let round = observation.round.max(0.0) as u32;
+        // One state block per decision; the rows are stack arrays, and both the softmax and
+        // the cross-entropy gradient below read them through `AsRef<[f64]>`.
+        let state = compute_state_features(&observation);
+        let phis = state.vectors(&observation, legal.iter());
+        let (scores, probabilities) = policy.probabilities(&phis)?;
+
+        let resolved = dataset.resolve_bucket(round, config.bucket_window);
+        match resolved {
+            Some((_, BucketSource::Round)) => roll.drops.bucket_round += 1,
+            Some((_, BucketSource::Neighbour)) => roll.drops.bucket_neighbour += 1,
+            Some((_, BucketSource::Corpus)) => roll.drops.bucket_corpus += 1,
+            None => {}
+        }
+        let label = resolved
+            .and_then(|(bucket, _source)| label_index(bucket, &config.order_map, &legal));
+        if label.is_none() {
+            count_drop(
+                &mut roll.drops,
+                dataset,
+                resolved,
+                &config.order_map,
+                &legal,
+                round,
+            );
+        }
+
+        if let Some(index) = label {
+            let probability = probabilities[index].max(1e-12);
+            roll.nll_total += -probability.ln();
+            roll.probability_total += probability;
+            roll.labelled_count += 1;
+            if argmax(&scores) == index {
+                roll.hits += 1;
+            }
+            if learn {
+                let mut gradient = vec![0.0f64; policy.weights.len()];
+                for (candidate, phi) in phis.iter().enumerate() {
+                    let coefficient = if candidate == index {
+                        1.0 - probabilities[candidate]
+                    } else {
+                        -probabilities[candidate]
+                    };
+                    for (slot, value) in phi.iter().enumerate() {
+                        gradient[slot] += coefficient * value;
+                    }
+                }
+                if config.weight_decay > 0.0 {
+                    for (slot, weight) in policy.weights.iter().enumerate() {
+                        gradient[slot] -= config.weight_decay * weight;
+                    }
+                }
+                policy.apply_gradient(&gradient, config.learning_rate)?;
+            }
+        }
+
+        // Take the label when it is legal (teacher forcing), else the policy's own argmax so
+        // the trajectory keeps moving. Only `advance` plays a round, so a state that repeats
+        // twice without changing forces it -- and forces it outright, not on a score tie:
+        // a learned preference for an action that leaves every observed field untouched
+        // (`story_attack`, `move:*`, `stop:*`, `select_wisp:*`) otherwise spends the whole
+        // decision budget in round 1, where no corpus order is legal, which is exactly what
+        // the first measured run did (4,037 of 4,096 decisions unlabelled, all in round 1).
+        let key = ObservationKey::of(&observation);
+        repeat = if previous_key.as_ref() == Some(&key) {
+            repeat + 1
+        } else {
+            0
+        };
+        previous_key = Some(key);
+        let forced = repeat >= 2;
+        let chosen = legal[choose_action(label, forced, &scores, &legal)].clone();
+        if forced {
+            repeat = 0;
+        }
+        roll.actions.push(chosen.as_str().to_owned());
+        // A label the stall guard overrode is not a label: the replay never ordered the `advance`
+        // that played the round, so a consumer must not be told it did.
+        roll.labelled.push(!forced && label.is_some());
+        roll.rounds.push(round);
+        let step = sim.step(chosen);
+        steps += 1;
+        roll.decisions += 1;
+        if step.info.accepted {
+            roll.accepted += 1;
+        }
+        if step.info.won {
+            roll.clears += 1;
+        }
+        if step.done {
+            break;
+        }
+    }
+    Ok(roll)
+}
+
+/// Play the corpus out under a finished clone and return every episode's action sequence.
+///
+/// The policy is not updated: this is the export half of the BC -> neural-lane bridge, so what it
+/// records is what the clone actually does on the train seeds. The trajectories are the same
+/// teacher-forced ones `train_bc` walks (the label when it is legal, else the policy's argmax, with
+/// a stalled state forced onto `advance`), so replaying the tokens through the same simulator
+/// reconstructs the same states — which is all `train-mlp --bc-dataset` needs.
+pub fn collect_rollouts<S, F>(
+    policy: &LinearSoftmaxPolicy,
+    timelines: &[ReplayTimeline],
+    config: &BcConfig,
+    mut make_sim: F,
+) -> Result<Vec<BcRollout>, LearnError>
+where
+    S: Sim,
+    F: FnMut(u64) -> S,
+{
+    let dataset = prepare_dataset(timelines, config)?;
+    let mut frozen = policy.clone();
+    let mut rollouts = Vec::with_capacity(config.seeds.len());
+    for seed in &config.seeds {
+        let mut sim = make_sim(*seed);
+        sim.reset(*seed);
+        let roll = roll_episode(&mut frozen, &dataset, config, &mut sim, false)?;
+        if roll.actions.is_empty() {
+            continue;
+        }
+        rollouts.push(BcRollout {
+            seed: *seed,
+            actions: roll.actions,
+            labelled: roll.labelled,
+            rounds: roll.rounds,
+            clears: roll.clears,
+        });
+    }
+    Ok(rollouts)
+}
+
+/// Clone the policy from a replay corpus.
+///
+/// Starts from `LinearSoftmaxPolicy::new()`'s weights only if the caller passes such a policy; the
+/// supplied policy is updated in place, so a caller that wants a documented zero start (the CLI
+/// does) passes a fresh one. The simulator is built per seed through `make_sim`, exactly like
+/// `eval::run_training_capped`, so the same backend seam serves both.
+pub fn train_bc<S, F>(
+    policy: &mut LinearSoftmaxPolicy,
+    timelines: &[ReplayTimeline],
+    config: &BcConfig,
+    mut make_sim: F,
+) -> Result<BcReport, LearnError>
+where
+    S: Sim,
+    F: FnMut(u64) -> S,
+{
+    if config.epochs == 0 {
+        return Err(LearnError::BadPassCount(0));
+    }
+    let dataset = prepare_dataset(timelines, config)?;
 
     let mut epochs = Vec::with_capacity(config.epochs);
     for epoch in 0..config.epochs {
@@ -799,105 +1036,17 @@ where
         for seed in &config.seeds {
             let mut sim = make_sim(*seed);
             sim.reset(*seed);
-            let mut steps = 0usize;
-            let mut previous_key: Option<ObservationKey> = None;
-            let mut repeat = 0usize;
-
-            loop {
-                if steps >= config.max_steps || steps >= config.max_decisions {
-                    break;
-                }
-                let observation = sim.observe();
-                let legal = sim.legal_actions();
-                if legal.is_empty() {
-                    return Err(LearnError::EmptyActions);
-                }
-                let round = observation.round.max(0.0) as u32;
-                // One state block per decision; the rows are stack arrays, and both the softmax and
-                // the cross-entropy gradient below read them through `AsRef<[f64]>`.
-                let state = compute_state_features(&observation);
-                let phis = state.vectors(&observation, legal.iter());
-                let (scores, probabilities) = policy.probabilities(&phis)?;
-
-                let resolved = dataset.resolve_bucket(round, config.bucket_window);
-                match resolved {
-                    Some((_, BucketSource::Round)) => drops.bucket_round += 1,
-                    Some((_, BucketSource::Neighbour)) => drops.bucket_neighbour += 1,
-                    Some((_, BucketSource::Corpus)) => drops.bucket_corpus += 1,
-                    None => {}
-                }
-                let label = resolved
-                    .and_then(|(bucket, _source)| label_index(bucket, &config.order_map, &legal));
-                if label.is_none() {
-                    count_drop(
-                        &mut drops,
-                        &dataset,
-                        resolved,
-                        &config.order_map,
-                        &legal,
-                        round,
-                    );
-                }
-
-                if let Some(index) = label {
-                    let probability = probabilities[index].max(1e-12);
-                    nll_total += -probability.ln();
-                    probability_total += probability;
-                    labelled += 1;
-                    if argmax(&scores) == index {
-                        hits += 1;
-                    }
-                    let mut gradient = vec![0.0f64; policy.weights.len()];
-                    for (candidate, phi) in phis.iter().enumerate() {
-                        let coefficient = if candidate == index {
-                            1.0 - probabilities[candidate]
-                        } else {
-                            -probabilities[candidate]
-                        };
-                        for (slot, value) in phi.iter().enumerate() {
-                            gradient[slot] += coefficient * value;
-                        }
-                    }
-                    if config.weight_decay > 0.0 {
-                        for (slot, weight) in policy.weights.iter().enumerate() {
-                            gradient[slot] -= config.weight_decay * weight;
-                        }
-                    }
-                    policy.apply_gradient(&gradient, config.learning_rate)?;
-                }
-
-                // Take the label when it is legal (teacher forcing), else the policy's own argmax so
-                // the trajectory keeps moving. Only `advance` plays a round, so a state that repeats
-                // twice without changing forces it -- and forces it outright, not on a score tie:
-                // a learned preference for an action that leaves every observed field untouched
-                // (`story_attack`, `move:*`, `stop:*`, `select_wisp:*`) otherwise spends the whole
-                // decision budget in round 1, where no corpus order is legal, which is exactly what
-                // the first measured run did (4,037 of 4,096 decisions unlabelled, all in round 1).
-                let key = ObservationKey::of(&observation);
-                repeat = if previous_key.as_ref() == Some(&key) {
-                    repeat + 1
-                } else {
-                    0
-                };
-                previous_key = Some(key);
-                let forced = repeat >= 2;
-                let chosen = legal[choose_action(label, forced, &scores, &legal)].clone();
-                if forced {
-                    repeat = 0;
-                }
-                let step = sim.step(chosen);
-                steps += 1;
-                decisions += 1;
-                if step.info.accepted {
-                    accepted += 1;
-                }
-                if step.info.won {
-                    clears += 1;
-                }
-                if step.done {
-                    break;
-                }
-            }
+            // One episode, updating the weights as it goes: the step's gradient is applied before
+            // the next decision is scored, exactly as the single-loop version did.
+            let roll = roll_episode(policy, &dataset, config, &mut sim, true)?;
+            decisions += roll.decisions;
+            labelled += roll.labelled_count;
+            accepted += roll.accepted;
+            clears += roll.clears;
+            nll_total += roll.nll_total;
+            probability_total += roll.probability_total;
+            hits += roll.hits;
+            drops.absorb(&roll.drops);
         }
 
         let param_l2 = policy
@@ -1494,6 +1643,150 @@ mod tests {
             bucket,
             buckets.target_bucket(60, 2).expect("target_bucket agrees")
         ));
+    }
+
+    // ---- rollout export (the bridge to the neural lane) --------------------------------------
+
+    /// A simulator whose state is a function of the actions it was given: legality depends only on
+    /// the state, so a recorded sequence replays identically.
+    ///
+    /// `advance` plays a round (`gold` unchanged), a purchase costs 100 gold; the shop closes once
+    /// the gold is gone and the map ends after round 4.
+    struct StairSim {
+        round: u32,
+        gold: f64,
+    }
+
+    impl StairSim {
+        fn new() -> Self {
+            Self {
+                round: 1,
+                gold: 500.0,
+            }
+        }
+    }
+
+    impl Sim for StairSim {
+        fn observe(&mut self) -> Observation {
+            Observation {
+                round: f64::from(self.round),
+                gold: self.gold,
+                ..Observation::default()
+            }
+        }
+
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            let mut legal = vec![ActionId::from("advance")];
+            if self.gold >= 100.0 {
+                legal.push(ActionId::from("buy_h06f"));
+            }
+            legal
+        }
+
+        fn step(&mut self, action: ActionId) -> StepResult {
+            if action.as_str() == "advance" {
+                self.round += 1;
+            } else {
+                self.gold -= 100.0;
+            }
+            let done = self.round > 4;
+            StepResult {
+                reward: 0.0,
+                done,
+                info: StepInfo {
+                    accepted: true,
+                    won: done,
+                    lost: false,
+                },
+            }
+        }
+
+        fn reset(&mut self, _seed: u64) {
+            *self = Self::new();
+        }
+    }
+
+    fn export_config(seeds: Vec<u64>) -> BcConfig {
+        BcConfig {
+            epochs: 4,
+            learning_rate: 2.0,
+            seeds,
+            max_steps: 32,
+            max_decisions: 32,
+            bucket_window: 2,
+            weight_decay: 0.0,
+            player: None,
+            order_map: OrderMap::simulator(),
+        }
+    }
+
+    #[test]
+    fn an_exported_rollout_replays_back_without_an_illegal_token() {
+        let timelines = corpus(&[(0, 0, "h06F")]);
+        let config = export_config(vec![2000, 2001]);
+        let mut policy = LinearSoftmaxPolicy::new();
+        train_bc(&mut policy, &timelines, &config, |_seed| StairSim::new()).expect("BC run");
+        let rollouts =
+            collect_rollouts(&policy, &timelines, &config, |_seed| StairSim::new()).expect("export");
+        assert_eq!(rollouts.len(), 2, "one rollout per seed");
+        for rollout in &rollouts {
+            assert!(!rollout.actions.is_empty());
+            assert_eq!(rollout.actions.len(), rollout.labelled.len());
+            assert_eq!(rollout.actions.len(), rollout.rounds.len());
+            // The corpus ordered `h06F` in round 1 and the shop is open there, so the clone takes it
+            // until the gold runs out; the round still has to be played, which is the filler.
+            assert!(rollout.label_count() > 0, "the corpus label must be taken");
+            assert!(
+                rollout.actions.iter().any(|token| token == "advance"),
+                "a round has to play: {:?}",
+                rollout.actions
+            );
+            // Replay the tokens through a fresh simulator of the same rules: every one is legal at
+            // its decision, which is exactly the property `train-mlp --bc-dataset` relies on.
+            let mut sim = StairSim::new();
+            sim.reset(rollout.seed);
+            for (step, token) in rollout.actions.iter().enumerate() {
+                let legal = sim.legal_actions();
+                assert!(
+                    legal.iter().any(|action| action.as_str() == token),
+                    "step {step} of seed {} drove {token:?} out of {:?}",
+                    rollout.seed,
+                    legal.iter().map(|action| action.as_str()).collect::<Vec<_>>()
+                );
+                let outcome = sim.step(legal.iter().find(|a| a.as_str() == token).unwrap().clone());
+                if outcome.done {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn collecting_leaves_the_policy_exactly_as_it_was() {
+        let timelines = corpus(&[(0, 0, "h06F")]);
+        let config = export_config(vec![2000, 2001]);
+        let mut policy = LinearSoftmaxPolicy::new();
+        train_bc(&mut policy, &timelines, &config, |_seed| StairSim::new()).expect("BC run");
+        let before = policy.weights.clone();
+        let rollouts =
+            collect_rollouts(&policy, &timelines, &config, |_seed| StairSim::new()).expect("export");
+        assert_eq!(policy.weights, before, "the export must not train");
+        let decisions: usize = rollouts.iter().map(|rollout| rollout.actions.len()).sum();
+        let labels: usize = rollouts.iter().map(|rollout| rollout.label_count()).sum();
+        assert!(labels <= decisions);
+    }
+
+    #[test]
+    fn an_export_refuses_a_contaminated_seed_like_the_training_run_does() {
+        let timelines = corpus(&[(0, 0, "h06F")]);
+        let config = export_config(vec![3000]);
+        let policy = LinearSoftmaxPolicy::new();
+        let error = collect_rollouts(&policy, &timelines, &config, |_seed| StairSim::new())
+            .unwrap_err();
+        assert!(
+            matches!(error, LearnError::SeedRefused { seed: 3000, .. }),
+            "{error:?}"
+        );
     }
 
     #[test]
