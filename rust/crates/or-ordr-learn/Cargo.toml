@@ -22,6 +22,14 @@ rayon = "1"
 # only; nothing built with it is training or promotion evidence (FOUNDATION 2026-11-15).
 diagnostic = []
 
+# The manual diagnostics (34 files, every one `#[ignore]`d) live in one opt-in target instead of a
+# test binary each: `cargo test -p or-ordr-learn --features diagnostic --test diagnostic -- --ignored`.
+# `cargo test --workspace` therefore links only the contract tests.
+[[test]]
+name = "diagnostic"
+path = "tests/diagnostic/main.rs"
+required-features = ["diagnostic"]
+
 # FOUNDATION 2026-11-15: every example below builds a hand-written / encoded / replay-derived
 # policy, a scripted priority walk, or a shaped return. They are diagnostics, not training paths,
 # and only build with `--features diagnostic` (tests/learning_contract.rs pins this list).
