@@ -285,6 +285,15 @@ impl GameplayConstants {
     }
 }
 
+/// The engine's stock `DefenseArmor` constant (0.06), the value a `war3mapMisc.txt` that leaves
+/// the key alone gets ([`GameplayConstants::engine_defaults`]).
+///
+/// The map sets 0.02, so a policy run must reduce with the map's number
+/// ([`GameplayConstants::defense_armor`]); `compat` keeps this one because the frozen golden was
+/// recorded with it (FOUNDATION 2026-11-17: the direct lane hit already used the map's constant,
+/// the proc/riders and the hidden raid did not).
+pub const STOCK_DEFENSE_ARMOR: f64 = 0.06;
+
 /// Armour multiplier with the gameplay constant `k` (`DefenseArmor`).
 ///
 /// Positive armour: `1 - (armor*k)/(1+armor*k)`; negative armour: `2 - (1-k)^(-armor)`. With the

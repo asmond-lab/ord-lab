@@ -969,10 +969,22 @@ impl EpisodeState {
         self.hero_aa = -11;
     }
 
-    /// `episode.make_attacker` against the loaded map.
+    /// `episode.make_attacker` against the loaded map, under the profile's weapon policy.
+    ///
+    /// The compat profile keeps the frozen oracle's `or 0` reading (`h011`/`h05P` carry the
+    /// `UA1R_MISSING`/`UA1B_MISSING` sentinels and the golden replay stays bit-identical). A
+    /// policy run resolves an absent `ua1b`/`ua1r` through the unit's `w3u` parent, which is what
+    /// the installed game does: `h011` (parent `hrif`) fights at the base row's 400 range with its
+    /// own 400 damage, and `h05P` takes the parent's 16 damage and 400 range. Every other weapon
+    /// field (`ua1d`/`ua1s`/`ua1c`) keeps the documented A9 defaults either way.
     pub fn make_unit(&self, raw: &str) -> Attacker {
+        let policy = if self.config.profile == "autonomous" {
+            crate::unit::WeaponPolicy::ParentChain
+        } else {
+            crate::unit::WeaponPolicy::PythonCompat
+        };
         self.map
-            .make_attacker(raw)
+            .make_attacker_with(raw, policy)
             .unwrap_or_else(|error| panic!("make_attacker({raw}): {error}"))
             .with_position(self.army_xy)
     }

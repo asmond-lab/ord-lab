@@ -105,6 +105,157 @@ fn wisp_pick_special_follows_the_profile() {
     assert_eq!(compat.wisp_pick(), "h06C");
 }
 
+/// FOUNDATION 2026-11-17: `cO[gv[p]]` membership is `xWo`'s own test, not an approximation.
+///
+/// `xWo` (`war3map-recovered.j` :77014-:77022) adds a unit to the player's hero group exactly when
+/// `GetUnitAbilityLevel(u,$4130374f) > 0 and IsUnitType(u,UNIT_TYPE_HERO)` - `A07O` **and** a hero,
+/// with `tWo = GetPlayerId(NI) < 4` (the port runs `Player(0)`). Every other write to `cO` in the
+/// script is one of the four re-create bodies' `GroupAddUnit` (`:13153`, `:37955`, `:53973`,
+/// `:76880`), which the port replays through `hero_group`. So
+/// [`EpisodeState::hero_xp_group`] is the map's rule, not a stand-in for it: a hero without `A07O`
+/// is out (unless a re-create put it in), and an `A07O` carrier that is not a hero is out.
+#[test]
+fn the_hero_group_is_xwos_a07o_hero_rule_plus_the_recreate_adds() {
+    let map = map();
+    let mut probe = EpisodeState::new(EpisodeConfig {
+        seed: 7,
+        ..EpisodeConfig::default()
+    });
+    let hero_with = map
+        .units
+        .keys()
+        .find(|raw| {
+            crate::hero::is_hero_id(raw) && probe.make_unit(raw).has_ability("A07O")
+        })
+        .cloned()
+        .expect("a hero carrying A07O");
+    let hero_without = map
+        .units
+        .keys()
+        .find(|raw| {
+            crate::hero::is_hero_id(raw) && !probe.make_unit(raw).has_ability("A07O")
+        })
+        .cloned()
+        .expect("a hero without A07O");
+    let mut state = EpisodeState::new(EpisodeConfig {
+        seed: 7,
+        ..EpisodeConfig::default()
+    });
+    let push = |state: &mut EpisodeState, raw: &str| {
+        let unit = state.make_unit(raw);
+        state.army.add(unit).expect("add")
+    };
+    push(&mut state, &hero_with);
+    state.army.assign_ids().expect("ids");
+    let in_group = state.army.units.last().expect("unit").uid;
+    push(&mut state, &hero_without);
+    state.army.assign_ids().expect("ids");
+    let no_flag = state.army.units.last().expect("unit").uid;
+    state.hero_xp_group(100.0);
+    let xp = |state: &EpisodeState, uid: u32| state.army.get(uid).and_then(|u| u.hero.as_ref()).map_or(0.0, |h| h.xp);
+    assert_eq!(xp(&state, in_group), 100.0, "{hero_with}: A07O + hero");
+    assert_eq!(xp(&state, no_flag), 0.0, "{hero_without}: a hero without A07O is not in cO");
+
+    // A re-create body's own `GroupAddUnit` puts its unit in even after the flag is gone.
+    state.hero_group.insert(no_flag);
+    state.hero_xp_group(50.0);
+    assert_eq!(
+        xp(&state, no_flag),
+        50.0,
+        "the four re-create adds (``:13153``/``:37955``/``:53973``/``:76880``) are membership too"
+    );
+    // A non-hero that carries `A07O` is not a member: `IsUnitType(UNIT_TYPE_HERO)` fails.
+    if let Some(non_hero) = map
+        .units
+        .keys()
+        .find(|raw| !crate::hero::is_hero_id(raw) && probe.make_unit(raw).has_ability("A07O"))
+        .cloned()
+    {
+        push(&mut state, &non_hero);
+        state.army.assign_ids().expect("ids");
+        let uid = state.army.units.last().expect("unit").uid;
+        state.hero_xp_group(25.0);
+        assert_eq!(xp(&state, uid), 0.0, "{non_hero}: A07O alone is not membership");
+    }
+}
+
+/// FOUNDATION 2026-11-17: a proc reduces with the run's `DefenseArmor` constant, not the engine's
+/// stock 0.06. The map's `war3mapMisc.txt` sets 0.02, and the direct lane and story hits already
+/// reduce with it ([`crate::misc::armor_multiplier_with`]); the proc arithmetic was the port's own
+/// stock reading. `compat` keeps 0.06 so the frozen golden does not move.
+#[test]
+fn a_proc_reduces_with_the_profiles_armor_constant() {
+    let map = map();
+    assert_eq!(map.misc.defense_armor(), 0.02, "the map's DefenseArmor");
+    let armor = 40.0;
+    let with_map = proc_amount_with(1000.0, armor, Some("DAMAGE_TYPE_NORMAL"), map.misc.defense_armor());
+    let with_stock = proc_amount(1000.0, armor, Some("DAMAGE_TYPE_NORMAL"));
+    assert!((with_map - 1000.0 * crate::misc::armor_multiplier_with(armor, 0.02)).abs() < 1e-9);
+    assert!((with_stock - 1000.0 * crate::episode::armor_multiplier(armor)).abs() < 1e-9);
+    assert!(
+        with_map > with_stock,
+        "the map's 0.02 armour constant cuts less than the stock 0.06: {with_map} vs {with_stock}"
+    );
+    // `DAMAGE_TYPE_UNIVERSAL` bypasses armour under either constant, the shape the oracle pins.
+    assert_eq!(proc_amount_with(1000.0, armor, Some("DAMAGE_TYPE_UNIVERSAL"), 0.02), 1000.0);
+    assert_eq!(proc_amount(1000.0, armor, Some("DAMAGE_TYPE_UNIVERSAL")), 1000.0);
+    // A proc row whose call site states no damage type keeps the fail-closed armour reduction.
+    assert!(proc_amount_with(1000.0, armor, None, 0.02) < 1000.0);
+}
+
+/// `EpisodeState::make_unit` picks the weapon policy by profile: a policy run resolves an absent
+/// `ua1b`/`ua1r` through the unit's `w3u` parent (`WeaponPolicy::ParentChain`, the installed
+/// game's reading - `hrif` carries `rangeN1` 400 and damage 16 in CASC `Units/UnitWeapons.slk`),
+/// while compat keeps the frozen oracle's sentinel so the golden replay does not move.
+///
+/// The two map rows this decides (`war3map.w3u`):
+/// * `h011` (parent `hrif`) writes `ua1b` 400 and `ua1c` 0.55 and **no** `ua1r`: the engine gives
+///   it the parent's 400 range, so it fights at its own 400 damage over 400 units. Under the
+///   sentinel its range was 0 and it could only hit a row standing exactly on its station.
+/// * `h05P` (parent `hrif`) writes neither field: the engine gives it the parent's 16 damage and
+///   400 range. Under the sentinel it dealt nothing.
+#[test]
+fn the_unit_weapon_fields_follow_the_profile() {
+    let map = map();
+    let compat = EpisodeState::new(EpisodeConfig::golden(500));
+    assert_eq!(compat.config.profile, "compat");
+    let h011 = compat.make_unit("h011");
+    assert_eq!((h011.dmg, h011.rng), (400, crate::unit::UA1R_MISSING));
+    let h05p = compat.make_unit("h05P");
+    assert_eq!(
+        (h05p.dmg, h05p.rng),
+        (crate::unit::UA1B_MISSING, crate::unit::UA1R_MISSING)
+    );
+
+    let autonomous = EpisodeState::new(EpisodeConfig {
+        seed: 500,
+        ..EpisodeConfig::default()
+    });
+    assert_eq!(autonomous.config.profile, "autonomous");
+    let h011 = autonomous.make_unit("h011");
+    assert_eq!(h011.dmg, 400, "the map's own ua1b");
+    assert_eq!(h011.rng, 400.0, "hrif's rangeN1");
+    assert_eq!(
+        h011.weapon.source,
+        crate::unit::WeaponSource::Parent("hrif".to_owned())
+    );
+    let h05p = autonomous.make_unit("h05P");
+    assert_eq!((h05p.dmg, h05p.rng), (16, 400.0), "both fields from hrif");
+    assert_eq!(
+        h05p.weapon.source,
+        crate::unit::WeaponSource::Parent("hrif".to_owned())
+    );
+    // Every weapon field the row omits resolves through the parent: `h05P` writes `ua1c` 1.0 and
+    // `ua1d` 1, so its damage, range and sides are `hrif`'s (16 / 400 / 4) and its cooldown stays
+    // the row's own 1.0.
+    assert_eq!(
+        (h05p.dice, h05p.sides, h05p.cd),
+        (1, 4, 1.0),
+        "h05P keeps its own ua1d/ua1c and takes hrif's sides"
+    );
+    assert_eq!(map.make_attacker("h011").expect("h011").rng, 0.0, "the compat entry point is unchanged");
+}
+
 /// `wisp_pick_shared` mirrors `Zyt` `:34977-:35006` draw for draw on the shared `OI`.
 #[test]
 fn wisp_pick_shared_follows_zyt_draw_order() {
@@ -743,8 +894,12 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             *residual.entry((unit.to_owned(), native.clone())).or_insert(0) += count;
         }
         assert!(state.spell_errors.is_empty(), "{unit}: {:?}", state.spell_errors);
-        // `h07G` never attacks a row at this distance, so it never dispatches here.
-        assert_eq!(state.spell_dispatches == 0, unit == "h07G", "{unit}");
+        // FOUNDATION 2026-11-17: `h07G` used to be the one handler that never reached its own
+        // dispatch on this lane - its type left `ua1r` to `hrif` and the compat policy read that
+        // as a 0 range, so it could not attack the row at 2176. The parent-chain policy the
+        // autonomous profile runs now gives every one of the 213 handlers its row's real range,
+        // so each of them attacks and dispatches here.
+        assert!(state.spell_dispatches > 0, "{unit}: no dispatch on the lane");
         if state.spell_timer_fires > 0 {
             with_timers.push(unit);
         }

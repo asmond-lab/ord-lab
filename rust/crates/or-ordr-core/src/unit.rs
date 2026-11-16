@@ -38,9 +38,12 @@
 //! gaps. [`WeaponPolicy::PythonCompat`] reproduces the frozen oracle instead (sentinels, no parent
 //! lookup) so the golden diff can still be produced.
 //!
-//! Only `ua1b`/`ua1r` are resolved here. `ua1d`/`ua1s`/`ua1c` keep the oracle's documented A9
-//! defaults (`1`, `1`, `1.0`): resolving them from the parent would move numbers the golden pins,
-//! and that is a separate, deliberate change. [`BaseWeapon`] already carries them for it.
+//! Every weapon field resolves through the parent under [`WeaponPolicy::ParentChain`]: `ua1b`,
+//! `ua1r`, `ua1d`, `ua1s` and `ua1c` (FOUNDATION 2026-11-17 added the last three; 173 map rows
+//! omit `ua1c` while their parent is an armed base). The compat policy keeps the oracle's `or`
+//! defaults (`1`, `1.0`) for the fields the map leaves out, so the golden replay does not move.
+//! `episode::EpisodeState::make_unit` takes the parent chain for a policy run and the compat
+//! reading for `compat`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -715,11 +718,12 @@ pub struct Attacker {
     pub raw: String,
     /// `ua1b`: base attack damage.
     pub dmg: i64,
-    /// `ua1d`, defaulted to `1` exactly like `int(f.get("ua1d") or 1)`.
+    /// `ua1d`, defaulted to `1` exactly like `int(f.get("ua1d") or 1)` under the compat policy
+    /// and resolved through the parent row under the parent-chain policy.
     pub dice: i64,
-    /// `ua1s`, defaulted to `1`.
+    /// `ua1s`, defaulted to `1` (compat) or the parent row's `sides`.
     pub sides: i64,
-    /// `ua1c`, defaulted to `1.0`.
+    /// `ua1c`, defaulted to `1.0` (compat) or the parent row's `cool1`.
     pub cd: f64,
     /// `ua1r`: attack range, or [`UA1R_MISSING`].
     pub rng: f64,
@@ -997,7 +1001,7 @@ impl Attacker {
         let map_dice = int_field(raw, fields, "ua1d")?;
         let map_sides = int_field(raw, fields, "ua1s")?;
 
-        let (dmg, rng, dice, sides, weapon) = match policy {
+        let (dmg, rng, dice, sides, cd, weapon) = match policy {
             WeaponPolicy::PythonCompat => {
                 let mut defects = Vec::new();
                 if map_damage.is_none() {
@@ -1025,6 +1029,7 @@ impl Attacker {
                     rng,
                     python_or_int(raw, fields, "ua1d", 1)?,
                     python_or_int(raw, fields, "ua1s", 1)?,
+                    python_or_real(raw, fields, "ua1c", 1.0)?,
                     Weapon {
                         kind: WeaponKind::Armed,
                         source,
@@ -1103,7 +1108,17 @@ impl Attacker {
                     None => row.and_then(|base| base.sides).unwrap_or(1),
                     Some(_) => 1,
                 };
-                (dmg, rng, dice, sides, Weapon { kind, source })
+                // FOUNDATION 2026-11-17: `ua1c` resolves through the parent row too, the way
+                // `ua1d`/`ua1s` above do. 173 map rows omit it while their `w3u` parent is an
+                // armed base (`o02J`-`o02S` and their kind read `otbk`'s `cool1` 2.31, the
+                // `hpea`-parented row 2.0, ...); reading them as the A9 default 1.0 made those
+                // bodies attack at the wrong cadence. The map's own value wins wherever the row
+                // carries one (a `0` is Python-false and falls through, like `or`).
+                let cd = match real_field(raw, fields, "ua1c")? {
+                    Some(value) if value != 0.0 => value,
+                    _ => row.and_then(|base| base.cooldown).unwrap_or(1.0),
+                };
+                (dmg, rng, dice, sides, cd, Weapon { kind, source })
             }
         };
 
@@ -1112,7 +1127,7 @@ impl Attacker {
             dmg,
             dice,
             sides,
-            cd: python_or_real(raw, fields, "ua1c", 1.0)?,
+            cd,
             rng,
             ready: 0.0,
             uid: 0,
@@ -1448,11 +1463,20 @@ mod tests {
                 ("ua1c", FieldValue::Float(0.0)),
             ],
         )];
-        let mut units = builder(&entries, &base);
-        let unit = units.make("hQQQ").expect("hQQQ");
+        // FOUNDATION 2026-11-17: the compat policy keeps the oracle's `or` defaults, so a zero
+        // `ua1c` is the A9 default 1.0; the parent-chain policy resolves it through the parent
+        // row like every other weapon field (`hfoo`'s `cool1` is 1.35).
+        let mut compat = UnitBuilder::python_compat(&entries, &base);
+        let unit = compat.make("hQQQ").expect("hQQQ");
         assert_eq!(unit.dmg, 0, "ua1b is not `or`-defaulted");
         assert_eq!((unit.dice, unit.sides), (1, 1), "0 -> 1");
-        assert_eq!(unit.cd, 1.0, "0.0 -> 1.0");
+        assert_eq!(unit.cd, 1.0, "0.0 -> 1.0 under the compat policy");
+
+        let mut units = builder(&entries, &base);
+        let unit = units.make("hQQQ").expect("hQQQ");
+        assert_eq!(unit.dmg, 0, "the map's own ua1b survives a zero");
+        assert_eq!((unit.dice, unit.sides), (1, 1), "0 -> 1 (the row is not a parent value)");
+        assert_eq!(unit.cd, 1.35, "hfoo's cool1` resolves through the parent");
     }
 
     #[test]
