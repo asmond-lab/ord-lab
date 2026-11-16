@@ -727,6 +727,23 @@ pub struct Caps {
     /// Blizzard row - the map's `A097` is a zero-damage visual, but the row still names an active)
     /// stays refused.
     pub dummy_noop_kit: bool,
+    /// FOUNDATION checkpoint 35: the tech pair - `GetPlayerTechCount` (common.j :19733) and
+    /// `GetPlayerTechResearched` (:19698) - over the VM's per-player tech store
+    /// ([`VmState::player_techs`]), plus `SetPlayerTechResearched` (:19692) to write it. The engine's
+    /// answer for an upgrade is the player's level in it, "or 0 if the player has not researched the
+    /// upgrade at all" (common.j :19703), and the script is the only thing that grants one
+    /// (`b9o` :36400-:36530 gives every player their 30 starting upgrades; `MSF` :20434-:20465 raises
+    /// one and its cascade children on a research; the difficulty block at `:5009`-`:5120` sets
+    /// `Player(5)`/`Player(6)`'s). A read of a rawcode the map's `war3map.w3q` does not define keeps
+    /// refusing: for a **unit type** the same native counts the units a player owns (common.j
+    /// :19704), which the port does not hold. See the checkpoint-35 note in
+    /// `rust/notes/SPELL_LAYER_20261115.md`.
+    pub tech_reads: bool,
+    /// FOUNDATION checkpoint 35: an `AHtb` unit-target cast from a script dummy
+    /// (`IssueTargetOrder(d,"thunderbolt",u)`) - the zero-damage stun [`CastKind::Thunderbolt`] the
+    /// `Awfb` arm already knows, for the rows the map leaves a zero `Htb1` (all of them: `A0MN`, `A0MO`,
+    /// `A0EU`, `A0SI`, `A0UE`). See the `order` arm.
+    pub thunderbolt: bool,
 }
 
 impl Caps {
@@ -767,6 +784,8 @@ impl Caps {
         speed_write: false,
         item_charges: false,
         dummy_noop_kit: false,
+        tech_reads: false,
+        thunderbolt: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -804,6 +823,8 @@ impl Caps {
         speed_write: false,
         item_charges: false,
         dummy_noop_kit: false,
+        tech_reads: false,
+        thunderbolt: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -841,6 +862,8 @@ impl Caps {
         speed_write: false,
         item_charges: false,
         dummy_noop_kit: false,
+        tech_reads: false,
+        thunderbolt: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -880,6 +903,8 @@ impl Caps {
         speed_write: false,
         item_charges: false,
         dummy_noop_kit: false,
+        tech_reads: false,
+        thunderbolt: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -963,6 +988,14 @@ impl Caps {
         dummy_noop_kit: true,
         ..Caps::CP33
     };
+    /// FOUNDATION checkpoint 35: the checkpoint-34 answers, plus the tech pair over the VM's
+    /// per-player tech store (`Caps::tech_reads`) and an `AHtb` `thunderbolt` cast
+    /// (`Caps::thunderbolt`).
+    pub const CP35: Caps = Caps {
+        tech_reads: true,
+        thunderbolt: true,
+        ..Caps::CP34
+    };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -1000,6 +1033,23 @@ pub const CP33_NATIVES: &[&str] = &["GetPlayerState", "SetPlayerState"];
 /// of `CreateUnit*` - the shape checkpoints 26, 27, 31 and 32 used.
 pub const CP34_NATIVES: &[&str] = &["GetItemCharges", "SetItemCharges", "SetUnitMoveSpeed"];
 
+/// FOUNDATION checkpoint 35: the native names this checkpoint adds.
+///
+/// * `GetPlayerTechCount` (common.j :19733) and `GetPlayerTechResearched` (:19698) read a player's
+///   level in an upgrade - "returns player's upgrade level, or 0 if the player has not researched the
+///   upgrade at all" (:19703) - and `GetPlayerTechResearched` answers the same lookup as a boolean
+///   (Blizzard.j `InitSummonableCaps` :725-:735 uses it as "has this upgrade"; `open-realm`'
+///   `t_jass_map.c` asserts the pair over one store: a level of 2 answers true, a level set back to 0
+///   answers false).
+/// * `SetPlayerTechResearched` (:19692) is the script's write over that store; `main`'s own
+///   difficulty block (`:5009`-`:5120`) and `b9o` (:36400-:36530) are where the map grants levels
+///   before any dispatch runs.
+///
+/// The checkpoint's other answer adds no native name: an `AHtb` `thunderbolt` cast is a widening of
+/// `IssueTargetOrder`/`IssueTargetOrderById`, which [`WORLD_NATIVES`] already lists - the shape
+/// checkpoints 26, 27, 31 and 32 used.
+pub const CP35_NATIVES: &[&str] = &["GetPlayerTechCount", "GetPlayerTechResearched", "SetPlayerTechResearched"];
+
 /// [`world_natives_cp32`] with the checkpoint-33 natives added (reporting only; see
 /// [`CP33_NATIVES`]).
 pub fn world_natives_cp33() -> Vec<&'static str> {
@@ -1017,6 +1067,18 @@ pub fn world_natives_cp33() -> Vec<&'static str> {
 pub fn world_natives_cp34() -> Vec<&'static str> {
     let mut out = world_natives_cp33();
     for name in CP34_NATIVES {
+        if !out.contains(name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// [`world_natives_cp34`] with the checkpoint-35 natives added (reporting only; see
+/// [`CP35_NATIVES`]).
+pub fn world_natives_cp35() -> Vec<&'static str> {
+    let mut out = world_natives_cp34();
+    for name in CP35_NATIVES {
         if !out.contains(name) {
             out.push(name);
         }
@@ -1090,6 +1152,17 @@ pub enum CastKind {
     /// which is the infernal's presentation buff), so the port lands it as the unnamed stun id 0.
     /// Sources: `docs/engine-external-evidence.md` `engine-external:inferno`.
     Inferno,
+    /// FOUNDATION checkpoint 35: `AHtb` (CASC `AbilityData.slk` comment "Mountain King - Thunder
+    /// Bolt"): a **unit-target** cast whose payload is `DataA` (`Htb1`) damage and a `Dur`/`HeroDur`
+    /// stun. Every map row leaves the damage at 0 (`A0MN`, `A0MO`, `A0EU`, `A0SI`, `A0UE`: `Htb1` 0)
+    /// and the row's own `abuf` is unwritten, so the cast is the same zero-damage stun the `Awfb`
+    /// arm already lands - the row's base `BuffID` (`BPSE`, a stock buff the map does not define and
+    /// the script never names) is not claimed as one, exactly as the inferno arm treats it. A row
+    /// that carries damage would refuse: the port has no registered source for an ability's own
+    /// damage typing (the same ground `AUin`'s non-zero impact damage refuses on).
+    /// Sources: `docs/engine-external-evidence.md` `engine-external:order-only-ability` and the
+    /// checkpoint-35 block.
+    Thunderbolt,
 }
 
 impl CastKind {
@@ -1100,6 +1173,7 @@ impl CastKind {
             "Ablo" => Some(Self::Bloodlust),
             "Aslo" => Some(Self::Slow),
             "AUin" => Some(Self::Inferno),
+            "AHtb" => Some(Self::Thunderbolt),
             _ => None,
         }
     }
@@ -1112,6 +1186,7 @@ impl CastKind {
             Self::Bloodlust => "bloodlust",
             Self::Slow => "slow",
             Self::Inferno => "dreadlordinferno",
+            Self::Thunderbolt => "thunderbolt",
         }
     }
 
@@ -1474,6 +1549,9 @@ pub struct SpellLayer {
     /// FOUNDATION checkpoint 34: dummy types whose kit carries only stat-free `AId1` rows
     /// (`MapData::spell_noop_kits`).
     pub noop_kits: BTreeMap<i32, Vec<i32>>,
+    /// FOUNDATION checkpoint 35: every rawcode the map defines as an upgrade (`MapData::spell_upgrades`),
+    /// i.e. the tech ids a `GetPlayerTechCount`/`GetPlayerTechResearched` read may answer for.
+    pub upgrades: BTreeSet<i32>,
     /// FOUNDATION checkpoint 32: the configuration the layer dispatches with ([`LAYER_CAPS`]).
     pub caps: Caps,
     /// FOUNDATION checkpoint 25: every order id the script can compute, decoded back to the string
@@ -1663,6 +1741,27 @@ impl Host for InitHost {
                 let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
                 Value::Int(st.player_state(p, a.get(1).map(Value::int).unwrap_or(0)))
             }
+            // FOUNDATION checkpoint 35: `main` writes a player's starting techs - the difficulty
+            // block `:5009`-`:5120` sets `Player(5)`/`Player(6)`'s and `b9o` (:36400-:36530) the four
+            // users' - so the store the initialisation host keeps is what a dispatch later reads
+            // (`VmState::player_tech`). No id is filtered here: an id the map's `w3q` does not define
+            // is one no dispatch answers for either (the world host refuses it), so a write to one is
+            // simply never read.
+            "SetPlayerTechResearched" => {
+                if let Some(p) = a.first().and_then(|p| st.player_index(p)) {
+                    let id = a.get(1).map(Value::int).unwrap_or(0);
+                    st.set_player_tech(p, id, a.get(2).map(Value::int).unwrap_or(0));
+                }
+                Value::Null
+            }
+            "GetPlayerTechCount" => {
+                let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                Value::Int(st.player_tech(p, a.get(1).map(Value::int).unwrap_or(0)))
+            }
+            "GetPlayerTechResearched" => {
+                let p = a.first().and_then(|p| st.player_index(p)).unwrap_or(-1);
+                Value::Bool(st.player_tech(p, a.get(1).map(Value::int).unwrap_or(0)) > 0)
+            }
             // The simulator runs one user, `Player(0)`; computer slots are filled. common.j
             // `PLAYER_SLOT_STATE_EMPTY` = 0, `PLAYER_SLOT_STATE_PLAYING` = 1.
             "GetPlayerSlotState" => {
@@ -1694,6 +1793,7 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.order_only_kits = tables.order_only_kits;
         l.noop_kits = tables.noop_kits;
         l.order_only_rows = tables.order_only_rows;
+        l.upgrades = tables.upgrades;
         l
     })) {
         Ok(l) => Ok(l),
@@ -1728,6 +1828,12 @@ pub struct LayerTables {
     pub order_only_kits: BTreeMap<i32, Vec<i32>>,
     /// FOUNDATION checkpoint 32: the order string of each such row (`MapData::spell_order_only_rows`).
     pub order_only_rows: BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 35: every rawcode the map's `war3map.w3q` defines as an **upgrade**
+    /// (`MapData::spell_upgrades`), i.e. the ids a tech read may answer for. common.j's
+    /// `GetPlayerTechCount` answers two different questions by the rawcode it is given - "For an
+    /// upgrade: returns player's upgrade level ... For unit type: returns amount of units of this
+    /// type" (:19703-:19704) - and the map's 110 upgrades are the only tech ids the port can price.
+    pub upgrades: BTreeSet<i32>,
 }
 
 fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, String> {
@@ -1827,7 +1933,7 @@ fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellLayer, Strin
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,
@@ -2178,6 +2284,13 @@ pub enum Effect {
     /// owns (`Player(0)`, [`Body::Army`]'s owner) and ignores a write to any other player's purse
     /// (the map's own computer players, whose gold no episode number reads).
     PlayerState { player: i32, state: i32, value: i32 },
+    /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write - the player's level in an
+    /// upgrade. The VM's store already holds it (`VmState::player_techs`), so a later read in the same
+    /// dispatch sees it; this carries it to the episode, which mirrors a write to `Player(0)` (the
+    /// army's owner, whose upgrade levels the episode already tracks as the attack-damage table it
+    /// owns - `EpisodeState::levels`) and ignores a write to any other player's table (the map's own
+    /// stage and lane players).
+    Tech { player: i32, upgrade: i32, level: i32 },
 }
 
 /// The episode side of the bridge.
@@ -2228,6 +2341,11 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 32: the order string each order-only row answers
     /// (`SpellLayer::order_only_rows`); an order naming one is refused, not answered `false`.
     pub order_only_rows: &'w BTreeMap<i32, String>,
+    /// FOUNDATION checkpoint 35: the rawcodes the map defines as upgrades
+    /// (`SpellLayer::upgrades`). A tech read or write naming one of these is answered from the VM's
+    /// tech store; anything else keeps refusing (for a unit type the native counts units, which the
+    /// port does not hold).
+    pub upgrades: &'w BTreeSet<i32>,
     /// FOUNDATION checkpoint 27: the own `uabi` of each morph form type, at level 1
     /// (`SpellLayer::forms`).
     pub forms: &'w BTreeMap<i32, BTreeMap<i32, i32>>,
@@ -2686,6 +2804,12 @@ impl WorldHost<'_> {
         // FOUNDATION checkpoint 30: an `AUin` row is a **point** cast (`IssuePointOrder`/
         // `IssuePointOrderLoc`; the by-id form is decoded to those before this arm). Every other
         // base here is a unit-target spell, and a point order for one of them is rejected.
+        // FOUNDATION checkpoint 35: an `AHtb` row is modelled only behind [`Caps::thunderbolt`];
+        // under an earlier configuration the order keeps the checkpoint-32 refusal (the same
+        // string, so the census key a measurement reads does not move).
+        if spec.kind == CastKind::Thunderbolt && !self.caps.thunderbolt {
+            return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
+        }
         if spec.kind.is_point() {
             if !self.caps.inferno {
                 return Err(VmError::Unsupported(format!("{name} {order} to a dummy")));
@@ -2750,7 +2874,18 @@ impl WorldHost<'_> {
             }
             // A point cast never reaches this path (the `order` arm returns before it).
             CastKind::Inferno => return Err(VmError::Unsupported(format!("{order} needs a point"))),
-        };
+            // FOUNDATION checkpoint 35: `AHtb`'s zero-damage stun, the `Awfb` shape. A row that
+            // carries damage, or a target whose body is the army, stays unmodelled: the port models
+            // no stun on an army body (the `Awfb` arm's own rule) and no ability damage type.
+            CastKind::Thunderbolt => {
+                if lv.data_a > 0.0 {
+                    return Err(VmError::Unsupported("thunderbolt damage".into()));
+                }
+                if matches!(w.body, Body::Army(_)) {
+                    return Err(VmError::Unsupported("stun on an army unit".into()));
+                }
+                (lv.buff, BuffKind::Stun, if hero { lv.hero_dur } else { lv.dur })
+            }
         if dur <= 0.0 {
             return Err(VmError::Unsupported(format!("{order} with duration {dur}")));
         }
@@ -2758,9 +2893,9 @@ impl WorldHost<'_> {
         // the travel time (the base `Awfb` missile speed is not in the extracted CASC tables, so
         // a bolt that has to travel without an `amsp` is unmodelled). The other bases land at once.
         let travel = match spec.kind {
-            CastKind::Firebolt if dist > 1.0 => match spec.missile_speed {
+            CastKind::Firebolt | CastKind::Thunderbolt if dist > 1.0 => match spec.missile_speed {
                 Some(s) if s > 0.0 => f64::from(dist / s),
-                _ => return Err(VmError::Unsupported("firebolt missile without amsp".into())),
+                _ => return Err(VmError::Unsupported(format!("{order} missile without amsp"))),
             },
             _ => 0.0,
         };
@@ -3673,6 +3808,50 @@ impl Host for WorldHost<'_> {
                     (None, _) => return Err(VmError::Unsupported("SetPlayerState of a non-player".into())),
                 }
             }
+
+            // FOUNDATION checkpoint 35: the tech pair over the VM's per-player tech store. common.j
+            // `GetPlayerTechCount` (:19733) answers "For an upgrade: returns player's upgrade level, or
+            // 0 if the player has not researched the upgrade at all" (:19703), and
+            // `GetPlayerTechResearched` (:19698) is the same lookup as a boolean. Only a rawcode the
+            // map's `war3map.w3q` defines as an upgrade is answered: for a **unit type** the same
+            // native counts the units a player owns (:19704), which the port does not hold, so an id
+            // outside the table keeps rolling back instead of reading 0.
+            //
+            // `specificonly` changes nothing here: it selects whether dependency equivalents count
+            // (`udep`, common.j :19720-:19724), and no `war3map.w3q` row of this map writes `udep` at
+            // all (pinned by `spell::tests::no_upgrade_in_the_map_has_dependency_equivalents`), so
+            // the two values answer the same level.
+            "GetPlayerTechCount" if self.caps.tech_reads => {
+                let id = n(1);
+                match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
+                    (Some(p), true) => Value::Int(st.player_tech(p, id)),
+                    (Some(_), false) => return Err(VmError::Unsupported(format!("GetPlayerTechCount of {}", rawcode(id)))),
+                    (None, _) => return Err(VmError::Unsupported("GetPlayerTechCount of a non-player".into())),
+                }
+            }
+            "GetPlayerTechResearched" if self.caps.tech_reads => {
+                let id = n(1);
+                match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
+                    (Some(p), true) => Value::Bool(st.player_tech(p, id) > 0),
+                    (Some(_), false) => return Err(VmError::Unsupported(format!("GetPlayerTechResearched of {}", rawcode(id)))),
+                    (None, _) => return Err(VmError::Unsupported("GetPlayerTechResearched of a non-player".into())),
+                }
+            }
+            // A write is the player's level in the upgrade, carried back as [`Effect::Tech`] so the
+            // episode can mirror a write to `Player(0)` on the level table it owns.
+            "SetPlayerTechResearched" if self.caps.tech_reads => {
+                let id = n(1);
+                let level = n(2);
+                match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
+                    (Some(p), true) => {
+                        st.set_player_tech(p, id, level);
+                        self.effects.push(Effect::Tech { player: p, upgrade: id, level });
+                        Value::Null
+                    }
+                    (Some(_), false) => return Err(VmError::Unsupported(format!("SetPlayerTechResearched of {}", rawcode(id)))),
+                    (None, _) => return Err(VmError::Unsupported("SetPlayerTechResearched of a non-player".into())),
+                }
+            }
             // FOUNDATION checkpoint 34: the item-charges pair (common.j :16634/:16641). The map's
             // per-player counters (`st`/`on`/`KN`/`mn`/`Yp`) are items, and every read a sampled
             // dispatch makes finds the global still null - the creation sites (`CreateItem` in the
@@ -3884,7 +4063,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
         let attacker = units.first().map(|u| handles[&u.key].clone());
         let target_unit = units.iter().find(|u| u.body == target);
         let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
@@ -3959,7 +4138,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.call(&mut host, vm, spawn, Vec::new());
@@ -4020,7 +4199,7 @@ impl SpellLayer {
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = Exec { prog: &self.prog }.fire_unit_event(&mut host, vm, unit, event, ctx);
@@ -4072,7 +4251,7 @@ impl SpellLayer {
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
         let unit_types = self.unit_types();
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, auras: &self.auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades };
         let mut presented = false;
         for _ in 0..100_000 {
             let timer = vm.next_due(until);
@@ -4770,6 +4949,7 @@ mod tests {
             order_only_kits: &layer.order_only_kits,
             noop_kits: &layer.noop_kits,
             order_only_rows: &layer.order_only_rows,
+            upgrades: &layer.upgrades,
         }
     }
 
@@ -6367,10 +6547,11 @@ mod tests {
         print!("{lines}");
     }
 
-    // TEMPORARY checkpoint 35 probe (removed before the pin): the census of the rollbacks that
-    // remain under LAYER_CAPS and the JASS line each remaining handler first stops at.
+    // TEMPORARY checkpoint 35 report (removed before the pin): the 400-dispatch sample under
+    // `Caps::CP35` next to `Caps::CP34`, the census of the rollbacks that remain, and the JASS line
+    // each remaining handler first stops at.
     #[test]
-    fn spell_cp35_census() {
+    fn spell_cp35_report() {
         let layer = layer_for_tests();
         let max_level = layer.body_ability_levels.clone();
         let mut seed = 0x2545_f491u64;
@@ -6378,42 +6559,53 @@ mod tests {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (seed >> 11) as f64 / (1u64 << 53) as f64
         };
-        let mut clean = 0usize;
+        let mut clean34: Vec<&str> = Vec::new();
+        let mut clean35: Vec<&str> = Vec::new();
         let mut census: BTreeMap<String, u32> = BTreeMap::new();
+        let mut lines = String::new();
         for h in layer.handlers.values() {
-            let (n, rolled, errors) = sample_handler_with(layer, LAYER_CAPS, &h.unit, 25);
-            if n == 100 {
-                clean += 1;
-                continue;
+            let (cp34, _, _) = sample_handler_with(layer, Caps::CP34, &h.unit, 100);
+            let (cp35, rolled, errors) = sample_handler_with(layer, Caps::CP35, &h.unit, 100);
+            if cp34 == 400 {
+                clean34.push(h.unit.as_str());
             }
-            for key in rolled.keys() {
-                *census.entry(key.clone()).or_insert(0) += 1;
+            if cp35 == 400 {
+                clean35.push(h.unit.as_str());
             }
-            // The line the first rollback happens at: one dispatch on the lane, no full mana.
-            let mut units = sample_world(layer, &h.unit, false);
-            let mut vm = (*layer.init).clone();
-            let mut oi = 1;
-            let d = layer.on_attack_with(LAYER_CAPS, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
-            let (mut where_, mut why, mut line) = ("attack", d.unsupported.clone().unwrap_or_else(|| d.error.clone().unwrap_or_default()), vm.line);
-            if d.unsupported.is_none() && d.error.is_none() {
-                let mut tt = 0.0;
-                while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
-                    tt += 0.1;
-                    let td = layer.run_timers_with(LAYER_CAPS, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
-                    if let Some(u) = td.rolled_back.first() {
-                        where_ = "timer";
-                        why = u.clone();
-                        line = vm.line;
-                        break;
+            if cp35 != 400 {
+                for key in rolled.keys() {
+                    *census.entry(key.clone()).or_insert(0) += 1;
+                }
+                let mut units = sample_world(layer, &h.unit, false);
+                let _ = &mut units;
+                let mut vm = (*layer.init).clone();
+                let mut oi = 1;
+                let d = layer.on_attack_with(Caps::CP35, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+                let (mut where_, mut why, mut line) = ("attack", d.unsupported.clone().unwrap_or_else(|| d.error.clone().unwrap_or_default()), vm.line);
+                if d.unsupported.is_none() && d.error.is_none() {
+                    let mut tt = 0.0;
+                    while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                        tt += 0.1;
+                        let td = layer.run_timers_with(Caps::CP35, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                        if let Some(u) = td.rolled_back.first() {
+                            where_ = "timer";
+                            why = u.clone();
+                            line = vm.line;
+                            break;
+                        }
                     }
                 }
+                let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                lines.push_str(&format!("SPELLCP35\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}\n", h.unit, h.name, h.line, cp34, cp35, where_, line, errors.first(), rolled.join(";")));
+                let _ = why;
             }
-            let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            println!("CP35\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, n, where_, line, why, errors.first(), rolled.join(";"));
         }
+        let added: Vec<&str> = clean35.iter().copied().filter(|u| !clean34.contains(u)).collect();
+        let dropped: Vec<&str> = clean34.iter().copied().filter(|u| !clean35.contains(u)).collect();
         let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
-        println!("CP35ALL clean={clean} census={}", census.join(" | "));
-        panic!("cp35 census printed");
+        println!("SPELLCP35ALL clean34={} clean35={} added={added:?} dropped={dropped:?} census={}", clean34.len(), clean35.len(), census.join(" | "));
+        print!("{lines}");
+        panic!("cp35 report printed");
     }
 
     /// FOUNDATION checkpoint 22 coverage report: the 400-dispatch sample under [`Caps::CP22`], the
@@ -7323,6 +7515,179 @@ mod tests {
         match host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy, Value::Int(type_id("A0PW"))]) {
             Err(VmError::Unsupported(why)) => assert!(why.contains("A0PW on a dummy"), "{why}"),
             other => panic!("A0PW under the checkpoint-32 caps: {other:?}"),
+        }
+    }
+
+    /// FOUNDATION checkpoint 35: the tech pair answers the player's levels in the map's own
+    /// `war3map.w3q` upgrades - `GetPlayerTechCount` the level ("0 if the player has not researched
+    /// the upgrade at all", common.j :19703), `GetPlayerTechResearched` the same lookup as a boolean
+    /// (Blizzard.j `InitSummonableCaps` uses it as "has this upgrade"; `open-realm`'s `t_jass_map.c`
+    /// asserts the pair over one store, level 2 true and level 0 false) - and a write is what a later
+    /// read answers, journaled like every other write.
+    #[test]
+    fn the_tech_pair_answers_a_players_upgrade_levels() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", false);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let player = vm.player(4);
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP35);
+        let id = type_id("R00R");
+        let count = |host: &mut WorldHost<'_>, vm: &mut VmState, ex: &mut Exec<'_>, p: Value, specific: bool, id: i32| {
+            host.native(ex, vm, "GetPlayerTechCount", &[p, Value::Int(id), Value::Bool(specific)])
+        };
+        let researched = |host: &mut WorldHost<'_>, vm: &mut VmState, ex: &mut Exec<'_>, p: Value, specific: bool, id: i32| {
+            host.native(ex, vm, "GetPlayerTechResearched", &[p, Value::Int(id), Value::Bool(specific)])
+        };
+        let write = |host: &mut WorldHost<'_>, vm: &mut VmState, ex: &mut Exec<'_>, p: Value, id: i32, level: i32| {
+            host.native(ex, vm, "SetPlayerTechResearched", &[p, Value::Int(id), Value::Int(level)])
+        };
+        // An upgrade nothing granted reads 0 (count) and false (researched).
+        assert_eq!(count(&mut host, &mut vm, &mut ex, player.clone(), true, id).expect("unwritten"), Value::Int(0));
+        assert_eq!(researched(&mut host, &mut vm, &mut ex, player.clone(), true, id).expect("unwritten"), Value::Bool(false));
+        // A write is what the next read answers, both flags the same (no `udep` in this map).
+        assert_eq!(write(&mut host, &mut vm, &mut ex, player.clone(), id, 2).expect("write"), Value::Null);
+        assert_eq!(count(&mut host, &mut vm, &mut ex, player.clone(), true, id).expect("level"), Value::Int(2));
+        assert_eq!(count(&mut host, &mut vm, &mut ex, player.clone(), false, id).expect("level"), Value::Int(2));
+        assert_eq!(researched(&mut host, &mut vm, &mut ex, player.clone(), true, id).expect("level"), Value::Bool(true));
+        // The write is carried to the episode, which owns `Player(0)`'s upgrade table.
+        assert!(
+            host.effects.contains(&Effect::Tech { player: 4, upgrade: id, level: 2 }),
+            "{:?}",
+            host.effects
+        );
+        // A level set back to 0 answers false (the `t_jass_map.c` round trip).
+        assert_eq!(write(&mut host, &mut vm, &mut ex, player.clone(), id, 0).expect("write"), Value::Null);
+        assert_eq!(researched(&mut host, &mut vm, &mut ex, player.clone(), false, id).expect("cleared"), Value::Bool(false));
+        // A rolled-back dispatch leaves the table as it was.
+        vm.begin();
+        assert_eq!(write(&mut host, &mut vm, &mut ex, player.clone(), id, 7).expect("write"), Value::Null);
+        vm.rollback();
+        assert_eq!(count(&mut host, &mut vm, &mut ex, player.clone(), true, id).expect("level"), Value::Int(0));
+        // A rawcode the map does not define as an upgrade is not answered on either side: for a unit
+        // type the same native counts the units a player owns (common.j :19704).
+        let unit_type = type_id("h013");
+        for name in ["GetPlayerTechCount", "GetPlayerTechResearched"] {
+            match host.native(&mut ex, &mut vm, name, &[player.clone(), Value::Int(unit_type), Value::Bool(true)]) {
+                Err(VmError::Unsupported(why)) => assert!(why.contains("h013"), "{name}: {why}"),
+                other => panic!("{name} of a unit type: {other:?}"),
+            }
+        }
+        match write(&mut host, &mut vm, &mut ex, player.clone(), unit_type, 1) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("h013"), "{why}"),
+            other => panic!("SetPlayerTechResearched of a unit type: {other:?}"),
+        }
+        // A non-player is refused rather than stored under a key no player has.
+        for name in ["GetPlayerTechCount", "GetPlayerTechResearched", "SetPlayerTechResearched"] {
+            let args = [Value::Null, Value::Int(id), Value::Bool(true)];
+            match host.native(&mut ex, &mut vm, name, &args) {
+                Err(VmError::Unsupported(why)) => assert!(why.contains("non-player"), "{name}: {why}"),
+                other => panic!("{name} of a non-player: {other:?}"),
+            }
+        }
+        // Under the checkpoint-34 caps none of the three is answered.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP34);
+        for name in CP35_NATIVES {
+            let args = [player.clone(), Value::Int(id)];
+            match host.native(&mut ex, &mut vm, name, &args) {
+                Err(VmError::Unsupported(_)) => {}
+                other => panic!("{name} under the checkpoint-34 caps: {other:?}"),
+            }
+        }
+    }
+
+    /// FOUNDATION checkpoint 35: `specificonly` selects whether dependency equivalents count
+    /// (`udep`, common.j :19720-:19724). No `war3map.w3q` row of this map writes `udep` at all, so
+    /// the flag cannot change an answer here - and every rawcode the script's tech reads name is one
+    /// of the table's 110 upgrades, which is what the world host's refusal of anything else rests on.
+    #[test]
+    fn no_upgrade_in_the_map_has_dependency_equivalents() {
+        let map = MapData::global().expect("map");
+        let udep = "udep".to_owned();
+        let with_equivalents: Vec<&String> = map
+            .upgrades
+            .w3q
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.fields.keys().any(|(field, _)| *field == udep))
+            .map(|(id, _)| id)
+            .collect();
+        assert!(with_equivalents.is_empty(), "{with_equivalents:?}");
+        // The script's own read sites: 24 distinct rawcodes, every one an upgrade of the table.
+        let mut named: Vec<String> = Vec::new();
+        let mut rest = map.script.as_str();
+        for needle in ["GetPlayerTechCount(", "GetPlayerTechResearched("] {
+            let mut from = 0;
+            while let Some(at) = rest[from..].find(needle) {
+                let start = from + at + needle.len();
+                let tail = &rest[start..];
+                let Some(comma) = tail.find(",$") else { break };
+                let raw = &tail[comma + 2..];
+                let code = raw.get(..8).filter(|c| c.chars().all(|ch| ch.is_ascii_hexdigit()));
+                if let Some(code) = code {
+                    let id = crate::unpack::h(code).expect("rawcode");
+                    if !named.contains(&id) {
+                        named.push(id);
+                    }
+                }
+                from = start;
+            }
+        }
+        assert_eq!(named.len(), 24, "{named:?}");
+        let upgrades = map.spell_upgrades();
+        for id in &named {
+            assert!(upgrades.contains(&type_id(id)), "{id} is not an upgrade of the w3q table");
+        }
+    }
+
+    /// FOUNDATION checkpoint 35: an `AHtb` row is the zero-damage stun the `Awfb` arm already knows -
+    /// `Htb1` 0 on every map row, the row's `adur`/`ahdu` the stun's length - so a dummy ordered
+    /// `thunderbolt` lands it instead of rolling the machine back. Under the checkpoint-34 caps the
+    /// order keeps the checkpoint-32 refusal (the same string, so the census does not move).
+    #[test]
+    fn an_ahtb_thunderbolt_lands_the_zero_damage_stun() {
+        let layer = layer_for_tests();
+        let units = sample_world(layer, "h013", true);
+        let unit_types = layer.unit_types();
+        let max_level = BTreeMap::new();
+        let mut rng = || 0.5;
+        let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+        let mut ex = Exec { prog: &layer.prog };
+        let handles = SpellLayer::present(&mut vm, &units);
+        let stage = Value::Handle(handles[&body_key(Body::Stage)].handle().expect("stage handle"));
+        let player = vm.player(0);
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP35);
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01J")), Value::Real(-100.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("the carrier is placed");
+        match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from("thunderbolt")), stage.clone()]) {
+            Ok(Value::Bool(true)) => {}
+            other => panic!("thunderbolt: {other:?}"),
+        }
+        let stun = host
+            .effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::Buff { target: Body::Stage, id: 0, buff, .. } => Some(*buff),
+                _ => None,
+            })
+            .expect("the stage is stunned");
+        assert_eq!(stun.kind, BuffKind::Stun);
+        assert!((stun.until - stun.from - 2.0).abs() < 1e-4, "{stun:?}");
+        // A point order for a unit-target cast is rejected, not refused.
+        let point = Value::Handle(vm.alloc(HandleObj::Location(0.0, 0.0)));
+        assert_eq!(
+            host.native(&mut ex, &mut vm, "IssuePointOrder", &[dummy.clone(), Value::Str(Arc::from("thunderbolt")), point]).expect("point order"),
+            Value::Bool(false)
+        );
+        // Under the checkpoint-34 caps the order is the checkpoint-32 refusal.
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP34);
+        match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy, Value::Str(Arc::from("thunderbolt")), stage]) {
+            Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{why}"),
+            other => panic!("thunderbolt under the checkpoint-34 caps: {other:?}"),
         }
     }
 

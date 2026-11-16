@@ -2153,6 +2153,7 @@ impl MapData {
                 order_only_kits: self.spell_order_only_kits(),
                 noop_kits: self.spell_noop_kits(),
                 order_only_rows: self.spell_order_only_rows(),
+                upgrades: self.spell_upgrades(),
             },
         )
     }
@@ -2254,6 +2255,16 @@ impl MapData {
     /// [`Self::noop_kits`] as the layer's table (`crate::spell::LayerTables`).
     pub fn spell_noop_kits(&self) -> BTreeMap<i32, Vec<i32>> {
         self.noop_kits.clone()
+    }
+
+    /// FOUNDATION checkpoint 35: every rawcode the map's `war3map.w3q` defines as an upgrade - the
+    /// ids a `GetPlayerTechCount`/`GetPlayerTechResearched` read may answer for. The 110 rows are the
+    /// map's whole upgrade table (`UpgradeTable::w3q.entries`), and the script's tech reads name 24
+    /// of them (`:10866`, `:52940`, `:65335`, `:73769`, the `MSF` cascade `:20438-:20465` and
+    /// `S8o`'s two conditions `:27201`/`:27326`).
+    pub fn spell_upgrades(&self) -> BTreeSet<i32> {
+        use crate::spell::type_id;
+        self.upgrades.w3q.entries.keys().map(|id| type_id(id)).collect()
     }
 
     /// [`Self::order_only_rows`] as the layer's table.
@@ -3049,6 +3060,12 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
     // 1, stun 4 (hero 2), area 250, range 900, cost 175. The buff column is the infernal's
     // presentation buff (`BNin`), not the stun, so the port does not read it as a buff id at all.
     const AUIN: Base = (1, &[50.0], &[180.0], 4.0, 2.0, 175.0, 900.0, "ground,structure,debris,enemy,neutral", "", 250.0);
+    // FOUNDATION checkpoint 35: `AHtb` ("Mountain King - Thunder Bolt") from the same sheet: stock L1
+    // is damage 100, stun 5 (hero 3), cost 75, range 600, targets "air,ground,debris,enemy,neutral,
+    // organic", area `-` (0). The buff column is `BPSE`, a stock buff this map never defines and the
+    // script never names, so - like `AUin`'s `abuf` - it is not read as a buff id: the cast lands the
+    // unnamed stun (id 0) that `Awfb` lands.
+    const AHTB: Base = (3, &[100.0], &[0.0], 5.0, 3.0, 75.0, 600.0, "air,ground,debris,enemy,neutral,organic", "", 0.0);
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         let Some(kind) = CastKind::from_base(original) else { continue };
@@ -3058,6 +3075,7 @@ fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::CastSpec> {
             CastKind::Bloodlust => (ABLO, "Blo1", "Blo2"),
             CastKind::Slow => (ASLO, "Slo1", "Slo2"),
             CastKind::Inferno => (AUIN, "Uin1", "Uin2"),
+            CastKind::Thunderbolt => (AHTB, "Htb1", ""),
         };
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
@@ -6582,6 +6600,14 @@ impl RoundCombat {
                 },
                 // Every other player's purse is the map's own.
                 Effect::PlayerState { .. } => {}
+                // FOUNDATION checkpoint 35: `SetPlayerTechResearched` on `Player(0)` - the episode's
+                // own upgrade levels, the table its attack-damage bonus reads
+                // (`map.upgrades.bonus(raw, levels)`). A write to any other player's table is the
+                // map's own (the stage's and the lane's starting techs).
+                Effect::Tech { player: 0, upgrade, level } => {
+                    state.levels.0.insert(crate::spell::rawcode(upgrade), i64::from(level));
+                }
+                Effect::Tech { .. } => {}
                 // FOUNDATION checkpoint 22: `SetUnitUserData` on a world body. The slot changes no
                 // unit number (common.j :19417); the map keeps per-player tallies in `oM[...]`
                 // indexed by it (the 13 damage meters of checkpoint 20).
@@ -6700,6 +6726,13 @@ impl RoundCombat {
         // through [`Effect::PlayerState`] in `spell_apply`.
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
+        // FOUNDATION checkpoint 35: the same presentation for the tech table. The levels the episode
+        // owns (`LevelState`: the map's own start-level function's grants plus every research the
+        // episode ran) are what `GetPlayerTechCount(Player(0), id, flag)` must answer, and a write
+        // comes back through [`Effect::Tech`].
+        for (id, level) in &state.levels.0 {
+            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.on_attack(vm, &units, target, &max_level, &mut oi, now, &mut draw);
@@ -6747,6 +6780,10 @@ impl RoundCombat {
         // FOUNDATION checkpoint 33: the same presentation a dispatch gets (see `spell_on_attack`).
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
+        // FOUNDATION checkpoint 35: and the same tech presentation.
+        for (id, level) in &state.levels.0 {
+            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.run_timers(vm, &units, now, &max_level, &mut oi, &mut draw);
