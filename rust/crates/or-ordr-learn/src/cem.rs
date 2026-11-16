@@ -32,7 +32,7 @@
 //! clear-rate score "not all tied" means "at least one candidate scored above zero", so the
 //! invariant is: sigma only shrinks on a generation where some candidate actually cleared.
 
-use crate::linear::{feature_vector, LinearSoftmaxPolicy};
+use crate::linear::{compute_state_features, LinearSoftmaxPolicy};
 use crate::sim::{Lcg, Sim};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -225,10 +225,10 @@ pub fn argmax_episode(
         if legal.is_empty() {
             return Err(crate::LearnError::EmptyActions);
         }
-        let phis: Vec<Vec<f64>> = legal
-            .iter()
-            .map(|action| feature_vector(&observation, action).to_vec())
-            .collect();
+        // One state block per step, then one stack row per legal action: this used to rebuild the
+        // observation-only slots (army counts, upgrade sweep, damage sums) once per action.
+        let state = compute_state_features(&observation);
+        let phis = state.vectors(&observation, legal.iter());
         let index = policy.act_argmax(&phis)?;
         let result = sim.step(legal[index].clone());
         steps += 1;

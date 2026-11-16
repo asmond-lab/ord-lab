@@ -1325,10 +1325,97 @@ pub fn action_dependent_slots() -> &'static [usize] {
     })
 }
 
-fn one_hot_into(values: &mut Vec<f64>, names: &[String], target: &str) {
-    for name in names {
-        values.push(if name == target { 1.0 } else { 0.0 });
+/// The observation-only part of the feature map, computed once per decision step.
+///
+/// Before this type existed, `feature_vector` rebuilt every observation-derived slot for every
+/// legal action: one `army_counts()` `BTreeMap`, four `unit_catalog` sweeps, the upgrade sweep and
+/// the army damage sum, repeated per action. Those slots hold the SAME value in every action's row
+/// (softmax cancels a constant), so the repetition could not change a decision - it only cost time.
+/// On a real step the legal list is tens of actions wide, so that block was the majority of the
+/// feature cost.
+///
+/// A `StateFeatures` is that block, filled once. [`StateFeatures::vector`] starts from the template
+/// and writes only the action slots, and every existing entry point
+/// ([`feature_vector`], [`super::bc`], [`super::cem`], [`super::reinforce`], `or-ordr-mlp`) agrees
+/// with it bit for bit: `tests::the_state_features_path_matches_the_stateless_path` pins the two
+/// paths together on every action form.
+#[derive(Debug, Clone)]
+pub struct StateFeatures {
+    template: [f64; FEATURE_WIDTH],
+    counts: BTreeMap<String, u32>,
+    interactions: [f64; INTERACTION_TERMS.len()],
+}
+
+impl StateFeatures {
+    /// The template every action's row starts from: state slots filled, action slots zero.
+    pub fn template(&self) -> &[f64; FEATURE_WIDTH] {
+        &self.template
     }
+
+    /// The army composition the state pass measured, reused by the action slots.
+    pub fn army_counts(&self) -> &BTreeMap<String, u32> {
+        &self.counts
+    }
+
+    /// One action's vector: the state template plus the action slots, on the stack.
+    pub fn vector(&self, observation: &Observation, action: &str) -> [f64; FEATURE_WIDTH] {
+        let mut out = self.template;
+        let filled = fill::<true>(observation, &self.counts, &self.interactions, action, &mut out);
+        debug_assert_eq!(filled, FEATURE_WIDTH, "the action pass fills every slot");
+        out
+    }
+
+    /// Every row a policy needs for one decision: one state pass, then one action pass per action.
+    ///
+    /// The rows are `[f64; FEATURE_WIDTH]` arrays rather than `Vec<f64>`, so scoring a step does not
+    /// allocate a heap block per legal action.
+    pub fn vectors<'a>(
+        &self,
+        observation: &Observation,
+        actions: impl IntoIterator<Item = &'a ActionId>,
+    ) -> Vec<[f64; FEATURE_WIDTH]> {
+        actions
+            .into_iter()
+            .map(|action| self.vector(observation, action.as_str()))
+            .collect()
+    }
+}
+
+/// Compute the observation-only block once for a decision step.
+pub fn compute_state_features(observation: &Observation) -> StateFeatures {
+    let counts = observation.army_counts();
+    let mut interactions = [0.0; INTERACTION_TERMS.len()];
+    for (index, (resource, scale, _token)) in INTERACTION_TERMS.iter().enumerate() {
+        interactions[index] = clamp_top(interaction_amount(resource, observation) / scale, 2.0);
+    }
+    let mut template = [0.0; FEATURE_WIDTH];
+    let filled = fill::<false>(observation, &counts, &interactions, "", &mut template);
+    debug_assert_eq!(filled, FEATURE_WIDTH, "the state pass fills every slot");
+    StateFeatures {
+        template,
+        counts,
+        interactions,
+    }
+}
+
+/// [`feature_vector`] for a step whose state block is already computed.
+#[inline]
+pub fn feature_vector_with_state(
+    state: &StateFeatures,
+    observation: &Observation,
+    action: &ActionId,
+) -> [f64; FEATURE_WIDTH] {
+    state.vector(observation, action.as_str())
+}
+
+/// [`feature_vector_with_state`] for the learner's internal string callers.
+#[inline]
+pub fn feature_vector_with_state_str(
+    state: &StateFeatures,
+    observation: &Observation,
+    action: &str,
+) -> [f64; FEATURE_WIDTH] {
+    state.vector(observation, action)
 }
 
 /// The exact `ordr.linear_policy.feature_vector`, as a fixed-size array.
@@ -1341,70 +1428,154 @@ pub fn feature_vector(observation: &Observation, action: &ActionId) -> [f64; FEA
 }
 
 /// [`feature_vector`] for the learner's internal string callers.
+///
+/// One vector in isolation still needs the state block, so this is the single-shot form. A loop over
+/// a step's legal actions should use [`compute_state_features`] plus
+/// [`feature_vector_with_state`].
 #[inline]
 pub fn feature_vector_str(observation: &Observation, action: &str) -> [f64; FEATURE_WIDTH] {
-    feature_values(observation, action)
-        .try_into()
-        .expect("feature_values must produce exactly FEATURE_WIDTH values")
+    compute_state_features(observation).vector(observation, action)
 }
 
 fn feature_values(observation: &Observation, action: &str) -> Vec<f64> {
+    feature_vector_str(observation, action).to_vec()
+}
+
+/// `resource` of one [`INTERACTION_TERMS`] row, before its scale and the action's hit factor.
+fn interaction_amount(resource: &str, observation: &Observation) -> f64 {
+    match resource {
+        "held_wisps" => observation.held_wisps,
+        "story_stage" => observation.story_stage,
+        "select_wisps" => observation.select_wisps,
+        "gold" => observation.gold / 100.0,
+        "wood" => observation.wood,
+        "line_count" => observation.line_count,
+        "army_size" => observation.army_size,
+        "wildcard_charges" => observation.wildcard_charges,
+        "rare_left" => observation.rare_left,
+        "boss" => {
+            if observation.boss {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        "high_made" => observation.high_made,
+        "fusions_total" => observation.fusions_total,
+        "kompu" => observation.kompu,
+        "high_stock" => observation.high_stock,
+        "trait_points" => observation.trait_points,
+        other => unreachable!("unknown interaction resource {other}"),
+    }
+}
+
+/// 1.0 when `action` is the row's action (or starts with its `*` prefix), else 0.0.
+#[inline]
+fn interaction_hit(token: &str, action: &str) -> f64 {
+    if action == token {
+        1.0
+    } else if token
+        .strip_suffix('*')
+        .is_some_and(|prefix| action.starts_with(prefix))
+    {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// One pass over the frozen layout.
+///
+/// `ACTION_PASS = false` writes the observation-only slots and leaves every action slot at zero;
+/// `ACTION_PASS = true` writes ONLY the action slots into a template that already holds the state
+/// values. The two passes walk one layout, so a slot cannot move between them; the const parameter
+/// also makes the unused half of every `state!`/`act!` dead code, so the expensive state work
+/// (`army_counts` consumers, the damage sums, the label `format!`s) is never evaluated twice.
+fn fill<const ACTION_PASS: bool>(
+    observation: &Observation,
+    counts: &BTreeMap<String, u32>,
+    interactions: &[f64; INTERACTION_TERMS.len()],
+    action: &str,
+    out: &mut [f64; FEATURE_WIDTH],
+) -> usize {
     let tables = tables();
-    let mut values: Vec<f64> = Vec::with_capacity(FEATURE_WIDTH);
+    // Nothing below reads `action` unless it is writing an action slot; the state pass sees "".
+    let action = if ACTION_PASS { action } else { "" };
+    let mut at = 0usize;
+    macro_rules! state {
+        ($value:expr) => {{
+            if !ACTION_PASS {
+                out[at] = $value;
+            }
+            at += 1;
+        }};
+    }
+    macro_rules! act {
+        ($value:expr) => {{
+            if ACTION_PASS {
+                out[at] = $value;
+            }
+            at += 1;
+        }};
+    }
 
     // 10 state scalars.
     for (name, scale) in STATE_SCALARS {
-        let raw = match name {
-            "round" => observation.round,
-            "gold" => observation.gold,
-            "wood" => observation.wood,
-            "deaths" => observation.deaths,
-            "army_size" => observation.army_size,
-            "stock_supply" => observation.stock_supply,
-            "select_wisps" => observation.select_wisps,
-            "wood_stock" => observation.wood_stock,
-            "rare_left" => observation.rare_left,
-            "high_made" => observation.high_made,
-            "kompu" => observation.kompu,
-            "high_stock" => observation.high_stock,
-            "high_won" => observation.high_won,
-            "fusions_total" => observation.fusions_total,
-            "boss" => {
-                if observation.boss {
-                    1.0
-                } else {
-                    0.0
+        state!({
+            let raw = match name {
+                "round" => observation.round,
+                "gold" => observation.gold,
+                "wood" => observation.wood,
+                "deaths" => observation.deaths,
+                "army_size" => observation.army_size,
+                "stock_supply" => observation.stock_supply,
+                "select_wisps" => observation.select_wisps,
+                "wood_stock" => observation.wood_stock,
+                "rare_left" => observation.rare_left,
+                "high_made" => observation.high_made,
+                "kompu" => observation.kompu,
+                "high_stock" => observation.high_stock,
+                "high_won" => observation.high_won,
+                "fusions_total" => observation.fusions_total,
+                "boss" => {
+                    if observation.boss {
+                        1.0
+                    } else {
+                        0.0
+                    }
                 }
-            }
-            "line_count" => observation.line_count,
-            other => unreachable!("unknown state scalar {other}"),
-        };
-        values.push(raw / scale);
+                "line_count" => observation.line_count,
+                other => unreachable!("unknown state scalar {other}"),
+            };
+            raw / scale
+        });
     }
 
     // STATE_RAW: seven slots, four of them deprecated v20 (always 0).
-    let round = observation.round;
-    let line = observation.line_count;
-    let deaths = observation.deaths;
-    values.push(0.0); // deprecated v20: line_pressure
     let cap = cap_for(observation);
-    values.push(if cap > 0.0 {
-        (line / cap).min(1.0)
-    } else {
-        0.0
+    state!(0.0); // deprecated v20: line_pressure
+    state!({
+        let line = observation.line_count;
+        if cap > 0.0 {
+            (line / cap).min(1.0)
+        } else {
+            0.0
+        }
     });
-    values.extend([0.0, 0.0, 0.0]); // deprecated v20: line_near_cap, round_phase_late, round_phase_end
-    values.push(((20.0 - deaths) / 20.0).max(0.0));
-    values.push(0.0); // deprecated v20: army_deficit
-                      // `graduated` is a gate, not a reward: it opens `buy_wood`/`buy_rare` and closes `buy_h0az`, so a
-                      // shared scalar here teaches the policy to avoid the flag while the real decision belongs to the
-                      // per-action masks. Emitting 0 keeps the slot (checkpoint layout) and removes the incentive.
-    values.push(0.0);
-    values.push(if observation.have_r00h { 1.0 } else { 0.0 });
-    values.push(clamp_top(observation.fusions_total / 100.0, 1.0));
-    values.push(clamp_top(observation.high_made / 5.0, 1.0));
+    state!(0.0); // deprecated v20: line_near_cap
+    state!(0.0); // deprecated v20: round_phase_late
+    state!(0.0); // deprecated v20: round_phase_end
+    state!(((20.0 - observation.deaths) / 20.0).max(0.0));
+    state!(0.0); // deprecated v20: army_deficit
+                 // `graduated` is a gate, not a reward: it opens `buy_wood`/`buy_rare` and closes `buy_h0az`, so a
+                 // shared scalar here teaches the policy to avoid the flag while the real decision belongs to the
+                 // per-action masks. Emitting 0 keeps the slot (checkpoint layout) and removes the incentive.
+    state!(0.0);
+    state!(if observation.have_r00h { 1.0 } else { 0.0 });
+    state!(clamp_top(observation.fusions_total / 100.0, 1.0));
+    state!(clamp_top(observation.high_made / 5.0, 1.0));
     for uid in &tables.upgrade_keys {
-        values.push(upgrade_level(observation, uid) / 20.0);
+        state!(upgrade_level(observation, uid) / 20.0);
     }
 
     let kind = if action.starts_with("fuse:") {
@@ -1414,50 +1585,57 @@ fn feature_values(observation: &Observation, action: &str) -> Vec<f64> {
     } else {
         action
     };
-    one_hot_into(&mut values, &tables.action_kinds, kind);
+    for name in &tables.action_kinds {
+        act!(if name.as_str() == kind { 1.0 } else { 0.0 });
+    }
 
     for name in &tables.hidden_catalog {
-        values.push(
-            if action
-                .strip_prefix("hidden:")
-                .is_some_and(|target| target == name)
-            {
-                1.0
-            } else {
-                0.0
-            },
-        );
+        act!(if action.strip_prefix("hidden:").is_some_and(|target| target == name) {
+            1.0
+        } else {
+            0.0
+        });
     }
     for uid in &tables.research_catalog {
-        values.push(
-            if action
-                .strip_prefix("research:")
-                .is_some_and(|target| target == uid)
-            {
-                1.0
-            } else {
-                0.0
-            },
-        );
+        act!(if action
+            .strip_prefix("research:")
+            .is_some_and(|target| target == uid)
+        {
+            1.0
+        } else {
+            0.0
+        });
     }
 
-    let (gold_cost, wood_cost) = action_cost(action, observation);
-    values.push(gold_cost / 1000.0);
-    values.push(wood_cost / 20.0);
-    let counts = observation.army_counts();
-    for raw in &tables.unit_catalog {
-        values.push(f64::from(counts.get(raw).copied().unwrap_or(0)) / 10.0);
-    }
-
+    // Everything the fuse block needs, resolved once for this action: the state pass sees no action
+    // and therefore the empty recipe, which is exactly what the original code did with "".
     let empty_needs = BTreeMap::new();
     let empty_outputs: Vec<(String, i64)> = Vec::new();
-    let (needs, outputs) = match action.strip_prefix("fuse:") {
-        Some(ability) => match tables.recipes.get(ability) {
-            Some(recipe) => (&recipe.needs, recipe.outputs.as_slice()),
+    let (needs, outputs) = if ACTION_PASS {
+        match action.strip_prefix("fuse:") {
+            Some(ability) => match tables.recipes.get(ability) {
+                Some(recipe) => (&recipe.needs, recipe.outputs.as_slice()),
+                None => (&empty_needs, empty_outputs.as_slice()),
+            },
             None => (&empty_needs, empty_outputs.as_slice()),
-        },
-        None => (&empty_needs, empty_outputs.as_slice()),
+        }
+    } else {
+        (&empty_needs, empty_outputs.as_slice())
     };
+    let (gold_cost, wood_cost) = if ACTION_PASS {
+        action_cost(action, observation)
+    } else {
+        (0.0, 0.0)
+    };
+    act!(gold_cost / 1000.0);
+    act!(wood_cost / 20.0);
+    for raw in &tables.unit_catalog {
+        state!(f64::from(counts.get(raw).copied().unwrap_or(0)) / 10.0);
+    }
+
+    // `Iterator::sum::<f64>()` folds from `-0.0`, not `0.0`, so an empty `needs` would make this
+    // slot `-0.0` and shift the sign of `net_units`. The explicit `0.0` keeps the slot bit-identical
+    // to the pre-refactor vector (`0.0`, not `-0.0`).
     let need_sum: f64 = if needs.is_empty() {
         0.0
     } else {
@@ -1486,56 +1664,59 @@ fn feature_values(observation: &Observation, action: &str) -> Vec<f64> {
     };
     let out_sum: f64 = outputs.iter().map(|(_, count)| *count as f64).sum();
     let net_units = out_sum - need_sum;
-    let fuses_this_round = observation.fuses_this_round;
-    values.extend([
-        need_sum / 10.0,
-        have_sum / 10.0,
-        deficit / 10.0,
-        min_ratio,
-        ready,
-        out_sum / 10.0,
-        net_units / 5.0,
-        if net_units > 0.0 { 1.0 } else { 0.0 },
-        0.0, // deprecated v19: action:out_strength_log
-        0.0, // deprecated v20: action:fuse_quota_hit
-    ]);
+    act!(need_sum / 10.0);
+    act!(have_sum / 10.0);
+    act!(deficit / 10.0);
+    act!(min_ratio);
+    act!(ready);
+    act!(out_sum / 10.0);
+    act!(net_units / 5.0);
+    act!(if net_units > 0.0 { 1.0 } else { 0.0 });
+    act!(0.0); // deprecated v19: action:out_strength_log
+    act!(0.0); // deprecated v20: action:fuse_quota_hit
     for raw in &tables.unit_catalog {
-        values.push(needs.get(raw).copied().unwrap_or(0) as f64 / 10.0);
+        act!(needs.get(raw).copied().unwrap_or(0) as f64 / 10.0);
     }
     for raw in &tables.unit_catalog {
-        values.push(if needs.contains_key(raw) {
+        act!(if needs.contains_key(raw) {
             f64::from(counts.get(raw).copied().unwrap_or(0)) / 10.0
         } else {
             0.0
         });
     }
-    values.extend([0.0, 0.0, 0.0, 0.0]); // deprecated v19
+    for _ in 0..4 {
+        act!(0.0); // deprecated v19
+    }
     for name in EXTRA_ACTIONS {
-        values.push(if action == name { 1.0 } else { 0.0 });
+        act!(if action == name { 1.0 } else { 0.0 });
     }
 
-    values.push(if observation.phase_combat { 1.0 } else { 0.0 });
-    values.push(
-        if observation.phase_combat && observation.combat_length > 0.0 {
-            observation.combat_time / observation.combat_length
-        } else {
-            0.0
-        },
-    );
+    state!(if observation.phase_combat { 1.0 } else { 0.0 });
+    state!(if observation.phase_combat && observation.combat_length > 0.0 {
+        observation.combat_time / observation.combat_length
+    } else {
+        0.0
+    });
 
     // Trait features (v4/v5): action kind, points, which trait, target's observed state only.
     let points = clamp_top(observation.trait_points / 4.0, 2.0);
-    let trait_split = action
-        .strip_prefix("trait:")
-        .and_then(|rest| rest.split_once('@'));
+    let trait_split = if ACTION_PASS {
+        action
+            .strip_prefix("trait:")
+            .and_then(|rest| rest.split_once('@'))
+    } else {
+        None
+    };
     if let Some((spell, uid)) = trait_split {
-        let target = observation.unit(uid);
-        values.extend([1.0, 0.0, 0.0, points]);
+        act!(1.0);
+        act!(0.0);
+        act!(0.0);
+        state!(points);
         for name in &tables.trait_spells {
-            values.push(if name == spell { 1.0 } else { 0.0 });
+            act!(if name.as_str() == spell { 1.0 } else { 0.0 });
         }
         let supported = tables.supported_traits.get(spell);
-        let (same, level) = match (target, supported) {
+        let (same, level) = match (observation.unit(uid), supported) {
             (Some(unit), Some(ability)) => {
                 let same = observation
                     .units
@@ -1547,387 +1728,407 @@ fn feature_values(observation: &Observation, action: &str) -> Vec<f64> {
             }
             _ => (0.0, 0.0),
         };
-        values.extend([same, level]);
+        act!(same);
+        act!(level);
     } else {
-        values.extend([0.0, 0.0, 0.0, points]);
-        values.extend(vec![0.0; 5]);
+        act!(0.0);
+        act!(0.0);
+        act!(0.0);
+        state!(points);
+        // The same 3 trait-spell slots and 2 target slots as the `Some` arm, all zero: the arms
+        // must consume the same width or every later slot shifts.
+        for _ in 0..5 {
+            act!(0.0);
+        }
     }
 
     for name in NAVI_ACTIONS {
-        values.push(if action == name { 1.0 } else { 0.0 });
+        act!(if action == name { 1.0 } else { 0.0 });
     }
-    values.push(clamp_top(observation.held_wisps / 20.0, 2.0));
-    values.push(if observation.navigation == "특성공학" {
+    state!(clamp_top(observation.held_wisps / 20.0, 2.0));
+    state!(if observation.navigation == "특성공학" {
         1.0
     } else {
         0.0
     });
 
-    let pick = action.strip_prefix("select_wisp:");
-    values.push(if pick.is_some() { 1.0 } else { 0.0 });
+    let pick = if ACTION_PASS {
+        action.strip_prefix("select_wisp:")
+    } else {
+        None
+    };
+    act!(if pick.is_some() { 1.0 } else { 0.0 });
     for raw in &tables.select_raws {
-        values.push(if pick == Some(raw.as_str()) { 1.0 } else { 0.0 });
+        act!(if pick == Some(raw.as_str()) { 1.0 } else { 0.0 });
     }
 
-    values.push(if action == "navi:UPo:2" { 1.0 } else { 0.0 });
-    let wild = action.starts_with("wildcard:") || action.starts_with("wildcard_board:");
-    values.push(if wild { 1.0 } else { 0.0 });
-    values.push(clamp_top(observation.wildcard_charges / 3.0, 2.0));
-    let mut same = 0.0;
-    if let Some(uid) = action.strip_prefix("wildcard:") {
-        if let Some(target) = observation.unit(uid) {
-            let count = observation
-                .units
-                .iter()
-                .filter(|candidate| candidate.raw == target.raw)
-                .count();
-            same = clamp_top(count as f64 / 10.0, 2.0);
+    act!(if action == "navi:UPo:2" { 1.0 } else { 0.0 });
+    let wild = ACTION_PASS
+        && (action.starts_with("wildcard:") || action.starts_with("wildcard_board:"));
+    act!(if wild { 1.0 } else { 0.0 });
+    state!(clamp_top(observation.wildcard_charges / 3.0, 2.0));
+    act!({
+        let mut same = 0.0;
+        if let Some(uid) = action.strip_prefix("wildcard:") {
+            if let Some(target) = observation.unit(uid) {
+                let count = observation
+                    .units
+                    .iter()
+                    .filter(|candidate| candidate.raw == target.raw)
+                    .count();
+                same = clamp_top(count as f64 / 10.0, 2.0);
+            }
         }
-    }
-    values.push(same);
+        same
+    });
 
-    values.push(if action == "navi:PPo:1" { 1.0 } else { 0.0 });
-    values.push(if action == "navi:PPo:2" { 1.0 } else { 0.0 });
+    act!(if action == "navi:PPo:1" { 1.0 } else { 0.0 });
+    act!(if action == "navi:PPo:2" { 1.0 } else { 0.0 });
     let ppo = matches!(action, "navi:PPo:1" | "navi:PPo:2");
-    values.push(if ppo {
+    act!(if ppo {
         clamp_top(observation.rare_reroll_charges / 5.0, 2.0)
     } else {
         0.0
     });
-    values.push(if action == "gamble_h06D" && observation.pv == 1 {
+    act!(if action == "gamble_h06D" && observation.pv == 1 {
         1.0
     } else {
         0.0
     });
-    values.push(if action == "gamble_h06D" && observation.pv == 2 {
+    act!(if action == "gamble_h06D" && observation.pv == 2 {
         1.0
     } else {
         0.0
     });
 
-    let reroll = action.strip_prefix("reroll:");
-    let (mut reroll_in, mut reroll_same) = (0.0, 0.0);
-    if let Some(uid) = reroll {
-        if let Some(target) = observation.unit(uid) {
-            reroll_in = if tables.oo.contains(&target.raw) {
-                1.0
-            } else {
-                0.0
-            };
-            let count = observation
-                .units
-                .iter()
-                .filter(|candidate| candidate.raw == target.raw)
-                .count();
-            reroll_same = clamp_top(count as f64 / 10.0, 2.0);
+    let reroll = if ACTION_PASS {
+        action.strip_prefix("reroll:")
+    } else {
+        None
+    };
+    act!(if reroll.is_some() { 1.0 } else { 0.0 });
+    act!({
+        let mut inside = 0.0;
+        if let Some(uid) = reroll {
+            if let Some(target) = observation.unit(uid) {
+                inside = if tables.oo.contains(&target.raw) {
+                    1.0
+                } else {
+                    0.0
+                };
+            }
         }
-    }
-    values.push(if reroll.is_some() { 1.0 } else { 0.0 });
-    values.push(reroll_in);
-    values.push(if reroll.is_some() {
+        inside
+    });
+    act!(if reroll.is_some() {
         clamp_top(observation.rare_reroll_charges / 5.0, 2.0)
     } else {
         0.0
     });
-    values.push(if reroll.is_some() && observation.pv == 2 {
+    act!(if reroll.is_some() && observation.pv == 2 {
         1.0
     } else {
         0.0
     });
-    values.push(reroll_same);
+    act!({
+        let mut same = 0.0;
+        if let Some(uid) = reroll {
+            if let Some(target) = observation.unit(uid) {
+                let count = observation
+                    .units
+                    .iter()
+                    .filter(|candidate| candidate.raw == target.raw)
+                    .count();
+                same = clamp_top(count as f64 / 10.0, 2.0);
+            }
+        }
+        same
+    });
 
-    let move_parts: Option<Vec<&str>> =
-        if action.starts_with("move:") || action.starts_with("stop:") {
-            Some(action.split(':').collect())
-        } else {
-            None
-        };
+    let move_parts: Option<Vec<&str>> = if ACTION_PASS
+        && (action.starts_with("move:") || action.starts_with("stop:"))
+    {
+        Some(action.split(':').collect())
+    } else {
+        None
+    };
     for target in MOVE_TARGETS {
-        values.push(
-            if move_parts
-                .as_ref()
-                .is_some_and(|parts| parts.len() == 3 && parts[0] == "move" && parts[2] == target)
-            {
-                1.0
-            } else {
-                0.0
-            },
-        );
-    }
-    values.push(
-        if move_parts.as_ref().is_some_and(|parts| parts[0] == "stop") {
+        act!(if move_parts
+            .as_ref()
+            .is_some_and(|parts| parts.len() == 3 && parts[0] == "move" && parts[2] == target)
+        {
             1.0
         } else {
             0.0
-        },
-    );
-    let (mut speed, mut story, mut order_move) = (0.0, 0.0, 0.0);
-    if let Some(parts) = &move_parts {
-        if let Some(unit) = observation.unit(parts[1]) {
-            speed = clamp_top(unit.speed / 522.0, 2.0);
-            story = if unit.in_story { 1.0 } else { 0.0 };
-            order_move = if unit.order_move { 1.0 } else { 0.0 };
-        }
+        });
     }
-    values.extend([speed, story, order_move]);
+    act!(if move_parts.as_ref().is_some_and(|parts| parts[0] == "stop") {
+        1.0
+    } else {
+        0.0
+    });
+    let (speed, story, order_move) = match &move_parts {
+        Some(parts) => match observation.unit(parts[1]) {
+            Some(unit) => (
+                clamp_top(unit.speed / 522.0, 2.0),
+                if unit.in_story { 1.0 } else { 0.0 },
+                if unit.order_move { 1.0 } else { 0.0 },
+            ),
+            None => (0.0, 0.0, 0.0),
+        },
+        None => (0.0, 0.0, 0.0),
+    };
+    act!(speed);
+    act!(story);
+    act!(order_move);
 
-    values.push(if action == "navi:UPo:1" { 1.0 } else { 0.0 });
-    values.push(clamp_top(observation.fusion_counters_total / 10.0, 2.0));
-    values.push(if observation.navigation == "일석이조" {
+    act!(if action == "navi:UPo:1" { 1.0 } else { 0.0 });
+    state!(clamp_top(observation.fusion_counters_total / 10.0, 2.0));
+    state!(if observation.navigation == "일석이조" {
         1.0
     } else {
         0.0
     });
 
-    values.push(if action == "navi:PPo:3" { 1.0 } else { 0.0 });
+    act!(if action == "navi:PPo:3" { 1.0 } else { 0.0 });
     for spell in &tables.exchange_spells {
-        let label = format!("exchange:{spell}");
-        values.push(if action == label { 1.0 } else { 0.0 });
+        act!(if action == format!("exchange:{spell}") {
+            1.0
+        } else {
+            0.0
+        });
     }
-    values.push(clamp_top(observation.kompu / 20.0, 2.0));
-    values.push(if observation.navigation == "환전소" {
+    state!(clamp_top(observation.kompu / 20.0, 2.0));
+    state!(if observation.navigation == "환전소" {
         1.0
     } else {
         0.0
     });
 
     for level in 1..=3 {
-        let label = format!("navi:gPo:{level}");
-        values.push(if action == label { 1.0 } else { 0.0 });
-    }
-    values.push(clamp_top(observation.top_tier / 2.0, 2.0));
-    values.push(observation.vv / 3.0);
-
-    for level in 1..=3 {
-        let label = format!("navi:CPo:{level}");
-        values.push(if action == label { 1.0 } else { 0.0 });
-    }
-    values.push(clamp_top(observation.unique_dig_stack / 10.0, 2.0));
-    values.push(
-        if matches!(
-            observation.navigation.as_str(),
-            "최대출력" | "연금술" | "역발상"
-        ) {
+        act!(if action == format!("navi:gPo:{level}") {
             1.0
         } else {
             0.0
-        },
-    );
+        });
+    }
+    state!(clamp_top(observation.top_tier / 2.0, 2.0));
+    state!(observation.vv / 3.0);
 
-    let recycle = action.strip_prefix("recycle:");
-    values.push(if recycle.is_some() { 1.0 } else { 0.0 });
-    values.push(if recycle.is_some() {
+    for level in 1..=3 {
+        act!(if action == format!("navi:CPo:{level}") {
+            1.0
+        } else {
+            0.0
+        });
+    }
+    state!(clamp_top(observation.unique_dig_stack / 10.0, 2.0));
+    state!(if matches!(
+        observation.navigation.as_str(),
+        "최대출력" | "연금술" | "역발상"
+    ) {
+        1.0
+    } else {
+        0.0
+    });
+
+    let recycle = if ACTION_PASS {
+        action.strip_prefix("recycle:")
+    } else {
+        None
+    };
+    act!(if recycle.is_some() { 1.0 } else { 0.0 });
+    act!(if recycle.is_some() {
         (observation.recycle_count as i64).rem_euclid(3) as f64 / 2.0
     } else {
         0.0
     });
-    let mut same = 0.0;
-    if let Some(uid) = recycle {
-        if let Some(target) = observation.unit(uid) {
-            let count = observation
-                .units
-                .iter()
-                .filter(|candidate| candidate.raw == target.raw)
-                .count();
-            same = clamp_top(count as f64 / 10.0, 2.0);
+    act!({
+        let mut same = 0.0;
+        if let Some(uid) = recycle {
+            if let Some(target) = observation.unit(uid) {
+                let count = observation
+                    .units
+                    .iter()
+                    .filter(|candidate| candidate.raw == target.raw)
+                    .count();
+                same = clamp_top(count as f64 / 10.0, 2.0);
+            }
         }
-    }
-    values.push(same);
+        same
+    });
 
-    let quest_swap = action.strip_prefix("quest_swap:");
-    values.push(if quest_swap.is_some() { 1.0 } else { 0.0 });
-    values.push(if observation.quest_swap_used {
-        1.0
+    let quest_swap = if ACTION_PASS {
+        action.strip_prefix("quest_swap:")
+    } else {
+        None
+    };
+    act!(if quest_swap.is_some() { 1.0 } else { 0.0 });
+    state!(if observation.quest_swap_used { 1.0 } else { 0.0 });
+    state!(observation
+        .quest_slots
+        .iter()
+        .filter(|slot| slot.done)
+        .count() as f64
+        / 3.0);
+    act!(if quest_swap.is_some() {
+        ((10.0 - observation.round) / 10.0).max(0.0)
     } else {
         0.0
     });
-    values.push(
-        observation
-            .quest_slots
-            .iter()
-            .filter(|slot| slot.done)
-            .count() as f64
-            / 3.0,
-    );
-    values.push(if quest_swap.is_some() {
-        ((10.0 - round) / 10.0).max(0.0)
+    let slot = if ACTION_PASS {
+        quest_swap.and_then(|text| text.parse::<u8>().ok())
     } else {
-        0.0
-    });
-    let slot = quest_swap.and_then(|text| text.parse::<u8>().ok());
+        None
+    };
     let shown = slot.and_then(|slot| {
         observation
             .quest_slots
             .iter()
             .find(|candidate| candidate.slot == slot)
     });
-    values.push(slot.map_or(0.0, |slot| f64::from(slot) / 2.0));
-    values.push(shown.map_or(0.0, |shown| {
+    act!(slot.map_or(0.0, |slot| f64::from(slot) / 2.0));
+    act!(shown.map_or(0.0, |shown| {
         let digits = shown.code.chars().skip(1).collect::<String>();
         digits.parse::<f64>().unwrap_or(0.0) / 17.0
     }));
 
-    let (output_low, output_high) = if outputs.is_empty() {
-        (0.0, 0.0)
-    } else {
+    let (output_low, output_high) = if ACTION_PASS && !outputs.is_empty() {
         damage_sum(
             outputs.iter().map(|(raw, count)| (raw, *count as f64)),
             observation,
         )
+    } else {
+        (0.0, 0.0)
     };
-    values.extend([output_low, output_high]);
-    let (army_low, army_high) = damage_sum(
-        counts.iter().map(|(raw, count)| (raw, f64::from(*count))),
-        observation,
-    );
-    values.extend([army_low, army_high]);
+    act!(output_low);
+    act!(output_high);
+    let (army_low, army_high) = if ACTION_PASS {
+        (0.0, 0.0)
+    } else {
+        damage_sum(
+            counts.iter().map(|(raw, count)| (raw, f64::from(*count))),
+            observation,
+        )
+    };
+    state!(army_low);
+    state!(army_high);
 
-    values.push(cap / 200.0);
-    values.push(fuses_this_round / 10.0);
+    state!(cap / 200.0);
+    state!(observation.fuses_this_round / 10.0);
 
     for name in HELD_ITEM_ACTIONS {
-        values.push(if action == name { 1.0 } else { 0.0 });
+        act!(if action == name { 1.0 } else { 0.0 });
     }
-    values.push(clamp_top(observation.held_e017 / 10.0, 2.0));
-    values.push(clamp_top(observation.held_e019 / 10.0, 2.0));
-    values.push(clamp_top(observation.held_e016 / 10.0, 2.0));
-    values.push(observation.story_stage / 14.0);
-    values.push(observation.story_hp_frac);
+    state!(clamp_top(observation.held_e017 / 10.0, 2.0));
+    state!(clamp_top(observation.held_e019 / 10.0, 2.0));
+    state!(clamp_top(observation.held_e016 / 10.0, 2.0));
+    state!(observation.story_stage / 14.0);
+    state!(observation.story_hp_frac);
 
-    values.push(if action == CLOCK_ACTION { 1.0 } else { 0.0 });
-    values.push(clamp_top(observation.pending_casts / 5.0, 2.0));
-    values.push(clamp_top(observation.on_cooldown / 10.0, 2.0));
-    let target = action
-        .split_once('@')
-        .map(|(_, rest)| rest)
-        .unwrap_or_else(|| action.rsplit(':').next().unwrap_or(""));
-    let target_uid = target.parse::<u32>().ok();
-    values.push(
+    act!(if action == CLOCK_ACTION { 1.0 } else { 0.0 });
+    state!(clamp_top(observation.pending_casts / 5.0, 2.0));
+    state!(clamp_top(observation.on_cooldown / 10.0, 2.0));
+    act!({
+        let target = action
+            .split_once('@')
+            .map(|(_, rest)| rest)
+            .unwrap_or_else(|| action.rsplit(':').next().unwrap_or(""));
+        let target_uid = target.parse::<u32>().ok();
         if target_uid.is_some_and(|uid| observation.casting_uids.contains(&uid)) {
             1.0
         } else {
             0.0
-        },
-    );
+        }
+    });
     for name in E01A_ACTIONS {
-        values.push(if action == name { 1.0 } else { 0.0 });
+        act!(if action == name { 1.0 } else { 0.0 });
     }
-    values.push(clamp_top(observation.held_e01a / 10.0, 2.0));
+    state!(clamp_top(observation.held_e01a / 10.0, 2.0));
 
     for flag in ITEM_FLAG_IDS {
-        values.push(if observation.item_flags.iter().any(|item| item == flag) {
+        state!(if observation.item_flags.iter().any(|item| item == flag) {
             1.0
         } else {
             0.0
         });
     }
-    values.push(clamp_top(observation.nv / 2.0, 2.0));
-    let trait_spell = action
-        .strip_prefix("trait:")
-        .and_then(|rest| rest.split_once('@'))
-        .map(|(spell, _)| spell);
+    state!(clamp_top(observation.nv / 2.0, 2.0));
+    let trait_spell = if ACTION_PASS {
+        action
+            .strip_prefix("trait:")
+            .and_then(|rest| rest.split_once('@'))
+            .map(|(spell, _)| spell)
+    } else {
+        None
+    };
     for name in &tables.nv_trait_actions {
-        values.push(if trait_spell == Some(name.as_str()) {
+        act!(if trait_spell == Some(name.as_str()) {
             1.0
         } else {
             0.0
         });
     }
 
-    values.push(if action == "navi:random" { 1.0 } else { 0.0 });
+    act!(if action == "navi:random" { 1.0 } else { 0.0 });
     for spell in ["A0BV", "A0MA"] {
-        let label = format!("exchange:{spell}");
-        values.push(if action == label { 1.0 } else { 0.0 });
+        act!(if action == format!("exchange:{spell}") {
+            1.0
+        } else {
+            0.0
+        });
     }
-    values.push(if action.starts_with("warehouse:store:") {
+    act!(if action.starts_with("warehouse:store:") {
         1.0
     } else {
         0.0
     });
-    values.push(if action.starts_with("warehouse:take:") {
+    act!(if action.starts_with("warehouse:take:") {
         1.0
     } else {
         0.0
     });
-    values.push(if action == "warehouse:ao_toggle" {
+    act!(if action == "warehouse:ao_toggle" {
         1.0
     } else {
         0.0
     });
-    values.push(if observation.ao { 1.0 } else { 0.0 });
-    values.push(if action.starts_with("berry_shop:skin:") {
+    state!(if observation.ao { 1.0 } else { 0.0 });
+    act!(if action.starts_with("berry_shop:skin:") {
         1.0
     } else {
         0.0
     });
-    values.push(clamp_top(observation.berries / 150.0, 1.0));
-    values.push(if action.starts_with("hidden:") {
-        1.0
-    } else {
-        0.0
-    });
+    state!(clamp_top(observation.berries / 150.0, 1.0));
+    act!(if action.starts_with("hidden:") { 1.0 } else { 0.0 });
 
     // Interaction block: state x action. The oracle's 1,016 slots put every observation scalar in
     // every action's vector, so softmax cancels it and no action can condition on state. These slots
-    // multiply a scarce resource by the action that spends it.
-    for (resource, scale, token) in INTERACTION_TERMS {
-        let amount = match resource {
-            "held_wisps" => observation.held_wisps,
-            "story_stage" => observation.story_stage,
-            "select_wisps" => observation.select_wisps,
-            "gold" => observation.gold / 100.0,
-            "wood" => observation.wood,
-            "line_count" => observation.line_count,
-            "army_size" => observation.army_size,
-            "wildcard_charges" => observation.wildcard_charges,
-            "rare_left" => observation.rare_left,
-            "boss" => {
-                if observation.boss {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            "high_made" => observation.high_made,
-            "fusions_total" => observation.fusions_total,
-            "kompu" => observation.kompu,
-            "high_stock" => observation.high_stock,
-            "trait_points" => observation.trait_points,
-            other => unreachable!("unknown interaction resource {other}"),
-        };
-        let hit = if action == token {
-            1.0
-        } else if let Some(prefix) = token.strip_suffix('*') {
-            if action.starts_with(prefix) {
-                1.0
-            } else {
-                0.0
-            }
-        } else {
-            0.0
-        };
-        values.push(clamp_top(amount / scale, 2.0) * hit);
+    // multiply a scarce resource by the action that spends it; the resource half was measured once
+    // in the state pass.
+    for (index, (_resource, _scale, token)) in INTERACTION_TERMS.iter().enumerate() {
+        act!(interactions[index] * interaction_hit(token, action));
     }
-    let fuse_output = action
-        .strip_prefix("fuse:")
-        .and_then(|ability| tables.recipes.get(ability))
-        .and_then(|recipe| recipe.outputs.first())
-        .map(|(raw, _)| raw.as_str());
+    let fuse_output = if ACTION_PASS {
+        action
+            .strip_prefix("fuse:")
+            .and_then(|ability| tables.recipes.get(ability))
+            .and_then(|recipe| recipe.outputs.first())
+            .map(|(raw, _)| raw.as_str())
+    } else {
+        None
+    };
     let output_strength = fuse_output
         .and_then(|raw| tables.unit_stats.get(raw))
         .map(|stats| stats[0])
         .unwrap_or(0.0);
-    values.push((output_strength / 625_000.0).min(1.0));
-    values.push(if output_strength >= 25_000.0 {
-        1.0
-    } else {
-        0.0
-    });
-    values.push((output_strength / 1_000.0).max(0.0).log10().max(0.0) / 3.0);
-    values.push(min_ratio.clamp(0.0, 1.0));
-    values.push(net_units.signum());
+    act!((output_strength / 625_000.0).min(1.0));
+    act!(if output_strength >= 25_000.0 { 1.0 } else { 0.0 });
+    act!((output_strength / 1_000.0).max(0.0).log10().max(0.0) / 3.0);
+    act!(min_ratio.clamp(0.0, 1.0));
+    act!(net_units.signum());
     let output_potential = fuse_output.map(unit_potential).unwrap_or(0.0);
-    values.push((output_potential / 625_000.0).min(1.0));
+    act!((output_potential / 625_000.0).min(1.0));
 
     // `select_wisp:held_frac`: how much of THIS raw the army already holds, so the choice can
     // depend on the current composition instead of on one fixed preference.
@@ -1942,14 +2143,13 @@ fn feature_values(observation: &Observation, action: &str) -> Vec<f64> {
     // `wisp_pick` (`episode.rs:4210-4239`) only tops up the SHARED DRAW counts, not the army, so a
     // unit spent by a fusion is never replaced by the balancing draw. Holding the wanted common is
     // therefore the scarce thing, and this slot is the only feature that reports it per action.
-    let held_for_action = action
-        .strip_prefix("select_wisp:")
-        .map(|raw| {
-            let counts = observation.army_counts();
-            f64::from(counts.get(raw).copied().unwrap_or(0))
-        })
-        .unwrap_or(0.0);
-    values.push(clamp_top(held_for_action / 1.0, 2.0));
+    act!({
+        let held_for_action = action
+            .strip_prefix("select_wisp:")
+            .map(|raw| f64::from(counts.get(raw).copied().unwrap_or(0)))
+            .unwrap_or(0.0);
+        clamp_top(held_for_action / 1.0, 2.0)
+    });
     // `fuse_output:gold_affordable`: the fusion's own gold price measured against the gold on hand.
     //
     // Every other fusion slot reports the MATERIAL side - `min_ratio`, `ready`, `deficit` all read
@@ -1963,28 +2163,24 @@ fn feature_values(observation: &Observation, action: &str) -> Vec<f64> {
     // `clamp_top(x, 1.0)` saturates at affordable, matching `the_ascend_interaction_is_affordable_at_four`'s
     // step reading: the useful distinction is binary (can pay now / cannot), and above 1.0 the
     // surplus is already captured by the plain `gold` state scalar.
-    let fuse_gold_cost = action
-        .strip_prefix("fuse:")
-        .map(|_| action_cost(action, observation).0)
-        .unwrap_or(0.0)
-        .max(0.0);
-    let gold_affordable = if fuse_gold_cost <= 0.0 {
-        0.0
-    } else {
-        (observation.gold / fuse_gold_cost).clamp(0.0, 1.0)
-    };
-    values.push(gold_affordable);
+    act!({
+        let fuse_gold_cost = action
+            .strip_prefix("fuse:")
+            .map(|_| action_cost(action, observation).0)
+            .unwrap_or(0.0)
+            .max(0.0);
+        if fuse_gold_cost <= 0.0 {
+            0.0
+        } else {
+            (observation.gold / fuse_gold_cost).clamp(0.0, 1.0)
+        }
+    });
 
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
     // overrides), so the pick is not what separates wins from losses and the slot stays out.
 
-    assert_eq!(
-        values.len(),
-        FEATURE_WIDTH,
-        "feature_vector must produce exactly {FEATURE_WIDTH} values"
-    );
-    values
+    at
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2050,13 +2246,21 @@ impl LinearSoftmaxPolicy {
     }
 
     /// Softmax over the legal-action feature rows, with the oracle's uniform fallback.
-    pub fn probabilities(&self, phis: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<f64>), LearnError> {
+    ///
+    /// A row only has to be `AsRef<[f64]>`, so a step scored from [`StateFeatures`] can pass
+    /// `&[[f64; FEATURE_WIDTH]]` (stack rows, one allocation for the whole step) instead of
+    /// materialising a `Vec<f64>` per legal action. The existing `&[Vec<f64>]` call sites are
+    /// unchanged.
+    pub fn probabilities<T: AsRef<[f64]>>(
+        &self,
+        phis: &[T],
+    ) -> Result<(Vec<f64>, Vec<f64>), LearnError> {
         if phis.is_empty() {
             return Err(LearnError::EmptyActions);
         }
         let scores = phis
             .iter()
-            .map(|row| self.score(row))
+            .map(|row| self.score(row.as_ref()))
             .collect::<Result<Vec<_>, _>>()?;
         let maximum = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let exps: Vec<f64> = scores.iter().map(|score| (score - maximum).exp()).collect();
@@ -2070,7 +2274,7 @@ impl LinearSoftmaxPolicy {
     }
 
     /// Deterministic legal argmax; ties resolve to the first row (the oracle's `argmax` rule).
-    pub fn act_argmax(&self, phis: &[Vec<f64>]) -> Result<usize, LearnError> {
+    pub fn act_argmax<T: AsRef<[f64]>>(&self, phis: &[T]) -> Result<usize, LearnError> {
         let (scores, _) = self.probabilities(phis)?;
         let mut best = 0;
         for (index, score) in scores.iter().enumerate() {
@@ -2083,9 +2287,9 @@ impl LinearSoftmaxPolicy {
 
     /// Sample one action from the softmax. `uniform` is a uniform draw in `[0, 1)`; the mapping is
     /// `rng.choices`' cumulative-weight bisect, so a seeded RNG replays identically.
-    pub fn sample(
+    pub fn sample<T: AsRef<[f64]>>(
         &self,
-        phis: &[Vec<f64>],
+        phis: &[T],
         uniform: f64,
     ) -> Result<(usize, f64, Vec<f64>), LearnError> {
         let (_, probabilities) = self.probabilities(phis)?;
@@ -2366,6 +2570,65 @@ mod tests {
         obs: Observation,
         action: String,
         features: Vec<f64>,
+    }
+
+    /// The per-step state block must be invisible in the values: every action form, both probe
+    /// observations and the rich observation, bit for bit.
+    ///
+    /// `feature_vector` is the compatibility surface (one vector, stateless). `StateFeatures` is
+    /// what a scoring loop uses (state block once, then one action pass per legal action). If the
+    /// two ever disagree, a policy would be scored on a different map than the one CEM, REINFORCE,
+    /// BC or the MLP lane train against, so the equality is asserted on the values themselves.
+    #[test]
+    fn the_state_features_path_matches_the_stateless_path() {
+        let actions = probe_actions();
+        assert!(actions.len() > 100, "the probe list covers every action family");
+        for observation in [
+            Observation::default(),
+            probe_observation(true),
+            rich_observation(),
+        ] {
+            let state = compute_state_features(&observation);
+            // The template is the state pass alone: every action slot stays at its zero.
+            assert_eq!(state.template().len(), FEATURE_WIDTH);
+            for action in &actions {
+                let stateless = feature_vector_str(&observation, action);
+                let with_state =
+                    feature_vector_with_state_str(&state, &observation, action);
+                assert_eq!(
+                    stateless, with_state,
+                    "`{action}` must not depend on how the state block was computed"
+                );
+                assert_eq!(
+                    stateless,
+                    feature_vector(&observation, &ActionId::from(action.as_str())),
+                    "`{action}` through the typed entry point"
+                );
+            }
+            // The batched form a scoring loop builds: one row per action, in order.
+            let typed: Vec<ActionId> = actions.iter().map(|a| ActionId::from(a.as_str())).collect();
+            let rows = state.vectors(&observation, typed.iter());
+            assert_eq!(rows.len(), actions.len());
+            for (row, action) in rows.iter().zip(actions.iter()) {
+                assert_eq!(row.as_slice(), feature_vector_str(&observation, action).as_slice());
+            }
+        }
+    }
+
+    /// A state block is measured once, so the template must be a pure function of the observation.
+    #[test]
+    fn the_state_template_is_a_pure_function_of_the_observation() {
+        let observation = rich_observation();
+        let first = compute_state_features(&observation);
+        let second = compute_state_features(&observation.clone());
+        assert_eq!(first.template(), second.template());
+        assert_eq!(first.army_counts(), second.army_counts());
+        // And the state pass leaves the action slots alone: two different actions must still differ.
+        assert_ne!(
+            feature_vector_with_state(&first, &observation, &ActionId::from("advance")),
+            feature_vector_with_state(&first, &observation, &ActionId::from("buy_supply")),
+            "the action pass must write the action slots"
+        );
     }
 
     #[test]
