@@ -836,9 +836,55 @@ impl MapData {
     /// `uhpm`/`uhpr`/`uhrt`, else the parent's base value (CASC 3.0.1.24371
     /// `Units/UnitBalance.slk` `HP`/`regenHP`/`regenType`, `scratch/step43/wc3data/base/base_units.json`).
     /// Regeneration counts only for `regenType` `always` (0 for `none`); `night`/`blight` depend on
-    /// the day cycle and creep, unmodelled, so those are `None`, as are heroes (an upper-case
-    /// rawcode: life depends on Strength) and unknown parents. FOUNDATION checkpoint 16.
+    /// the day cycle and creep, unmodelled, so those are `None`, as are heroes whose map sets a
+    /// nonzero STR term (their life then depends on Strength) and unknown parents. FOUNDATION
+    /// checkpoint 16.
+    ///
+    /// A hero body's pool goes through [`Self::spell_life_hero`]: this row is the **type's** own
+    /// pool, the number the hero model's STR term is added to.
     pub fn spell_life(&self, raw: &str) -> Option<(f64, f64)> {
+        // FOUNDATION checkpoint 18: a hero's maximum life and regeneration add
+        // `StrHitPointBonus * STR` and `StrRegenBonus * STR` (Warsmash
+        // `CAbilityHero.recalculateAllStats`); this map sets both to 0 (`war3mapMisc.txt`), so a
+        // hero's pool is the type's own. With a nonzero bonus the type row is not the whole pool,
+        // so it is refused here and answered by [`Self::spell_life_hero`].
+        if raw.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+            && (self.misc.str_hit_point_bonus() != 0.0 || self.misc.str_regen_bonus() != 0.0)
+        {
+            return None;
+        }
+        self.spell_life_row(raw)
+    }
+
+    /// FOUNDATION checkpoint 58: a **hero** body's life pool - the type's own row
+    /// ([`Self::spell_life_row`]) with the hero model's own terms applied at the body's current
+    /// Strength ([`crate::hero::HeroStats::max_life`] / [`crate::hero::HeroStats::life_regen`]).
+    ///
+    /// This is the residual the `trait` family kept as "a hero army body's pool ... which the port
+    /// keeps nowhere": the engine gives a hero a pool like any other body (its type's `uhpm` plus
+    /// `StrHitPointBonus * STR`, and `StrRegenBonus * STR` on the rate), and both halves are map
+    /// data the port already holds, so a script `UnitDamageTarget`/`UnitDamagePoint` on one has
+    /// somewhere to land. On this map the two constants are 0 (`war3mapMisc.txt`), so the pool is
+    /// the type row and the number is exactly what a script-visible `GetUnitState` read answers.
+    pub fn spell_life_hero(&self, raw: &str, hero: &crate::hero::HeroStats) -> Option<(f64, f64)> {
+        let (type_life, type_regen) = self.spell_life_row(raw)?;
+        Some((
+            hero.max_life(type_life, &self.misc),
+            hero.life_regen(type_regen, &self.misc),
+        ))
+    }
+
+    /// The starting pool of a body of `raw` whose hero state, if any, is the type's own level 1 -
+    /// the pool a `CreateUnit` of the type starts with.
+    pub fn spell_life_start(&self, raw: &str) -> Option<(f64, f64)> {
+        match self.hero_stats(raw) {
+            Some(hero) => self.spell_life_hero(raw, &hero),
+            None => self.spell_life(raw),
+        }
+    }
+
+    /// The type row behind [`Self::spell_life`], without the hero guard.
+    pub(crate) fn spell_life_row(&self, raw: &str) -> Option<(f64, f64)> {
         const BASE_LIFE: &[(&str, f64, f64, &str)] = &[
             ("ewsp", 120.0, 0.5, "night"),
             ("hbla", 1200.0, 0.0, "none"),
@@ -857,15 +903,6 @@ impl MapData {
             ("otbk", 450.0, 0.25, "always"),
             ("ushd", 125.0, 2.0, "blight"),
         ];
-        // FOUNDATION checkpoint 18: a hero's maximum life and regeneration add
-        // `StrHitPointBonus * STR` and `StrRegenBonus * STR` (Warsmash
-        // `CAbilityHero.recalculateAllStats`); this map sets both to 0 (`war3mapMisc.txt`), so a
-        // hero's pool is the type's own. With a nonzero bonus it stays unmodelled.
-        if raw.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-            && (self.misc.str_hit_point_bonus() != 0.0 || self.misc.str_regen_bonus() != 0.0)
-        {
-            return None;
-        }
         let parent = self.parent(raw)?;
         let base = BASE_LIFE.iter().find(|row| row.0 == parent)?;
         let own = |field: &str, base: f64| match self.field(raw, field) {

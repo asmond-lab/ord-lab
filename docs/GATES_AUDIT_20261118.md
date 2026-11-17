@@ -4,9 +4,10 @@
 written (at `64269bd`, replay-probe #58 on top of the spell layer's CP55 #57) the refusing set was
 three families - `advance`, `story_portal`, `trait` - and `EXPECTED_OFF_GAPS` pinned exactly those.
 **Checkpoint 57 (2026-11-18) closed `story_portal`'s second item and promoted that family to
-`EngineApprox`, so the set is now two - `advance`, `trait` - and the census is 65 / 38 Full / 5
-Partial / 20 EngineApprox / 2 Alias. §2.4 is the record; §2 as written below is the checkpoint-56
-reading that produced the item.**
+`EngineApprox` (§2.4). Checkpoint 58 (2026-11-18) did the same for `trait` (§3.4), so the refusing
+set is now one family - `advance` - and the census is 65 / 38 Full / 4 Partial / 21 EngineApprox / 2
+Alias. §2 and §3 as written below are the checkpoint-56/57 readings that produced the items; each
+subsection's own checkpoint-58 record says where its item went.**
 This document reads every item those three entries carry, one by one, and sorts each into one of
 three piles:
 
@@ -24,7 +25,7 @@ EngineApprox / 2 Alias. Checkpoint 57 then closed `story_portal`'s **A** item an
 
 | check | result |
 |---|---|
-| `family_gaps_for(Easy, Mode::Off)` | `["advance", "story_portal", "trait"]` (unchanged) |
+| `family_gaps_for(Easy, Mode::Off)` | `["advance", "story_portal", "trait"]` at checkpoint 56; `["advance", "trait"]` after 57; `["advance"]` after 58 |
 | `spell::SAMPLED_CLEAN` length (the 272-handler pin) | 272, and re-measured slice by slice at this commit: every one of the 272 reaches 400 of 400 clean, no rollback, no runtime error, same order |
 | `advance`'s old `uacq` numbers, re-measured from the table | 1,408 `w3u` rows: 853 weaponless, 318 `uacq == ua1r`, 134 `uacq > ua1r`, 103 `uacq < ua1r` (`episode::tests::the_acquire_and_attack_ranges_split_the_unit_table`) |
 | `war3map.w3b` for the three destructables | `B004`, `B005`, `B008` carry `bhps` and no `bdty`: the object file writes no defence type for any of them |
@@ -74,6 +75,25 @@ Two items, both now precise:
   reimplementation) is applied by the port only to a script dummy, and the engine's search,
   collision, crowding, repath and retarget cadence are its own runtime (the residual `move_stop`
   registers as `engine-external:w3x-format-wpm`).
+
+### 1.3 Checkpoint 58: two measurements this family gained (not `trait`'s)
+
+While the `trait` item that said "a lane row's own cadence and pool are numbers this port does not
+keep" was re-read, two things about the lane model were measured that belong to **this** family:
+
+* **the row's own regeneration is never charged.** Four of the 68 raws the lane spawns carry their
+  own nonzero `uhpr` and they are the bosses - `o001` 50,000/s (12,297,000 life), `o026` 45,000/s
+  (13,582,115), `o02B` 50,000/s (13,595,000) and `o02C` 50,000/s (12,750,000)
+  (`tests/diagnostic/diag_lane_row_terms.rs`). The lane model has no regeneration term at all: a
+  row's `hp` only falls (`episode/combat.rs` `row.hp -= amount`, `env/events.rs`), so a boss that
+  survives a tick heals nothing in this port. That is a real divergence in a lane number and it is
+  `advance`'s, not `trait`'s - no aura the map admits reaches a lane row (§3.4).
+* **the pool membership behind the Step43 argument is now measured exactly.** "all 97 player-pool
+  units carry `Avul` with `uhpm=10`" reads, at this checkout, as **all 173** distinct members of the
+  14 pools the tree reads carrying `Avul` (so no row's attack can damage any of them - the argument
+  holds), of which **8** carry a `uhpm` other than 10 (`h02D` 25, `h02P` 35, `h02T` 25, `h02U` 40,
+  `h037` 120, `h03B` 115, `h03S` 35, `h09Z` 30). The count and the hp value are not the argument's
+  load-bearing parts (`Avul` is), but the record now says what the table says.
 
 ## 2. `story_portal` - four items, three of them one sentence
 
@@ -219,9 +239,10 @@ leaves `with_timers` in `episode::tests::dispatched_handlers_run_their_timers_th
 with the reason written into the pin. The map's own friendly fire is what the port now models; the
 alternative was to keep dropping it.
 
-### 3.3 What `trait` still stands on
+### 3.3 What `trait` still stood on at checkpoint 56
 
-Four items, each one thing:
+Four items, each one thing. Checkpoint 58's record is §3.4; this list is kept as the reading that
+produced it.
 
 1. **C** - engine runtime the priced rows leave: the blizzard's shard-fall delay, the rockets'
    scatter and launch frames, the engine's group order inside a wave, the chain's 0.25 s jump
@@ -232,11 +253,84 @@ Four items, each one thing:
    reads `Uau2` as a flat +2; no registered source settles it;
 4. **A** - a hero army body's pool (§3.2), which is the last piece of `dropped_army_hits`.
 
-## 4. What this batch changed, and what it did not
+### 3.4 Checkpoint 58 (2026-11-18): the four items, measured - one implemented, one dissolved, two registered
 
-Implemented: `lane_acquire` (the `uacq` step and the walk, autonomous only),
+**Item 4 (the only A) - implemented.** The engine gives a hero a pool like any other body: its
+type's `uhpm` plus `round(StrHitPointBonus * STR)`, and `StrRegenBonus * STR` on the rate
+(`engine-external:warsmash-hero-attributes`, `CAbilityHero.recalculateAllStats`). Both halves are map
+data the port already holds, so the item's premise ("the port keeps it nowhere") had gone stale in the
+same way §1's `uacq` premise had:
+
+| check | result |
+|---|---|
+| hero-shaped rows in `war3map.w3u` | **70**, every one with `hero_stats` and a type life row (`spell_life`), measured over the whole table (`episode::tests::every_hero_row_the_map_defines_carries_a_pool`) |
+| the map's own STR constants | `StrHitPointBonus=0`, `StrRegenBonus=0`, `IntManaBonus=0` (`war3mapMisc.txt`), so a hero's pool and rate are the type row |
+
+What was built (`or-ordr-core`, `autonomous` only):
+
+* `MapData::spell_life_row` (the type row, without the hero guard), `MapData::spell_life_hero`
+  (that row plus the hero model's STR terms at the body's current Strength) and
+  `MapData::spell_life_start` (a `CreateUnit` body's own level-1 pool);
+* `hero::HeroStats::max_life` / `life_regen` - `recalculateAllStats`' arithmetic, including its
+  rounding, so a map that sets the constants is priced instead of refused;
+* `EpisodeState::spell_life_init` / `spell_life_now` and the presentation carry the body's hero
+  state, so `life_known` is true for a hero army body and a script hit lands on it
+  (`Effect::Damage` -> `spell_damage` -> the pool, dropping the unit at 0 through `army_dead` /
+  `reap_army_dead`, the route `KillUnit` takes).
+
+* `RoundCombat::run_spell_dots` gains the army arm it used to refuse, so a blizzard wave that lands
+  on an army body ticks its pool instead of being dropped (the map's damaging `A03N` has no target
+  filter) - the same rule the one-hit arm takes.
+
+Pinned by `episode::tests::a_script_hit_on_a_hero_army_body_lands_on_its_pool_and_kills_at_zero`
+(the pool, the dealt amount, the death, and the body no longer being a damage site),
+`episode::tests::every_hero_row_the_map_defines_carries_a_pool` (all 70 rows) and
+`hero::tests::the_pool_adds_the_str_terms_and_this_map_keeps_the_type_row` (the arithmetic under the
+map's constants and under the engine's stock ones) and
+`episode::tests::a_wave_channel_lands_on_an_army_bodys_pool` (a tick channel on one).
+
+**Item 2 - dissolved: its premise is a state the map does not produce.** The item said "a lane row
+inside `aare` takes no speed term". An aura reaches the bodies its `atar` names, and the port admits
+a row only when its `atar` matches the payload's side (`episode::parse::spell_dummy_auras`). Measured
+over every admitted row: **58** friendly rows (`AOae` attack-speed, `AUau`/`AHab` regeneration,
+`ACac` command) all name `friend`/`self` and **none** names an enemy, and the enemy rows (movement
+slow, `AHad` armour) name `enemies` alone
+(`episode::tests::the_admitted_aura_rows_name_only_the_bodies_the_port_prices`). A lane row is
+`Player(6)` - an enemy of every carrier the episode places - so it is not a body any friendly row
+names, and the enemy rows are already priced on the walk (`spell_aura_move`) and on
+`lane_armor`. The item's second half was real but narrower than its words: a **script dummy**
+standing inside a *neighbouring* carrier's area took no term. That is now priced - the swing step is
+the weapon interval divided by `1 + the dummy's own rows + every friendly area covering it, its own
+aura excepted` (`ScriptAttacker::self_attack_speed`,
+`EpisodeState::spell_aura_attack_speed_but`) - because the engine applies an aura to every friendly
+body its `atar` names, the carrier included. (What the old item also gestured at - four boss rows
+carry an own regeneration rate the lane never charges - is `advance`'s item; §1.3.)
+
+**Items 1 and 3 - registered, not closed, and that is the honest end of them.** Neither is a field:
+each is the engine's own runtime, and `docs/engine-external-evidence.md` §checkpoint 58 registers a
+source for each (the ScrewTheTrees observation for the blizzard's delay and the `silenceFlags` bits,
+OpenWarcraft3's Tinker page and Warsmash's chain-lightning constant for the rockets and the chain,
+Warsmash's `CWorldCollision.enumUnitsInRect` for the quadtree an area cast walks, and the CASC
+`AbilityData.slk` rows for the two regeneration auras' shape). The port lands its waves on its own
+clock, takes the bodies in the world's own order and follows the field name over the tooltip, and
+each of those is now a sentence with a registered source behind it rather than a paragraph.
+
+**Verdict.** `trait` is `EngineApprox`: no **A** item is left, and its three remaining sentences are
+engine runtime with a registered source each. `EXPECTED_OFF_GAPS` is `["advance"]` and
+`family_gaps_for(Easy, Mode::Off)` returns exactly that at all six difficulties. The census moves to
+65 / 38 Full / 4 Partial / 21 EngineApprox / 2 Alias.
+
+## 4. What these batches changed, and what they did not
+
+Checkpoint 56 implemented: `lane_acquire` (the `uacq` step and the walk, autonomous only),
 `unit::BASE_WEAPON_TARGETS` + `ArmedDummy::targets` + `WorldHost::weapon_allows` (the weapon's own
-`targs1`), and the non-hero army pool (`dropped_army_hits`).
+`targs1`), and the non-hero army pool (`dropped_army_hits`). Checkpoint 57 implemented the army's
+own kit (`cast:<uid>`, the phoenix volley, the orb of fire, the tornado's pulse) and moved
+`story_portal` to `EngineApprox`. Checkpoint 58 implemented the hero half of `dropped_army_hits`
+(`MapData::spell_life_hero`, `hero::HeroStats::max_life`/`life_regen`, the episode's and the
+presentation's pool reads), a script dummy's swing inside a neighbouring friendly attack-speed area
+(`ScriptAttacker::self_attack_speed`, `EpisodeState::spell_aura_attack_speed_but`), and moved `trait`
+to `EngineApprox`.
 
 Re-read and rewritten: the three families' `remaining` lists (11 items -> 8, no duplicate sentences,
 no CLOSED label carried as a gap), their `reason` entries (each gets the checkpoint-56 paragraph),
@@ -244,7 +338,8 @@ and `EXPECTED_OFF_GAPS`' comment.
 
 Not changed at checkpoint 56: the gate's verdict. All three families kept at least one **A** or **C**
 item, the refusing set stayed `["advance", "story_portal", "trait"]`, and no evidence was invented to
-move one of them to `EngineApprox`. Checkpoint 57 then closed `story_portal` (§2.4) - the army's
-casts were the only **A** left in it. Closing `trait` needs a hero pool and the engine-side timings;
-closing `advance` needs object data (the 72 attack types, `DestructableData.slk`) or the engine's own
-finder.
+move one of them to `EngineApprox`. Checkpoint 57 closed `story_portal` (§2.4) - the army's casts
+were the only **A** left in it. Checkpoint 58 closed `trait` (§3.4) - the hero pool was its only
+**A**, and the other three items were measured into registered engine-runtime sentences. Closing
+`advance` is a different road: object data (the 72 attack types, `DestructableData.slk`), the engine's
+own finder, and now the lane model's own row regeneration (§1.3).

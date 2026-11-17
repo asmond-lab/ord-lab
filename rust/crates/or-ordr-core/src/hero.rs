@@ -115,6 +115,27 @@ impl HeroStats {
         (self.attribute(1) as f64) * misc.agi_attack_speed_bonus()
     }
 
+    /// FOUNDATION checkpoint 58: the hero model's maximum life for a type whose own pool is
+    /// `type_life` - `Math.round(oldMaximumLife + StrHitPointBonus * currentStrength)`
+    /// (Warsmash `CAbilityHero.recalculateAllStats`, registered as
+    /// `engine-external:warsmash-hero-attributes`). This map sets `StrHitPointBonus=0`
+    /// (`war3mapMisc.txt`), so a hero's pool is the type's own; the term is applied rather than
+    /// assumed away, so a map that sets the constant is priced instead of refused.
+    pub fn max_life(&self, type_life: f64, misc: &GameplayConstants) -> f64 {
+        let bonus = misc.str_hit_point_bonus();
+        if bonus == 0.0 {
+            return type_life;
+        }
+        (type_life + bonus * self.attribute(0) as f64).round()
+    }
+
+    /// The hero model's life regeneration per second for a type whose own rate is `type_regen` -
+    /// `StrRegenBonus * currentStrength` added to it (the same `recalculateAllStats` row; the map
+    /// sets `StrRegenBonus=0`).
+    pub fn life_regen(&self, type_regen: f64, misc: &GameplayConstants) -> f64 {
+        type_regen + misc.str_regen_bonus() * self.attribute(0) as f64
+    }
+
     /// `AddHeroXP`: returns every level crossed, in order.
     pub fn add_xp(&mut self, amount: f64, misc: &GameplayConstants) -> Vec<u32> {
         self.xp += amount;
@@ -145,7 +166,7 @@ mod tests {
 
     fn map_misc() -> GameplayConstants {
         GameplayConstants::parse(
-            "[Misc]\nStrAttackBonus=800\nAgiAttackSpeedBonus=0.01\nMaxHeroLevel=24\nNeedHeroXP=33,75,116,152\nNeedHeroXPFormulaA=1.03\nNeedHeroXPFormulaB=15\n",
+            "[Misc]\nStrAttackBonus=800\nAgiAttackSpeedBonus=0.01\nStrHitPointBonus=0\nStrRegenBonus=0\nMaxHeroLevel=24\nNeedHeroXP=33,75,116,152\nNeedHeroXPFormulaA=1.03\nNeedHeroXPFormulaB=15\n",
         )
     }
 
@@ -170,6 +191,24 @@ mod tests {
         assert_eq!(hero.attribute(1), 29);
         hero.set_attribute(0, 7);
         assert_eq!(hero.attribute(0), 7);
+    }
+
+    #[test]
+    fn the_pool_adds_the_str_terms_and_this_map_keeps_the_type_row() {
+        // The map's own constants: both STR terms are 0, so a hero's pool and rate are the type's.
+        let map = map_misc();
+        assert_eq!(map.str_hit_point_bonus(), 0.0);
+        assert_eq!(map.str_regen_bonus(), 0.0);
+        let hero = HeroStats::new([10.0, 20.0, 30.0], [0.0; 3], Some(Primary::Str));
+        assert_eq!(hero.max_life(150.0, &map), 150.0);
+        assert_eq!(hero.life_regen(0.25, &map), 0.25);
+        // The stock engine constants (25 life a STR, 0.05 regen a STR), which a map that leaves
+        // the keys alone gets.
+        let stock = GameplayConstants::engine_defaults();
+        assert_eq!(hero.max_life(150.0, &stock), 400.0);
+        assert!((hero.life_regen(0.25, &stock) - 0.75).abs() < 1e-12);
+        // `recalculateAllStats` rounds the maximum: 150.5 + 25 * 10 = 400.5 -> 401.
+        assert_eq!(hero.max_life(150.5, &stock), 401.0);
     }
 
     #[test]

@@ -238,8 +238,12 @@ pub struct ScriptAttacker {
     pub next: f64,
     /// Game time the dummy's timed life runs out.
     pub until: f64,
-    /// Seconds between swings.
+    /// The weapon's own interval (`ua1c`). The step between swings is this divided by
+    /// `1 + self_attack_speed + the friendly attack-speed auras covering the dummy` at every re-arm
+    /// (FOUNDATION checkpoint 58).
     pub interval: f64,
+    /// The attack-speed fraction the dummy's own rows give its swing.
+    pub self_attack_speed: f64,
     /// `ua1r`: a swing only lands while the target is this close to the dummy.
     pub range: f64,
     /// One swing before the dice: `ua1b`, `ua1d`, `ua1s`.

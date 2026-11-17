@@ -3244,3 +3244,120 @@ body. `episode::ARMY_ACTIVE_ROWS` holds the nine bases with the numbers a row in
 (`Area1`, `Cool1`, `Rng1`, `Dur1`, `HeroDur1`, `targs1`), the damage type each base fires, and the one
 admission rule: no mana cost (the army has no pool), no radial row, and no number whose base the
 registered table does not type - so a row can never land a number the evidence does not name.
+
+## Checkpoint 58 (2026-11-18): the `trait` family's four residuals, one per kind
+
+This checkpoint closes `trait`'s last **A** item - a hero army body's pool - and re-reads the three
+**C** items so each is a statement a registered source backs rather than a sentence carried forward.
+The gate record is `docs/GATES_AUDIT_20261118.md` §3.4; the notes are `rust/notes/GATE_58_20261118.md`.
+
+### engine-external:hero-army-pool - a hero body's pool is its type's row plus the STR terms
+
+* Sources, both already registered and neither re-fetched for this batch:
+  `engine-external:warsmash-hero-attributes` (the `CAbilityHero` file) and the FOUNDATION
+  checkpoint-11 block's gameplay-constant reading. The sentence that carries the arithmetic, verbatim
+  from that block: "Hero life/mana: Warsmash `CAbilityHero.recalculateAllStats` (:385-:406) and `CUnit`
+  (:1063, :1086) give max life += round(StrHitPointBonus x STR), max mana += IntManaBonus x INT, life
+  regen += STR x StrRegenBonus, mana regen += INT x IntRegenBonus."
+  - URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/abilities/hero/CAbilityHero.java (fetched 2026-11-15 KST, HTTP 200; an open-source reimplementation, not Blizzard code)
+* Map half: `war3mapMisc.txt` sets `StrHitPointBonus=0`, `StrRegenBonus=0`, `IntManaBonus=0` and
+  `IntRegenBonus=0.08` (the truth unpack, `waves/ordr-2331-rules/unpack/war3mapMisc.txt`), so on this
+  map a hero's pool and rate are its type's own row and the STR terms add nothing. All 70
+  upper-case rows `war3map.w3u` defines have a type row behind them
+  (`episode::tests::every_hero_row_the_map_defines_carries_a_pool`).
+* What the port does: `MapData::spell_life_row` is the type row, `MapData::spell_life_hero` adds
+  `round(StrHitPointBonus * STR)` and `StrRegenBonus * STR` at the body's own current Strength
+  (`hero::HeroStats::max_life` / `life_regen`), `EpisodeState::spell_life_init`/`spell_life_now` and
+  the presentation read it for an army body, and a script `UnitDamageTarget`/`UnitDamagePoint` on one
+  now lands as `Effect::Damage` and drops the body at 0 through the same `army_dead`/
+  `reap_army_dead` route `KillUnit` takes
+  (`episode::tests::a_script_hit_on_a_hero_army_body_lands_on_its_pool_and_kills_at_zero`), and a
+  tick channel on one (`RoundCombat::run_spell_dots`' army arm) reduces the same pool. A script
+  dummy's swing step also takes a neighbouring carrier's friendly attack-speed area now
+  (`ScriptAttacker::self_attack_speed`, `EpisodeState::spell_aura_attack_speed_but`), its own aura
+  excepted so the carrier term is not counted twice.
+* Residual it documents (verbatim, the sentence the Rust catalog carries): "the residual this closes
+  was `dropped_army_hits`' hero half: a body the port gave no pool, so every script hit on one was
+  counted instead of landing - the map states the row, the hero model states the arithmetic, and this
+  map's two constants are 0, so the pool is the type's own".
+
+### engine-external:wave-clock - a wave or a blast lands on the engine's own clock
+
+* Sources, three of them registered before this batch:
+  - ScrewTheTrees' Blizzard entry (1.28.5.7680), verbatim: "- Has a Hardcoded damage delay (ca. 0.9
+    seconds) to fit the default Blizzard Shard falling."
+    URL: https://github.com/Cokemonkey11/wc3-ability-doc/blob/main/sources/screwthetrees-wc3-editor-ability-insight-document/2023-11-14.md (fetched 2026-11-17 KST when checkpoint 55 registered it)
+  - OpenWarcraft3's Goblin Tinker page for the rockets: "`DataC`: the presentation-only number of
+    rockets, 6/12/18. Each rocket does not independently apply `DataA` damage."
+    URL: https://corepunch.github.io/open-realm/games/warcraft-3/goblin-tinker/ (fetched 2026-11-17 KST)
+  - Warsmash `CAbilityChainLightning` for the chain's own `SECONDS_BETWEEN_JUMPS` constant (the
+    `engine-external:chain-lightning` block above), which that block already records as "a
+    reimplementation, not a documented number".
+* What the port does: it lands each wave on its own clock - a blizzard's waves `acas` apart from the
+  cast, a cluster-rocket budget `Ncs2` apart, a chain's jumps with the cast, an acid's first tick one
+  interval after it - and records the difference rather than inventing a delay the field tables do
+  not carry.
+* Residual it documents (verbatim, the sentence the Rust catalog carries): "the engine's own clock
+  behind a wave or a blast: the blizzard's ~0.9 s shard-fall delay, the cluster-rockets scatter and
+  launch frames, the chain's 0.25 s jump spacing, and the acid's ticks landing with the cast rather
+  than at the engine's own interval - none of them is a field a registered source states, so the port
+  lands each on its own clock".
+
+### engine-external:area-enum-order - which bodies an area cast walks
+
+* Source: Warsmash `CWorldCollision.enumUnitsInRect`, verbatim (the body that every area enumeration
+  in that reimplementation goes through):
+
+  ```java
+  this.anyUnitEnumerableCollision.intersect(rect, (unit) -> {
+   if (unit.isHidden() || !intersectedUnits.add(unit)) {
+    return false;
+   }
+   return callback.call(unit);
+  });
+  ```
+
+  - URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CWorldCollision.java (fetched 2026-11-18 KST, HTTP 200; an open-source reimplementation, not Blizzard code)
+* What this establishes: the bodies an area cast walks come out of a **quadtree intersection**
+  (`anyUnitEnumerableCollision.intersect`), i.e. spatial, not the world's unit list and not distance
+  order. The engine's own rule is therefore not a rule a registered source states; the port walks its
+  presentation order and says so.
+* Residual it documents (verbatim, the sentence the Rust catalog carries): "which bodies a bounded
+  wave leaves out when more stand inside its area - the engine walks a quadtree
+  (`anyUnitEnumerableCollision.intersect`), an order no registered source states, so the port takes
+  the world's own order, the reading the `A11Y` blast and the `Efk3` bound already record".
+
+### engine-external:silence-flags-beyond - the bit values no source names
+
+* Source: ScrewTheTrees' "Cloud" entry (`Aclf`), which is what the `ANsi` family's note points at,
+  verbatim: "Attacks Prevented turns off all kinds of the defined attack types ... Spells refer to the
+  casting of spells, effectively it’s an AOE channeled “silence”."
+  - URL: https://github.com/Cokemonkey11/wc3-ability-doc/blob/main/sources/screwthetrees-wc3-editor-ability-insight-document/2023-11-14.md (fetched 2026-11-17 KST)
+* Map half: the base `ANsi` writes `DataA1` 8 and the map's `A0YU` writes 0, so the two values the
+  tree can name are "spells" (8, inferred) and "no channel" (0). No source names the other bits.
+* What the port does: a `silence` cast whose `Nsi1` is 0 lands no channel block, and a row that writes
+  any other value refuses the dispatch instead of guessing which channel the bit means.
+* Residual it documents (verbatim, the sentence the Rust catalog carries): "`silence`'s flag bits
+  beyond 0 and 8, which no registered source names, so a row that writes one refuses the dispatch".
+
+### engine-external:regen-aura-shape - the field's name against the map's tooltip
+
+* Source: the CASC `AbilityData.slk` base rows, as mirrored at
+  https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/AbilityData.slk,
+  whose comments the `engine-external:regen-auras` block already transcribes: `AUau` "Death Knight -
+  Unholy Aura" and `AHab` "Arch Mage - Brilliance Aura".
+* The shape, and what disagrees about it: the vendored 1.31 JASS hints name the two fields
+  `ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT` (`Uau2`, and the vendored `common.j` :7771 carries
+  the same name) and `ABILITY_RLF_MANA_REGENERATION_INCREASE` (`Hab1`, `common.j` :7681) - so a
+  **fraction** of the body's own rate and a **flat** mana a second. The map's own tooltip
+  (`war3map.wts` TRIGSTR_3600) reads the same two numbers as flat: "체력재생 +2 / 마나재생 +1.75 /
+  공격속도 +30%".
+* What the port does: it follows the field name - `Uau2` 2.0 scales a body's own `uhpr` by three,
+  `Hab1` 1.75 adds 1.75 mana a second - because the name is the only registered statement of the
+  shape. The tooltip is the map author's reading of the same numbers; the two readings differ by a
+  factor of the body's own rate and no registered source says which the engine applies.
+* Residual it documents (verbatim, the sentence the Rust catalog carries): "the two regeneration
+  rows' shape: the vendored 1.31 JASS hints name `Uau2` `ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT`
+  and `Hab1` `ABILITY_RLF_MANA_REGENERATION_INCREASE`, while the map's own tooltip reads `Uau2` 2.0 as
+  a flat +2 - the two readings differ and no registered source states the formula the engine applies,
+  so the port follows the field name, which is the only registered statement of the shape".
