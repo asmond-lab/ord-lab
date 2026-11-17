@@ -1282,7 +1282,7 @@ cap fields (`Arsg`, `ANcl`), four are kit classes, and two are aura channels the
 |---|---|---|---|
 | `A11O` (`h049`), `A14M` (`h067`/`h0AF`) | `Arsg` | `war3map.wts` TRIGSTR_3467 "T특성강화", TRIGSTR_3474 "특성강화 :: 피안화", TRIGSTR_3475 "- 코스트 : 특성포인트 4 필요"; `Kdt(12,...)` at `:82462`/`:82398` registers the trait handler (`Xtt`/`d9t`). `Arsg` is Rexxar's campaign **Summon Misha** (base class `AOsf`, order `spiritwolf`), an active: nothing happens until ordered, and `grep -c spiritwolf war3map-recovered.j` is 0. | `ORDER_ONLY_BASES` += `("Arsg","spiritwolf")` - checkpoint 32's rule, no number moves |
 | `A10O` (`h08M`) | `ANcl` | "Illidan - Channel": the engine's do-nothing active. `DataF1` `channel` and the `Ncl*` UI/option fields are its whole data (`Ncl1` 0.95, `Ncl3` 1, `Ncl4` 0.95); its payload is the map's own trigger (`:82849` `Kdt(12,$4131304f,ZIt)`, TRIGSTR_3586 "사용시 '선물상자'를 하나 획득합니다"). | `ORDER_ONLY_BASES` += `("ANcl","channel")` (the follow-through pause a cast would also do is unmodelled, so an order is refused) |
-| `A14L` (`h067`/`h0AF`) | `AEme` | a metamorphosis pair: `Eme1` `h067`, `Emeu` `h0AF`, `ahdu` 8, `adur` 0, `amcs` 0 - the two forms of the same trap dummy. No site orders `metamorphosis` on them (the map's 10 sites are hero morphs). | a **morph row is a kit entry**: the port models the cast (checkpoint 27) and refuses it on a non-hero body (`WorldHost::metamorphosis`), so placing the body changes nothing |
+| `A14L` (`h067`/`h0AF`) | `AEme` | a metamorphosis pair: `Eme1` `h067`, `Emeu` `h0AF`, `ahdu` 8, `adur` 0, `amcs` 0 - the two forms of the same trap dummy. The map's ten `metamorphosis` sites (`:5288`, `:11084`, `:19439`, `:25195`, `:25371`, `:30869`, `:52436`, `:64678`, `:70151`, `:76829`) each order a handle; one on `h067`/`h0AF` would be **refused**, not mispriced, because both are non-hero bodies. | a **morph row is a kit entry**: the port models the cast (checkpoint 27) and refuses it on a non-hero body (`WorldHost::metamorphosis`), so placing the body changes nothing |
 | `AInv` (`h067`/`h0AF`) | `AInv` | the stock "Inventory" ability: its `AbilityData.slk` rows carry **no per-level data column at all**. The port models no item and no inventory state. | a **marker** in `spell_armed_dummies`, like `Avul`/`Aloc` |
 | `A10K` (`h08M`) | `AUau` | "Death Knight - Unholy Aura" on `atar` self+friend, `aare` 800: `Uau1` 0 (movement +0 %) and `Uau2` 2.0 (`ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT`). | **priced**: `Caps::dummy_regen_aura`, the covered body's own `uhpr` rate times `1 + Uau2` |
 | `A10M` (`h08M`) | `AHab` | "Arch Mage - Brilliance Aura", `atar` left to the base row (`air,ground,friend,self,vuln,invu`): `Hab1` 1.75 (`ABILITY_RLF_MANA_REGENERATION_INCREASE`). | **priced**: `Caps::dummy_regen_aura`, a flat mana per second |
@@ -1290,10 +1290,10 @@ cap fields (`Arsg`, `ANcl`), four are kit classes, and two are aura channels the
 
 The two row families the brief flagged as "0/dummy marker?" are not markers: the tooltip of the
 `h08M` kit (`war3map.wts` TRIGSTR_3600) states the three effects the rows carry - "체력재생 +2 /
-마나재생 +1.75 / 공격속도 +30%" - so the numbers are real and are now read. The two `Arsg` rows and
-the `ANcl` row are the only ones that change no number, and both are **buttons**: the map's trait
-system (`Kdt(12,...)`) fires their bodies, which the port runs through its trait book rather than
-through a cast.
+마나재생 +1.75 / 공격속도 +30%" - so the numbers are real and are now read. Five of the seven rows
+therefore carry numbers; the two that do not are the map's **trait buttons** (`A11O`, `A14M`,
+`A10O`), whose bodies the trait system (`Kdt(12,...)`) fires and the port runs through its trait
+book rather than through a cast.
 
 ### 19.2 The two channels the checkpoint adds
 

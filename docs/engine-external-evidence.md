@@ -2588,9 +2588,9 @@ text (`war3map.wts`) and the registered engine data below, and prices the two th
   per-level data column at all (`scratch/cp31/AbilityData.slk`). The row grants a unit item slots;
   it has no damage, buff, aura or timer field.
 * Map half: `h067`/`h0AF` carry it beside `Avul` and no `war3map.w3a` row of this map defines it (so
-  the rawcode itself is the row). No `UnitAddItem*` call of the map's handlers names a script dummy,
-  and the port models no item state at all (its item store is the map's own charge counters,
-  checkpoint 34).
+  the rawcode itself is the row). The port models no item and no inventory state at all - the
+  checkpoint-34 item store is the map's own charge counters, not an item - so the row adds no number
+  to any body the port prices.
 * What the port does: the row is a **marker** in `spell_armed_dummies` (`INVENTORY_ROW`), like `Avul`
   and `Aloc`: a body carrying it carries no number.
 
