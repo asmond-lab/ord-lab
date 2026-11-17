@@ -1390,6 +1390,11 @@ impl RoundCombat {
                         crate::spell::body_key(crate::spell::Body::Army(uid)),
                         self.round_game_t0 + t,
                     );
+                    // FOUNDATION checkpoint 57: an `AIfb` orb's `Idam` is a flat attack bonus -
+                    // "pickup applies `DataA` to `temporaryDamageBonus`"
+                    // (`engine-external:orb-of-fire`) - so it joins the swing before every
+                    // multiplier, the way the `ANbr` roar above does. Nothing in compat reads it.
+                    base += crate::episode::army_orb_bonus(map, &raw);
                 }
                 if let Some(hits) = map.hits.get(&raw) {
                     for hit in hits {
@@ -1563,6 +1568,15 @@ impl RoundCombat {
                             ability,
                             self.round_game_t0 + t,
                         );
+                    }
+                    // FOUNDATION checkpoint 57: an orb's swing splashes its own `Idam` on the
+                    // other enemies inside `aare` of the body it struck
+                    // (`engine-external:orb-of-fire`). The amounts are already priced by the one
+                    // damage rule (`spell_damage`), so they join `hits` beside the swing.
+                    for (index, amount) in
+                        crate::episode::army_orb_splash(map, state, target, self.round_game_t0 + t, self.r)
+                    {
+                        *hits.entry(index).or_insert(0.0) += amount;
                     }
                 }
 
@@ -1776,6 +1790,10 @@ impl RoundCombat {
         // the lane phase hit the stage body. Python's story loop runs after the lane loop, skips
         // `a.ready > t` (`ordr/episode.py:2330`) and shares the one `ready` clock with the lane, so
         // a unit that attacked the lane this tick cannot also attack the stage.
+        // FOUNDATION checkpoint 57: whether the story contact is open this tick, hoisted so the
+        // army's own kit (the `cast:<uid>` orders, the phoenix volleys) asks the same question the
+        // swing arm asks.
+        let mut story_contact = false;
         if state.story_enabled() {
             let now = self.round_game_t0 + t;
             state.story_tick(now);
@@ -1797,6 +1815,7 @@ impl RoundCombat {
             } else {
                 false
             };
+            story_contact = story_gate && state.story_stage < 14 && state.story_pending < 0;
             if story_gate && state.story_stage < 14 && state.story_pending < 0 {
                 let army_len = state.army.units.len();
                 for army_index in 0..army_len {
@@ -1823,6 +1842,10 @@ impl RoundCombat {
                         map,
                         state.config.profile == "autonomous",
                     );
+                    if state.config.profile == "autonomous" {
+                        // FOUNDATION checkpoint 57: the orb's flat bonus rides this swing too.
+                        base += crate::episode::army_orb_bonus(map, &raw);
+                    }
                     for _ in 0..dice {
                         base += state.rng.randint(1, sides) as f64;
                     }
@@ -1944,6 +1967,11 @@ impl RoundCombat {
                 }
             }
         }
+
+        // FOUNDATION checkpoint 57: the army's own kit - the standing `cast:<uid>` orders, the
+        // phoenix-fire volleys and the tornado's building-only pulse. `autonomous` only, so the
+        // compat golden replay never reads it.
+        self.run_army_kit(state, t, story_contact);
 
         // In-combat shops.
         if !self.graduated {

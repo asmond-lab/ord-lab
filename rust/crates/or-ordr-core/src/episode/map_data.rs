@@ -19,6 +19,19 @@ pub struct MapData {
     /// The autonomous combat model lands them on the body the carrier struck; `compat` never reads
     /// them, so the golden replay is untouched.
     pub army_abilities: BTreeMap<String, Vec<ArmyAbilityHit>>,
+    /// FOUNDATION checkpoint 57: the **order-only actives** an army body's `uabi` list carries
+    /// ([`ArmyKits::build`]), each with the row's own damage, cooldown, range and `atar`. The episode
+    /// serves a `cast:<uid>` order against this table; `compat` never reads it.
+    pub army_actives: BTreeMap<String, Vec<ArmyActive>>,
+    /// FOUNDATION checkpoint 57: the `Apxf` rows an army body fires **by itself** every `acdn`
+    /// (`engine-external:phoenix-fire`), base-then-row for a data row that leaves `aare`/`acdn` alone.
+    pub army_phoenix: BTreeMap<String, Vec<ArmyPhoenix>>,
+    /// FOUNDATION checkpoint 57: the `AIfb` rows an army body carries - the orb's flat attack bonus
+    /// and the radius its splash covers (`engine-external:orb-of-fire`).
+    pub army_orb_fires: BTreeMap<String, Vec<ArmyOrbFire>>,
+    /// FOUNDATION checkpoint 57: the `Atdg` rows an army body carries - `Tdg1` a second inside
+    /// `aare`, building-only (`engine-external:tornado-damage`).
+    pub army_tornadoes: BTreeMap<String, Vec<ArmyTornado>>,
     pub auras: BTreeMap<String, Vec<DataAura>>,
     pub multis: BTreeMap<String, (i64, f64)>,
     /// `AOae` / `ACac` rows an army unit carries (`units[raw].uabi`), with the ability id and its
@@ -169,6 +182,7 @@ impl MapData {
         let abilities = parse_w3a(&w3a).map_err(|e| EpisodeError::Units(e.to_string()))?;
         let (hits, auras, extents, multis) = build_data_skills(&units, &abilities);
         let army_abilities = build_army_abilities(&units, &abilities);
+        let army_kits = ArmyKits::build(&units, &abilities);
         let mut aura_ext_rows = BTreeMap::new();
         for (ability, (original, _)) in &abilities {
             if original != "AOae" && original != "ACac" {
@@ -373,6 +387,10 @@ impl MapData {
             upgrades,
             hits,
             army_abilities,
+            army_actives: army_kits.actives,
+            army_phoenix: army_kits.phoenix,
+            army_orb_fires: army_kits.orbs,
+            army_tornadoes: army_kits.tornadoes,
             auras,
             aura_extents: extents,
             aura_ext_rows,

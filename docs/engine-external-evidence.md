@@ -262,8 +262,9 @@ episode effect). `hidden` and `move_stop` were re-labelled `EngineApprox` on the
   army orders and the story walk over it with `walk_route`), so routing over it is engine runtime. What remains approximate is the
   search itself: the corner-safe breadth-first search, the straightening and the absence of collision are this simulator's choice,
   which is what `EngineApprox` means; it is NOT Full.
-- Family: `move_stop` (the story walk of `story_portal` is measured on the same grid by `story::story_route_walk_on`; that family
-  stays Partial for a map-data reason, not for this one).
+- Family: `move_stop`, and `story_portal`'s story walk (`story::story_route_walk_on` measures the two legs on the same grid).
+  Until checkpoint 57 `story_portal` stayed Partial for a **map-data** reason, not for this one; that reason (the army's own
+  casts) is now modelled, so the family is `EngineApprox` on this entry and `engine-external:army-cast-timeline`.
 
 ### engine-external:jassdoc-acquire-range / jassdoc-prop-window (re-used for move_stop)
 - Same URLs and verbatim quotes as the Step43 entries above.
@@ -3143,3 +3144,103 @@ Residuals this batch records rather than guesses:
   (`SetUnitX` of a lane row -> `Caps::lane_position`; `KillUnit` of an army body -> `Caps::army_kill`;
   the inferno walk -> `Caps::inferno_approach`). Four items remain: engine timings, a lane row's missing
   cadence for the friendly auras, the regeneration rows' shape, and a **hero** army body's pool.
+
+## Checkpoint 57 (2026-11-18 KST): the army's own kit - the cast surface, the phoenix volley, the orb and the tornado pulse
+
+The item `docs/GATES_AUDIT_20261118.md` §2.1 left - "the army's own unissued casts at the stage" - is
+closed by four pieces of evidence, and the family moves `Partial` -> `EngineApprox`. The measurement
+that made the list tractable is in `tests/diagnostic/diag_army_active_carriers.rs` and pinned by
+`episode::tests::the_army_active_rows_are_the_ones_the_map_defines`: of the twenty-four army-shaped
+`w3u` rows that name one of the twelve bases, six carry a number and eighteen write 0.
+
+### engine-external:army-cast-timeline - an ordered active's own clock
+
+- URL: https://world-editor-tutorials.thehelper.net/cat_usersubmit.php?view=48088 (the page
+  `engine-external:helper-ability-casting-time` already registers; fetched 2026-11-10 from this host,
+  HTTP 200, version not stated)
+- Verbatim (raw data `Cast1`): "Stats- Casting Time" time what is waited before ability is activated.
+- The order half: `engine-external:order-only-ability` already states that an `AHtb`/`AUcs` carrier
+  "does nothing until it is ordered", and Hive 316271's per-base table types the same rows. Together
+  they are what a `cast:<uid>` token is: the player's order, not an auto-cast cadence.
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "engine order timeline for
+  an army body's ordered active: a declared casting time (`acas`) is a wait the engine inserts before
+  the ability activates and the row's `acdn` starts at the effect, while the port serves the
+  `cast:<uid>` order at the first tick a legal target exists and starts the cooldown there"
+- What it does NOT establish: how long the engine holds a cast open for a body that is stunned or
+  moved during `acas` (the two Hive pages that state it answer 403 from this host and are not counted),
+  and the engine's own retarget cadence after a cast. Both stay inside the residual above.
+- Family: `story_portal`.
+
+### engine-external:orb-of-fire - `AIfb`, a flat bonus and its splash
+
+- URL: https://corepunch.github.io/open-realm/games/warcraft-3/item-orbs/ (fetched 2026-11-18 KST,
+  HTTP 200)
+- Verbatim: "The six `AIDB`-parent attack orbs (`AIfb` fire, `AIlb` lightning, `AIob` frost, `AIpb`
+  poison, `AIcb` corruption, `AIzb` freeze) share one data shape: `DataA` bonus damage, single level,
+  self `code=`."
+- Verbatim: "All six rows use `CAbilityAttackBonus` with flags `0`, exactly like `AIat`: pickup applies
+  `DataA` to `temporaryDamageBonus`, drop reverses it."
+- Verbatim: "Orb of Fire (`AIfb`) uses its authored `Area` radius to splash the primary attack's damage
+  to nearby enemies. The splash is applied on both melee and missile hits, excludes allies and
+  out-of-radius units, and follows the normal attack damage path."
+- Damage type: Hive 316271's table (the entry `engine-external:ability-damage-type` registers) reads
+  "Universal | Earthquake Doom Stampede Starfall Death and Decay Monsoon Orb of Fire (splash only) |
+  Can affect both Ethereal and Spell Immune when using ATTACK_TYPE_NORMAL (Spells in GUI), bypasses
+  Armor", so the splash is `DAMAGE_TYPE_UNIVERSAL` (`ConvertDamageType(26)`) with the spell attack type.
+- The amount: the two retail readings place the splash on the **orb's own** number, not on the
+  carrier's attack - Hive "How to give a unit splash damage" (thread 311818, Bennoloth, 2019-01-15):
+  "the Warcraft 3 Orb of Fire that is in the melee game does not actually give a Hero true splash
+  damage; rather, it merely does a paltry 5 damage to enemy units in a 140 radius, regardless of the
+  Hero's actual damage", and NamuWiki's orb page: "the splash damage is attached to the Fire Orb's own
+  attack power rather than the hero's, the splash damage is a mere 5". The reimplementation above says
+  "the primary attack's damage" instead; the port carries the two retail readings (`Idam`), and records
+  the third rather than averaging them.
+- Map half: one carrier, `h02D` `A03T` (`Idam` 2,500, `Iob5` 1, `aare` 225, `atar` air,enemies,ground),
+  a `hrif` child in the `nU`/`CU`/`HE` pools and a recipe result.
+- What the port does with it: `episode::army_orb_bonus` adds `Idam` to the swing before every
+  multiplier (the `ANbr` flat-damage shape) and `episode::army_orb_splash` lands `Idam` at
+  `DAMAGE_TYPE_UNIVERSAL` on the other enemies inside `aare` of the struck body. `autonomous` only.
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "the orb of fire's splash
+  amount: the three registered readings disagree (two retail readings put the splash on the orb's own
+  `DataA`, a reimplementation puts it on the primary attack's damage), so the port carries the orb's
+  own `Idam` and records the third reading instead of averaging them"
+- Family: `story_portal`.
+
+### engine-external:tornado-damage - `Atdg`, a 1 s building-only pulse
+
+- URL: https://corepunch.github.io/open-realm/games/warcraft-3/tornado/ (fetched 2026-11-18 KST, HTTP
+  200)
+- Verbatim: "`Atdg`: 1-second building-only damage pulses. The `Area` outer radius uses DataA DPS,
+  DataB/DataC the medium radius/DPS, DataD/DataE the direct small-radius/DPS. The bands are mutually
+  exclusive and honor enemy targeting; the normal spell-damage pipeline owns combat/death side effects."
+- The base row (`AbilityData.slk` mirror, `engine-external:ability-data-rows`): `Atdg` comments
+  "TornadoDamage", `targs1` "structure,enemy", `Area1` 650, `DataA1` 7, `DataB1` 125, `DataC1` 50 -
+  i.e. the outer band is 7 DPS in 650 for the stock row, which is what the same page's validation list
+  calls "50 and 7 HP/s near/outer building bands".
+- Damage type: Hive 316271's table, "Force | Cluster Rockets Impale Bash Tornado (building) Inferno |
+  Same as Magic" - the same row `engine-external:ability-damage-type` already registers for
+  `Cluster Rockets`, so `DAMAGE_TYPE_FORCE` (`ConvertDamageType(17)`). The parenthetical "(building)"
+  is the second source for the building-only class, beside the pulse sentence above.
+- Map half: two carriers, `h03P` `A0BQ` (`Tdg1` 20,000, `Tdg2`/`Tdg3` 0, `aare` 900 - one band only)
+  and `h04J` `A0WJ` (`Tdg1` 100,000, `aare` 750). Both are army-shaped; `h03P` is in the `cW` pool and
+  both are recipe results.
+- What the port does with it: `RoundCombat::run_army_kit` pulses `Tdg1` a second inside `aare` at
+  `DAMAGE_TYPE_FORCE` on a body that is **both** `structure`-classified and allowed by the row's
+  `atar`, and it never finds one: the live stage body (`nfgo`) is not a structure and no round unit or
+  boss is (`episode::tests::the_tornado_pulse_lands_on_a_building_and_the_episode_holds_none`). The
+  row's numbers are priced; nothing in this episode can be their target.
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "the tornado's pulse target
+  class: `Atdg`'s `Tdg1` a second in `aare` is building-only, and the episode holds no building body -
+  the live stage (`nfgo`) is not one and neither is any round unit - so the pulse is priced and lands
+  nowhere in this episode"
+- Family: `story_portal`.
+
+### The army's order surface, and what it replaces
+
+`cast:<uid>[:<ability>]` (`ActionKind::Cast`) is the port's own statement of what a player does with
+an order-only active: the engine runs it from an order (`engine-external:order-only-ability`) and the
+map's script issues its casts to script-created helpers only, so no map site can order a player's
+body. `episode::ARMY_ACTIVE_ROWS` holds the nine bases with the numbers a row inherits from its base
+(`Area1`, `Cool1`, `Rng1`, `Dur1`, `HeroDur1`, `targs1`), the damage type each base fires, and the one
+admission rule: no mana cost (the army has no pool), no radial row, and no number whose base the
+registered table does not type - so a row can never land a number the evidence does not name.

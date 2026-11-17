@@ -86,6 +86,7 @@ mod damage;
 mod combat;
 mod spell_bridge;
 mod lanes;
+mod army_kit;
 
 #[cfg(test)]
 mod tests;
@@ -103,3 +104,4 @@ pub use draw::*;
 pub use damage::*;
 pub use combat::*;
 pub use lanes::*;
+pub use army_kit::*;

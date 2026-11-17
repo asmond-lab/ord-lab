@@ -118,6 +118,18 @@ pub struct EpisodeState {
     /// snapshot carries it.
     #[serde(skip)]
     pub army_dead: BTreeSet<UnitId>,
+    /// FOUNDATION checkpoint 57: the standing `cast:<uid>` order a player issued this turn, one per
+    /// body. The round serves it at the first tick where the body is alive, not stunned and the
+    /// row's `acdn` is up (the engine runs an order-only ability from an order, so the port keeps
+    /// the order rather than inventing an auto-cast cadence). Not serialised: no golden snapshot
+    /// carries it and no compat run can set it.
+    #[serde(skip)]
+    pub army_cast_orders: BTreeMap<UnitId, String>,
+    /// FOUNDATION checkpoint 57: the army's own kit clocks - one entry per (body, ability) for the
+    /// order-only actives' `acdn`, the phoenix-fire volleys' `acdn` and the tornado's 1 s pulse.
+    /// Game time, like [`EpisodeState::game_time`]. Not serialised.
+    #[serde(skip)]
+    pub army_kit_next: BTreeMap<(UnitId, String), f64>,
     #[serde(skip)]
     pub levels: LevelState,
     pub a11s_level: i64,
@@ -628,6 +640,8 @@ impl EpisodeState {
             graduated: false,
             have_r00h: false,
             army_dead: BTreeSet::new(),
+            army_cast_orders: BTreeMap::new(),
+            army_kit_next: BTreeMap::new(),
             levels: LevelState::default(),
             a11s_level: 21,
             counts: BTreeMap::new(),
@@ -830,6 +844,10 @@ impl EpisodeState {
         self.graduated = false;
         self.have_r00h = false;
         self.army_dead.clear();
+        // Checkpoint 57: the army kit's standing orders and clocks are episode state of their own and
+        // start empty (a reset re-runs the map from round 1).
+        self.army_cast_orders.clear();
+        self.army_kit_next.clear();
         self.levels = LevelState(self.map.upgrades.start_levels.clone());
         self.a11s_level = 21;
         self.counts.clear();
@@ -2020,6 +2038,10 @@ impl EpisodeState {
         }
         let dead = std::mem::take(&mut self.army_dead);
         self.army.units.retain(|unit| !dead.contains(&unit.uid));
+        // Checkpoint 57: a dead body's standing cast order and kit clocks go with it, so a later body
+        // that happens to reuse the id is not handed an order it never received.
+        self.army_cast_orders.retain(|uid, _| !dead.contains(uid));
+        self.army_kit_next.retain(|(uid, _), _| !dead.contains(uid));
     }
 
     /// Slowest positive `umvs` in the army (`env._speed` per unit): the order walk moves the army

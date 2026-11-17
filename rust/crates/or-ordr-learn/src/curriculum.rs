@@ -841,9 +841,10 @@ mod tests {
 
     /// The Off-mode gap set recorded by the FOUNDATION 2026-11-15 re-audit (see
     /// `or_ordr_core::audit` `fidelity_gate_tests::EXPECTED_OFF_GAPS`). Engine residuals are no longer
-    /// scoped away as `out-of-episode`, so `story_portal` and `trait` block every difficulty.
-    /// FOUNDATION checkpoint 7 added `advance` (no hero attribute/XP model in lane combat).
-    const HONEST_OFF_GAPS: [&str; 3] = ["advance", "story_portal", "trait"];
+    /// scoped away as `out-of-episode`, so `trait` blocks every difficulty. FOUNDATION checkpoint 7
+    /// added `advance` (no hero attribute/XP model in lane combat). Checkpoint 57 (2026-11-18)
+    /// removed `story_portal`, which is `EngineApprox` now that the army's own casts are modelled.
+    const HONEST_OFF_GAPS: [&str; 2] = ["advance", "trait"];
 
     #[test]
     fn gaps_come_from_the_audit_catalog() {

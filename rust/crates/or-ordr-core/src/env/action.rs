@@ -87,6 +87,11 @@ pub enum ActionKind {
     /// the 이세계 pool until the result differs from the carrier's own raw.
     IsekaiReroll,
     TraitEngineering,
+    /// FOUNDATION checkpoint 57: `cast:<uid>` / `cast:<uid>:<ability>` - the player orders one army
+    /// body to cast an order-only active it carries (`MapData::army_actives`). The engine runs an
+    /// ability from an order (`engine-external:order-only-ability`) and the map's own script never
+    /// orders a player's body, so this token is the action the agent - the player - presses.
+    Cast,
 }
 
 /// One decoded agent action. The token is the oracle string, the kind is the dispatch family.
@@ -193,6 +198,8 @@ impl Action {
             ActionKind::OpenE01A
         } else if token == "trait_engineering" {
             ActionKind::TraitEngineering
+        } else if token.starts_with("cast:") {
+            ActionKind::Cast
         } else if token.starts_with("trait:") {
             ActionKind::Trait
         } else if token.starts_with("navi:") {
@@ -253,6 +260,16 @@ impl Action {
         };
 
         match kind {
+            ActionKind::Cast => {
+                let parts: Vec<&str> = token.split(':').collect();
+                let uid = parts
+                    .get(1)
+                    .and_then(|uid| uid.parse::<UnitId>().ok())
+                    .filter(|uid| *uid != 0);
+                if uid.is_none() || parts.len() > 3 {
+                    return Err(ActionError::MissingArgument { action: "cast" });
+                }
+            }
             ActionKind::Move => {
                 let parts: Vec<&str> = token.split(':').collect();
                 if parts.len() != 3 {
@@ -310,7 +327,7 @@ impl Action {
         let mut parts = self.token.split(':');
         let family = parts.next()?;
         match family {
-            "move" | "stop" | "reroll" | "isekai_reroll" | "wildcard" | "trait" => {
+            "move" | "stop" | "reroll" | "isekai_reroll" | "wildcard" | "trait" | "cast" => {
                 parts.next()?.parse().ok()
             }
             _ => None,

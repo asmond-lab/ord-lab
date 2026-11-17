@@ -115,6 +115,13 @@ pub const DAMAGE_TYPE_SHADOW_STRIKE: i32 = 25;
 /// column every ability-damage base lands in. Sources: `engine-external:self-destruct`.
 pub const DAMAGE_TYPE_DEMOLITION: i32 = 22;
 
+/// FOUNDATION checkpoint 57: `DAMAGE_TYPE_UNIVERSAL` (common.j, `ConvertDamageType(26)`, quoted in
+/// `docs/engine-external-evidence.md` §Foundation checkpoint 15) - the type Hive 316271's per-base
+/// table gives an Orb of Fire's **splash** ("Orb of Fire (splash only) ... Universal"). Outside
+/// `DAMAGE_TYPE_NORMAL`, so [`crate::episode::spell_damage`] applies the defence-type multiplier and
+/// no armour.
+pub const DAMAGE_TYPE_UNIVERSAL: i32 = 26;
+
 /// FOUNDATION checkpoint 51: `DAMAGE_TYPE_SLOW_POISON` (common.j :2353, `ConvertDamageType(23)`) -
 /// the damage type the engine's `Aspo` Slow Poison DoT carries. Hive 316271's per-base table puts
 /// `Slow Poison` in its own row, "Same as Enhanced": it bypasses armour like NORMAL otherwise does
