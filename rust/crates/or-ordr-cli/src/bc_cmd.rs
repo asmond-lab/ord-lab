@@ -34,6 +34,19 @@ pub(crate) struct ReplayCorpus {
     /// which has no order event of its own (`RawTimeline::presses`).
     presses: usize,
     ability_counts: BTreeMap<String, usize>,
+    /// What the selection stream did across the corpus (`replay_probe::selection`), and how much of
+    /// the order log it attributes to a unit. §12 of `rust/notes/REPLAY_BC_20261115.md`.
+    selection: replay_probe::selection::SelectionSummary,
+    /// Order records on the three action arms, and the ones stamped with a non-empty selection.
+    order_records: usize,
+    order_attributed: usize,
+    /// The same two over the numeric (unit/ability) records only.
+    numeric_order_records: usize,
+    numeric_order_attributed: usize,
+    /// Presses with an ability id, those with a selection, and those whose own `source_unit_tag` is
+    /// inside the tracked selection — the ground truth for the tracker.
+    press_attributed: usize,
+    press_source_inside: usize,
 }
 
 /// How close a decoded target point has to be to an army order point to count as aimed at it.
@@ -71,6 +84,13 @@ pub(crate) fn load_replay_corpus(
     let mut target_bearing = 0usize;
     let mut presses = 0usize;
     let mut ability_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut selection = replay_probe::selection::SelectionSummary::default();
+    let mut order_records = 0usize;
+    let mut order_attributed = 0usize;
+    let mut numeric_order_records = 0usize;
+    let mut numeric_order_attributed = 0usize;
+    let mut press_attributed = 0usize;
+    let mut press_source_inside = 0usize;
     let points = army_order_points();
     for file in files {
         match replay_probe::timeline::parse_file(&file) {
@@ -101,6 +121,18 @@ pub(crate) fn load_replay_corpus(
                         *ability_counts.entry(ability.clone()).or_insert(0) += 1;
                     }
                 }
+                // The selection stream: what it did, and what it attributes. Reported on every run
+                // for the same reason the unit-order totals are — the numbers are the point (§12).
+                selection.merge(&raw.selection);
+                let (records, attributed, _) = raw.order_attribution();
+                order_records += records;
+                order_attributed += attributed;
+                let (numeric, numeric_attributed, _) = raw.numeric_order_attribution();
+                numeric_order_records += numeric;
+                numeric_order_attributed += numeric_attributed;
+                let (_, presses_with_selection, source_inside) = raw.press_attribution();
+                press_attributed += presses_with_selection;
+                press_source_inside += source_inside;
                 let orders: Vec<or_ordr_learn::bc::ReplayOrder> = raw
                     .events
                     .iter()
@@ -128,6 +160,13 @@ pub(crate) fn load_replay_corpus(
         unit_order_total,
         presses,
         ability_counts,
+        selection,
+        order_records,
+        order_attributed,
+        numeric_order_records,
+        numeric_order_attributed,
+        press_attributed,
+        press_source_inside,
     })
 }
 
@@ -231,6 +270,19 @@ pub(crate) fn run_replay_timeline(
             .map(|(ability, count)| format!("{ability}:{count}"))
             .collect::<Vec<_>>()
     );
+    // The selection stream (§12): the units behind each order record, and the press ground truth.
+    let selection_report = replay_probe::selection::AttributionReport {
+        records: corpus.order_records,
+        attributed: corpus.order_attributed,
+        numeric_records: corpus.numeric_order_records,
+        numeric_attributed: corpus.numeric_order_attributed,
+        presses: corpus.ability_counts.values().sum(),
+        press_with_selection: corpus.press_attributed,
+        press_source_inside: corpus.press_source_inside,
+    };
+    for line in replay_probe::selection::report_lines(&corpus.selection, &selection_report) {
+        println!("{line}");
+    }
     println!("top orders:");
     for (order, count) in buckets.global.ranked.iter().take(20) {
         let share = *count as f64 / buckets.orders.max(1) as f64;
@@ -260,6 +312,36 @@ pub(crate) fn run_replay_timeline(
             "unit_orders_fed_to_buckets": unit_orders,
             "unit_order_targets_at_an_army_point": corpus.target_regions,
             "unit_order_target_bearing_records": corpus.target_bearing,
+            "selection_stream": {
+                "changes": corpus.selection.changes(),
+                "mode_add": corpus.selection.mode_add,
+                "mode_deselect": corpus.selection.mode_deselect,
+                "mode_unknown": corpus.selection.mode_unknown,
+                "subgroup_switches": corpus.selection.subgroup_switches,
+                "single_selects": corpus.selection.single_selects,
+                "distinct_units": corpus.selection.units_seen,
+                "max_selection": corpus.selection.max_selection,
+                "groups": corpus
+                    .selection
+                    .group_usage()
+                    .into_iter()
+                    .map(|(group, assigned, recalled)| serde_json::json!({
+                        "group": group,
+                        "assigned": assigned,
+                        "recalled": recalled,
+                    }))
+                    .collect::<Vec<_>>(),
+            },
+            "order_attribution": {
+                "records": corpus.order_records,
+                "attributed": corpus.order_attributed,
+                "numeric_records": corpus.numeric_order_records,
+                "numeric_attributed": corpus.numeric_order_attributed,
+            },
+            "press_attribution": {
+                "with_selection": corpus.press_attributed,
+                "source_in_selection": corpus.press_source_inside,
+            },
             "rounds": buckets
                 .buckets
                 .iter()
