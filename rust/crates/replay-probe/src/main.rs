@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
 
+use replay_probe::selection::{
+    report_lines, AttributionReport, SelectionSummary, SelectionTracker,
+};
 use replay_probe::timeline::{
     fourcc_label, numeric_order_id, numeric_order_label, order_from_payload,
 };
@@ -51,6 +54,17 @@ fn main() {
     let mut numeric_by_opcode: BTreeMap<u8, usize> = BTreeMap::new();
     let mut ability_totals: BTreeMap<String, usize> = BTreeMap::new();
     let mut zero_ability_presses = 0usize;
+    // The selection stream: what it did, and how much of the order log it attributes.
+    let mut selection = SelectionSummary::default();
+    let mut order_records = 0usize;
+    let mut order_attributed = 0usize;
+    let mut order_sole_unit = 0usize;
+    let mut order_selection_sizes: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut numeric_records = 0usize;
+    let mut numeric_attributed = 0usize;
+    let mut numeric_sole_unit = 0usize;
+    let mut press_with_selection = 0usize;
+    let mut press_source_inside = 0usize;
 
     for path in &paths {
         let bytes = match std::fs::read(path) {
@@ -69,29 +83,78 @@ fn main() {
             }
         };
         parsed += 1;
+        let mut tracker = SelectionTracker::new();
         for timed in output.iter_timed_actions() {
             total_actions += 1;
+            // The selection is applied in command order, before the record that follows it in the
+            // same block is attributed: that is the order a player produced (`selection` module).
+            tracker.apply(timed.player_id, timed.action);
+            let selected = tracker.selection(timed.player_id);
             // A command-card press carries both the button it pressed and an order id. The button is
             // tallied here so the map's ability surface is visible; the press' own order id is not
             // added to the named-order tally, because 13,552 of the corpus' 26,176 presses repeat an
             // `0x10`/`0x11`/`0x12` record at the same timestamp and slot (notes §11).
-            if let Action::CommandCardSource { ability_id, .. } = timed.action {
+            if let Action::CommandCardSource {
+                ability_id,
+                source_unit_tag,
+                ..
+            } = timed.action
+            {
                 if *ability_id == [0u8; 4] {
                     zero_ability_presses += 1;
                 } else {
                     *ability_totals
                         .entry(fourcc_label(ability_id))
                         .or_insert(0usize) += 1;
+                    if !selected.is_empty() {
+                        press_with_selection += 1;
+                    }
+                    if selected.contains(source_unit_tag) {
+                        press_source_inside += 1;
+                    }
                 }
             }
             let label = match timed.action {
                 Action::UnitBuildingAbilityNoParams { order_id, .. } => {
+                    tally_order_selection(
+                        selected,
+                        order_id,
+                        &mut order_records,
+                        &mut order_attributed,
+                        &mut order_sole_unit,
+                        &mut order_selection_sizes,
+                        &mut numeric_records,
+                        &mut numeric_attributed,
+                        &mut numeric_sole_unit,
+                    );
                     numeric_slot_tally(0x10, order_id, &mut numeric_totals, &mut numeric_by_opcode)
                 }
                 Action::UnitBuildingAbilityTargetPosition { order_id, .. } => {
+                    tally_order_selection(
+                        selected,
+                        order_id,
+                        &mut order_records,
+                        &mut order_attributed,
+                        &mut order_sole_unit,
+                        &mut order_selection_sizes,
+                        &mut numeric_records,
+                        &mut numeric_attributed,
+                        &mut numeric_sole_unit,
+                    );
                     numeric_slot_tally(0x11, order_id, &mut numeric_totals, &mut numeric_by_opcode)
                 }
                 Action::UnitBuildingAbilityTargetPositionObject { order_id, .. } => {
+                    tally_order_selection(
+                        selected,
+                        order_id,
+                        &mut order_records,
+                        &mut order_attributed,
+                        &mut order_sole_unit,
+                        &mut order_selection_sizes,
+                        &mut numeric_records,
+                        &mut numeric_attributed,
+                        &mut numeric_sole_unit,
+                    );
                     numeric_slot_tally(0x12, order_id, &mut numeric_totals, &mut numeric_by_opcode)
                 }
                 // A cleared run is driven mostly by plain unit orders, which the ability arms do not
@@ -137,6 +200,7 @@ fn main() {
             grand_total += 1;
             *totals.entry(label).or_insert(0) += 1;
         }
+        selection.merge(&tracker.summary());
     }
 
     let mut ranked: Vec<(String, usize)> = totals.into_iter().collect();
@@ -234,6 +298,62 @@ fn main() {
         let share = *count as f64 / ability_total.max(1) as f64;
         println!("  {count:7}  {share:.4}  {ability}");
     }
+
+    // The selection stream and what it attributes (`selection` module, notes §12).
+    let report = AttributionReport {
+        records: order_records,
+        attributed: order_attributed,
+        numeric_records,
+        numeric_attributed,
+        presses: ability_total,
+        press_with_selection,
+        press_source_inside,
+    };
+    for line in report_lines(&selection, &report) {
+        println!("{line}");
+    }
+    let sizes: Vec<String> = order_selection_sizes
+        .iter()
+        .map(|(size, count)| format!("{size}:{count}"))
+        .collect();
+    println!("order_selection_sizes: {}", sizes.join(" "));
+    let _ = (order_sole_unit, numeric_sole_unit);
+}
+
+/// Count one order record against the selection the issuing player held, into the three-arm totals
+/// and, when the slot is a numeric id, into the numeric-only ones. Returns whether it was numeric.
+#[allow(clippy::too_many_arguments)]
+fn tally_order_selection(
+    selected: &[[u32; 2]],
+    order_id: &[u8; 4],
+    records: &mut usize,
+    attributed: &mut usize,
+    sole_unit: &mut usize,
+    sizes: &mut BTreeMap<usize, usize>,
+    numeric_records: &mut usize,
+    numeric_attributed: &mut usize,
+    numeric_sole_unit: &mut usize,
+) -> bool {
+    let numeric = numeric_order_id(order_id).is_some();
+    *records += 1;
+    if numeric {
+        *numeric_records += 1;
+    }
+    if selected.is_empty() {
+        return numeric;
+    }
+    *attributed += 1;
+    if selected.len() == 1 {
+        *sole_unit += 1;
+    }
+    *sizes.entry(selected.len()).or_insert(0) += 1;
+    if numeric {
+        *numeric_attributed += 1;
+        if selected.len() == 1 {
+            *numeric_sole_unit += 1;
+        }
+    }
+    numeric
 }
 
 /// A fourcc-printed order id, kept only when it is a rawcode; a numeric slot is tallied as its

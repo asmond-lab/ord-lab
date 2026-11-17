@@ -54,11 +54,26 @@
 //! `0x000D` is numeric rather than fourcc-shaped. [`numeric_order_name`] names the ids whose name is
 //! established by two public order lists (see [`NUMERIC_ORDERS`]); an id outside that table is still
 //! kept, labelled `num:0x000d0123`, so the extraction never silently drops one.
+//!
+//! # Who was ordered
+//!
+//! None of the records above says *which unit* was ordered. That is the selection stream's job:
+//! [`crate::selection`] replays every player's selection in command order, and every event this
+//! module keeps carries the set that was current when it was issued as
+//! [`OrderEvent::selected_units`] (and [`CommandCardPress::selected_units`] for a press).
+//! Measured on the corpus, this attributes **all 40,019** numeric order records (**all 44,379**
+//! records on the three arms, the 4,360 rawcode ones included) and **all 18,763** presses with a
+//! non-zero ability id; the press' own `source_unit_tag` is inside the tracked selection for every
+//! one of them, which is the check that the tracker is not merely permissive
+//! (`rust/notes/REPLAY_BC_20261115.md` §12). The set is per player: a player's records only ever
+//! see that player's selection.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use w3grs::action::Action;
+
+use crate::selection::{NetTag, SelectionSummary, SelectionTracker};
 
 /// `normalized_opcode` of the dropped right-click/order-card action.
 pub const ORDER_OPCODE: u8 = 122;
@@ -179,8 +194,13 @@ pub struct OrderEvent {
     /// The target point of a position-bearing arm (`0x11`/`0x12`), in map coordinates.
     pub target: Option<[f32; 2]>,
     /// The object net tag of an object-bearing arm (`0x12`); the game writes
-    /// `[u32::MAX; 2]` when the order has no object target (a ground click).
+    /// `[u32::MAX; 2]` when the order has no object target (a ground click). This is the *target*
+    /// of the order, not the unit that issued it (see `selected_units`).
     pub object: Option<[u32; 2]>,
+    /// The units the issuing player had selected when the order was recorded, oldest first
+    /// ([`crate::selection`]). Empty only when the player had no selection yet, which never happens
+    /// on the corpus (0 of 44,379 order records).
+    pub selected_units: Vec<NetTag>,
 }
 
 impl OrderEvent {
@@ -192,6 +212,20 @@ impl OrderEvent {
     /// True when the order carries a map position (the `0x11`/`0x12` arms).
     pub fn has_target(&self) -> bool {
         self.target.is_some()
+    }
+
+    /// True when the record was stamped with a unit the player had selected.
+    pub fn is_attributed(&self) -> bool {
+        !self.selected_units.is_empty()
+    }
+
+    /// The one unit under command, when the selection held exactly one: the corpus' single-hero
+    /// orders, which are also the only ones a per-unit action token could name.
+    pub fn sole_selected_unit(&self) -> Option<NetTag> {
+        match self.selected_units.as_slice() {
+            [unit] => Some(*unit),
+            _ => None,
+        }
     }
 }
 
@@ -212,6 +246,9 @@ pub struct CommandCardPress {
     pub ability_id: Option<String>,
     /// The press' `order_id` when it decodes as a fourcc rawcode (`h06F`, `R000`).
     pub order: Option<String>,
+    /// The units the pressing player had selected, oldest first. The press' own
+    /// [`Self::source_unit_tag`] is inside this set on every corpus press.
+    pub selected_units: Vec<NetTag>,
 }
 
 /// Every order one replay holds, in command order.
@@ -223,6 +260,8 @@ pub struct RawTimeline {
     /// Every `0x7B` command-card press, kept beside the orders so the button behind an order is not
     /// lost (the press' own `order_id` is not in `events` when it is numeric; see the module docs).
     pub presses: Vec<CommandCardPress>,
+    /// What the selection stream did in this file ([`crate::selection`]).
+    pub selection: SelectionSummary,
     /// Highest command time in the file; the header carries no game length.
     pub duration_ms: u32,
 }
@@ -286,6 +325,86 @@ impl RawTimeline {
         let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
         ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         ranked
+    }
+
+    /// How many of this file's numeric (unit and ability) order records carry the issuing player's
+    /// selection: `(records, attributed, sole_unit)`.
+    ///
+    /// The rawcode4 orders (shop/research) are stamped the same way and counted by
+    /// [`Self::order_attribution`]; this narrows to the records §11 decoded, which is what a
+    /// per-unit action token would have to be built from.
+    ///
+    /// `sole_unit` counts the ones whose selection held exactly one unit.
+    pub fn numeric_order_attribution(&self) -> (usize, usize, usize) {
+        let mut records = 0;
+        let mut attributed = 0;
+        let mut sole = 0;
+        for event in self.numeric_orders() {
+            records += 1;
+            if event.is_attributed() {
+                attributed += 1;
+            }
+            if event.sole_selected_unit().is_some() {
+                sole += 1;
+            }
+        }
+        (records, attributed, sole)
+    }
+
+    /// How many of this file's order records carry the issuing player's selection: `(orders,
+    /// attributed, sole_unit)`.
+    ///
+    /// This is every event in [`Self::events`]: the numeric unit/ability orders and the rawcode
+    /// shop/research ones, both of which a selected unit issued.
+    ///
+    /// `sole_unit` counts the ones whose selection held exactly one unit, which is the set a
+    /// per-unit action token (`move:<uid>:...`, `recycle:<uid>`) could name.
+    pub fn order_attribution(&self) -> (usize, usize, usize) {
+        let orders = self.events.len();
+        let attributed = self
+            .events
+            .iter()
+            .filter(|event| event.is_attributed())
+            .count();
+        let sole = self
+            .events
+            .iter()
+            .filter(|event| event.sole_selected_unit().is_some())
+            .count();
+        (orders, attributed, sole)
+    }
+
+    /// How many of this file's presses sit inside the selection the tracker holds: `(presses with
+    /// an ability id, ones with a non-empty selection, ones whose own source unit is in it)`.
+    ///
+    /// The third number is the ground truth: the game fills `source_unit_tag` in itself, so a press
+    /// whose source is not in the tracked set is a tracker miss (or a press from a unit that was
+    /// never in the selection, e.g. a building the player had not selected).
+    pub fn press_attribution(&self) -> (usize, usize, usize) {
+        let presses: Vec<&CommandCardPress> = self
+            .presses
+            .iter()
+            .filter(|press| press.ability_id.is_some())
+            .collect();
+        let with_selection = presses
+            .iter()
+            .filter(|press| !press.selected_units.is_empty())
+            .count();
+        let source_inside = presses
+            .iter()
+            .filter(|press| press.selected_units.contains(&press.source_unit_tag))
+            .count();
+        (presses.len(), with_selection, source_inside)
+    }
+
+    /// Counts of orders by how many units were selected when they were issued; the last bucket is
+    /// `MAX_SELECTION_UNITS`+ and absorbs anything above it.
+    pub fn selection_size_histogram(&self) -> Vec<(usize, usize)> {
+        let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+        for event in &self.events {
+            *counts.entry(event.selected_units.len()).or_insert(0) += 1;
+        }
+        counts.into_iter().collect()
     }
 }
 
@@ -400,6 +519,9 @@ fn decode_slot(
 }
 
 /// Build the timeline event for one action, if it carries an order id.
+///
+/// `selected_units` is left empty: [`parse_bytes`] fills it from the selection tracker, which is the
+/// only place that knows what the player had selected.
 pub fn event_from_action(action: &Action, time_ms: u32, player_id: u8) -> Option<OrderEvent> {
     decode_action(action).map(|decoded| OrderEvent {
         time_ms,
@@ -408,6 +530,7 @@ pub fn event_from_action(action: &Action, time_ms: u32, player_id: u8) -> Option
         id: decoded.id,
         target: decoded.target,
         object: decoded.object,
+        selected_units: Vec::new(),
     })
 }
 
@@ -425,6 +548,7 @@ pub fn press_from_action(action: &Action, time_ms: u32, player_id: u8) -> Option
             source_unit_tag: *source_unit_tag,
             ability_id: (*ability_id != [0u8; 4]).then(|| fourcc_label(ability_id)),
             order: named_order(order_id),
+            selected_units: Vec::new(),
         }),
         _ => None,
     }
@@ -466,12 +590,18 @@ pub fn parse_bytes(bytes: &[u8], source: impl Into<String>) -> Result<RawTimelin
     let mut events = Vec::new();
     let mut presses = Vec::new();
     let mut duration_ms = 0u32;
+    let mut tracker = SelectionTracker::new();
     for timed in output.iter_timed_actions() {
         duration_ms = duration_ms.max(timed.time_ms);
-        if let Some(press) = press_from_action(timed.action, timed.time_ms, timed.player_id) {
+        // The selection first: a click and the order it carries arrive in that order inside one
+        // command block, so applying the stream as it is read is what a player saw.
+        tracker.apply(timed.player_id, timed.action);
+        if let Some(mut press) = press_from_action(timed.action, timed.time_ms, timed.player_id) {
+            press.selected_units = tracker.selection(timed.player_id).to_vec();
             presses.push(press);
         }
-        let Some(event) = event_from_action(timed.action, timed.time_ms, timed.player_id) else {
+        let Some(mut event) = event_from_action(timed.action, timed.time_ms, timed.player_id)
+        else {
             continue;
         };
         // A numeric `order_id` on a `0x7B` press repeats an action record at the same timestamp (see
@@ -479,12 +609,14 @@ pub fn parse_bytes(bytes: &[u8], source: impl Into<String>) -> Result<RawTimelin
         if matches!(timed.action, Action::CommandCardSource { .. }) && !event.is_rawcode() {
             continue;
         }
+        event.selected_units = tracker.selection(timed.player_id).to_vec();
         events.push(event);
     }
     Ok(RawTimeline {
         source: source.into(),
         events,
         presses,
+        selection: tracker.summary(),
         duration_ms,
     })
 }
@@ -569,6 +701,7 @@ mod tests {
                     id: OrderId::Rawcode,
                     target: None,
                     object: None,
+                    selected_units: Vec::new(),
                 },
                 OrderEvent {
                     time_ms: 10,
@@ -577,6 +710,7 @@ mod tests {
                     id: OrderId::Rawcode,
                     target: None,
                     object: None,
+                    selected_units: Vec::new(),
                 },
                 OrderEvent {
                     time_ms: 20,
@@ -585,9 +719,11 @@ mod tests {
                     id: OrderId::Rawcode,
                     target: None,
                     object: None,
+                    selected_units: Vec::new(),
                 },
             ],
             presses: Vec::new(),
+            selection: SelectionSummary::default(),
             duration_ms: 20,
         };
         assert_eq!(timeline.players().get(&2), Some(&2));
@@ -757,6 +893,7 @@ mod tests {
                     id: OrderId::Rawcode,
                     target: None,
                     object: None,
+                    selected_units: Vec::new(),
                 },
                 OrderEvent {
                     time_ms: 2,
@@ -765,6 +902,7 @@ mod tests {
                     id: OrderId::Numeric(0x000D_0003),
                     target: Some([0.0, 0.0]),
                     object: None,
+                    selected_units: Vec::new(),
                 },
                 OrderEvent {
                     time_ms: 3,
@@ -773,9 +911,11 @@ mod tests {
                     id: OrderId::Numeric(0x000D_0003),
                     target: Some([1.0, 1.0]),
                     object: None,
+                    selected_units: Vec::new(),
                 },
             ],
             presses: vec![press, zero],
+            selection: SelectionSummary::default(),
             duration_ms: 3,
         };
         assert_eq!(timeline.named_orders().count(), 1);
