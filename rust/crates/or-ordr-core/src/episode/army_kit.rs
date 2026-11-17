@@ -510,10 +510,11 @@ pub(crate) fn army_orb_bonus(map: &MapData, raw: &str) -> f64 {
 /// Hive 316271's row "Orb of Fire (splash only) ... Universal" types it
 /// `DAMAGE_TYPE_UNIVERSAL` - the family that bypasses armour, so the attack x defence row applies
 /// and no armour multiplies it (`episode::spell_damage`'s rule). The amount is the orb's own
-/// `Idam`: the sources agree that the splash is the orb's damage and not the hero's
+/// `Idam`: two retail readings put the splash on the orb's own damage and not the hero's
 /// ("it merely does a paltry 5 damage", "the splash damage is attached to the Fire Orb's own attack
-/// power"), and OpenWarcraft3's "full-damage splash" reading of the same row is recorded in
-/// `docs/GATES_AUDIT_20261118.md` §2.3.
+/// power"), while OpenWarcraft3's "splash the primary attack's damage" says otherwise; the port
+/// carries the orb's own number and records the third reading instead of averaging them
+/// (`docs/engine-external-evidence.md` `engine-external:orb-of-fire`).
 pub(crate) fn army_orb_splash(
     map: &MapData,
     state: &EpisodeState,
