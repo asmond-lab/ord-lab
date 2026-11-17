@@ -217,10 +217,16 @@ impl RoundCombat {
     /// Apply a dispatch's effects: lane damage joins `lane` (the caller lands it), stage damage
     /// goes through `damage_story_at` (Def5 for spells/magic, Def1 for pierce), `A04M` writes land
     /// on the row.
-    pub(crate) fn spell_apply(&self, state: &mut EpisodeState, effects: Vec<crate::spell::Effect>, lane: &mut BTreeMap<usize, f64>, now: f64, label: &str, source: Option<usize>) {
+    ///
+    /// FOUNDATION checkpoint 51: the return value says whether a stage hit in this batch killed the
+    /// live stage body. The round's own stage loop has to know - a completion ends the tick's story
+    /// phase - and an army body's ability hit goes through this same function (one a cast's damage
+    /// takes), so the answer cannot be a side effect the caller guesses at.
+    pub(crate) fn spell_apply(&self, state: &mut EpisodeState, effects: Vec<crate::spell::Effect>, lane: &mut BTreeMap<usize, f64>, now: f64, label: &str, source: Option<usize>) -> bool {
         use crate::spell::{Body, Effect};
         let map = self.map;
         let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        let mut stage_killed = false;
         for effect in effects {
             match effect {
                 Effect::Damage { target: Body::Lane(index), amount, attack, damage } => {
@@ -279,7 +285,9 @@ impl RoundCombat {
                         // FOUNDATION checkpoint 24: the damage event comes first (the body's own
                         // script subscription), with the raw dispatched amount.
                         self.spell_stage_damaged(state, source, f64::from(amount), now);
-                        state.damage_story_at(dealt, incoming, now);
+                        if state.damage_story_at(dealt, incoming, now) {
+                            stage_killed = true;
+                        }
                     }
                 }
                 Effect::Life { target: Body::Lane(index), value } => {
@@ -482,6 +490,7 @@ impl RoundCombat {
                 other => state.spell_errors.push(format!("{label}: unapplied {other:?}")),
             }
         }
+        stage_killed
     }
 
     /// FOUNDATION checkpoints 15-16: run the attacker type's own on-attack handler (`tLt`

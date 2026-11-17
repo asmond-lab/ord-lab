@@ -93,7 +93,8 @@
 //! Both rules are this simulator's choice; only the walk-ok flags they read are map data.
 //!
 //! [`Cite`]: crate::cite::Cite
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::path::Path;
 
 use crate::cite::Cite;
@@ -108,6 +109,11 @@ pub const WPM_HEADER_BYTES: usize = 16;
 pub const CELL_UNITS: f64 = 32.0;
 /// How many cells ahead of a corner the straightener looks for a longer straight walk.
 pub const STRAIGHTEN_LOOKAHEAD: usize = 64;
+/// The search's cost of one orthogonal step, in millionths of a cell. Integer costs keep the
+/// shortest-walk search exactly deterministic (no float rounding can reorder two candidates).
+pub const STEP_COST: u64 = 1_000_000;
+/// The search's cost of one diagonal step: `sqrt(2)` cells, rounded to the same millionths.
+pub const DIAGONAL_COST: u64 = 1_414_214;
 /// `0x02` set means the cell cannot be walked.
 pub const NO_WALK: u8 = 0x02;
 /// Bytes per `war3map.w3e` tilepoint: two `short`s, three `byte`s.
@@ -552,10 +558,22 @@ impl PathGrid {
         out
     }
 
-    /// Breadth-first shortest chain between two cells, in the neighbour order above.
+    /// The **shortest** cell chain between two cells, by world distance, in the neighbour order above.
     ///
     /// `corner_safe` is the only difference between the reachability probe and the walk: with it
     /// set, a diagonal step needs both shared orthogonal neighbours walkable.
+    ///
+    /// FOUNDATION checkpoint 51: this is an A* search over the grid's own metric - an orthogonal
+    /// step costs [`STEP_COST`] and a diagonal one [`DIAGONAL_COST`], the octile distance a body
+    /// walking cell centres actually covers - instead of the unweighted breadth-first sweep it was
+    /// through checkpoint 50. The sweep found the chain with the fewest *steps*, which is not the
+    /// shortest *walk*: a staircase of orthogonal steps and a diagonal shortcut count the same to
+    /// it. The heuristic is the octile distance to the goal, so it never overestimates and the
+    /// search still returns an optimal chain; integer costs keep the result exactly deterministic,
+    /// and ties break on the cell index, i.e. scan order, as before.
+    ///
+    /// No claim is made about the engine's own search (`rust/notes/GATE_RESEARCH_20261117.md` §16):
+    /// what this closes is the port's own measurement of "the shortest walk on `war3map.wpm`".
     fn search_cells(
         &self,
         start: (u32, u32),
@@ -566,13 +584,24 @@ impl PathGrid {
             return Some(vec![start]);
         }
         let width = self.width as usize;
-        let mut previous: Vec<Option<u32>> = vec![None; self.flags.len()];
-        let mut seen = vec![false; self.flags.len()];
         let index = |cell: (u32, u32)| cell.1 as usize * width + cell.0 as usize;
-        let mut queue = VecDeque::new();
-        seen[index(start)] = true;
-        queue.push_back(start);
-        while let Some(cell) = queue.pop_front() {
+        let heuristic = |cell: (u32, u32)| -> u64 {
+            let dx = u64::from(cell.0.abs_diff(goal.0));
+            let dy = u64::from(cell.1.abs_diff(goal.1));
+            let (long, short) = if dx > dy { (dx, dy) } else { (dy, dx) };
+            long * STEP_COST + short * (DIAGONAL_COST - STEP_COST)
+        };
+        let mut best: Vec<u64> = vec![u64::MAX; self.flags.len()];
+        let mut previous: Vec<Option<u32>> = vec![None; self.flags.len()];
+        let mut queue: BinaryHeap<Reverse<(u64, u64, u32)>> = BinaryHeap::new();
+        best[index(start)] = 0;
+        queue.push(Reverse((heuristic(start), 0, index(start) as u32)));
+        while let Some(Reverse((_, cost, slot))) = queue.pop() {
+            let slot = slot as usize;
+            if cost > best[slot] {
+                continue;
+            }
+            let cell = ((slot % width) as u32, (slot / width) as u32);
             if cell == goal {
                 let mut chain = vec![cell];
                 let mut cursor = cell;
@@ -585,13 +614,15 @@ impl PathGrid {
                 return Some(chain);
             }
             for next in self.neighbours_with(cell.0, cell.1, corner_safe) {
-                let slot = index(next);
-                if seen[slot] {
+                let diagonal = next.0 != cell.0 && next.1 != cell.1;
+                let candidate = cost + if diagonal { DIAGONAL_COST } else { STEP_COST };
+                let slot_next = index(next);
+                if candidate >= best[slot_next] {
                     continue;
                 }
-                seen[slot] = true;
-                previous[slot] = Some(index(cell) as u32);
-                queue.push_back(next);
+                best[slot_next] = candidate;
+                previous[slot_next] = Some(slot as u32);
+                queue.push(Reverse((candidate + heuristic(next), candidate, slot_next as u32)));
             }
         }
         None

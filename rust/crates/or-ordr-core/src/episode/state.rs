@@ -2000,6 +2000,39 @@ impl EpisodeState {
         self.story_spawn(0);
     }
 
+    /// FOUNDATION checkpoint 51: start (or refresh) an army body's own ability **channel** on `key` -
+    /// the row's per-second damage for the row's duration, one tick per [`ArmyAbilityHit::interval`],
+    /// as the map's own ability damage (`Aliq`'s fire, `Aspo`'s slow poison; both armour-bypassing).
+    /// The channel is the same [`SpellDot`] a scripted cast's DoT starts, so the lane row, the stage
+    /// and the death/shift bookkeeping are all the ones
+    /// [`crate::episode::RoundCombat::run_spell_dots`] already handles.
+    ///
+    /// A second application **refreshes** the channel instead of stacking: each base names one buff
+    /// for the body it lands on (`war3map.w3a` `abuf`, `B00E` for liquid fire and `B02K,B02J` for slow
+    /// poison), and the engine keeps one copy of a buff per body. So a hit while the channel runs
+    /// replaces the one already on that body for the same damage type - the two bases' channels are
+    /// kept apart by their damage type, which is what the buff ids separate them by too.
+    pub fn army_ability_channel(
+        &mut self,
+        key: u64,
+        target: crate::spell::Body,
+        hit: &ArmyAbilityHit,
+        now: f64,
+    ) {
+        self.spell_dots
+            .retain(|dot| !(dot.key == key && dot.damage == hit.damage));
+        self.spell_dots.push(SpellDot {
+            target,
+            key,
+            next: now + hit.interval,
+            until: now + hit.duration,
+            interval: hit.interval,
+            amount: hit.amount as f32,
+            attack: crate::spell::ATTACK_TYPE_SPELLS,
+            damage: hit.damage,
+        });
+    }
+
     /// Apply one hit to the live story body. The body receives `A04Q`'s damage-taken multiplier at
     /// the live `Rv` (`SetUnitAbilityLevel(x,$41303451,Rv)` at every spawn); `rv_level` is 21 on
     /// Lp 1-5 (`:5001`, `:5061`, `:5094`) and 16 on nightmare (`:5129`).

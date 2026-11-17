@@ -1049,6 +1049,72 @@ pub(crate) fn data_aura_ext(abilities: &AbilTable, ability: &str) -> Option<(Dat
     ))
 }
 
+/// `build_data_skills`' sibling for the army body's **own engine damage abilities** (FOUNDATION
+/// checkpoint 51): every unit row's `uabi` list, filtered to the bases [`ARMY_ABILITY_ROWS`] prices,
+/// with the row's level-1 number, its damage type, its `atar` words, and the duration its channel runs.
+///
+/// Fail-closed in the same two ways the rest of the table is: a base the table does not price is
+/// dropped, and a row that does not write its damage field is dropped rather than filled in from the
+/// `AbilityData.slk` base (the base's 8/s and 4/s would be a guess about a body the map meant to
+/// change). The only base number taken is the duration, and only when the row leaves `adur` alone -
+/// the same base-then-row reading [`spell_bashes`]/[`spell_orbs`] take.
+pub(crate) fn build_army_abilities(
+    units: &UnitFields,
+    abilities: &AbilTable,
+) -> BTreeMap<String, Vec<ArmyAbilityHit>> {
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let abis = match fields.get("uabi") {
+            Some(FieldValue::Str(text)) => text.clone(),
+            _ => continue,
+        };
+        let mut hits: Vec<ArmyAbilityHit> = Vec::new();
+        for ability in abis.split(',').filter(|entry| !entry.is_empty()) {
+            let Some(hit) = army_ability_hit(abilities, ability) else { continue };
+            hits.push(hit);
+        }
+        if !hits.is_empty() {
+            out.insert(raw.clone(), hits);
+        }
+    }
+    out
+}
+
+/// One `uabi` row as an [`ArmyAbilityHit`], or `None` when the base is not priced or the row does not
+/// carry a priceable number.
+pub(crate) fn army_ability_hit(abilities: &AbilTable, ability: &str) -> Option<ArmyAbilityHit> {
+    let (original, _) = abilities.get(ability)?;
+    let row = ARMY_ABILITY_ROWS.iter().find(|row| row.base == original.as_str())?;
+    let amount = abil_value(abilities, ability, row.amount_field, 1)
+        .and_then(AbilValue::as_f64)?;
+    // Base-then-row, like `spell_bashes`/`spell_orbs`: a `war3map.w3a` entry stores only its own
+    // modifications, so a row that leaves `adur` alone inherits the base row's `Dur1`.
+    let duration = abil_value(abilities, ability, "adur", 1)
+        .and_then(AbilValue::as_f64)
+        .unwrap_or(row.base_duration);
+    let targets = abil_value(abilities, ability, "atar", 1)
+        .map(AbilValue::as_str)
+        .map(|words| {
+            words
+                .split(',')
+                .map(str::trim)
+                .filter(|word| !word.is_empty() && *word != "_")
+                .map(str::to_owned)
+                .collect::<Vec<String>>()
+        })
+        .unwrap_or_default();
+    let hit = ArmyAbilityHit {
+        ability: ability.to_owned(),
+        base: row.base,
+        amount,
+        damage: row.damage,
+        interval: row.interval,
+        duration,
+        targets,
+    };
+    hit.is_priced().then_some(hit)
+}
+
 pub(crate) fn data_multi(abilities: &AbilTable, ability: &str) -> Option<(i64, f64)> {
     let (original, _) = abilities.get(ability)?;
     if original != "Aroc" {

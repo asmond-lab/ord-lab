@@ -2556,3 +2556,280 @@ fn a_killed_army_body_leaves_the_army_before_the_next_ticks_attacks() {
     state.reap_army_dead();
     assert_eq!(state.army.len(), before - 1);
 }
+
+// ---------------------------------------------------------------------------
+// FOUNDATION checkpoint 51: the army body's own engine damage abilities
+// ---------------------------------------------------------------------------
+
+/// FOUNDATION checkpoint 51: the two engine damage abilities an army body's own `uabi` list carries
+/// are read out of `war3map.w3a` row by row - `Aliq` liquid fire's `liq1`, `Aspo` slow poison's `Spo1`
+/// per second for `adur` - each with the damage type Hive 316271's tested table gives its base and the
+/// row's own `atar` words. Nothing else on the map's army rows is priced, and a row without its number
+/// is not carried at all.
+#[test]
+fn the_army_engine_damage_abilities_are_the_rows_the_map_gives_them() {
+    let map = map();
+    // h0AH (킹 - 전설) carries `A05U`: `liq1` 250,000 on the `Aliq` base, one hit with the swing.
+    let king = &map.army_abilities["h0AH"];
+    assert_eq!(king.len(), 1, "{king:?}");
+    assert_eq!(king[0].ability, "A05U");
+    assert_eq!(king[0].base, "Aliq");
+    assert_eq!(king[0].amount, 250_000.0);
+    assert_eq!(king[0].damage, crate::spell::DAMAGE_TYPE_FIRE);
+    assert_eq!(king[0].interval, 1.0, "a per-second channel");
+    assert_eq!(king[0].duration, 3.0, "the base row's own `Dur1`, the row writes no `adur`");
+    assert!(king[0].targets.iter().any(|word| word == "ground"), "{:?}", king[0].targets);
+    // h033 (빈스모크 레이쥬) carries `A093`: `Spo1` 200,000 a second for `adur` 6.
+    let reiju = &map.army_abilities["h033"];
+    assert_eq!(reiju.len(), 1, "{reiju:?}");
+    assert_eq!(reiju[0].ability, "A093");
+    assert_eq!(reiju[0].base, "Aspo");
+    assert_eq!(reiju[0].amount, 200_000.0);
+    assert_eq!(reiju[0].damage, crate::spell::DAMAGE_TYPE_SLOW_POISON);
+    assert_eq!(reiju[0].interval, 1.0);
+    assert_eq!(reiju[0].duration, 6.0);
+    // The commons and the evolution tier carry bash (`AHbh`, already charged on the swing) and the
+    // `Aroc` multi-target row (`multis`), not one of the two priced bases.
+    for raw in ["h001", "h003", "h00M", "h00O", "h00Q", "h060"] {
+        assert!(
+            !map.army_abilities.contains_key(raw),
+            "{raw} carries an engine damage ability the port prices"
+        );
+    }
+    // The four carriers of the map's other `Aliq`/`Aspo` rows, so the census is not one body wide.
+    for raw in ["h01Z", "h08L", "h0AH", "h0AI", "h00Z"] {
+        assert!(map.army_abilities.contains_key(raw), "{raw} is missing");
+    }
+    // `A0GI` (h03N) and `A15I` (H0BL/H0BO) write `Spo1` but leave `adur` to the `Aspo` base row, so
+    // they take the base's `Dur1` 5 - the reading `A15I`'s own tooltip confirms ("5초 동안 ...
+    // 초당 85만 마법데미지"). Their `ahdu` (the *hero* duration) is not read: these bodies are not
+    // heroes, and the base-then-row rule never asks for it.
+    for raw in ["h03N", "H0BL", "H0BO"] {
+        let hit = &map.army_abilities[raw][0];
+        assert_eq!(hit.duration, 5.0, "{raw} inherits the base's 5 s");
+    }
+}
+
+/// FOUNDATION checkpoint 51: an army body's own ability hit can only land on a body its row's `atar`
+/// words allow. The stage body (`nfgo`, targeted as `ground`) is what a `structure`-only row cannot
+/// reach; a row that writes a word the categorised check does not know is refused rather than guessed.
+#[test]
+fn an_army_ability_lands_only_where_its_targets_allowed_says() {
+    let map = map();
+    let stage_raw = crate::story::STAGES[0].unit;
+    let hit = |targets: &[&str]| ArmyAbilityHit {
+        ability: "A0EG".to_owned(),
+        base: "Aliq",
+        amount: 150.0,
+        damage: crate::spell::DAMAGE_TYPE_FIRE,
+        interval: 0.0,
+        duration: 0.0,
+        targets: targets.iter().map(|word| (*word).to_owned()).collect(),
+    };
+    assert!(army_ability_allows(map, &hit(&["structure", "air", "enemies", "neutral", "ground"]), stage_raw));
+    assert!(army_ability_allows(map, &hit(&["air", "ground", "organic"]), stage_raw));
+    assert!(!army_ability_allows(map, &hit(&["structure", "tree"]), stage_raw), "the stage is not a structure");
+    assert!(!army_ability_allows(map, &hit(&["nonsense"]), stage_raw), "an unknown word is refused");
+    assert!(!army_ability_allows(map, &hit(&["air"]), stage_raw), "the stage does not fly");
+}
+
+/// FOUNDATION checkpoint 51: liquid fire is the stage's first **map-data** source of `A04Q`'s `Def5`.
+///
+/// `h0AH` carries `A05U` (`liq1` 250,000, `Aliq`, damage type Fire, `atar` including `ground`), so a
+/// swing that lands on the stage also lands the ability's own damage there - priced as ability damage
+/// (`ATTACK_TYPE_NORMAL` with the base's damage type: the attack x defence table, no armour) and then
+/// scaled by `Def5` at the live `Rv`. The swing itself is zeroed here so the difference is the
+/// ability's alone.
+#[test]
+fn liquid_fire_is_a_map_data_spell_source_at_the_stage_and_def5_scales_it() {
+    use crate::spell::{Body, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_FIRE};
+    let map = MapData::global().expect("map");
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    let mut unit = state.make_unit("h0AH");
+    unit.dmg = 0;
+    unit.dice = 0;
+    unit.sides = 1;
+    state.army.add(unit).expect("army unit");
+    assert!(state.story_enabled() && state.story_pending < 0);
+    state.story_hp = 1.0e12;
+    let stage = state.story_stage as usize;
+    let stage_raw = crate::story::STAGES[stage].unit;
+    let rv = crate::story::rv_level(Difficulty::Easy);
+    let ability = map.army_abilities["h0AH"][0].clone();
+    assert_eq!(ability.ability, "A05U");
+    let per_tick = crate::episode::spell_damage(
+        map,
+        ability.amount as f32,
+        ATTACK_TYPE_SPELLS,
+        DAMAGE_TYPE_FIRE,
+        stage_raw,
+        state.story_armor,
+    ) * crate::story::a04q_magic_taken(rv);
+    assert!(per_tick > 0.0);
+    // No researched line upgrades and no dice: the swing's own number is exactly zero, so what the
+    // stage loses is the ability's alone.
+    state.levels = LevelState::default();
+    let scout = RoundCombat::new(&mut state);
+    let need = scout.story_need.expect("the story walk");
+    drop(scout);
+    let mut combat = RoundCombat::new(&mut state);
+    state.story_travel = need;
+    let before = state.story_hp;
+    combat.tick(&mut state);
+    // Liquid fire is a per-second channel: the swing arms it on the stage it struck, and the tick is
+    // one second away, so the swing itself charges nothing.
+    assert!((before - state.story_hp).abs() < 1e-3, "no tick at the swing");
+    assert_eq!(state.spell_dots.len(), 1);
+    assert_eq!(state.spell_dots[0].target, Body::Stage);
+    assert_eq!(state.spell_dots[0].key, crate::spell::stage_body_key(stage));
+    assert_eq!(state.spell_dots[0].damage, DAMAGE_TYPE_FIRE);
+    let before = state.story_hp;
+    combat.run_spell_dots(&mut state, 1.0);
+    let dealt = before - state.story_hp;
+    assert!((dealt - per_tick).abs() < 1e-3, "the stage took {dealt}, the ability prices {per_tick}");
+    // `Def5` is what makes the number: the same tick read as `Other` would not be scaled.
+    let unscaled = crate::story::stage_damage(
+        per_tick / crate::story::a04q_magic_taken(rv),
+        rv,
+        IncomingAttack::Other,
+    );
+    assert!((unscaled - per_tick).abs() > 1e-3, "the multiplier would be untested if Def5 were 1.0");
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// FOUNDATION checkpoint 51: slow poison is a **channel** - `Spo1` a second for `adur` - and a second
+/// application refreshes it (one buff id on the row) instead of stacking a second one. Each tick is the
+/// ability's own damage type (`Slow Poison`, armour-bypassing), and at the stage each tick takes `Def5`.
+#[test]
+fn slow_poison_ticks_once_a_second_and_a_second_hit_refreshes_it() {
+    use crate::spell::{Body, DAMAGE_TYPE_SLOW_POISON};
+    let map = MapData::global().expect("map");
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    let unit = state.make_unit("h033");
+    state.army.add(unit).expect("army unit");
+    state.story_hp = 1.0e12;
+    let stage = state.story_stage as usize;
+    let stage_raw = crate::story::STAGES[stage].unit;
+    let rv = crate::story::rv_level(Difficulty::Easy);
+    let poison = map.army_abilities["h033"][0].clone();
+    let per_tick = crate::episode::spell_damage(
+        map,
+        poison.amount as f32,
+        crate::spell::ATTACK_TYPE_SPELLS,
+        DAMAGE_TYPE_SLOW_POISON,
+        stage_raw,
+        state.story_armor,
+    ) * crate::story::a04q_magic_taken(rv);
+    let t0 = state.game_time;
+    let key = crate::spell::stage_body_key(stage);
+    let mut combat = RoundCombat::new(&mut state);
+    state.army_ability_channel(key, Body::Stage, &poison, t0);
+    assert_eq!(state.spell_dots.len(), 1);
+    // No tick before the first second.
+    combat.run_spell_dots(&mut state, 0.5);
+    assert!((state.story_hp - 1.0e12).abs() < 1e-3, "a tick before the interval");
+    let before = state.story_hp;
+    combat.run_spell_dots(&mut state, 1.0);
+    assert!((before - state.story_hp - per_tick).abs() < 1e-3, "{} vs {per_tick}", before - state.story_hp);
+    // A second hit refreshes the channel: still one channel, restarted at that moment.
+    state.army_ability_channel(key, Body::Stage, &poison, t0 + 1.0);
+    assert_eq!(state.spell_dots.len(), 1, "one buff, one channel");
+    let before = state.story_hp;
+    combat.run_spell_dots(&mut state, 1.5);
+    assert!((before - state.story_hp).abs() < 1e-3, "the refreshed channel has not ticked yet");
+    let before = state.story_hp;
+    combat.run_spell_dots(&mut state, 2.0);
+    assert!((before - state.story_hp - per_tick).abs() < 1e-3, "the refreshed tick");
+    // The channel ends with its own `adur`: six ticks from the refresh, then nothing.
+    for second in 3..=12 {
+        combat.run_spell_dots(&mut state, f64::from(second));
+    }
+    assert!(state.spell_dots.is_empty(), "the channel ended with its duration");
+}
+
+/// FOUNDATION checkpoint 51: the army's swing **arms** the channel - the ability is fired by the body's
+/// own `uabi` list, not by a script order - and the channel is addressed by the stage body it started
+/// on, so a stage that dies under it ends it instead of burning the next one.
+#[test]
+fn an_army_swing_arms_the_poison_channel_on_the_stage_it_struck() {
+    use crate::spell::Body;
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    let mut unit = state.make_unit("h033");
+    unit.dmg = 0;
+    unit.dice = 0;
+    unit.sides = 1;
+    state.army.add(unit).expect("army unit");
+    state.story_hp = 1.0e12;
+    let stage = state.story_stage as usize;
+    let scout = RoundCombat::new(&mut state);
+    let need = scout.story_need.expect("the story walk");
+    drop(scout);
+    let mut combat = RoundCombat::new(&mut state);
+    state.story_travel = need;
+    combat.tick(&mut state);
+    assert_eq!(state.spell_dots.len(), 1, "the swing arms one channel");
+    assert_eq!(state.spell_dots[0].target, Body::Stage);
+    assert_eq!(state.spell_dots[0].key, crate::spell::stage_body_key(stage));
+    assert_eq!(state.spell_dots[0].interval, 1.0);
+    assert!(state.spell_dots[0].until > state.spell_dots[0].next);
+    // A tick on a stage the channel was not started on does not land: the key no longer matches.
+    state.story_stage = stage as i64 + 1;
+    let before = state.story_hp;
+    combat.run_spell_dots(&mut state, 100.0);
+    assert!((state.story_hp - before).abs() < 1e-3, "the channel followed the stage it was cast on");
+    assert!(state.spell_dots.is_empty(), "and ended");
+}
+
+/// FOUNDATION checkpoint 51: the lane path prices the same ability the same way. Liquid fire is ability
+/// damage - the attack x defence table with **no** armour - so a row's armour does not touch it, and the
+/// carrier's own swing (zeroed here, like the stage test) is the only other term.
+#[test]
+fn liquid_fire_lands_on_the_lane_row_with_no_armour_term() {
+    use crate::misc::AttackKind;
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h0AH");
+    state.army.units[0].dmg = 0;
+    state.army.units[0].dice = 0;
+    state.levels = LevelState::default();
+    lane_at(&mut state, 2176.0);
+    state.line[0].armor = 40.0;
+    let lane_raw = map.round_unit(1).unwrap_or_default();
+    let bonus = map
+        .misc
+        .damage_bonus(AttackKind::Spells, map.defense_kind(&lane_raw).expect("defence"));
+    let ability = map.army_abilities["h0AH"][0].clone();
+    let hp = state.line[0].hp;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    assert!((state.line[0].hp - hp).abs() < 1e-3, "the swing is zeroed and the channel has not ticked");
+    assert_eq!(state.spell_dots.len(), 1, "the swing armed it on the row it struck");
+    combat.run_spell_dots(&mut state, 1.0);
+    let dealt = hp - state.line[0].hp;
+    let expect = ability.amount * bonus;
+    assert!((dealt - expect).abs() < 1e-3, "{dealt} vs {expect}");
+    assert_eq!(state.line[0].armor, 40.0, "the row's armour is untouched");
+}

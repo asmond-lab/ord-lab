@@ -101,3 +101,12 @@ pub const DAMAGE_TYPE_SHADOW_STRIKE: i32 = 25;
 /// [`crate::episode::spell_damage`] applies the defence-type multiplier and no armour - the same
 /// column every ability-damage base lands in. Sources: `engine-external:self-destruct`.
 pub const DAMAGE_TYPE_DEMOLITION: i32 = 22;
+
+/// FOUNDATION checkpoint 51: `DAMAGE_TYPE_SLOW_POISON` (common.j :2353, `ConvertDamageType(23)`) -
+/// the damage type the engine's `Aspo` Slow Poison DoT carries. Hive 316271's per-base table puts
+/// `Slow Poison` in its own row, "Same as Enhanced": it bypasses armour like NORMAL otherwise does
+/// (`engine-external:ability-damage-type`). Outside `DAMAGE_TYPE_NORMAL`, so
+/// [`crate::episode::spell_damage`] applies the defence-type multiplier and no armour, and
+/// [`crate::episode::spell_incoming`] reads it as the magic/spells column (`Def5` at the stage).
+pub const DAMAGE_TYPE_SLOW_POISON: i32 = 23;
+

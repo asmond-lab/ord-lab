@@ -14,6 +14,11 @@ pub struct MapData {
     pub(crate) missing: Mutex<MissingWeaponFields>,
     pub upgrades: UpgradeTable,
     pub hits: BTreeMap<String, Vec<DataHit>>,
+    /// FOUNDATION checkpoint 51: the engine damage abilities an army body carries in its own `uabi`
+    /// list ([`build_army_abilities`]) - `Aliq`'s liquid fire and `Aspo`'s slow poison on this map.
+    /// The autonomous combat model lands them on the body the carrier struck; `compat` never reads
+    /// them, so the golden replay is untouched.
+    pub army_abilities: BTreeMap<String, Vec<ArmyAbilityHit>>,
     pub auras: BTreeMap<String, Vec<DataAura>>,
     pub multis: BTreeMap<String, (i64, f64)>,
     /// `AOae` / `ACac` rows an army unit carries (`units[raw].uabi`), with the ability id and its
@@ -156,6 +161,7 @@ impl MapData {
 
         let abilities = parse_w3a(&w3a).map_err(|e| EpisodeError::Units(e.to_string()))?;
         let (hits, auras, extents, multis) = build_data_skills(&units, &abilities);
+        let army_abilities = build_army_abilities(&units, &abilities);
         let mut aura_ext_rows = BTreeMap::new();
         for (ability, (original, _)) in &abilities {
             if original != "AOae" && original != "ACac" {
@@ -350,6 +356,7 @@ impl MapData {
             missing: Mutex::new(MissingWeaponFields::default()),
             upgrades,
             hits,
+            army_abilities,
             auras,
             aura_extents: extents,
             aura_ext_rows,

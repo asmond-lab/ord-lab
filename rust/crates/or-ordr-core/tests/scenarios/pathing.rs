@@ -728,3 +728,120 @@ fn the_order_chords_cross_water_the_walk_goes_around() {
     assert!(blocked_on_chord((-4960.0, 5632.0), (-4992.0, 3456.0)).is_empty());
     assert!(blocked_on_chord((-7088.0, -4784.0), (-6768.0, -5072.0)).is_empty());
 }
+
+/// FOUNDATION checkpoint 51: the search returns the walk with the **least world distance**, not the
+/// chain with the fewest steps.
+///
+/// A breadth-first sweep counts every step the same, so a staircase of diagonals and a straight run of
+/// orthogonal steps are the same length to it; the port's search now charges an orthogonal step 1 and a
+/// diagonal `sqrt(2)` (the octile metric a body walking cell centres covers) and is checked here against
+/// a plain Dijkstra over the same neighbour rule - walkable destination cells, and for a diagonal a
+/// corner-safe one, i.e. both shared orthogonal neighbours walkable.
+///
+/// The grid is synthetic and deterministic (an LCG decides 30% `no walk` cells), so the case does not
+/// depend on the map's own corridor shapes.
+#[test]
+fn the_search_returns_the_walk_with_the_least_distance() {
+    /// The reference: Dijkstra over the same neighbours, in world units.
+    fn reference(grid: &PathGrid, from: (f64, f64), to: (f64, f64)) -> Option<f64> {
+        let start = grid.cell_of(from.0, from.1)?;
+        let goal = grid.cell_of(to.0, to.1)?;
+        if !grid.walkable_cell(start.0, start.1) || !grid.walkable_cell(goal.0, goal.1) {
+            return None;
+        }
+        let width = grid.width as usize;
+        let mut best = vec![f64::INFINITY; grid.flags.len()];
+        let mut queue = std::collections::BinaryHeap::new();
+        let slot = |cell: (u32, u32)| cell.1 as usize * width + cell.0 as usize;
+        best[slot(start)] = 0.0;
+        // (cost, index): `total_cmp` keeps the heap total and deterministic.
+        queue.push(std::cmp::Reverse(OrderedF64(0.0, slot(start) as u32)));
+        while let Some(std::cmp::Reverse(OrderedF64(cost, entry))) = queue.pop() {
+            let entry = entry as usize;
+            if cost > best[entry] {
+                continue;
+            }
+            let cell = ((entry % width) as u32, (entry / width) as u32);
+            if cell == goal {
+                return Some(cost);
+            }
+            for (dc, dr) in [(-1i32, 0i32), (0, -1), (1, 0), (0, 1), (-1, -1), (1, -1), (1, 1), (-1, 1)] {
+                let (nc, nr) = (cell.0 as i32 + dc, cell.1 as i32 + dr);
+                if nc < 0 || nr < 0 {
+                    continue;
+                }
+                let next = (nc as u32, nr as u32);
+                if !grid.walkable_cell(next.0, next.1) {
+                    continue;
+                }
+                let diagonal = dc != 0 && dr != 0;
+                if diagonal {
+                    let side = ((cell.0 as i32 + dc) as u32, cell.1);
+                    let other = (cell.0, (cell.1 as i32 + dr) as u32);
+                    if !grid.walkable_cell(side.0, side.1) || !grid.walkable_cell(other.0, other.1) {
+                        continue;
+                    }
+                }
+                let step = if diagonal { std::f64::consts::SQRT_2 } else { 1.0 };
+                let candidate = cost + step;
+                if candidate < best[slot(next)] - 1e-12 {
+                    best[slot(next)] = candidate;
+                    queue.push(std::cmp::Reverse(OrderedF64(candidate, slot(next) as u32)));
+                }
+            }
+        }
+        None
+    }
+
+    /// `f64` with a total order, so the reference heap can carry a measured cost.
+    #[derive(PartialEq)]
+    struct OrderedF64(f64, u32);
+    impl Eq for OrderedF64 {}
+    impl PartialOrd for OrderedF64 {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for OrderedF64 {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            self.0.total_cmp(&other.0).then_with(|| self.1.cmp(&other.1))
+        }
+    }
+
+    let width = 30u32;
+    let mut seed = 0x2026_1117u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) & 0x7fff
+    };
+    let flags: Vec<u8> = (0..width * width)
+        .map(|_| if next() % 10 < 3 { 0x02 } else { 0x40 })
+        .collect();
+    let grid = PathGrid { width, height: width, ox: 0.0, oy: 0.0, flags };
+    // Any cell whose centre is walkable is a legal endpoint; the walk is measured centre to centre.
+    let centre = |col: u32, row: u32| grid.centre(col, row);
+    let mut compared = 0;
+    for a in 0..width {
+        for b in 0..width {
+            if !grid.walkable_cell(a, 0) || !grid.walkable_cell(b, width - 1) {
+                continue;
+            }
+            let (from, to) = (centre(a, 0), centre(b, width - 1));
+            let want = reference(&grid, from, to);
+            match (grid.walk_cells(from, to), want) {
+                (Some(cells), Some(want)) => {
+                    let got = grid.path_length(&cells);
+                    assert!(
+                        (got - want * 32.0).abs() < 1e-6,
+                        "{from:?} -> {to:?}: walked {got}, the least is {}",
+                        want * 32.0
+                    );
+                    compared += 1;
+                }
+                (None, None) => {}
+                (cells, want) => panic!("{from:?} -> {to:?}: {cells:?} vs {want:?}"),
+            }
+        }
+    }
+    assert!(compared > 8, "{compared} pairs compared");
+}

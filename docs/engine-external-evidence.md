@@ -2340,3 +2340,64 @@ so a row that omits a field takes the base row's: CASC `AbilityData.slk` `AHbh` 
 that never fires and `A13P` (`Hbh3` 30,000, no `Hbh1`) the same. Checkpoint 50 resolves the four
 numbers base-then-row (`crate::episode::spell_bashes`), the shape `spell_berserks` already takes for
 its `bsk*` fields.
+
+## Foundation checkpoint 51 (2026-11-17): the army's own ability damage, and the search's metric
+
+Two registrations this batch, both re-reads of sources the document already cites - no new thread and no
+new repository file. Both URLs were fetched again on 2026-11-17 KST with HTTP 200.
+
+### engine-external:ability-damage-type (checkpoint 51 extension) — the two on-attack channels
+
+No new source: Hive "Spell/Ability Damage Types and what they mean" (thread 316271, Bribe with Tasyen,
+2019-06-13, last edited 2022-05-09), the same thread `engine-external:ability-damage-type` already cites and
+the same table `engine-external:ability-damage-type (extended)` quotes. Its rows, verbatim:
+
+| Damage Type | Used by Abilities | Behavior |
+|---|---|---|
+| Fire | ... Firebolt Immolation **Liquid Fire** Soul Burn Phoenix Fire ... | Same as Magic |
+| Slow Poison | **Slow Poison** | Same as Enhanced |
+
+What this establishes, and only this: an `Aliq` row's damage is *Fire* and an `Aspo` row's damage carries
+the `Slow Poison` type - both outside `DAMAGE_TYPE_NORMAL`, so both bypass armour while keeping the
+attack-type x defence-type multiplier, and neither is reduced by the target's armour value. common.j names
+the two constants the port carries: `DAMAGE_TYPE_FIRE` `ConvertDamageType(8)` (:2278) and
+`DAMAGE_TYPE_SLOW_POISON` `ConvertDamageType(23)` (:2353).
+
+What it does not say: how many seconds a tick lasts or how often it lands - that is the row's own `adur`
+and the base's `Dur1` (next entry).
+
+### engine-external:ability-data-rows (checkpoint 51 extension) — `Aliq` and `Aspo`
+
+No new source: the mirror `engine-external:ability-data-rows` already registers
+(https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/AbilityData.slk,
+fetched 2026-11-17, 828,697 bytes, md5 `e40541dc763c24d605a86794da9db2b3`). Its two rows, verbatim:
+
+| alias | code | comments | levels | Area1 | Rng1 | DataA1 | DataB1 | DataC1 | DataD1 | Dur1 | HeroDur1 | Cool1 | Cost1 | Cast1 | BuffID1 | targs1 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `Aliq` | `Aliq` | Liquid Fire | 1 | 0 | - | 8 | 0 | 0.8 | 0 | 3 | 3 | 0 | 0 | 0 | `Bliq` | `structure,enemy,neutral` |
+| `Aspo` | `Aspo` | Slow Poison | 1 | - | - | 4 | 0.5 | 0.25 | 1 | 5 | 1 | 0 | 0 | 0 | `Bspo,Bssd` | `air,ground,organic` |
+
+What this establishes: `Cast1` 0, `Cool1` 0 and `Cost1` 0 on both bases - no cast time, no cooldown, no mana,
+i.e. nothing the engine waits for an order to spend - and their `Dur1` 3 / 5, the duration a map row that
+writes no `adur` inherits. The field identity comes from the vendored 1.31 JASS hints the document already
+cites (`common.j` :8661 `ABILITY_RLF_DAMAGE_PER_SECOND_SPO1`, :8666 `..._MOVEMENT_SPEED_FACTOR_SPO2`, :8671
+`..._ATTACK_SPEED_FACTOR_SPO3`, :9211 `..._MOVEMENT_SPEED_REDUCTION_LIQ2`, :9216
+`..._ATTACK_SPEED_REDUCTION_LIQ3`), which name `Spo1` as damage per second and leave `liq1` as the one
+number the slows are not.
+
+What it does not: the sheet's game version is not labelled by the mirror (the caveat
+`engine-external:ability-data-rows` already records), and it says nothing about *when* the engine fires an
+on-attack passive - that is the map's own half: no `acdn`/`amcs`/`acas` on any `Aliq` row, and the map's own
+tooltips read "공격시 매초마다 150 마법데미지 / 지속시간 3초" (`A0EG`) and "기본 공격시 단일 적 4초간 초당
+2500 마법데미지" (`A0FF`).
+
+### engine-external:path-grid-search (decision record)
+
+No source registers this one, deliberately: the port's search over `war3map.wpm` is its own deterministic
+choice (`crate::pathing`'s module document says so), and **no public source describes the engine's
+pathfinder** - neither its cost function, nor its collision handling, nor its repath. Checkpoint 51 changed
+that choice from a breadth-first sweep to an A* search in the grid's own metric (orthogonal 1, diagonal
+`sqrt(2)`, octile heuristic), which makes the port's claim "the shortest walk over this grid" true without
+claiming anything about the engine. It is recorded here so a later batch does not mistake the port's
+metric for an engine citation: the engine's own route is still unmodelled, and §16 of
+`rust/notes/GATE_RESEARCH_20261117.md` keeps that residual.
