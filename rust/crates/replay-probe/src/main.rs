@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
 
-use replay_probe::timeline::{fourcc_label, order_from_payload};
+use replay_probe::timeline::{
+    fourcc_label, numeric_order_id, numeric_order_label, order_from_payload,
+};
 use w3grs::action::Action;
 
 fn main() {
@@ -42,6 +44,13 @@ fn main() {
     let mut raw_totals: BTreeMap<String, usize> = BTreeMap::new();
     let mut samples: Vec<String> = Vec::new();
     let mut timeline: Vec<(u32, String)> = Vec::new();
+    // `0x10`/`0x11`/`0x12` order-id slots that hold a numeric order id rather than a fourcc: the
+    // unit and ability orders the timeline used to drop. Counted here without a filter, so the
+    // tally shows every id the corpus carries.
+    let mut numeric_totals: BTreeMap<String, usize> = BTreeMap::new();
+    let mut numeric_by_opcode: BTreeMap<u8, usize> = BTreeMap::new();
+    let mut ability_totals: BTreeMap<String, usize> = BTreeMap::new();
+    let mut zero_ability_presses = 0usize;
 
     for path in &paths {
         let bytes = match std::fs::read(path) {
@@ -62,13 +71,28 @@ fn main() {
         parsed += 1;
         for timed in output.iter_timed_actions() {
             total_actions += 1;
+            // A command-card press carries both the button it pressed and an order id. The button is
+            // tallied here so the map's ability surface is visible; the press' own order id is not
+            // added to the named-order tally, because 13,552 of the corpus' 26,176 presses repeat an
+            // `0x10`/`0x11`/`0x12` record at the same timestamp and slot (notes §11).
+            if let Action::CommandCardSource { ability_id, .. } = timed.action {
+                if *ability_id == [0u8; 4] {
+                    zero_ability_presses += 1;
+                } else {
+                    *ability_totals
+                        .entry(fourcc_label(ability_id))
+                        .or_insert(0usize) += 1;
+                }
+            }
             let label = match timed.action {
-                Action::UnitBuildingAbilityNoParams { order_id, .. } => fourcc_label(order_id),
+                Action::UnitBuildingAbilityNoParams { order_id, .. } => {
+                    numeric_slot_tally(0x10, order_id, &mut numeric_totals, &mut numeric_by_opcode)
+                }
                 Action::UnitBuildingAbilityTargetPosition { order_id, .. } => {
-                    fourcc_label(order_id)
+                    numeric_slot_tally(0x11, order_id, &mut numeric_totals, &mut numeric_by_opcode)
                 }
                 Action::UnitBuildingAbilityTargetPositionObject { order_id, .. } => {
-                    fourcc_label(order_id)
+                    numeric_slot_tally(0x12, order_id, &mut numeric_totals, &mut numeric_by_opcode)
                 }
                 // A cleared run is driven mostly by plain unit orders, which the ability arms do not
                 // cover. Count every action kind so the prior is not silently empty.
@@ -183,4 +207,46 @@ fn main() {
         let share = *count as f64 / grand_total.max(1) as f64;
         println!("  {count:6}  {share:.4}  {id}");
     }
+
+    // The numeric order ids the fourcc filter above drops. The timeline keeps them
+    // (`RawTimeline::numeric_orders`); this is the same set, tallied by label.
+    let numeric_total: usize = numeric_totals.values().sum();
+    println!(
+        "numeric_orders={numeric_total} distinct={}",
+        numeric_totals.len()
+    );
+    println!("numeric_orders_by_opcode: {numeric_by_opcode:?}");
+    let mut numeric_ranked: Vec<(String, usize)> = numeric_totals.into_iter().collect();
+    numeric_ranked.sort_by(|a, b| b.1.cmp(&a.1));
+    for (label, count) in &numeric_ranked {
+        let share = *count as f64 / numeric_total.max(1) as f64;
+        println!("  {count:7}  {share:.4}  {label}");
+    }
+
+    let ability_total: usize = ability_totals.values().sum();
+    println!(
+        "command_card_presses: abilities={ability_total} distinct={} zero_ability_id={zero_ability_presses}",
+        ability_totals.len()
+    );
+    let mut abilities: Vec<(String, usize)> = ability_totals.into_iter().collect();
+    abilities.sort_by(|a, b| b.1.cmp(&a.1));
+    for (ability, count) in abilities.iter().take(40) {
+        let share = *count as f64 / ability_total.max(1) as f64;
+        println!("  {count:7}  {share:.4}  {ability}");
+    }
+}
+
+/// A fourcc-printed order id, kept only when it is a rawcode; a numeric slot is tallied as its
+/// label instead. `0x7B` is included because a press can carry an order id of either kind.
+fn numeric_slot_tally(
+    opcode: u8,
+    order_id: &[u8; 4],
+    numeric: &mut BTreeMap<String, usize>,
+    by_opcode: &mut BTreeMap<u8, usize>,
+) -> String {
+    if let Some(id) = numeric_order_id(order_id) {
+        *numeric.entry(numeric_order_label(id)).or_insert(0usize) += 1;
+        *by_opcode.entry(opcode).or_insert(0usize) += 1;
+    }
+    fourcc_label(order_id)
 }

@@ -127,6 +127,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Command::ReplayTimeline {
             replays,
             player,
+            unit_orders,
             bucket_window,
             order_map,
             out,
@@ -134,6 +135,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             &replays,
             player,
             bucket_window,
+            unit_orders,
             order_map.as_deref(),
             out.as_deref(),
         ),
