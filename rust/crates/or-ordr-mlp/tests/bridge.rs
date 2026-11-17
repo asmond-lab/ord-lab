@@ -76,6 +76,7 @@ fn linear_config() -> LinearBcConfig {
         bucket_window: 3,
         weight_decay: 0.0,
         player: None,
+        bucket_ranking: Default::default(),
         order_map: OrderMap::simulator(),
     }
 }

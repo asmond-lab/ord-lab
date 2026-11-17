@@ -16,6 +16,13 @@ or-ordr-core.workspace = true
 # update is not.
 rayon = "1"
 
+[dev-dependencies]
+# `tests/bc_ability_corpus.rs` measures the ability channel (`--ability-orders`) over the committed
+# `.w3g` corpus: the learner itself still parses no replay file (the workspace policy keeps `w3grs`
+# out of the library), so the parser is a test-only dependency here, exactly as the CLI already
+# takes it.
+replay-probe = { path = "../replay-probe" }
+
 [features]
 # Off by default and never enabled by the CLI. Re-enables the shaped CEM fitness, a non-zero
 # initial policy, `--allow-unordered` and non-win/loss training returns for offline diagnosis

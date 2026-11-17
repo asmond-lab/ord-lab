@@ -236,6 +236,13 @@ pub(crate) enum Command {
         /// summary reports the distribution either way.
         #[arg(long)]
         unit_orders: bool,
+        /// Feed the command-card presses into the round buckets as their own orders, and extend the
+        /// table with the seven abilities whose cast the simulator implements (`A05D` search,
+        /// `A09G`/`A0BA`/`A0B8` the three sales, `AG01` dig, `A0KQ` the chest, `A082` the KC trait
+        /// cast). Those 2,813 presses have no order record of their own, so without this flag they
+        /// cannot label anything; with it, the committed 10,111-order baseline gains them.
+        #[arg(long)]
+        ability_orders: bool,
         /// Rounds of neighbourhood searched when a round has no recorded order.
         #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BUCKET_WINDOW)]
         bucket_window: u32,
@@ -263,6 +270,11 @@ pub(crate) enum Command {
         /// JSON object extending the order -> action table.
         #[arg(long)]
         order_map: Option<PathBuf>,
+        /// Feed the command-card presses as orders and add the seven ability rows
+        /// (`ORDER_MAP`'s `ABILITY_ORDERS`) to the table. Off by default: the committed 10,111-order
+        /// corpus and every number measured against it stay what they are without it.
+        #[arg(long)]
+        ability_orders: bool,
         /// Map difficulty the clone is trained against: English identifier or the map's label.
         #[arg(long, default_value = "easy")]
         difficulty: String,

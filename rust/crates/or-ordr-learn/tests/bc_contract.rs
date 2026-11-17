@@ -14,7 +14,7 @@
 
 use or_ordr_learn::bc::{
     train_bc, BcConfig, BucketRanking, OrderMap, ReplayOrder, ReplayTimeline, TimelineBuckets,
-    DEFAULT_BUCKET_WINDOW,
+    ABILITY_ORDERS, DEFAULT_BUCKET_WINDOW, SIMULATOR_ORDERS,
 };
 use or_ordr_learn::{
     ActionId, FeatureSchema, LearnError, LinearSoftmaxPolicy, Observation, Sim, StepInfo,
@@ -237,8 +237,174 @@ fn the_round_buckets_merge_a_corpus_and_prefer_the_round_itself() {
     );
 }
 
-// ---- why a decision went unlabelled ------------------------------------------------------------
+// ---- the ability channel is an opt-in, never a change to the default corpus ----------------------
 
+/// Rule 3's other half: a corpus the table can name must be *cloned*, but the ability channel that
+/// `--ability-orders` turns on may not change what a default run sees. The 10,111-order baseline and
+/// the 19-row table are the contract this pins.
+#[test]
+fn the_ability_rows_are_a_separate_channel_and_scarcely_touch_the_default_run() {
+    // 1. the table: `simulator()` is the 19 shop/research rows, `simulator_with_abilities()` adds the
+    //    seven pressed abilities on top of the same rows, and nothing else moves.
+    let plain = OrderMap::simulator();
+    assert_eq!(plain.len(), SIMULATOR_ORDERS.len());
+    let with = OrderMap::simulator_with_abilities();
+    assert_eq!(with.len(), SIMULATOR_ORDERS.len() + ABILITY_ORDERS.len());
+    for (rawcode, action) in SIMULATOR_ORDERS {
+        assert_eq!(with.lookup(rawcode).as_deref(), Some(action));
+        assert_eq!(plain.lookup(rawcode).as_deref(), Some(action));
+    }
+
+    // 2. the corpus: the same timelines with the press channel filled clone the same orders as
+    //    before -- the presses are extra events, not a replacement.
+    let default = TimelineBuckets::from_timelines(&corpus(), None);
+    assert_eq!(default.orders, 4);
+    assert_eq!(default.ability_orders, 0);
+    let pressed: Vec<ReplayTimeline> = corpus()
+        .into_iter()
+        .map(|timeline| {
+            // The clearer's own slot, which is the channel `from_timelines` keeps.
+            let player_id = timeline.dominant_player().unwrap_or(0);
+            timeline.with_abilities(vec![ReplayOrder {
+                time_ms: 0,
+                player_id,
+                order: "A05D".to_owned(),
+            }])
+        })
+        .collect();
+    let fed = TimelineBuckets::from_timelines(&pressed, None);
+    assert_eq!(fed.orders, default.orders + 2, "one press per file is added");
+    assert_eq!(fed.ability_orders, 2);
+    assert_eq!(
+        fed.buckets[&1].rank_of("A05D"),
+        Some(0),
+        "a press that ties the recorded count sorts ahead of it on the rawcode"
+    );
+    assert_eq!(
+        fed.buckets[&1].rank_of("h06F"),
+        Some(1),
+        "the recorded order is still there, one rank down the tie"
+    );
+    assert_eq!(default.buckets[&1].rank_of("A05D"), None);
+
+    // 3. a run whose table does not name an ability leaves that press unmapped, exactly as §12.5
+    //    reported the corpus before this change.
+    let report = train_bc(
+        &mut LinearSoftmaxPolicy::new(),
+        &pressed,
+        &config(),
+        |_seed| LabelSim::new(),
+    )
+    .expect("BC run");
+    assert_eq!(report.ability_orders, 2);
+    assert_eq!(report.unmapped_orders.get("A05D"), Some(&2));
+    assert_eq!(report.orders, 6);
+}
+
+// ---- an ability press actually labels a decision -------------------------------------------------
+
+/// The map state A05D needs: `env::search` refuses while `search_unlocked` is false, and the mask's
+/// `search` row is gated on the same flag plus the cooldown (`mask.rs:139-146`), so the real
+/// simulator reaches it only after the `o01V` boss dies (`combat.rs:357`). This pins the other half
+/// of the bridge: with the flag set, a corpus holding only `A05D` labels the `search` decision, and
+/// without the ability row the same corpus has nothing legal to name.
+#[test]
+fn an_ability_press_labels_the_search_decision_once_the_map_unlocks_it() {
+    use or_ordr_core::env::EpisodeEnv;
+    use or_ordr_core::episode::{Difficulty, EpisodeConfig};
+
+    let timeline = || {
+        vec![ReplayTimeline::from_orders("pressed", Vec::new()).with_abilities(vec![
+            ReplayOrder {
+                time_ms: 1_000,
+                player_id: 0,
+                order: "A05D".to_owned(),
+            },
+        ])]
+    };
+    /// `train_bc` resets the simulator at the top of every episode, and `EpisodeEnv::reset` rebuilds
+    /// its state, so the unlock has to be re-applied after the reset rather than before the run.
+    struct SearchReady(EpisodeEnv);
+
+    impl Sim for SearchReady {
+        fn observe(&mut self) -> Observation {
+            Sim::observe(&mut self.0)
+        }
+
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            Sim::legal_actions(&mut self.0)
+        }
+
+        fn step(&mut self, action: ActionId) -> StepResult {
+            Sim::step(&mut self.0, action)
+        }
+
+        fn reset(&mut self, seed: u64) {
+            Sim::reset(&mut self.0, seed);
+            self.0.state.search_unlocked = true;
+            self.0.state.search_ready_round = 0;
+        }
+    }
+
+    let search_ready = |seed: u64| {
+        let mut env = EpisodeEnv::new(EpisodeConfig {
+            difficulty: Difficulty::Nightmare,
+            seed,
+            max_rounds: 66,
+            profile: "autonomous".to_owned(),
+            control_mode: "policy".to_owned(),
+            story_track: "cited-route".to_owned(),
+            hidden_track: "cited-air".to_owned(),
+            mode: "isekai".to_owned(),
+            ..EpisodeConfig::default()
+        });
+        env.state.search_unlocked = true;
+        env.state.search_ready_round = 0;
+        SearchReady(env)
+    };
+    let mut bc = BcConfig {
+        order_map: OrderMap::simulator_with_abilities(),
+        ..config()
+    };
+    bc.epochs = 1;
+    bc.seeds = vec![2000];
+    bc.max_decisions = 8;
+    let mut policy = LinearSoftmaxPolicy::new();
+    let report = train_bc(&mut policy, &timeline(), &bc, search_ready).expect("BC run");
+    assert_eq!(report.orders, 1);
+    assert!(report.mapped_orders.contains_key("A05D"));
+    assert!(
+        report.epochs[0].labelled > 0,
+        "the press must label the search decision: {:?}",
+        report.epochs[0]
+    );
+    assert_eq!(
+        report.epochs[0].mean_nll > 0.0,
+        true,
+        "a labelled decision is cross-entropy, not a placeholder"
+    );
+
+    // The differential: the same corpus and the same state, but no ability row in the table.
+    let mut plain = BcConfig {
+        order_map: OrderMap::simulator(),
+        ..config()
+    };
+    plain.epochs = 1;
+    plain.seeds = vec![2000];
+    plain.max_decisions = 8;
+    let error = train_bc(
+        &mut LinearSoftmaxPolicy::new(),
+        &timeline(),
+        &plain,
+        search_ready,
+    );
+    assert!(
+        error.is_err(),
+        "a corpus nothing maps must still be refused"
+    );
+}
+
+// ---- why a decision went unlabelled ------------------------------------------------------------
 /// A simulator that can afford nothing: its legal set holds only the two rows every state carries,
 /// so the corpus' `h06F` label can never be legal.
 struct PoorSim {
