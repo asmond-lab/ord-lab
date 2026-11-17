@@ -16,7 +16,16 @@
 //! * `0x7A` — the right-click/order card. `w3grs` keeps it as an [`Action::OpaqueDroppedAction`]
 //!   with its payload intact, and the payload packs `u32 x, u32 y` before the order fourcc, so the
 //!   fourcc is found by scanning printable 4-byte windows instead of reading a fixed offset.
-//!   `replay-probe`'s tally mode has always done this and it is the arm a real clear leans on.
+//!   `replay-probe`'s tally mode has always done this, but the committed corpus
+//!   (`replays/nightmare_isekai_clears/`, 15 files) holds **no** `0x7A` record at all: every order
+//!   there arrives through `0x10` (a no-target order) or `0x7B` (a command-card press), so this arm
+//!   is kept for the corpora that do carry the payload scan and contributes 0 orders here. See
+//!   `rust/notes/REPLAY_BC_20261115.md` §10 for the measured opcode table.
+//!
+//! Two order-bearing records this module does not read: `0x14`/`0x15`, the two-target-position
+//! variants, whose `order_id1`/`order_id2` are dropped. They are absent from the committed corpus
+//! (0 records), so nothing is lost there today; a corpus that issues them would need the pair read
+//! the same way the single-target variants are.
 //!
 //! A fourcc is kept only when it is shaped like a rawcode (`h`/`H` + three alphanumerics, or
 //! `R` + three digits): the payload scan sees coordinate bytes, and an unfiltered scan turns them
@@ -118,6 +127,11 @@ pub fn order_from_action(action: &Action) -> Option<String> {
 }
 
 /// An ability/order fourcc, kept only when it looks like a rawcode.
+///
+/// Ability-facing ids such as `A0IW` and `Rhfc` are rejected on purpose: the simulator has no action
+/// for them, and accepting them would put an unmappable order in the label bucket. They are also not
+/// what a `0x7B` record carries — its `ability_id` field holds the button and its `order_id` holds
+/// the purchase, and this function is only ever given the latter.
 pub fn named_order(fourcc: &[u8; 4]) -> Option<String> {
     let raw = fourcc_label(fourcc);
     is_plausible_order(&raw).then_some(raw)
