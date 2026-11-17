@@ -1047,3 +1047,111 @@ radius, its crowding and its repath - none of which any member file encodes. The
 pathfinding detail" residual therefore stays, now with its own boundary drawn: the port charges the
 shortest 8-way walk over `war3map.wpm` that a body can actually take (corner-safe diagonals, straightened),
 and the engine's route over the same grid remains unclaimed.
+## 17. Checkpoint 52 (2026-11-17): the undefined rawcode, a lane row's own position, a self aura, two bash rows, a marching dummy, and two payloads
+
+`Caps::CP52` prices eight walls and **twelve handlers finish: 247 -> 259** (247 is the `cp51`
+spell-tree count checkpoint 50 left; the `advance`/`cp51` batch that merged first moved nothing in
+this family). Seven of the eight widen
+natives `WORLD_NATIVES` already lists, so no name is added; each is registered in
+`docs/engine-external-evidence.md`. Nothing dropped: the 272 x 400 pin was measured in slices over
+every index (`order_ok=true` in each, no dispatch raised an error), so `SAMPLED_CLEAN` (259) is
+exactly what the pin measures.
+
+### 17.1 The eight answers
+
+| answer | what it is | evidence |
+|---|---|---|
+| `Caps::undefined_create` | `CreateUnit`/`CreateUnitAtLoc` of the **empty rawcode** makes no unit and answers null, and `SetUnitPathing` of a null unit is the engine's own no-op. The map's `iJt` (:36708) reads `mv[R2I(uacq)-2]`, a **negative** array index for a body whose `uacq` is 0-2, and a JASS read below 0 answers element 0 which `G9o` never writes. | Hive 236196 ("'du00' isn't any valid object, so it returns null"); the Troll-Brain `IsUnitTypeId` library (worldedit.free.fr 76329) tests a rawcode exactly by `CreateUnit(...) != null`; the map's own `mv` array |
+| `Caps::lane_position` | a lane row's `SetUnitX`/`SetUnitY` is carried as an **across-track offset** from its track point: `EpisodeState::spell_offsets` beside `LaneRow::position`, read by `lane_point` at the presentation, a cast's distance, an aura's coverage and a swung dummy's range. The map's write is a per-tick **slide** (`WMF` :32054-:32057), deliberately off the track. | common.j :16905/:16920 ("low level call ... ignores all pathing"); the map's own arithmetic (`GetUnitX(u)+delta`) |
+| `Caps::self_attack_aura` | an `AOae` row whose every level has `Oae1` 0, a positive `Oae2`, and an `atar` naming `self` and no ally is priced on the **carrier's own swing**: `ua1c / (1 + Σ Isx1) / (1 + Oae2)`. The map's `A1CU` (on `h0CP`) is `aare` 1, `Oae2` 0.07-0.42 over six levels, `atar` "air,invulnerable,self,ground". | Tasyen's field test (`Oae1` Move Speed, `Oae2` Attack speed) + the row |
+| `Caps::multi_bash` | a carrier may hold **more than one** `AHbh` row and the swing rolls each of them (`Effect::ScriptAttack.bashes`). `h0BH`'s `A13R`+`A13P`, `h0BI`'s `A13Q`+`A13O` and `h07I`'s `A0RM`+`A0RQ` are the shape checkpoint 50 refused. | Warsmash `generalPassives.json` registers one listener per passive instance; Hive 350361's bash table lists the rows as separate abilities |
+| `Caps::dummy_march` | `IssuePointOrder*("move",point)` to a script dummy walks it: `VmState::marches` keeps (from, to, speed, start) and `advance_marches` charges the straight line at the dummy's own speed before each timer call. A 0-speed dummy never arrives. | Warsmash `CBehaviorMove`/`CBehaviorMoveIntoRangeFor`; common.j's point-order natives |
+| `Caps::purge` | `Aprg`: the dispel loop (every buff the port holds, both polarities) and, on a **hostile** body, the row's own slow - `Prg1` 6 as a remaining-speed divisor (1/6, a 0.8333 reduction), `Prg4` seconds of full stop, lerped back to 0 over `adur`. | OpenWarcraft3's Purge contract (`games/warcraft-3/purge/`); Tasyen's `Prg1`-`Prg6` field names; the map's four rows |
+| `Caps::cast_range_stand` | a **unit-target** order past `aran` to a caster that cannot move: the order stands and the cast never happens (the checkpoint-49 point-cast reading, widened). `h04V` (speed 0) is ordered to purge a body 10,009 units away from a 9,999 `aran`. | the checkpoint-49 Warsmash pair; the map's own site |
+| `Caps::blizzard` | `AHbz`: `Hbz1` waves of `Hbz2` damage, `Hbz5` DoT, `Hbz6` cap. The two rows the handlers place (`A097`, `A0I9`) write `Hbz2` 0, `Hbz5` 0 and `Hbz6` 0 - two waves that deal nothing - so the cast answers true and no number moves. A damaging row (`A03N`) keeps refusing. | Tasyen's `Hbz1`-`Hbz6` field names (`useSpecific` exactly `AHbz,ACbz,ANrf,ACrf`); the map's rows |
+
+Two widenings that are not new fields: `MapData::spell_dummy_kits` now admits a **stat-free `AId1`
+row** beside an active (`MapData::noop_rows`, the checkpoint-40 reading), which is what places
+`e099` once its `A097` is a cast; and `MapData::spell_self_auras` is a table rather than a gate on
+the area-aura one.
+
+### 17.2 What it moved (`spell_cp52_report`, n=100)
+
+| handler | body | prev -> now | what finished it |
+|---|---|---|---|
+| `H090` | `xpF` :77495 | 346 -> **400** | a lane row's `SetUnitX`/`SetUnitY` (its timer's slide) |
+| `h02U` | `wAF` :74534 | 346 -> **400** | the same |
+| `h021` | `upF` :72287 | 374 -> **400** | the same |
+| `H0CO` | `dEo` :38823 | 392 -> **400** | `h0CP`'s `A1CU` self attack-speed aura (creation, level write and swing) |
+| `h04B` | `FFF` :11827 | 192 -> **400** | `h0BH`'s two bash rows and the `e0J8` dummy's `move` order |
+| `H096`, `H0BN` | `gJo` :52664 | 336 -> **400** | `purge` and the zero-speed caster's standing order |
+| `h02V` | `ysF` :78591 | 0 -> **400** | `purge` |
+| `h03C` | `xJo` :76732 | 348 -> **400** | `purge` |
+| `h04J` | `gfo` :53124 | 360 -> **400** | `purge` |
+| `H08B`, `H08V` | `PYo` :24434 | 0 -> **400** | the zero-damage blizzard and the stat-free `AId1` row in `e099` |
+
+Nothing dropped: the whole-table scan at n=25 is `clean_prev=248 clean_now=259 added=[H08B, H08V,
+H090, H096, H0BN, h021, h02U, h02V, h03C, h04B, h04J] dropped=[]` (H0CO is clean at 25 dispatches
+under both configurations and finishes only at 400).
+
+### 17.3 The 13 that remain (`n=100`, `CP52_SHORT_ONLY=1`)
+
+| wall | handlers | count |
+|---|---|---:|
+| `stampede` (`Nst*` in no registered sheet) | `H08U`, `H0C1`, `h03G` | 3 |
+| `clusterrockets` (`Ncs*` in no registered sheet) | `H0AM`, `h04P` | 2 |
+| `silence` (`Nsi1` is a **flags** field, 0 on the map's row) | `h08R` | 1 |
+| `blizzard` with damage (`A03N`: `Hbz2` 4000) | `h01P` | 1 |
+| `UnitAddAbility` (`A0SL`'s `Nbr1`, `A086`/`A03O`'s `ACfl`) | `H099`, `H0C9`, `h00Q`, `h024` | 4 |
+| a `MultiboardGetItem` in a timer (`h040`'s own machine) | `h040` | 1 |
+| `IssueTargetOrder attack` to a world unit (the story's stage body) | `h06H` | 1 |
+
+What each still needs, stated rather than guessed:
+
+* **`stampede` / `clusterrockets`**: Tasyen's field test lists `Nsi1`-`Nsi4` (silence) but **no**
+  `Nst*` or `Ncs*` row, so the meaning of the numbers the map writes (`Nst1` 4-10, `Nst3` 0,
+  `Nst4` 285-450; `Ncs1` 0, `Ncs2` 0.14-0.2, `Ncs3` 10-28, `Ncs6` 2.0-2.1) is not stated by a
+  registered source. The `ANst` rows spawn beasts the port has no march for, and `A0BZ`'s level 1
+  carries a 500 mana cost a dummy cannot pay.
+* **`silence`**: `Nsi1` is a **silenceFlags** field (Tasyen), not a boolean: the map's `A0YU` writes
+  0, i.e. no flags at all, while Warsmash's silence behavior adds four unconditional disables. The
+  field's own name and the reimplementation still disagree, and a silence has no term in a port whose
+  lane rows cast nothing.
+* **the damaging blizzard**: `A03N` writes `Hbz2` 4000 with a 7,000,000 cap; the inter-wave interval
+  is the engine's own and the bodies a base `targs1` of `_` allows are unnamed.
+* **the three `UnitAddAbility` rows**: `A0SL` (`ANbr`, `Nbr1` 70,000 - a fraction and a flat amount
+  still differ by five orders of magnitude), and `A086`/`A03O` (`ACfl`, whose code `ANfl` **does**
+  carry `Ocl1`/`Ocl2` per Tasyen's `useSpecific`, so the rows are legitimate - but the cast is a
+  travelling forked wave whose cone geometry and per-target order no registered source states).
+* **`h040`**: its 6 remaining rollbacks are a `MultiboardGetItem` inside its own timer machine - a
+  presentation object the port does not model, outside the spell layer's walls.
+* **`h06H`**: unchanged from checkpoint 49 - the order names the story's stage body, and the port's
+  army has no per-unit attack order.
+
+### 17.4 The `trait` family, re-read
+
+Nothing in this batch moves the family's own walls: the four `A04M` writers checkpoint 50 named are
+still the whole spell-layer list and all four still dispatch 400 times. What is left in `audit.rs`'s
+`trait` entry is unchanged - the engine's own group order inside `GroupEnumUnitsInRangeOfLoc`, the
+blast's HP change landing at the next combat tick, and the Hive-scale residuals (the buff strip, the
+`A04M`-scaled damage formulas beside the writers, the `UseTrait` book's rows). **Closing the gate is
+not this batch's claim.**
+
+### 17.5 Verification
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 428 passed, 0 failed, 34 ignored (on the rebased tree, after the `advance`/`cp51` batch merged) |
+| `cargo test -p or-ordr-core --test scenarios` | 305 passed, 0 failed (compat untouched: the new numbers are policy-only) |
+| `cargo check --workspace --locked` | finished |
+| `spell_cp52_report`, all 272 handlers, `CP52_N=25` | `clean_prev=248 clean_now=259 added=[H08B, H08V, H090, H096, H0BN, h021, h02U, h02V, h03C, h04B, h04J] dropped=[]` |
+| `spell_cp52_pin_slice` (the 272 x 400 pin, sliced) | **5 slices covering indices 0-272** (0-36, 36-37, 37-38, 38-140, 140-272): 272 handlers measured, `order_ok=true` in every slice, no assertion failure, no dispatch error. Indices 36 and 37 ran as one-handler slices (the two machines that need ~3 minutes each). Re-measured on the rebased tree |
+
+The pinned tests that moved with the truth are `spell::SAMPLED_CLEAN` (247 -> 259, on the tree the
+`cp51` batch left),
+`spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses` (`LAYER_CAPS == Caps::CP52`),
+`spell::tests::a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused` (the three
+`Aprg` kits and `e099`/`e09A` move to the cast-kit table),
+`spell::tests::every_admitted_active_row_names_the_order_its_script_write_uses` (the same three) and
+`episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` (nine new timer
+starters, for 134 of 259; ten new buff landers, for 126 of 259).

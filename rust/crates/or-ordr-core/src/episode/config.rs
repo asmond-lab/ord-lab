@@ -234,10 +234,11 @@ pub struct ScriptAttacker {
     pub dmg: i64,
     pub dice: i64,
     pub sides: i64,
-    /// FOUNDATION checkpoint 47: the `AHbh` row the dummy carries, if any. Every swing rolls it
+    /// FOUNDATION checkpoint 47: the `AHbh` rows the dummy carries. Every swing rolls each of them
     /// (`Hbh1` percent) and a proc adds `Hbh3` bonus damage, scales the swing by `1 + Hbh2` and
     /// lands a `BuffKind::Stun` for `adur`/`ahdu` on the row it hit (`engine-external:bash`).
-    pub bash: Option<crate::spell::BashSpec>,
+    /// FOUNDATION checkpoint 52: one entry per row the carrier holds ([`Caps::multi_bash`]).
+    pub bashes: Vec<crate::spell::BashSpec>,
     /// FOUNDATION checkpoint 50: the `AIcb` orb row the carrier holds, if any - its bonus damage and
     /// the armour penalty a swing leaves on the row it hits (`engine-external:orb-corruption`).
     pub orb: Option<crate::spell::OrbSpec>,

@@ -123,6 +123,34 @@ pub enum CastKind {
     /// `Dda1` 500 and `Dda2` 10000 with no partial zone and `Sds1` 1. Sources:
     /// `engine-external:self-destruct`.
     SelfDestruct,
+    /// FOUNDATION checkpoint 52: `Aprg` ("Purge"), a **unit-target** cast whose payload is three
+    /// things on the same body: every timed status it carries is stripped (the engine's dispel
+    /// loop), a **hostile** target then moves at the row's own slow - `Prg1` (`DataA`, "Movement
+    /// Update Frequency" in the object editor, the "factor of DataA" the ubertip names: a value above
+    /// 1 is a remaining-speed divisor, a value in (0,1] a remaining-speed fraction) recovering
+    /// linearly back to full speed over `adur`/`ahdu` after a `Prg4`/`Prg5` (`DataD`/`DataE`)
+    /// immobilize window - and `Prg3` (`DataC`) damages a **summoned** body. Sources:
+    /// `docs/engine-external-evidence.md` `engine-external:purge`.
+    ///
+    /// The port prices the strip, the hostile slow and its recovery window. A row whose `Prg3` is
+    /// non-zero refuses (the port classifies no body as summoned), which is every map row's shape of
+    /// the four it casts here: `A0MP`, `A05R`, `A05S`, `A0JS` all write `Prg3` 0 or leave it.
+    Purge,
+    /// FOUNDATION checkpoint 52: `AHbz` ("Archmage - Blizzard"), a **point** cast whose payload is
+    /// periodic area damage: `Hbz1` (`DataA`, "Amount Waves") waves of `Hbz2` (`DataB`, "Damage"),
+    /// bounded by `Hbz6` ("Max Wave Damage"), with `Hbz5` ("Damage over Time") and `Hbz4` ("Factor
+    /// Structure") as the other damage terms (Tasyen's `AbilityMetaData` field test, warcraft 3
+    /// v1.31.1, Hive pastebin b2769ab7: `Hbz1` Amount Waves, `Hbz2` Damage, `Hbz3` Amount Shards,
+    /// `Hbz4` Factor Structure, `Hbz5` Damage over Time, `Hbz6` Max Wave Damage, `useSpecific` exactly
+    /// `AHbz,ACbz,ANrf,ACrf`).
+    ///
+    /// The port prices the shape the map's own rows have: `A097` (`e099`) and `A0I9` both write
+    /// `Hbz1` 2 with `Hbz2` 0, `Hbz5` 0 and `Hbz6` 0 - two waves that deal nothing, no DoT, no cap -
+    /// so the cast answers true and changes no number. A row whose `Hbz2`/`Hbz5` is non-zero keeps
+    /// refusing: the wave *timing* (`acas` cast time plus the engine's own inter-wave interval) and
+    /// the bodies a `targs1` of `_` allows are not numbers this tree states. Sources:
+    /// `docs/engine-external-evidence.md` `engine-external:blizzard`.
+    Blizzard,
 }
 
 impl CastKind {
@@ -144,6 +172,8 @@ impl CastKind {
             "AUsl" => Some(Self::Sleep),
             "AHbn" => Some(Self::Banish),
             "Asds" => Some(Self::SelfDestruct),
+            "Aprg" => Some(Self::Purge),
+            "AHbz" => Some(Self::Blizzard),
             _ => None,
         }
     }
@@ -167,12 +197,14 @@ impl CastKind {
             Self::Sleep => "sleep",
             Self::Banish => "banish",
             Self::SelfDestruct => "selfdestruct",
+            Self::Purge => "purge",
+            Self::Blizzard => "blizzard",
         }
     }
 
     /// Whether the cast names a point (`IssuePointOrder*`), not a unit.
     pub fn is_point(self) -> bool {
-        matches!(self, Self::Inferno | Self::CarrionSwarm)
+        matches!(self, Self::Inferno | Self::CarrionSwarm | Self::Blizzard)
     }
     /// Whether the cast names **nothing** (`IssueImmediateOrder`): the payload is the area around
     /// the caster itself. FOUNDATION checkpoint 45.
@@ -215,7 +247,7 @@ impl CastKind {
             // FOUNDATION checkpoint 47: a sleep and a banish deal no damage at all - the sleep is a
             // stun and the banish is the ethereal state, both of which carry no number of their
             // own, so the column stays 0 and no arm reads it.
-            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno | Self::FaerieFire | Self::HowlOfTerror | Self::Roar | Self::Sleep | Self::Banish => 0,
+            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno | Self::FaerieFire | Self::HowlOfTerror | Self::Roar | Self::Sleep | Self::Banish | Self::Purge | Self::Blizzard => 0,
             // FOUNDATION checkpoint 48: the self-destruct's blast, `CDamageType.DEMOLITION`
             // (Warsmash `CAbilityKaboom`, common.j :2348).
             Self::SelfDestruct => super::DAMAGE_TYPE_DEMOLITION,
@@ -300,6 +332,19 @@ pub struct CastLevel {
     /// FOUNDATION checkpoint 48: `Dda4` (`ABILITY_RLF_PARTIAL_DAMAGE_AMOUNT`, :8281) - the amount
     /// between [`Self::full_radius`] and [`Self::partial_radius`]. 0 on every other base.
     pub partial_damage: f32,
+    /// FOUNDATION checkpoint 52: `Hbz2` (`DataB`, "Damage") - one wave of an
+    /// [`CastKind::Blizzard`]. 0 on every other base.
+    pub wave_damage: f32,
+    /// FOUNDATION checkpoint 52: `Hbz5` ("Damage over Time") - the blizzard's second damage term.
+    pub wave_dot: f32,
+    /// FOUNDATION checkpoint 52: `Hbz6` ("Max Wave Damage") - the cap a blizzard's wave damage
+    /// takes across the bodies it hits. 0 means the row names none.
+    pub max_wave_damage: f32,
+    /// FOUNDATION checkpoint 52: `Prg4` (`DataD`, "Unit Pause Duration") - the seconds an
+    /// [`CastKind::Purge`] locks a non-hero target's movement before the slow starts recovering
+    /// (`Prg5`/`DataE` is the hero window; a lane row and the stage are never heroes, so the
+    /// non-hero one is the only number read). 0 on every other base.
+    pub pause: f32,
     /// FOUNDATION checkpoint 48: `Sds1` (`ABILITY_RLF_BUILDING_DAMAGE_FACTOR_SDS1`, :8286) - the
     /// factor a self-destruct's damage takes on a building. 0 on every other base; a `Sds1` the row
     /// leaves unwritten is 0, and the cast arm refuses rather than pricing a building at nothing.
@@ -698,6 +743,11 @@ pub enum BuffKind {
     /// by every reader [`Self::Stun`] is read by (the lane walk, the army's own attack gate), and
     /// the wake rule is applied where the port lands damage on the body (`EpisodeState::note_hit`).
     Sleep,
+    /// FOUNDATION checkpoint 52: an `Aprg` row's **purge** - the initial movement reduction
+    /// (`initial`, a fraction of the body's speed) held as a full stop for `pause` seconds and then
+    /// recovering linearly to 0 over the rest of the buff's own window (`engine-external:purge`).
+    /// Read by the lane walk (movement), the one reader [`Self::Slow`] has.
+    Purge { initial: f32, pause: f32 },
     /// FOUNDATION checkpoint 47: an `AHbn` row's **ethereal** state - the movement-speed reduction
     /// `Hbn1`, no attack, and the `EtherealDamageBonus` table's multiplier on spells and magic
     /// (Warsmash `CUnitDefaultEtherealDamageModListener`). Read by the lane walk (movement), the
@@ -712,7 +762,7 @@ impl BuffKind {
     /// harm on the body it lands on, and the map's own `N3o` (:20994-:21014) does exactly this: it
     /// strips the body's negative buffs and then re-orders `berserk`.
     pub fn negative(self) -> bool {
-        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. } | Self::Armor { .. } | Self::Damage { .. } | Self::Sleep | Self::Ethereal { .. })
+        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. } | Self::Armor { .. } | Self::Damage { .. } | Self::Sleep | Self::Ethereal { .. } | Self::Purge { .. })
     }
 }
 
@@ -850,6 +900,10 @@ pub struct SpellLayer {
     /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
     /// (`MapData::spell_dummy_auras`): an enemy movement slow, by ability id.
     pub auras: BTreeMap<i32, AuraSpec>,
+    /// FOUNDATION checkpoint 52: the `AOae` rows whose only payload is an attack-speed gain on the
+    /// **carrier itself** (`MapData::spell_self_auras`, [`Caps::self_attack_aura`]): row -> `Oae2`
+    /// per level. A carrier's own swing interval is `ua1c / (1 + Σ Isx1) / (1 + Oae2)`.
+    pub self_auras: BTreeMap<i32, Vec<f32>>,
     /// FOUNDATION checkpoint 32: every unit type's collision size in game units
     /// (`MapData::spell_collisions`), the radius `IsUnitInRangeLoc` adds to its distance test.
     pub collisions: BTreeMap<i32, f32>,

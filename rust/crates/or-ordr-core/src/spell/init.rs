@@ -129,6 +129,7 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.orbs = tables.orbs;
         l.phoenix_fires = tables.phoenix_fires;
         l.auras = tables.auras;
+        l.self_auras = tables.self_auras;
         l.collisions = tables.collisions;
         l.speeds = tables.speeds;
         l.order_only_kits = tables.order_only_kits;
@@ -164,6 +165,9 @@ pub struct LayerTables {
     /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
     /// (`MapData::spell_dummy_auras`).
     pub auras: BTreeMap<i32, AuraSpec>,
+    /// FOUNDATION checkpoint 52: the `AOae` rows whose only payload is an attack-speed gain on the
+    /// carrier itself (`MapData::spell_self_auras`): row -> `Oae2` per level.
+    pub self_auras: BTreeMap<i32, Vec<f32>>,
     /// FOUNDATION checkpoint 32: every unit type's collision size (`MapData::spell_collisions`).
     pub collisions: BTreeMap<i32, f32>,
     /// FOUNDATION checkpoint 34: every unit type's movement speed (`MapData::spell_speeds`).
@@ -284,7 +288,7 @@ pub(crate) fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellL
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), bashes: BTreeMap::new(), orbs: BTreeMap::new(), phoenix_fires: BTreeMap::new(), auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), armed: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), bashes: BTreeMap::new(), orbs: BTreeMap::new(), phoenix_fires: BTreeMap::new(), auras: BTreeMap::new(), self_auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), armed: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,

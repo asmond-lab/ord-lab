@@ -2401,3 +2401,132 @@ that choice from a breadth-first sweep to an A* search in the grid's own metric 
 claiming anything about the engine. It is recorded here so a later batch does not mistake the port's
 metric for an engine citation: the engine's own route is still unmodelled, and §16 of
 `rust/notes/GATE_RESEARCH_20261117.md` keeps that residual.
+## Foundation checkpoint 52 (2026-11-17): the undefined rawcode, a lane row's own position, a self attack-speed aura, two bash rows, a marching dummy, and two spell payloads
+
+### engine-external:purge — `Aprg`, the dispel loop and the row's own slow
+
+* Source: **OpenWarcraft3 (corepunch/open-realm) "Purge" contract**, `games/warcraft-3/purge/`
+  (fetched 2026-11-17, HTTP 200):
+  "`CAbilityPurge` ... Casting strips every timed status from the target and deals `DataC` damage
+  when `target->owner` is set (summoned). The movement slow/pause is applied only to hostile
+  targets. A friendly cast still performs its dispel without adding `Bprg` or stopping movement."
+  Its authored-field table: `DataA` "Movement Update Frequency" (runtime: "the initial slow"), `DataC`
+  "Summoned Unit Damage", `DataD` "Unit Pause Duration", `DataE` "Hero Pause Duration", `Dur`/`HeroDur`
+  the buff lifetime, `BuffID` `Bprg` (an empty `BuffID` falls back to it). Its "DataA slow" section:
+  "Ubertip 'factor of DataA' means stock `DataA=5` starts at speed `1/5` ... `DataA <= 0` is a full
+  stop", and "reduction lerps from that initial value down to `0` over the remaining buff lifetime".
+* Field names, independently: Tasyen's `AbilityMetaData` field test on Warcraft III v1.31.1 (Hive
+  pastebin `b2769ab71109c3634b3115937deaa34a`, "TasAbilityField Test", 2021-12-28): `Prg1` "Move
+  Speed" (int), `Prg2` "Attack speed" (int), `Prg3` "Summoned Damage" (unreal), `Prg4` "Unit Pause",
+  `Prg5` "Hero Pause", `Prg6` "Mana lose", `useSpecific` `Aprg,ACpu,AIlp,AIpg`.
+* Map half: the four rows the handlers cast are `A0MP` (`Prg1` 6, `Prg3` 0, `Prg4`/`Prg5` 0.5,
+  `adur`/`ahdu` 2.25, `aran` 9999), `A10W` (`Prg1` 6, `Prg4`/`Prg5` 1.25, `adur` 3), `A05R`/`A05S`
+  (`Prg3` 0, `Prg4`/`Prg5` 0.3, `adur` 0.85) and `A0JS` (`Prg4`/`Prg5` 0.5, `adur` 1). Every one
+  writes `Prg3` 0 or leaves it, so no cast of this map damages a summoned body.
+* What the port does: `CastKind::Purge` strips every buff the port holds on the body (both
+  polarities, as the `UnitRemoveBuffs` arm already records them) and, on a **hostile** body only,
+  lands `BuffKind::Purge { initial, pause }` - a full stop for `Prg4` seconds, then `initial`
+  (1 - 1/Prg1 for a `Prg1` above 1, 1 - Prg1 for a value in (0,1], a full stop for `Prg1 <= 0`)
+  lerped to 0 over the rest of `adur`/`ahdu`. `EpisodeState::spell_move_slow` reads it beside the
+  `Aslo` slow. Residuals: the engine's **positive** buffs (a bloodlust, an aura) are not held by the
+  port as `Buff`s, so their strip is no number here - no body this map purges carries one; `Prg3`
+  damage to a summoned body refuses (the port classifies no body as summoned); and `Prg6` (mana
+  loss) is 0 on every row.
+
+### engine-external:blizzard — `AHbz`, and the row pair that deals nothing
+
+* Source: Tasyen's `AbilityMetaData` field test on Warcraft III v1.31.1 (Hive pastebin
+  `b2769ab71109c3634b3115937deaa34a`, 2021-12-28), `AHbz` rows: `Hbz1` "Amount Waves" (int), `Hbz2`
+  "Damage" (unreal), `Hbz3` "Amount Shards" (int), `Hbz4` "Factor Structure" (unreal), `Hbz5`
+  "Damage over Time" (unreal), `Hbz6` "Max Wave Damage" (unreal), `useSpecific` exactly
+  `AHbz,ACbz,ANrf,ACrf`. `acas` ("castTime", the sheet's own note is "(Blizzard = 1)") is the
+  ability's cast point, not an inter-wave interval.
+* Map half: the two rows the handlers place are `A097` (`Hbz1` 2, `Hbz2` 0, `Hbz6` 0, `aare` 500,
+  `acas` absent, no `atar`) and `A0I9` (the same with `aare` 500). Both are **two waves that deal
+  nothing**, with no DoT and no cap. `A03N` (`Hbz1` 2, `Hbz2` 4000, `Hbz6` 7,000,000, `aare` 800) is
+  the damaging shape and keeps refusing.
+* What the port does: `CastKind::Blizzard` answers a point cast whose level writes `Hbz2` 0,
+  `Hbz5` 0 and `Hbz6` 0 - the cast happens and no number moves - and refuses a row with any damage
+  term: neither the engine's inter-wave interval nor the bodies a base `targs1` of `_` allows is
+  stated by a registered source.
+
+### engine-external:undefined-create — `CreateUnit` of the empty rawcode
+
+* Source: Hive thread 236196 ("Unit Won't Be Created"), Spartipilo: "'du00' isn't any valid object,
+  so it returns null"; and the Troll-Brain `IsUnitTypeId` library (worldedit.free.fr forum, thread
+  76329), whose whole existence is the test `set u = CreateUnit(Player(13), unitid, 0., 0., 0.)` /
+  `if u != null then call RemoveUnit(u)`: an id no unit row names creates nothing and answers null.
+* Map half: `iJt` (:36708) calls `CreateUnit(Player(6),mv[SJt],...)`, where `SJt` is
+  `R2I(GetUnitDefaultAcquireRange(u))-2` (:36775). A body whose `uacq` is 0-2 yields a **negative**
+  index; a JASS array read below 0 answers element 0, and `G9o` (:13363) never writes `mv[0]`. Every
+  statement after the call (`SetUnitPathing`, `SetUnitLifePercentBJ`, `UnitAddAbility`,
+  `SetUnitAbilityLevel`, `H9F`) is the engine's own no-op on a null unit, and `iJt` returns early
+  for `CJt>=4`.
+* What the port does: `CreateUnit`/`CreateUnitAtLoc` with rawcode 0 answers `Value::Null` and makes
+  no VM unit, and `SetUnitPathing` of a null unit is the same no-op (a real unit's pathing flag stays
+  refused - the port models no collision for a script body and a lane row's walk is the lane model's).
+
+### engine-external:endurance-aura-self — the `AOae` row that reaches only its carrier
+
+* Rows: CASC `AbilityData.slk` `AOae` ("Chieftain - Endurance Aura") - `Oae1` "Movement Speed",
+  `Oae2` "Attack speed" (Tasyen's field test, `useSpecific` `AOae,AIae,SCae`). The map's `A1CU`
+  (carried by `h0CP`, `dEo` :38851) writes `Oae1` 0 on all six levels and `Oae2` 0.07 per level
+  (0.07 ... 0.42), `aare` **1** on every level, and `atar` "air,invulnerable,self,ground" - an
+  attack-speed aura that reaches nothing but the carrier itself.
+* What the port does: `MapData::spell_self_auras` admits an `AOae` row whose every level has
+  `Oae1` 0 and a positive `Oae2`, with an `atar` naming `self` and neither `friend`/`player`/
+  `allied`; the carrier's own swing interval (`Effect::ScriptAttack`) is
+  `ua1c / (1 + Σ Isx1) / (1 + Oae2)`, and a `UnitAddAbility`/`SetUnitAbilityLevel` of such a row on a
+  dummy is admitted at its own six-level ladder. The row is **not** an area aura: with `atar` naming
+  no ally, the port has no body but the carrier to price it on, which is why it is not in
+  `MapData::spell_dummy_auras`.
+
+### engine-external:bash (checkpoint 52 extension) — more than one row on one carrier
+
+* Source: Warsmash `generalPassives.json` registers a listener **per passive ability instance**
+  (`AHbh`/`AOcr`/`ANdb` share one entry, and Hive 350361's bash table lists the rows as separate
+  abilities), so a body carrying two bash rows rolls both on the same swing.
+* Map half: `h0BH` (`A13R` `Hbh1` 35 + `A13P` `Hbh3` 30,000), `h0BI` (`A13Q` + `A13O`) and `h07I`
+  (`A0RM` + `A0RQ`) all carry two. Checkpoint 50 refused them; checkpoint 52 carries the rows as a
+  list (`Effect::ScriptAttack.bashes`) and rolls each, each proc adding its own `1 + Hbh2`/`Hbh3`
+  and its own stun.
+
+### engine-external:dummy-march — `move` to a script dummy, charged on the clock
+
+* Source: common.j :15203-:15220's point-order natives name the order only; the walk itself is the
+  engine's own. Warsmash's `CBehaviorMove`/`CBehaviorMoveIntoRangeFor` (already registered for
+  `engine-external:cast-into-range`) are the reimplementation's statement that a unit given a point
+  moves toward it at its own speed until it arrives.
+* What the port does: `Caps::dummy_march` records `(from, to, speed, start)` on `VmState::marches`
+  when a handler orders a script dummy to `move`/`smart` at a point, and
+  `VmState::advance_marches` charges the straight line at the dummy's own speed - its
+  `SetUnitMoveSpeed` write (kept on `VmUnit::move_speed`) else its type's `umvs` - before each
+  timer call, so a later `GetUnitX`/`GetUnitY`/`IsUnitInRangeLoc` reads the marching position. A
+  dummy whose speed is 0 never arrives and keeps standing (which is what the map's `e0J8` at :7957
+  would be without its `SetUnitMoveSpeed(u,522)`). Residual: the engine's pathing search, the same
+  one the point cast records.
+
+### engine-external:lane-position — a lane row's `SetUnitX`/`SetUnitY`
+
+* Source: common.j :16905/:16920 - "This is a low level call and ignores all pathing" - the write is
+  an exact coordinate, whatever the body is. Warsmash's `CUnit.setPosition` is the same assignment.
+* Map half: `WMF` (:32054-:32057) is a per-tick **slide**: `SetUnitX(u,GetUnitX(u)+Hm[i])`,
+  `SetUnitY(u,GetUnitY(u)+Bm[i])`, `dm[i]=dm[i]+1` until `dm[i]>=lm[i]`, on a unit the machine
+  holds - and the three handlers whose timer reaches it (`H090`/`h02U`/`h021`) hold the **lane row**
+  they hit. The write is deliberately **off** the lane track.
+* What the port does: `Caps::lane_position` carries the row's track number **and** an across-track
+  offset (`EpisodeState::spell_offsets`, `EpisodeState::lane_point`); the presentation, a cast's
+  distance, an aura's coverage and a swung dummy's range all read the pair, so the script's own
+  `GetUnitX(u)+delta` arithmetic stays exact. `compat` goldens are unchanged (the episode's compat
+  path dispatches no spell handler). Residual: the engine's re-pathing from an off-track point -
+  the port keeps advancing the row along the track with the offset it was given.
+
+### engine-external:cast-into-range (checkpoint 52 extension) — a unit-target order past `aran`
+
+* Source: the same Warsmash `CAbstractRangedBehavior`/`CBehaviorMoveIntoRangeFor` pair checkpoint 49
+  registered; nothing in it distinguishes a point target from a unit target.
+* Map half: `h04V` (`hhou` child, no `umvs`, so the base building's 0) is ordered
+  `IssueTargetOrderById(CW[EJo],OrderId("purge"),OJo)` (:52781) at a body 10,009 units away from a
+  row whose `aran` is 9,999. A caster that cannot move never arrives, so the order stands and the
+  cast never happens - the checkpoint-49 reading, widened from the point cast to a unit target.
+  A **moving** caster still refuses: the port prices no walk-then-cast for a unit target.

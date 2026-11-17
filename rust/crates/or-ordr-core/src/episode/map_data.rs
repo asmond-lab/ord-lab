@@ -109,6 +109,13 @@ pub struct MapData {
     /// FOUNDATION checkpoint 31: the `AOae` rows that may sit on a script dummy as an aura
     /// (`spell_dummy_auras`): an enemy movement slow, by id.
     pub dummy_auras: BTreeMap<i32, crate::spell::AuraSpec>,
+    /// FOUNDATION checkpoint 52: the `AOae` rows whose only payload is an attack-speed gain on the
+    /// carrier itself (`spell_self_auras`): row -> `Oae2` per level.
+    pub self_auras: BTreeMap<i32, Vec<f32>>,
+    /// FOUNDATION checkpoint 52: every `war3map.w3a` row that is **stat-free** (`spell_noop_rows`):
+    /// a base `AId1` row whose every level writes `Idef` 0. A kit that carries one beside an active
+    /// is placed, the reading checkpoint 40 gave it in the order-only table.
+    pub noop_rows: BTreeSet<i32>,
     /// The map's own walk grid (`war3map.wpm` over the `war3map.w3e` origin, `crate::pathing`), or
     /// `None` when either member file cannot be read. Routed walks read it; a missing grid leaves
     /// every walk on the straight legs it had before, so a partial unpack still runs.
@@ -239,6 +246,9 @@ impl MapData {
         let orbs = spell_orbs(&abilities);
         let phoenix_fires = spell_phoenix_fires(&abilities);
         let dummy_auras = spell_dummy_auras(&abilities);
+        // FOUNDATION checkpoint 52: the self-only attack-speed aura rows a carrier's own swing reads.
+        let self_auras = spell_self_auras(&abilities);
+        let noop_rows = spell_noop_rows(&abilities);
         // FOUNDATION checkpoint 32: the order-only kit table needs the parent of each type, which
         // is the w3u entry's original rawcode (the same lookup `MapData::parent` does).
         let parent_of = |raw: &str| entry_index.get(raw).and_then(|index| entries.get(*index)).map(|entry| entry.original.clone());
@@ -255,7 +265,7 @@ impl MapData {
             let attacker = crate::unit::Attacker::from_entry(raw, &entries[index], &base, crate::unit::WeaponPolicy::ParentChain, &mut missing).ok()?;
             Some((attacker.dmg, attacker.dice, attacker.sides, attacker.cd, attacker.rng))
         };
-        let armed = spell_armed_dummies(&units, &abilities, &dummy_auras, &bashes, &orbs, &mut |raw: &str| weapon_of(raw), &|raw: &str| {
+        let armed = spell_armed_dummies(&units, &abilities, &dummy_auras, &self_auras, &bashes, &orbs, &mut |raw: &str| weapon_of(raw), &|raw: &str| {
             // The type's own `uacq`, else its parent's weapon row (`hrif` 600), the same chain
             // [`Self::spell_acquire_range`] reads once `self` exists.
             match units.get(raw).and_then(|f| f.get("uacq")) {
@@ -393,6 +403,8 @@ impl MapData {
             armed,
             order_only_rows,
             pathing: crate::pathing::PathGrid::load(unpack).ok(),
+            self_auras,
+            noop_rows,
         })
     }
 
@@ -595,6 +607,7 @@ impl MapData {
                 orbs: self.orbs.clone(),
                 phoenix_fires: self.phoenix_fires.clone(),
                 auras: self.dummy_auras.clone(),
+                self_auras: self.self_auras.clone(),
                 collisions: self.spell_collisions(),
                 speeds: self.spell_speeds(),
                 order_only_kits: self.spell_order_only_kits(),
@@ -640,6 +653,11 @@ impl MapData {
                     // starts. `e01C` (`A0FE`) is the census's type: a `ewsp` child with no weapon,
                     // `aare` 1,000, `acdn` 0.09 and `pxf1` 1,250.
                     a if self.phoenix_fires.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                    // FOUNDATION checkpoint 40/51: a **stat-free** `AId1` row is inert wherever it
+                    // sits (every level's `Idef` 0, the rest attachment art), so a cast kit that
+                    // carries one beside its active is placed - `e099` is `A097` (`AHbz`
+                    // Blizzard) plus `A0ZQ`, and checkpoint 52 prices `A097` as a cast.
+                    a if self.noop_rows.contains(&type_id(a)) => kit.push(type_id(a)),
                     _ => ok = false,
                 }
             }

@@ -114,7 +114,9 @@ impl RoundCombat {
         let lane_raw = map.round_unit(self.r).unwrap_or_default();
         for (index, row) in state.line.iter().enumerate() {
             let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
-            let (x, y) = pos_at(row.position);
+            // FOUNDATION checkpoint 52: the row's presented point, the track number plus any offset
+            // a script `SetUnitX`/`SetUnitY` wrote ([`EpisodeState::lane_point`]).
+            let (x, y) = state.lane_point(index);
             let mut abilities = BTreeMap::new();
             // `:8592-:8593` A901 = lane tag, `:57269`-stamped A11S, `:52245-:52247` A902 on the
             // boss, and the `LEt` stack.
@@ -320,7 +322,7 @@ impl RoundCombat {
                 // kept on the episode's clock (`run_script_attackers`), and the first swing is due
                 // at the order's own time - it lands on the next combat tick (<= dt later), the
                 // granularity checkpoint 31 recorded for a blast's HP change.
-                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range, bash, orb, ordered } => {
+                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range, bashes, orb, ordered } => {
                     let target_sid = match target {
                         Body::Lane(index) => state.line.get(index).map(|row| row.sid).unwrap_or(0),
                         _ => 0,
@@ -339,7 +341,7 @@ impl RoundCombat {
                         dmg,
                         dice,
                         sides,
-                        bash,
+                        bashes,
                         orb,
                         ordered,
                     });
@@ -441,6 +443,17 @@ impl RoundCombat {
                         unit.position = (f64::from(x), f64::from(y));
                     }
                 }
+                // FOUNDATION checkpoint 52: a lane row's position write is carried as the
+                // across-track offset from the row's own track point - the pair the presentation and
+                // every distance read use ([`EpisodeState::lane_point`]). The row keeps walking the
+                // track with the offset it was given; the engine's own re-pathing from an off-track
+                // point is this answer's residual.
+                Effect::Position { target: Body::Lane(index), key, x, y } => {
+                    if let Some(row) = state.line.get(index) {
+                        let p = pos_at(row.position);
+                        state.spell_offsets.insert(key, (f64::from(x) - p.0, f64::from(y) - p.1));
+                    }
+                }
                 // FOUNDATION checkpoint 24: the stage body's two ability writes are its own spawn
                 // function's (`Z7F` `:34051-:34052`), and the body is already presented with them
                 // (`spell_world`: `A904` 1, `A04Q` `story::rv_level`), so the write is answered and
@@ -477,6 +490,16 @@ impl RoundCombat {
                 }
                 // `UnitRemoveBuffs(u, false, true)`: the landed negative buffs go, a lane row's
                 // `A0VF` stun with them; a bolt still in flight lands afterwards.
+                // FOUNDATION checkpoint 52: a purge strips **both** polarities (the engine's dispel
+                // loop), so a `positive: true` strip drops the buffs whose polarity is the body's
+                // own good - the shape `UnitRemoveBuffs(u,true,false)` would ask for, which the
+                // port's own arm refuses because it holds no positive buff it can name.
+                Effect::Unbuff { target, key, positive: true, negative: false } => {
+                    if let Some(m) = state.spell_buffs.get_mut(&key) {
+                        m.retain(|_, b| !(!b.kind.negative() && b.from <= now));
+                    }
+                    let _ = target;
+                }
                 Effect::Unbuff { target, key, negative: true, .. } => {
                     if let Some(m) = state.spell_buffs.get_mut(&key) {
                         m.retain(|_, b| !(b.kind.negative() && b.from <= now));

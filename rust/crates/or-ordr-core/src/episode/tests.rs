@@ -1135,13 +1135,18 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // FOUNDATION checkpoint 48 adds the one of its two that starts a timer here - `h0C2` (`nLF`
     // :61694, the machine whose timer reads `BlzGetUnitArmor`) - for 125 of the 229; `h027` (`AWF`
     // :5973, the self-destruct) lands its blast inside the attack and runs no timer on this lane.
+    // FOUNDATION checkpoint 52 adds the nine of its twelve that start a timer here - `H08B`/`H08V`
+    // (the zero-damage blizzard), `H090`/`h02U`/`h021` (the lane row's own position write), `H096`/
+    // `H0BN` (the purge), `H0CO` (the `h0CP` armed dummy) and `h04B` (the marching dummy) - for 134
+    // of the 259; `h02V`, `h03C` and `h04J` land their purge inside the attack and run no timer on
+    // this lane.
     assert_eq!(
         with_timers,
         [
-            "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H092", "H094", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AE",
-            "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01X",
-            "h01Y", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043", "h046",
-            "h048", "h049", "h04A", "h04D", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V",
+            "H05N", "H08B", "H08E", "H08J", "H08V", "H08W", "H08X", "H08Y", "H090", "H092", "H094", "H095", "H096", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AE",
+            "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CO", "h012", "h01Q", "h01T", "h01X",
+            "h01Y", "h021", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02U", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043", "h046",
+            "h048", "h049", "h04A", "h04B", "h04D", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V",
             "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N",
             "h09Q", "h09R", "h09U", "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AF", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ",
             "h0BW", "h0C2", "h0C8", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
@@ -1195,16 +1200,24 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // beside it), `h05A` a `B071` -33% damage-dealt fraction from its `A0NM` bash machine, `h08M` a
     // `Bslo` 0.3 slow and `h0CC` a `B078` frost armour with a 0.5 slow - for 116 of the 247.
     // `h01Z` lands nothing on this lane: its `e01C` only carries the self-fired volley.
+    // FOUNDATION checkpoint 52 adds ten: `H08B`/`H08V` a `B031` frost armour from their zero-damage
+    // blizzard's own machine, `H090`/`h02U`/`h04B` an unnamed stun, and the purge's five casts the
+    // row's own `Bprg` movement hold (`H096`/`H0BN` beside a `Bslo` slow, `h02V`, `h03C` and
+    // `h04J`) - for 126 of the 259.
     assert_eq!(
         with_buffs,
         [
             ("H05N", stun.clone()),
+            ("H08B", "B031:FrostArmor { armor: 0.0 }".to_owned()),
             ("H08E", stun.clone()),
             ("H08J", stun.clone()),
+            ("H08V", "B031:FrostArmor { armor: 0.0 }".to_owned()),
             ("H08Z", stun.clone()),
+            ("H090", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.75, attack_speed: 0.0 }".to_owned()),
             ("H092", "\0\0\0\0:Stun,B042:FrostArmor { armor: 0.0 },Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
             ("H094", stun.clone()),
             ("H095", stun.clone()),
+            ("H096", "Bprg:Purge { initial: 0.8333333, pause: 1.25 },Bslo:Slow { move_speed: 0.4, attack_speed: 0.0 }".to_owned()),
             ("H097", stun.clone()),
             ("H098", stun.clone()),
             ("H09A", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
@@ -1225,6 +1238,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H0BE", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
             ("H0BK", "\0\0\0\0:Stun,B06C:Bloodlust { attack_speed: -2.25 }".to_owned()),
             ("H0BL", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
+            ("H0BN", "Bprg:Purge { initial: 0.8333333, pause: 1.25 },Bslo:Slow { move_speed: 0.4, attack_speed: 0.0 }".to_owned()),
             ("H0BO", "Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
             ("H0BT", stun.clone()),
             ("H0BX", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
@@ -1246,6 +1260,8 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h02N", "B01N:FrostArmor { armor: 0.0 },B01O:Bloodlust { attack_speed: 0.35 }".to_owned()),
             ("h02O", stun.clone()),
             ("h02S", stun.clone()),
+            ("h02U", stun.clone()),
+            ("h02V", "Bprg:Purge { initial: 0.8333333, pause: 0.5 }".to_owned()),
             ("h02W", stun.clone()),
             ("h02Z", stun.clone()),
             ("h030", stun.clone()),
@@ -1255,6 +1271,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h036", "B06Z:Damage { fraction: 0.3 }".to_owned()),
             ("h039", stun.clone()),
             ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
+            ("h03C", "Bprg:Purge { initial: 0.8, pause: 0.3 }".to_owned()),
             ("h03L", stun.clone()),
             ("h03O", stun.clone()),
             ("h03R", stun.clone()),
@@ -1268,10 +1285,12 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
             ("h049", "\0\0\0\0:Stun,B038:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04A", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.45, attack_speed: 0.0 }".to_owned()),
+            ("h04B", stun.clone()),
             ("h04C", "B064:Bloodlust { attack_speed: 0.45 }".to_owned()),
             ("h04D", "\0\0\0\0:Stun,B03E:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
+            ("h04J", "Bprg:Purge { initial: 0.8, pause: 0.5 }".to_owned()),
             ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
             ("h057", "\0\0\0\0:Stun,B03P:FrostArmor { armor: 0.0 }".to_owned()),
             ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
@@ -2206,7 +2225,7 @@ fn a_script_dummy_swings_on_the_lane_at_its_weapon_interval() {
         dmg: armed.dmg,
         dice: armed.dice,
         sides: armed.sides,
-                bash: None,
+                bashes: Vec::new(),
             orb: None,
             ordered: true,
         });
@@ -2381,7 +2400,7 @@ fn a_bash_proc_stuns_the_row_the_script_dummy_hits() {
         dmg: armed.dmg,
         dice: armed.dice,
         sides: armed.sides,
-        bash: Some(BashSpec { chance: 50.0, multiplier: 0.0, bonus: 0.0, duration: 0.5, hero_duration: 0.5 }),
+        bashes: vec![BashSpec { chance: 50.0, multiplier: 0.0, bonus: 0.0, duration: 0.5, hero_duration: 0.5 }],
             orb: None,
             ordered: true,
     });
@@ -2431,7 +2450,7 @@ fn an_orb_row_leaves_its_armour_penalty_only_on_an_ordered_swing() {
             dmg: armed.dmg,
             dice: armed.dice,
             sides: armed.sides,
-            bash: None,
+            bashes: Vec::new(),
             orb: Some(orb),
             ordered,
         });

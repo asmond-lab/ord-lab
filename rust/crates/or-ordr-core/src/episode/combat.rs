@@ -439,7 +439,9 @@ impl RoundCombat {
                             break;
                         };
                         let row = &state.line[index];
-                        let p = pos_at(row.position);
+                        // FOUNDATION checkpoint 52: the row's presented point (its track number plus
+                        // any offset a script position write left on it).
+                        let p = state.lane_point(index);
                         let distance = dist((channel.x, channel.y), p);
                         if distance > channel.range {
                             // Out of range: the swing waits, the dummy does not chase.
@@ -483,7 +485,7 @@ impl RoundCombat {
                         // swing. The engine's pre-damage listener draws `[0,100)` against `Hbh1`
                         // and, on a proc, scales the swing by `1 + Hbh2`, adds `Hbh3` and stuns the
                         // body it hit for `adur`/`ahdu` (`engine-external:bash`).
-                        if let Some(proc_) = channel.bash {
+                        for proc_ in channel.bashes.clone() {
                             if state.rng.random() * 100.0 < f64::from(proc_.chance) {
                                 if proc_.bonus != 0.0 || proc_.multiplier != 0.0 {
                                     let extra = amount * f64::from(proc_.multiplier) + f64::from(proc_.bonus);
