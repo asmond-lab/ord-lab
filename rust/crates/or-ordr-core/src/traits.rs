@@ -295,6 +295,18 @@ pub struct ProcSkill {
     pub damage_type: Option<String>,
     /// Same, for the AoE action damage.
     pub secondary_type: Option<String>,
+    /// Literal `ATTACK_TYPE_*` the row's own call site pays the primary hit with; `None` keeps the
+    /// pre-checkpoint-59 reading (no attack-type factor). A JASS attack type, so
+    /// `ATTACK_TYPE_NORMAL` is the object editor's `spells` column
+    /// ([`crate::misc::AttackKind::from_jass`]).
+    #[serde(default)]
+    pub attack: Option<String>,
+    /// Same, for the AoE action damage.
+    #[serde(default)]
+    pub secondary_attack: Option<String>,
+    /// Same, for the unscaled point hit `flat` adds and for the `boss_pct` extra.
+    #[serde(default)]
+    pub flat_attack: Option<String>,
     /// Fraction of the target's current health added as boss-only bonus damage (`h0CK` `Vqt`
     /// `:31653`). Field default keeps every trait proc at zero.
     #[serde(default)]
@@ -317,6 +329,9 @@ impl ProcSkill {
             roll_once: false,
             damage_type: None,
             secondary_type: None,
+            attack: None,
+            secondary_attack: None,
+            flat_attack: None,
             boss_pct: 0.0,
         }
     }

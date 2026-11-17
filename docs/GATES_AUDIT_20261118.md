@@ -5,7 +5,9 @@ written (at `64269bd`, replay-probe #58 on top of the spell layer's CP55 #57) th
 three families - `advance`, `story_portal`, `trait` - and `EXPECTED_OFF_GAPS` pinned exactly those.
 **Checkpoint 57 (2026-11-18) closed `story_portal`'s second item and promoted that family to
 `EngineApprox` (§2.4). Checkpoint 58 (2026-11-18) did the same for `trait` (§3.4), so the refusing
-set is now one family - `advance` - and the census is 65 / 38 Full / 4 Partial / 21 EngineApprox / 2
+set was then one family - `advance` - and the census 65 / 38 Full / 4 Partial / 21 EngineApprox / 2
+Alias. Checkpoint 59 (2026-11-18) closed `advance` itself (§5): `EXPECTED_OFF_GAPS` is empty, the Off
+gate admits all six difficulties, and the census is 65 / 38 Full / 3 Partial / 22 EngineApprox / 2
 Alias. §2 and §3 as written below are the checkpoint-56/57 readings that produced the items; each
 subsection's own checkpoint-58 record says where its item went.**
 This document reads every item those three entries carry, one by one, and sorts each into one of
@@ -342,4 +344,117 @@ move one of them to `EngineApprox`. Checkpoint 57 closed `story_portal` (§2.4) 
 were the only **A** left in it. Checkpoint 58 closed `trait` (§3.4) - the hero pool was its only
 **A**, and the other three items were measured into registered engine-runtime sentences. Closing
 `advance` is a different road: object data (the 72 attack types, `DestructableData.slk`), the engine's
-own finder, and now the lane model's own row regeneration (§1.3).
+own finder, and now the lane model's own row regeneration (§1.3). Checkpoint 59 (§5) walked it: the
+regeneration is charged, the 72 attack types read from their own call sites, the destructable item
+dissolved, and one engine sentence is left.
+
+## 5. Checkpoint 59 (2026-11-18): `advance` - two items implemented, one dissolved, one sentence left
+
+`advance` stood on two items at checkpoint 58: a map-data item (the 72 `SKILL_ROWS` attack types and
+the destructables' missing `bdty`) and the engine's own finder and path inside the new `lane_acquire`
+step. Checkpoint 58 had also measured a third thing that belongs to this family - a lane row's own
+regeneration rate, which the lane model never charged. Each ended in a different pile.
+
+### 5.1 The lane model's missing regeneration - **A**, implemented
+
+| check | result |
+|---|---|
+| the raws the lane spawns | 68 distinct, over 65 rounds x 6 difficulties (`tests/diagnostic/diag_lane_row_terms.rs`) |
+| those with a nonzero own rate | **4**, all bosses: `o001` 50,000/s on 12,297,000, `o026` 45,000/s on 13,582,115, `o02B` 50,000/s on 13,595,000, `o02C` 50,000/s on 12,750,000 |
+| what the code did | nothing: `row.hp` only ever fell (`episode/combat.rs`, `env/events.rs`), and `spell_life`'s rate was read only by the spell layer's aura term |
+
+The field's own sentence is the rule: the World Editor reference says "Defines the number of hit
+points the unit/building/hero will regenerate per second", and `uhrt` names the condition (the port
+charges `always` and refuses `night`/`blight`, as `MapData::spell_life` already did). What was built
+(`or-ordr-core`, `autonomous` only): `LaneRow::regen` carries the spawn's rate (`MapData::spell_life`
+at the round spawn, and `buy_mission` reads the same row for a 미션 boss), `RoundCombat::tick` credits
+`regen * dt` once a tick capped at the spawn pool. The map's line upgrades add a hit-point percentage
+(`rhpo`), which scales the pool and not the rate. `compat` keeps 0 on every row, so the frozen golden
+replay is bit-identical. Pinned by
+`episode::tests::a_lane_row_regenerates_at_its_own_rate_on_the_round_tick` (the four rows, one tick's
+credit, the cap) and `episode::tests::the_compat_profile_charges_no_lane_regeneration`.
+
+### 5.2 The 72 `SKILL_ROWS` attack types - **A**, implemented
+
+The item said the rows "carry only their `DAMAGE_TYPE_*` and no `ATTACK_TYPE_*`, because the damage
+is often an expression and where a literal does match several call sites disagree on the type". The
+first half is what the extractor did (`ordr/skills_extract.py`, git `7900ee7`: it read argument 2 for
+the amount and argument 6 for the damage type, and argument 5 - the attack type - only for its
+legacy `spell` flag); the second half is measured wrong. The two arguments sit next to each other at
+every site (`aVo` :4479, `IHo` :5325), and an expression amount does not hide its attack type, which
+is a literal on the same line. Re-read across all 72 rows:
+
+| type | rows | which |
+|---|---|---|
+| `ATTACK_TYPE_NORMAL` (the object editor's `spells` column) | **60** | every row not listed below |
+| `ATTACK_TYPE_CHAOS` | **10** | `H09D`, `H0BL`, `H0BO`, `h028`, `h031`, `h03M`, `h04A`, `h05C`, `h05W`, `h06X` |
+| `ATTACK_TYPE_SIEGE` | **2** | `h02K`'s primary, `h01Q`'s AoE action damage |
+
+Where several sites pay the same amount they agree on the type; the four rows whose number is the
+map author's tooltip (`H090`, `H096`, `H09H`, `H0B4`) and the four that are the trait table's
+tooltip rows (`h04A`, `h04G`, `h04Q`, `h0CJ`) are cited at the site that pays the same effect, tied
+by the row's own amount, radius and chance. `h01Y`'s primary is the stored roll
+`I2R(LoadInteger(RR,0,as*$1f4+2))` at `qZo` :66042 (no literal of its amount exists anywhere);
+`h0CK` pays 177777 `ATTACK_TYPE_NORMAL` at `Vqt` :31648 with its 2.5 %-of-life boss extra in
+`ATTACK_TYPE_CHAOS` at :31656. `h05C`'s row is the hand-written `SCRIPT_PROCS` entry, whose own note
+names both sites: 850,000 CHAOS at :76936 and the flat 250,000 NORMAL at :76935.
+
+What was built: `ProcRow::attack` / `secondary_attack` / `flat_attack` hold each row's constant and
+`SKILL_ATTACK_CITES` holds the line that pays it with which slot; `MapData::type_multiplier_kind`
+turns the constant into the map's attack x defence column for **each body the proc lands on** (a
+lane's AoE proc reads one factor per row), and `proc_combat_damage_typed`/`proc_amount_typed` apply
+it. `compat` keeps 1.0, so its arithmetic is the frozen one. The constant is a **JASS** attack type,
+so `ATTACK_TYPE_NORMAL` is the `spells` column and `ATTACK_TYPE_MELEE` is the object editor's
+`normal` (`AttackKind::from_jass`, `engine-external:ability-damage-type`); the A0II rider's site
+(`CPF` :8190, also `ATTACK_TYPE_NORMAL`) used to take the melee row and now reads `spells`, which is
+the same correction this audit applied to all 72 rows. Pinned by
+`episode::tests::the_skill_rows_attack_types_are_their_call_sites` (72 primary cites + 23 secondary +
+`h05C`'s flat + `h0CK`'s boss extra, each checked against the script line it names) and
+`episode::tests::a_proc_rows_attack_type_multiplies_the_lane_defence_row`.
+
+### 5.3 The destructables' `bdty` - **C**, and its premise was wrong
+
+The item said the destructables' defence type "lives in `Units/DestructableData.slk`, which the tree
+does not ship". Measured:
+
+* `war3map.w3b` writes no `bdty` for `B004`/`B005`/`B008`, and all three are custom rows over one
+  base, `ZTsg` (this port's own container parser).
+* The CASC mirror this tree already registers for `AbilityData.slk`/`UnitWeapons.slk` **does** carry
+  `DestructableData.slk` (`theQuazz/wc3-devkit@d1d0ba87`, fetched 2026-11-18, HTTP 200): its
+  `armor` column over 247 rows carries exactly two values, Wood 97 / Stone 150 - and `ZTsg` is
+  Stone. Those are not the eight `DEFENSE_TYPE_*` words the damage table is keyed by.
+* Eric's Warcraft III damage tutorial (the classic wc3c-era measurement) says of exactly this field:
+  "This parameter can be set to one of five settings - Ethereal; Flesh; Metal; Stone; or Wood. It
+  does not appear, however, that this setting has any affect whatsoever on the amount of damage
+  suffered during an attack. The only difference appears to be the sound set used when the unit is
+  attacked."
+
+So the field the item named is the **impact sound set**, not a defence type: a destructable has no
+`DEFENSE_TYPE_*` column at all, and no registered source states a damage table for one. The port's
+1.0 factor is the engine's answer, not a missing number. Registered as
+`engine-external:destructable-armor`.
+
+### 5.4 What is left: one engine sentence
+
+The finder and the path inside `lane_acquire` stay engine-side: the engine takes the **first**
+candidate its world enumeration yields (`AutoAttackTargetFinderEnum`, "it never compares distances,
+so \"nearest\" is not the engine's rule"), walks it over its own search with collision, crowding and
+repatch (the `move_stop` residual, `engine-external:w3x-format-wpm`), and retargets on its own
+cadence; the port takes the nearest row and walks it in a straight line every tick. Registered as
+`engine-external:lane-acquire-finder` and kept as the family's one remaining sentence.
+
+**Verdict.** `advance`: `Fidelity::Partial` -> `Fidelity::EngineApprox` on that one registered
+sentence. `EXPECTED_OFF_GAPS`: `["advance"]` -> `[]`, at all six difficulties, in both the Rust
+catalog and the learn-side mirror (`curriculum::HONEST_OFF_GAPS`), so `require_eval_ready` now admits
+every difficulty and the census is 65 / 38 Full / 3 Partial / 22 EngineApprox / 2 Alias (33
+registered engine-external entries). The compat profile reads none of this batch's numbers, so the
+golden replay is bit-identical.
+
+### 5.5 Verification
+
+| command | result |
+|---|---|
+| `cargo test --release -p or-ordr-core --lib` (the 272 x 400 pin needs release on this host) | 466 passed, 0 failed, 37 ignored |
+| `cargo test --release -p or-ordr-core --test scenarios` | 305 passed, 0 failed |
+| `cargo test -p or-ordr-learn` | 165 lib + 1 + 11 + 26 + 14 passed, 0 failed |
+| `cargo test -p or-ordr-core --lib audit::` | 19 passed |

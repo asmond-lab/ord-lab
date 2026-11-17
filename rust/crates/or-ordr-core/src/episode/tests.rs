@@ -744,6 +744,7 @@ fn a_stunned_unit_skips_its_attack_until_the_stun_expires() {
         a04m: 0,
         a11y: Default::default(),
         max_hp: 0.0,
+        regen: 0.0,
         sid: 0,
     });
     let mut combat = RoundCombat::new(&mut state);
@@ -790,6 +791,7 @@ fn a_non_stunned_unit_is_unaffected() {
         a04m: 0,
         a11y: Default::default(),
         max_hp: 0.0,
+        regen: 0.0,
         sid: 0,
     });
     let mut combat = RoundCombat::new(&mut state);
@@ -843,6 +845,7 @@ fn boss_surviving_its_round_ends_the_run() {
         a04m: 0,
         a11y: Default::default(),
         max_hp: 0.0,
+        regen: 0.0,
         sid: 0,
     });
     combat.loop_done = true;
@@ -966,6 +969,7 @@ fn lane_at(state: &mut EpisodeState, position: f64) {
         a04m: 0,
         a11y: Default::default(),
         max_hp: 0.0,
+        regen: 0.0,
         sid: 0,
     });
 }
@@ -1956,6 +1960,7 @@ fn moving_lane_at(state: &mut EpisodeState, position: f64, speed: i64) {
         a04m: 0,
         a11y: Default::default(),
         max_hp: 0.0,
+        regen: 0.0,
         sid: 0,
     });
 }
@@ -4091,4 +4096,205 @@ fn an_orb_adds_its_bonus_to_every_swing() {
         "the stage took {dealt}, the orb prices {expected}"
     );
     assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// Checkpoint 59: a lane row's own `uhpr`/`uhrt` regeneration is charged on the round tick.
+///
+/// The lane model had no regeneration term at all - `row.hp` only ever fell - so a boss that
+/// survived a tick healed nothing while the engine credits its rate every frame. Four of the 68
+/// raws the lane spawns carry a nonzero rate (`tests/diagnostic/diag_lane_row_terms.rs`); the table
+/// below is that measurement, read back through the map's own `war3map.w3u` rows.
+#[test]
+fn a_lane_row_regenerates_at_its_own_rate_on_the_round_tick() {
+    let map = map();
+    let mut raws: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for round in 1..=65u32 {
+        for difficulty in Difficulty::ALL {
+            for (raw, _, _, _) in map.round_spawn_units(round, difficulty).unwrap_or_default() {
+                raws.insert(raw);
+            }
+        }
+    }
+    assert_eq!(raws.len(), 68, "the distinct raws the lane spawns");
+    let regen_rows: Vec<(String, f64)> = raws
+        .iter()
+        .filter_map(|raw| map.spell_life(raw).map(|(_, regen)| (raw.clone(), regen)))
+        .filter(|(_, regen)| *regen > 0.0)
+        .collect();
+    assert_eq!(
+        regen_rows,
+        vec![
+            ("o001".to_owned(), 50_000.0),
+            ("o026".to_owned(), 45_000.0),
+            ("o02B".to_owned(), 50_000.0),
+            ("o02C".to_owned(), 50_000.0),
+        ],
+        "the map's four regenerating lane rows, read from `uhpr`/`uhrt`"
+    );
+    let (boss_raw, rate) = regen_rows[0].clone();
+    let round = (1..=65u32)
+        .find(|round| {
+            map.round_spawn_units(*round, Difficulty::Easy)
+                .unwrap_or_default()
+                .iter()
+                .any(|(raw, _, _, _)| *raw == boss_raw)
+        })
+        .expect("the round that spawns it");
+    let mut state = map_rule_state(Difficulty::Easy);
+    // `map_rule_state` keeps Golden's `compat` profile; the regeneration is autonomous-only.
+    state.config.profile = "autonomous".to_owned();
+    state.round = round;
+    state.army.units.clear();
+    let mut combat = RoundCombat::new(&mut state);
+    let dt = combat.dt;
+    while state.line.is_empty() {
+        combat.tick(&mut state);
+    }
+    let index = state
+        .line
+        .iter()
+        .position(|row| row.boss_raw.as_deref() == Some(boss_raw.as_str()))
+        .or_else(|| {
+            // A wave body carries no `boss_raw`; the row is still the round's own unit.
+            state
+                .line
+                .iter()
+                .position(|_| true)
+                .filter(|_| map.round_unit(round).ok().as_deref() == Some(boss_raw.as_str()))
+        })
+        .expect("the row spawned");
+    let pool = state.line[index].hp;
+    assert_eq!(state.line[index].max_hp, pool, "the spawn pool is the cap");
+    assert_eq!(state.line[index].regen, rate);
+    assert_eq!(
+        map.spawn_row(&boss_raw, Difficulty::Easy).map(|(_, hp, _, _)| hp),
+        Ok(pool),
+        "the spawn pool is the type's `uhpm` with the rung's line upgrades applied, and the rate \
+         itself is unscaled: the map's hp upgrade adds a hit-point percentage (`rhpo`), not a \
+         regeneration term"
+    );
+    // A hit the row survives is healed back at its own rate for one tick.
+    state.line[index].hp = pool - 1_000_000.0;
+    let before = state.line[index].hp;
+    combat.tick(&mut state);
+    let healed = state.line[index].hp - before;
+    assert!(
+        (healed - rate * dt).abs() < 1e-6,
+        "one {dt} s tick credits {rate}/s, got {healed}"
+    );
+    // The rate caps at the spawn pool and never overfills it.
+    state.line[index].hp = pool - rate * dt / 2.0;
+    combat.tick(&mut state);
+    assert_eq!(state.line[index].hp, pool, "regeneration stops at `max_hp`");
+}
+
+/// The other half of the same change: `compat` keeps a rate of 0 on every row, so the frozen
+/// golden replay cannot move.
+#[test]
+fn the_compat_profile_charges_no_lane_regeneration() {
+    let mut state = map_rule_state(Difficulty::Easy);
+    state.round = 10;
+    let mut combat = RoundCombat::new(&mut state);
+    let mut ticks = 0;
+    while state.line.is_empty() && ticks < 100 {
+        combat.tick(&mut state);
+        ticks += 1;
+    }
+    assert_eq!(state.line.len(), 1, "the round's first body spawned");
+    assert_eq!(state.line[0].regen, 0.0, "compat reads no `uhpr`");
+}
+
+/// Checkpoint 59: every one of the 72 `SKILL_ROWS` proc rows records the `ATTACK_TYPE_*` its own
+/// call site pays it with, and the cited line in `war3map-recovered.j` really carries that
+/// constant.
+///
+/// The extractor that built the table read the damage argument but never the attack-type argument,
+/// so the gate carried "the 72 rows carry no `ATTACK_TYPE_*`" for three checkpoints. The two
+/// arguments sit next to each other at every site: `aVo(unit, target, amount, lo, hi, attack,
+/// damage)` (:4479) and `UnitDamagePointLoc(who, delay, radius, loc, amount, attack, damage)`
+/// through `IHo` (:5325). Pinning the lines (not just the table) is what keeps the row's number and
+/// its type tied to the same site.
+#[test]
+fn the_skill_rows_attack_types_are_their_call_sites() {
+    use crate::misc::AttackKind;
+    let script = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../waves/ordr-2331-rules/unpack")
+            .join(crate::unpack::SCRIPT_FILE),
+    )
+    .expect("the recovered script");
+    let lines: Vec<&str> = script.lines().collect();
+    let map = map();
+    // Every row of the table states a type, and that type is a JASS attack type the engine knows.
+    let mut seen = std::collections::BTreeSet::new();
+    for (unit, row) in crate::episode::data::SKILL_ROWS {
+        let attack = row.attack.expect(unit);
+        assert!(
+            AttackKind::from_jass(attack).is_some(),
+            "{unit}: {attack} is not an ATTACK_TYPE_* constant"
+        );
+        assert!(
+            map.skills[*unit].attack.as_deref() == Some(attack),
+            "{unit}: the table and the catalog disagree"
+        );
+        seen.insert(unit);
+    }
+    assert_eq!(seen.len(), 72, "all 72 proc rows");
+    for (unit, line, attack, kind) in crate::episode::data::SKILL_ATTACK_CITES {
+        let text = lines
+            .get(*line as usize - 1)
+            .unwrap_or_else(|| panic!("{unit}: line {line} is past the end of the script"));
+        assert!(
+            text.contains(attack),
+            "{unit} ({kind}) cites line {line}, which does not carry {attack}: {text}"
+        );
+        assert!(
+            text.trim_start().starts_with("call ")
+                || text.contains("aVo(")
+                || text.contains("IHo(")
+                || text.contains("UnitDamagePoint"),
+            "{unit} ({kind}) cites line {line}, which is not a damage call: {text}"
+        );
+    }
+}
+
+/// The attack type reaches the number. The deciding piece is the constant mapping: a JASS
+/// `ATTACK_TYPE_NORMAL` is the object editor's `spells` column and `ATTACK_TYPE_MELEE` is its
+/// `normal` (`engine-external:ability-damage-type`), and the map's own `DamageBonus*` rows separate
+/// the two often enough that the factor is a number, not a label.
+#[test]
+fn a_proc_rows_attack_type_multiplies_the_lane_defence_row() {
+    use crate::misc::AttackKind;
+    let map = map();
+    assert_eq!(
+        AttackKind::from_jass("ATTACK_TYPE_NORMAL"),
+        Some(AttackKind::Spells),
+        "`ATTACK_TYPE_NORMAL` is `CAttackType.SPELLS`, not the melee row"
+    );
+    assert_eq!(
+        AttackKind::from_jass("ATTACK_TYPE_MELEE"),
+        Some(AttackKind::Normal),
+        "the object editor's `normal` is `ATTACK_TYPE_MELEE`"
+    );
+    // `H09D` pays its 400,000 with ATTACK_TYPE_CHAOS; `H097`'s 2,250,000 is ATTACK_TYPE_NORMAL
+    // (`spells`), and the two calls are the rows' own (:37142 and :13847).
+    assert_eq!(map.skills["H09D"].attack.as_deref(), Some("ATTACK_TYPE_CHAOS"));
+    assert_eq!(map.skills["H097"].attack.as_deref(), Some("ATTACK_TYPE_NORMAL"));
+    // `n002` (alabasta) is `fort`: the map's `DamageBonusSpells` column is 0.90 there while
+    // `DamageBonusChaos` is 1.00, so the two rows' own attack types price differently on one body.
+    let spells = map.type_multiplier_kind(AttackKind::from_jass("ATTACK_TYPE_NORMAL"), "n002");
+    let chaos = map.type_multiplier_kind(AttackKind::from_jass("ATTACK_TYPE_CHAOS"), "n002");
+    assert_eq!(spells, 0.90, "DamageBonusSpells' fortified column");
+    assert_eq!(chaos, 1.0, "DamageBonusChaos' fortified column");
+    assert_ne!(spells, chaos, "the factor is a number, not a label");
+    // The lane row's own defence type resolves, which is what the per-row factor needs.
+    for round in 1..=65u32 {
+        let Ok(raw) = map.round_unit(round) else {
+            continue;
+        };
+        assert!(
+            map.defense_kind(&raw).is_some(),
+            "round {round}'s {raw} has no defence type, so no factor could be read"
+        );
+    }
 }

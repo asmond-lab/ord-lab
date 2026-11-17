@@ -254,6 +254,7 @@ fn the_a07t_nuke_clears_lane_rows_inside_625_and_spares_the_rest() {
             a04m: 0,
             a11y: Default::default(),
             max_hp: 0.0,
+            regen: 0.0,
             sid: 0,
         });
     }

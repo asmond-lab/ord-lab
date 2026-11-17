@@ -1245,6 +1245,15 @@ impl EpisodeState {
             a04m: 0,
             a11y: Default::default(),
             max_hp: hp,
+            // Checkpoint 59: the same own rate the lane's own spawn path reads.
+            regen: if self.config.profile == "autonomous" {
+                self.map
+                    .spell_life(mission.boss)
+                    .map(|(_, regen)| regen)
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            },
             sid,
         });
         self.mission_restock_at
