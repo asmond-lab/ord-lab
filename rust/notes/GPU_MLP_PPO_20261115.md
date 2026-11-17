@@ -127,6 +127,58 @@ cargo run -p or-ordr-cli -- eval-mlp --policy mlp-easy.json --difficulty easy \
 The eval log's `kind` values are `mlp-episode` / `mlp-summary`, so `or-ordr-cli status` (which reads
 `kind: "summary"`) can never mistake it for a linear-lane log.
 
+## The round clock under `argmax`
+
+Measured on RTX 3080 Ti run `#44072617381`: the sampled rollouts played to round 19-25, while all
+20 `eval-mlp --selection argmax` episodes ended at `rounds: 1, steps: 1200, truncated: true`. Nothing
+was broken about the checkpoint — the eval was measuring a policy that never played a round.
+
+The cause is the same one the linear lane already proved and fixed. Only `advance` plays a round
+(`episode.rs:4445`); the map's round timer runs on its own clock (`:28071`/`:28079`
+`TimerStart(Kk,.5,true,SH)`, `l0o` `:58286`). A deterministic policy that keeps choosing a legal but
+non-advancing action therefore parks the episode: the same state yields the same action forever.
+The legal list is also priority-ordered with `noop` first (`linear.rs` `prioritize`), so a
+strict-greater argmax over an all-tied policy picks `noop` every step.
+
+Two pieces of `or-ordr-learn/src/reinforce.rs`'s argmax contract are mirrored here, unchanged:
+
+- **Tie order.** `policies::argmax_with_priority` breaks an exact tie toward `advance`, then `fuse`,
+  then the token's own name (`reinforce.rs` `tie_rank`). A strictly higher logit always wins, so this
+  only orders candidates the policy cannot tell apart.
+- **Per-round decision budget.** `ppo::RepeatWatch` counts decisions inside one round; spending
+  `MAX_SAME_ROUND = 400` of them (the linear lane's number: a round's combat plus its shop phase
+  fits well inside it) plays the round with a forced `advance` and rearms for the next round. The
+  step is a real step of the run, counted in `steps`, and it says so: `StepSample::forced`, the eval
+  row's `forced_advances`, and one flag per action in `forced`.
+
+A forced step is not a policy decision, and the log keeps the two apart:
+
+- it carries no policy measurement (`log_prob`/`value` are 0) and is never usable for training;
+- `train-mlp --dump-actions` marks it `false` in `labels`, the same masking the replay bridge uses
+  for its filler, so a BC warm start does not imitate the clock;
+- `eval-mlp` prints the count (`N round(s) played by the clock, not the policy`) and the summary row
+  totals it, because "the policy played badly" and "the policy never played" are different readings.
+
+**Sampled rollouts are not guarded, on purpose.** Exploration is what leaves a round under a
+stochastic policy, and inserting a step the behaviour policy did not take would give PPO a
+log-probability it never measured. A sampled episode that does stall stays truncated, and a
+truncated episode trains on nothing (`train_with` skips it). The invariant is asserted in the tests:
+`forced_advances == 0` for every training update.
+
+## Timing per update
+
+`train-mlp` prints `rollout_s`, `train_s` and `elapsed_s` on every update line, measured with
+`Instant` inside `train_with`, so the split is exact rather than inferred from a tee'd log on a
+machine whose shell records no clock:
+
+```text
+rollout_s   the CPU rollouts of this update (the simulator's own cost)
+train_s     the minibatch forward/backward passes (the device half)
+elapsed_s   from the update's first statement to its log line
+```
+
+`tests` (`ppo::tests::every_update_reports_its_own_seconds`) pin `rollout_s + train_s <= elapsed_s`.
+
 ## Cost note
 
 `burn` is the one dependency outside the workspace's usual pin list. It is pinned exactly
