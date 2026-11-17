@@ -2530,3 +2530,425 @@ metric for an engine citation: the engine's own route is still unmodelled, and �
   row whose `aran` is 9,999. A caster that cannot move never arrives, so the order stands and the
   cast never happens - the checkpoint-49 reading, widened from the point cast to a unit target.
   A **moving** caster still refuses: the port prices no walk-then-cast for a unit target.
+
+## Step CP55 (research draft, 2026-11-17 KST): the thirteen walls checkpoint 52 left, source by source
+
+This is the **research half** of checkpoint 55: no dispatch answer changes here, and no
+`or-ordr-core` file is touched. It takes the thirteen walls `rust/notes/GATE_RESEARCH_20261117.md`
+§17.3 lists (`stampede` 3, `clusterrockets` 2, `silence` 1, a damaging `blizzard` 1,
+`UnitAddAbility` 4, `h040`'s `MultiboardGetItem` 1, `h06H`'s `attack` order 1) and asks, for each,
+whether a **public** source states the rule the port needs - and if it does, what the rule is.
+
+Five sources are registered here that the tree did not have before. All were fetched on
+2026-11-17 (KST); quotes are verbatim from the pages as fetched.
+
+* **OpenWarcraft3** (corepunch, `https://corepunch.github.io/open-realm/`) - one page per ability
+  family, each stating the authored field, its consumer, and the retail comparison the author made.
+  The tree already cites this project for `engine-external:purge`.
+* **ScrewTheTrees' Warcraft III editor ability insight document**, 2023-11-14, retail-tested on
+  1.28.5.7680, mirrored at
+  `https://github.com/Cokemonkey11/wc3-ability-doc/blob/main/sources/screwthetrees-wc3-editor-ability-insight-document/2023-11-14.md`.
+  It states **behaviour** (what a field does in the game), not just a name - which is what the
+  checkpoint-46 note called "a row's own field name is not a statement of the shape the engine
+  applies it in".
+* **Tasyen's `AbilityMetaData` field test**, same repository,
+  `.../sources/tasyen-abilitymetadata-slk/2024-03-26.md` - the same v1.31.1 table the tree already
+  cites as the Hive pastebin, but as text: `id`, editor label, type, `useSpecific`.
+* **Blizzard's own `AbilityData.slk` / `AbilityMetaData.slk`**, as mirrored in
+  `https://github.com/theQuazz/wc3-devkit` (`tools/widgetizer/Input/`), for the **base rows** -
+  the file the audit has been calling "the `base_abilities.json` dump the tree does not ship". The
+  base rows settle what a map row does not write: `targs1`, `BuffID`, `Dur`, `Area`, and the stock
+  value of every `Data` field.
+* The vendored `common.j` (already registered) names every RLF id the batch needs; line numbers
+  below are from `rust/crates/or-ordr-core/vendor/common.j`.
+
+The verdict table first, then one entry per wall.
+
+| §17.3 wall | map rows (script site) | verdict | what it lands on the port's own bodies |
+|---|---|---|---|
+| `stampede` (`H08U`, `H0C1`, `h03G`) | `A069`, `A0L2`, `A0L3`, `A0Q0`; ordered at `:65608`/`:65617` and `:10279` | **source found** | **nothing**: every one of the four rows writes `Nst3` (damage per lizard) **0** and `Nst2` (collision radius) 0 |
+| `clusterrockets` (`H0AM`, `h04P`) | `A0ST` `:53345`, `A0TZ` `:54832`, `A000` `:57068`; `A0BZ` (player row, 500 mana at level 1) | **source found** | `A000`: nothing (0 damage, 0 budget, `adur` 0); `A0ST`: a `adur`-length stun, 0 damage; `A0TZ`: 10 damage per interval capped at 10 per interval, plus the stun; a 500-mana row on a body without the mana is refused at the order |
+| `silence` (`h08R`) | `A0YU` `:35582` | **source found, with one inference** | nothing it silences (`Nsi1` 0 = no channel blocked), and +20 % movement speed (`Nsi3` 0.2) for 3.25 s on the bodies its base `targs1` allows (enemies, organic) |
+| damaging `blizzard` (`h01P`) | `A03N` `:72136`, `:20670`/`:20676` | **source found** | 2 waves of 4,000 magical spell damage, one wave every `acas` = 0.1 s, every body in 800 (no target filter), **0** to a structure (`Hbz4` 0) |
+| `UnitAddAbility` (`H099`, `H0C9`, `h00Q`, `h024`) | `A0SL` (`ANbr`) `:53327` `battleroar`; `A086` (`ACfl`) `:19493`; `A03O` (`ACfl`) `:50718` | **source found** | `A0SL`: **+70,000 flat** attack damage for 3.5 s on the caster's own units in 99,999; `A086`: 1,500 to at most 4 bodies through a 1,700-long widening corridor (125 -> 500); `A03O`: 7,000 to at most 9 (125 -> 525) |
+| `h040`'s `MultiboardGetItem` | `h040`'s own timer machine | **source found: it is not a simulation object** | nothing - the native returns a *view* handle over a cell that lives on the board |
+| `h06H`'s `IssueTargetOrder attack` | the story's stage body | **source found** | the ordered body keeps that target while it is legal and closes to its own weapon range; automatic acquisition is a separate path |
+
+What this batch does **not** claim, stated rather than implied: the exact frames of a stampede
+lizard's spawn and of a cluster-rockets rocket's launch, the scatter distribution of either, which
+bodies a forked wave's target count leaves out when more are in the corridor, the engine's
+hard-coded ~0.9 s blizzard damage delay, and the bit values of `silenceFlags` beyond the two the
+base rows exhibit (0 and 8). Each is named at the end of its entry.
+
+### engine-external:stampede - `ANst` is a channel of lizards that are projectiles
+
+* Source: OpenWarcraft3, "Beastmaster Stampede (`ANst` / `Arsp`)",
+  https://corepunch.github.io/open-realm/games/warcraft-3/stampede/ (fetched 2026-11-17), verbatim:
+  "Both are point-targeted channels, not summons." Its authored-field table:
+
+  | field | consumer (verbatim) |
+  |---|---|
+  | `DataA` | "Lizards emitted per second (stock: 2)" |
+  | `DataB` | "Collision radius (stock ANst rank 1: 55)" |
+  | `DataC` | "Damage per lizard (stock: 60; Arsp rank 1: 80, rank 2: 130)" |
+  | `DataD` | "Explosion damage radius (stock: 275)" |
+  | `DataE` | "Collision-to-explosion delay (stock: 0.2 s)" |
+  | `Area` | "Length of the spawn line and forward travel distance (stock: 1000)" |
+  | `Dur` | "Length of emission, not lizard lifetime (stock: 30 s)" |
+
+  and the lifecycle: "`stampede_channel_think` emits lizards at the `DataA` cadence while
+  `S_SpellChannelActive()` remains true and the authored duration has not expired." - "Each lizard
+  is a modelled, fixed-target server projectile with a captured caster generation." - "A per-frame
+  segment sweep catches first contact with eligible non-air enemy/neutral units and authored
+  debris. On contact, the projectile stops moving; after `DataE`, the blast damages all eligible
+  units and debris inside `DataD` once" - "A lizard that reaches the end of its travel without
+  contact disappears harmlessly." - "Stopping, moving, stunning, silencing or killing the caster
+  ends future emission and the loop sound."
+
+* The field ids, twice over: Tasyen's field test (version above) - `Nst1` "Summoned Count" (int),
+  `Nst2` "Coli" (unreal), `Nst3` "Damage", `Nst4` "Aoe", `Nst5` "Delay", `useSpecific` exactly
+  `ANst`; common.j :7323 `ABILITY_ILF_BEASTS_PER_SECOND` = `'Nst1'`, :9456 `BEAST_COLLISION_RADIUS`
+  = `'Nst2'`, :9461 `DAMAGE_AMOUNT_NST3` = `'Nst3'`, :9466 `DAMAGE_RADIUS` = `'Nst4'`, :9471
+  `DAMAGE_DELAY` = `'Nst5'`.
+* The base row (`AbilityData.slk`, `alias` `ANst`, comment "Beast Master - Stampede"):
+  `DataA1` 2, `DataB1` 55, `DataC1` 60, `DataD1` 275, `DataE1` 0.2, `Area1` 1000, `Dur1` 30,
+  `Cost1` 150, `Cast1` 0, `targs1` `ground,structure,debris,enemy,neutral`.
+* Map half: the four `ANst` rows the census can place are `A069` (`Nst1` 10, `Nst2` 0, **`Nst3`
+  0**, `Nst4` 285, `Nst5` 0, `adur` 2.0, `aare` 750, `atar` structure,air,debris,enemies,neutral,
+  ground), `A0L2` (7, 0, 0, 350, 0, `adur` 2.5, `aare` 950, air,ground), `A0L3` (4, 0, 0, 450, 0,
+  `adur` 2.25) and `A0Q0` (the same as `A0L3` without `aare`). **Every one writes `Nst3` 0**: a
+  lizard that collides deals 0 in `Nst4`, and with `Nst2` 0 the collision itself is the point
+  contact. The cast is a spawn of presentation projectiles (`asat` "NagaDeath.mdl" on two rows) and
+  no number.
+* What the port can now do: answer an `ANst` **point** cast true with no damage when the level's
+  `Nst3` is 0 (the shape `Caps::blizzard` already prices for the zero-damage rows), and keep
+  refusing a row that carries `Nst3`. Residuals: the emission cadence and the spawn line's
+  distribution are OpenRealm's own model, which its page itself lists as "Not proven to be exact
+  retail: the spawn distribution ..., the exact frame of the first beast, whether retail allows
+  explosions on travel expiry"; none of them is a number the port would need while `Nst3` is 0.
+
+### engine-external:cluster-rockets - `ANcs` is an interval budget, and the rockets are presentation
+
+* Source: OpenWarcraft3, "Goblin Tinker: Cluster Rockets ...",
+  https://corepunch.github.io/open-realm/games/warcraft-3/goblin-tinker/ (fetched 2026-11-17),
+  verbatim:
+
+  ```text
+  - `DataA`: damage per damage interval, 11.25/18.75/27.5 at spell ranks 1/2/3.
+  - `DataB`: 0.25-second interval.
+  - `DataC`: the presentation-only number of rockets, 6/12/18. Each rocket does not independently apply `DataA` damage.
+  - `DataD`: shared damage budget per interval, 105/195/300. Damage is scaled to this budget before integer distribution and capped after rounding.
+  - `DataE`: structure damage multiplier, 1 in stock TFT.
+  - `DataF`: 1.01-second damage-sequence window, yielding four 0.25-second pulses.
+  - `BNcs`: 1.01-second stun applied to eligible ground victims; air targets can take damage when allowed by `targs` but are not stunned.
+  ```
+
+* The same shape, independently, in Warsmash's `CAbilityClusterRockets`
+  (`core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/abilities/skills/neutral/tinker/CAbilityClusterRockets.java`,
+  fetched 2026-11-17): `populateData` reads `DATA_A` -> `damage`, `DATA_B` -> `damageInterval`,
+  `DATA_C` -> `missileCount`, `DATA_D` -> `maximumDamagePerWave`, `DATA_E` -> `buildingReduction`,
+  `DATA_F` -> `effectDuration`, and `doChannelTick` stuns only in the **first** wave and damages
+  every later one:
+
+  ```java
+  if (currentWave == 1) {
+      // stun
+      for (final CUnit damageTarget : damageTargets) {
+          damageTarget.add(simulation, new CBuffStun(..., getDurationForTarget(damageTarget)));
+      }
+  } else {
+      float damagePerTarget = this.damage;
+      if ((damagePerTarget * damageTargets.size()) > maximumDamagePerWave) {
+          damagePerTarget = maximumDamagePerWave / damageTargets.size();
+      }
+      final float damagePerTargetBuilding = damagePerTarget * (buildingReduction);
+      ...
+      damageTarget.damage(simulation, unit, false, true, CAttackType.SPELLS, CDamageType.FIRE, ...);
+  ```
+
+* Field ids: Tasyen - `Ncs1` "Damage", `Ncs2` "Intervale", `Ncs3` "Missiles" (int), `Ncs4` "Max
+  Dmg", `Ncs5` "Factor", `Ncs6` "Duration", `useSpecific` `ANhs,ANcs,ANc1,ANc2,ANc3` (`Ncs6` without
+  `ANhs`); common.j :9531 `DAMAGE_AMOUNT_NCS1`, :9536 `DAMAGE_INTERVAL_NCS2`, :7353
+  `MISSILE_COUNT` = `'Ncs3'`, :9541 `MAX_DAMAGE_NCS4`, :9546 `BUILDING_DAMAGE_FACTOR_NCS5`, :9551
+  `EFFECT_DURATION` = `'Ncs6'`.
+* The stun is a buff, not a data number: ScrewTheTrees tags Cluster Rockets "[Damage Over Time]
+  [AOE Disable] [Healing Over Time] [Healing]", and its "Healing Spray" entry (a copy of the same
+  ability) says "If enemies are part of targets allowed, they will be stunned." The base row names
+  `BuffID1` `BNcs` with `Dur1` 1.01, so a row that writes no `abuf` stuns for the row's own `adur`.
+* Base row: `ANcs` "Tinkerer - Cluster Rockets (Level 0)", `DataA1` 8.75, `DataB1` 0.25, `DataC1`
+  6, `DataD1` 105, `DataE1` 1, `DataF1` 1.01, `Area1` 200, `Cost1` 70, `targs1`
+  ground,enemy,neutral,structure.
+* Map half (five rows, three cast by the script, one the player's):
+
+  | row | `Ncs1` | `Ncs2` | `Ncs3` | `Ncs4` | `Ncs6` | `aare` | `adur` | `amcs` | what a cast does |
+  |---|---|---|---|---|---|---|---|---|---|
+  | `A000` `:57068` | 0 | 0.15 | 10 | 0 | 2.1 | 400 | **0** | 0 | nothing: 0 damage, 0 budget, a 0-second stun |
+  | `A0ST` `:53345` | 0 | 0.14 | 26 | 0 | 2.1 | 450 | 1.0 | 0 | a 1.0 s stun, 0 damage |
+  | `A0TZ` `:54832` | 10 | 0.06 | 10 | 10 | 1.0 | 400 | 1.0 | 0 | 10 per interval, capped at 10 per interval, plus the 1.0 s stun |
+  | `A04D` | 0 | 0.14 | 26 | 0 | 2.1 | 450 | 1.0 | 0 | the same shape as `A0ST` |
+  | `A0BZ` | 0 | 0.2 | 28 | 700,000,000 | 2.0 | 450 | 1.0 | **500 / 333 / 0** | a 1.0 s stun, 0 damage, and a **500-mana** first level |
+
+  All five write `atar` `structure,air,enemies,neutral,ground`; `A0BZ` is the map's own player row
+  (`SetUnitAbilityLevel(...,2)`/`3` at `:5519`/`:7299`), and its 500-mana level 1 is the one number in
+  this family that can refuse a cast outright - which the port's `amcs` rule already answers
+  (`CastSpec::levels[].cost`; "With less mana than that the engine refuses the order").
+* What the port can now do: price a `clusterrockets` **point** cast as `Ncs1` per body per `Ncs2`
+  second for `Ncs6` seconds, per-wave total bounded by `Ncs4` (0 = uncapped, the base's own
+  convention), a structure multiplied by `Ncs5`, then a stun of `adur` on the ground bodies, with
+  `Ncs3` missiles as presentation only. A row with `Ncs1` 0 and `adur` 0 (`A000`) is the "cast
+  answers true and changes no number" shape. Residuals: the rocket scatter and launch frames are
+  Warsmash's `MISSILE_ARRIVAL_DELAY`/`PER_ROCKET_DELAY` constants (a reimplementation, not a
+  documented number), and whether a per-wave budget rounds before or after the split is the
+  integer-distribution detail OpenRealm states but the port does not need while `Ncs1` is 10 with a
+  10 cap on one body.
+
+### engine-external:silence-flags - `Nsi1` is a flag set, and `Nsi3`/`Nsi4` are signed fractions
+
+* Field ids: Tasyen - `Nsi1` (**no editor label**) with the type **`silenceFlags`**, `Nsi2` "Miss
+  Chance", `Nsi3` "Move Speed", `Nsi4` "Attack speed", `useSpecific`
+  `ANsi,ACsi,ANdh,Aclf,AIse,AIfg`; common.j :7208 `ABILITY_ILF_ATTACKS_PREVENTED` = `'Nsi1'` (an
+  **integer** level field), :9026 `ABILITY_RLF_CHANCE_TO_MISS_PERCENT` = `'Nsi2'`, :9031
+  `MOVEMENT_SPEED_MODIFIER` = `'Nsi3'`, :9036 `ATTACK_SPEED_MODIFIER` = `'Nsi4'`.
+* What each field does, from the ability family that shares the four ids. ScrewTheTrees' "Silence"
+  entry (`ANsi ACsi AIse`) says: "This is like “Cloud” except it’s not a channel." and "Same notes
+  from the “Data - xxx” field in Cloud apply." Its "Cloud" entry (`Aclf`) then states, verbatim:
+
+  ```text
+  - “Attack Speed Modifier” and “Movement Speed Modifier”
+      - At any value over 0.0 the speed increases by that amount (i.e. at 1.0 the attacks are twice as fast), this includes the animation.
+      - At any value below 0.0 the speed decreases by that amount (i.e. at -.5 the attacks should be twice as slow) includes the animation.
+  - Attacks Prevented turns off all kinds of the defined attack types, i.e. “Melee” would be melee attacks from footmen and ”Ranged” would be ranged attacks from archers and "Special" disables attacks that only have "Tree", "Debris" or "Wall" in the "Combat - Attack x - Targets Allowed" field ...
+      - Spells refer to the casting of spells, effectively it’s an AOE channeled “silence”.
+  - Chance To Miss is essentially just a value between 0.0 and 1.0 where it all units affected by the cloud (not units outside) gets a chance to miss on their attacks.
+      - A 0.40 chance to miss would be a 40% chance to miss.
+  ```
+
+  So `Nsi1` is a **set** of channels to block (attacks by type, and spells), `Nsi2` a miss chance,
+  and `Nsi3`/`Nsi4` are **signed fractions**: positive raises the speed, negative lowers it.
+* The base row (`ANsi` "Dark Ranger - Silence"): `DataA1` **8**, `DataB1`/`DataC1`/`DataD1` 0,
+  `Area1` 200, `Dur1` 16, `HeroDur1` 8, `Cost1` 75, `targs1` air,ground,enemy,organic,neutral.
+  The stock ability silences spells and nothing else, so **8 is the stock flag word for "spells"**
+  (the inference this entry carries; the flags' individual bit values are not stated by any of the
+  sources above) and **0 blocks no channel at all**.
+* Map half: `A0YU` ("!0807_꺼지지않는상처", ordered at `:35582`
+  `IssuePointOrderByIdLoc(...,OrderId("silence"),...)`) writes `Nsi1` **0**, `Nsi2` 0, `Nsi3`
+  **0.2**, `Nsi4` 0, `aare` 600, `adur`/`ahdu` 3.25, `abuf` `B05L`, and no `atar` (so the base's
+  air,ground,enemy,organic,neutral applies). Read against the two sources above: the cast blocks
+  **no** channel and gives the affected bodies **+20 %** movement speed for 3.25 s.
+* What the port can now do: a `silence` point cast whose level writes `Nsi1` 0 lands no spell
+  silence (so the "a silence has no term in a port whose lane rows cast nothing" refusal no longer
+  applies to this row) and a `Nsi3`/`Nsi4` fraction as a **speed** modification on the bodies the
+  row's `atar` (else its base `targs1`) allows, for `adur`/`ahdu` - `Nsi3` 0.2 raising a lane row's
+  speed by a fifth while the buff lives. Residuals: the flag bits (only 0 and 8 are observed), and
+  whether a positive `Nsi3` on a lane row should also scale the port's own track slide rather than
+  only a script dummy's `SetUnitMoveSpeed` - the engine states the fraction, not which of the port's
+  two movement models it lands on.
+
+### engine-external:blizzard-waves (checkpoint 55 extension) - the interval is `acas`, the cap is per wave, the building factor is a multiplier, and `_` is no filter
+
+* Source: ScrewTheTrees' "Blizzard" entry (`AHbz`, 1.28.5.7680), verbatim:
+
+  ```text
+  - "Value - Cast Time" is the interval between waves.
+      - Setting this value to 0.01 or below triggers only 1 Wave ...
+      - Setting this value to 0.02 or above causes it to trigger correctly.
+      - Has a Hardcoded damage delay (ca. 0.9 seconds) to fit the default Blizzard Shard falling.
+  - "Data - Damage" Defines Wave-Damage
+      - Heals with Damage equal to 0 or below and does not trigger Damage-Events in that Case.
+      - Deals magical spell-damage with Damage above 0.
+  - "Value - Max Damage" Defines the maximum Damage of one Wave
+      - At 0 a Wave can deal Unlimited Damage.
+      - Above 0 Damage will be split equally to all affected targets, if a Wave would deal to much damage.
+  - "Data - Building Reduction":
+      - Blizzard gave it a wrong Name. It's a simple Multiplier.
+      - Setting it to 0 -> No damage/Healing to buildings.
+      - Setting it between 0 and 1 -> buildings take reduced damage/Healing.
+      - ...
+      - Does only work on the Wave-Damage.
+  - "Data - Damage a second" Defines Buff DpS
+      - Deals magical Spelldamage.
+      - First hit is instantly applied at Wave Impact.
+  ```
+
+* The same rule in Warsmash's `CAbilityBlizzard` (fetched 2026-11-17): `populateData` reads
+  `DATA_A` -> `waveCount`, `DATA_B` -> `damage`, `DATA_C` -> `shardCount`, `DATA_D` ->
+  `buildingReduction`, `DATA_E` -> `damagePerSecond`, `DATA_F` -> `maximumDamagePerWave`, and then
+
+  ```java
+  this.waveDelay = getCastingTime();
+  setCastingTime(0); // dont use the casting time field normally
+  ```
+
+  so a reimplementation and a retail test agree on the one number this wall was missing: **the
+  inter-wave interval is the ability's own cast time**. (The fan table that lists Blizzard's own
+  rank 1 as "6 waves at 30 damage each" - `http://lovewarcraft3.blogspot.com/2011/03/human-class-1the-noble-heros.html`
+  - is the same statement: the stock 1.0 s cast time and six waves is a six-second Blizzard.)
+* `targs1`: the base `AHbz` row writes `_`, and so does `ANrf` (Rain of Fire) - 341 of the 799 rows
+  in `AbilityData.slk` do, including every ability whose targeting is not authored
+  (`AHwe` Water Elemental, `AHpx` Phoenix). The table the port needs is a fan table's own "Allowed
+  Targets" column for Blizzard, which reads **"N/A"**, beside "Blizzard is an area effect spell.
+  This spell will damage all units including friendly units." The port already reads `_` that way
+  (`targets_allow_parts` skips an empty/`_` word and falls back to the category defaults, i.e. every
+  type and every relation), so `_` needs no new rule - only the note that the map's rows write no
+  `atar` and therefore inherit it.
+* Base row (`AHbz` "Arch Mage - Blizzard"): `DataA1` 6, `DataB1` 30, `DataC1` 6, `DataD1` 0.5,
+  `DataE1` 0, `DataF1` 150, `Area1` 200, `Cast1` 1, `BuffID1` `BHbd,BHbz`, `targs1` `_`.
+* Map half: `A03N` ("!0227_유성화산", ordered at `:72136` `IssuePointOrderLoc(ght,"blizzard",Xht)`
+  and by id at `:20670`/`:20676`) writes `Hbz1` 2, `Hbz2` **4000**, `Hbz4` **0**, `Hbz6`
+  7,000,000, `Hbz3` 0, `Hbz5` 0, `acas` **0.1**, `aare` 800, `acdn` 0, `abuf` none, `atar` none.
+* What the port can now do: two waves, each 4,000, `acas` (0.1 s) apart, capped per wave at
+  `Hbz6` (7,000,000 - no effect at 4,000 a body), **0 to a structure** because `Hbz4` is the
+  multiplier, every body inside 800 (the `_` reading above), typed magical (`ATTACK_TYPE_SPELLS`).
+  Residual: the hard-coded ~0.9 s shard-fall delay before a wave's damage lands, which
+  ScrewTheTrees states as an observation ("ca. 0.9 seconds") rather than a field - the port lands
+  the waves on the clock and records it, the way it does for the chain's jump spacing.
+
+### engine-external:battle-roar - `Nbr1` is a **flat** damage increase, not a fraction
+
+* Source: ScrewTheTrees' "Battle Roar" entry (`ANbr`, 1.28.5.7680), verbatim: tags
+  "[Copy] [Unused] [Flat Damage Increase] [Flat Damage Decrease] [Flat Armor Increase] [Flat Armor
+  Decrease] [Healing Over Time]"; notes "Judging by the 4 levels it was very likely intended for the
+  rexxar campaign."; and three behaviours:
+
+  ```text
+  - It’s a copy of Roar, except it has a separate order string and buff.
+  - Stacks with “Roar”
+  - Unlike roar, it provides a flat damage increase.
+  ```
+
+  The contrast is the entry's own: its "Roar" entry (`Aroa Ara2 ACr1 ACro`) carries the tags
+  "[Percent Damage Increase] [Percent Damage Decrease] ..." and its field is "Data - Damage/Defense
+  Increase". So the tree's `engine-external:roar-family` reading of `Roa1` as a **fraction** stands
+  for `Aroa`/`Acht`, and `Nbr1` is the **flat** sibling.
+* Field ids: Tasyen - `Nbr1` "Damage" (unreal), `useSpecific` exactly `ANbr`; common.j :8606
+  `ABILITY_RLF_DAMAGE_INCREASE` = `'Nbr1'`.
+* Base row (`ANbr` "Battle Roar"): `DataA1` **10**, `Area1` 650, `Dur1`/`HeroDur1` 10, `Cost1` 50,
+  `Cool1` 25, `BuffID1` `BNbr`, `targs1` air,ground,friend,self - a stock +10 flat damage for ten
+  seconds, which is what a "flat increase" looks like on a stock row (a fraction would sit at 1.10).
+* Map half: `A0SL` ("E_0705_호크개틀링") writes `Nbr1` **70000**, `aare`
+  99,999, `adur`/`ahdu` 3.5, `acdn` 0, `abuf` `B062`, `atar` `invulnerable,sapper,ground,player`,
+  and is cast by the map's per-player helper `FA[Gmo]` - created with `A0SL` at `:53290` and
+  ordered `battleroar` at `:53327` (`IssueImmediateOrderById(FA[Gmo],OrderId("battleroar"))`), the
+  creation block repeated in each neighbouring branch (`:53309`, `:53322`, `:53337`). Read against
+  the source: **+70,000 flat attack damage for 3.5 s on the caster's own ground units in 99,999**
+  - not a 70,000-fold multiplier, which is the reading the checkpoint-52 note left open ("a fraction
+  and a flat amount still differ by five orders of magnitude").
+* What the port can now do: a `battleroar` **immediate** cast whose payload is a [`BuffKind`]
+  carrying a **flat** damage term (the existing one is the `Roa1` fraction) on the bodies `atar`
+  names inside `aare` for `adur`/`ahdu`. Residual: none of the buff's own presentation, and
+  "Stacks with Roar" is untestable here because no body of this map holds both.
+
+### engine-external:forked-lightning - `ANfl` is the same travelling wave as `AUcs`, with a target count instead of a damage cap
+
+* Field ids: Tasyen - `Ocl1` "Damage" (unreal), `Ocl2` "Target Count" (**int**), `Ucs3` "Distance
+  Traveled", `Ucs4` "Final Area", and all four name **`ANfl`** in `useSpecific`
+  (`AOcl,AOhw,ACcl,AChv,ANfl` for `Ocl1`/`Ocl2`; `AUcs,ANbf,ACbc,ACbf,ACca,ACcv,ANfl` for
+  `Ucs3`/`Ucs4`) - which answers the checkpoint-46 doubt ("fields the `ANfl` base does not carry"):
+  the base does carry them. common.j :7886 `DAMAGE_PER_TARGET_OCL1`, :6688
+  `NUMBER_OF_TARGETS_HIT` = `'Ocl2'`, :7861 `DISTANCE_UCS3`, :7866 `FINAL_AREA_UCS4`.
+* `ANfl`'s identity and the meaning of its damage: ScrewTheTrees' "Forked Lightning" entry - RawCode
+  "ANfl ACfl", "Casting by AI: Spammed on enemy heroes and/or clusters of 2+ enemy units.", and
+  "”Data - Damage per target” - Negative values cause healing instead." (`ACfl` is therefore the
+  map's own alias of this base, not a foreign row.)
+* The geometry, from the wave the same fields belong to: OpenWarcraft3, "Travelling Carrion Swarm
+  and Crushing Wave", https://corepunch.github.io/open-realm/games/warcraft-3/carrion-wave/
+  (fetched 2026-11-17), verbatim: "The clicked point determines direction only. Ability `DataC`
+  determines the travelled distance, `Area` the initial half-width, `DataD` the final half-width,
+  `DataA` damage per eligible target, and `DataB` the total damage cap (zero means uncapped)." -
+  "Eligible target centres must project within the current finite swept interval; the lateral test
+  includes the target collision radius." - "Targets already hit are remembered by saveable `CWht`
+  identity markers and cannot be hit again by later segments of the same wave."
+  For `ANfl` the same field **positions** carry `Ocl1` (data A, damage per target), `Ocl2` (data B,
+  **target count**) and `Ucs3`/`Ucs4` (data C/D, distance and final half-width) - so a forked wave
+  differs from a carrion swarm in exactly one term: it stops after `Ocl2` bodies instead of after a
+  total-damage cap, and it must therefore **not** read its data-B as a cap.
+* Base row (`ANfl` "Sea Witch - Forked Lightning"): `DataA1` 85, `DataB1` 3, `DataC1` 900,
+  `DataD1` 300, `Area1` 125, `Cost1` 110, `Cool1` 11, `Dur1` 0.7, `targs1`
+  air,ground,enemy,neutral,organic (organic, i.e. a structure is not a candidate).
+* Map half: `A086` ("U_0102_에넬특별더미") `Ocl1` 1500, `Ocl2` 4, `Ucs3` 1700, `Ucs4` 500, `adur`
+  0.55, `aran` 1750, `atar` none; `A03O` ("U_0229_리젝트 다이얼") `Ocl1` 7000, `Ocl2` 9, `Ucs3`
+  1700, `Ucs4` 525, `adur` 0.55, `aran` 1750, `atar` none. Both are added to a fresh `h0F5` dummy
+  and cast at the struck body in the same block: `UnitAddAbility(Pdt,$41303836)` `:19490` then
+  `IssueTargetOrder(Pdt,"forkedlightning",hdt)` `:19493`; `UnitAddAbility(McF,$4130334F)` `:50717`
+  then `IssueTargetOrderById(McF,OrderId("forkedlightning"),gcF)` `:50718`. Note the order shape: a
+  **unit**-target order on a point-target base, i.e. "cast it at that body's point", and a dummy
+  whose `aran` 1750 the target is already inside.
+* What the port can now do: a `forkedlightning` cast from the caster toward the ordered body's
+  point, the corridor `Ucs3` long and its half-width interpolating from `aare` (else the base 125)
+  to `Ucs4`, every organic enemy body whose centre projects inside the swept interval hit **once**
+  for `Ocl1`, at most `Ocl2` of them, typed magical - the port's existing
+  [`CastKind::CarrionSwarm`] corridor with one new term (`max_targets` `/Ocl2/`) and no data-B cap.
+  Residual: which bodies the count leaves out when more are in the corridor (the engine's group
+  order, the same residual `Efk3` already carries), and the wave's travel time (the port lands the
+  hits with the cast, as it does for the carrion wave).
+
+### engine-external:multiboard-item - a cell view, not a number
+
+* Source: the vendored `common.j` (:23455), verbatim from its doc comment: "Acquires and returns a
+  new handle for the multiboard cell." - "Because a new handle is created each time, the handle
+  must be freed with `MultiboardReleaseItem`. The handle is different even if you retrieve the same
+  cell of the multiboard (v1.32.10, Lua)." - "The parameter order of `row` and `column` is (y,x) if
+  you think of coordinates."
+* The object model, from OpenWarcraft3's "Multiboard And TextTag JASS Natives"
+  (https://corepunch.github.io/open-realm/games/warcraft-3/multiboard-and-texttag/, fetched
+  2026-11-17), verbatim: "`multiboarditem` | `level.multiboard_items[]` | Refcounted view into one
+  cell; `ReleaseItem` frees the view" - "Destroying a multiboard sets `item->board = -1` so
+  outstanding item handles no longer mutate cells. **Cell data lives on the board, not on the item
+  view.**" - and of the display: "`MultiboardDisplay` / `MultiboardMinimize` / `SetTextTagVisibility`
+  follow the leaderboard local model".
+* What the port can now do: answer `MultiboardGetItem` with an opaque handle (a new value per call,
+  as the doc states) and `MultiboardReleaseItem`/`MultiboardSetItem*` as writes to the board's own
+  store, none of which is a body or a number. `h040`'s remaining six rollbacks are this native
+  inside its own timer machine - a presentation object, which is what §17.3 already called it; the
+  difference now is that the record states it, so the port can hand back a handle instead of
+  refusing the dispatch. Residual: no multiboard is ever *displayed* by this map's lane model, so
+  the port keeps no cell contents it would need to answer a later `MultiboardGetItem` read - the
+  one gap a wider `h040` fix would hit if the handler read a cell it had written.
+
+### engine-external:attack-order - an explicit target is the target
+
+* Source: the vendored `common.j` :19098 `native IssueTargetOrder takes unit whichUnit, string
+  order, widget targetWidget returns boolean`; the order is accepted with the widget as its target.
+* The rule that makes it more than a no-op, from OpenWarcraft3, "Warcraft III Group Attack And
+  Chase Gaps" (https://corepunch.github.io/open-realm/games/warcraft-3/group-attack-chase-gaps/,
+  fetched 2026-11-17), verbatim: "Each unit owns an independent Attack order and resolves the
+  current compatible Attack 1/Attack 2 profile at use sites. **The explicit `goalentity` remains the
+  target while legal; automatic target search is a separate path.**" - "`attack_target_distance()` is
+  shared by maximum- and minimum-range checks. It measures from the attacker's collision edge to a
+  unit/destructable collision edge".
+  And of when the order exists: OpenWarcraft3's "Warcraft III Issued Target and Point Order Events"
+  (https://corepunch.github.io/open-realm/games/warcraft-3/issued-target-order-events/) -
+  "`G_IssueUnitTargetOrder()` publishes accepted movement/combat/repair target orders at submission
+  time."
+* Map half: `h06H`'s order names the story's stage body - a world unit the port presents as
+  `Body::Stage`, which the port's army has no per-unit attack order for (§17.3). The engine's
+  reading is: the ordered body becomes the order's target and stays it while it is a legal target,
+  and the attacker closes to its own weapon range before swinging.
+* What the port can now do: carry an explicit target on a world body's order (`VmUnit::order`
+  already holds the order id; the target is the new term), read it before the checkpoint-49
+  auto-acquire candidate (`Caps::dummy_acquire`), and charge the approach through the existing
+  `cast_range_stand` walk. Residual: the engine's attack-facing tolerance and its surround
+  allocation, which OpenWarcraft3 itself lists as gaps.
+
+### What the code half of CP55 would need, per base
+
+Stated so the next batch starts from numbers rather than a search. Every value below is the
+**stock** `AbilityData.slk` row, i.e. what a map row that leaves a field alone inherits - the
+"base row" the audit has been calling missing.
+
+| base | stock row the parse table must carry | the map rows that write no field of their own |
+|---|---|---|
+| `ANst` "Beast Master - Stampede" | 1 level; `Nst1` 2, `Nst2` 55, `Nst3` 60, `Nst4` 275, `Nst5` 0.2; `Area` 1000; `Dur` 30; `Cost` 150; `Cast` 0; buff `BNst`; `targs1` ground,structure,debris,enemy,neutral | `A0Q0` (no `aare`) |
+| `ANcs` "Tinkerer - Cluster Rockets (Level 0)" | `Ncs1` 8.75, `Ncs2` 0.25, `Ncs3` 6, `Ncs4` 105, `Ncs5` 1, `Ncs6` 1.01; `Area` 200; `Dur` 1.01; `Cost` 70; buff `BNcs`; `targs1` ground,enemy,neutral,structure | `A0BZ` writes no `Ncs5` (the structure factor is the base's 1) |
+| `ANsi` "Dark Ranger - Silence" | 1 level; `Nsi1` 8, `Nsi2` 0, `Nsi3` 0, `Nsi4` 0; `Area` 200; `Dur` 16; `HeroDur` 8; `Cost` 75; buff `BNsi`; `targs1` air,ground,enemy,organic,neutral | `A0YU` writes **no `atar`** - without the base `targs1` the port's empty word set allows every relation and the buff would land on the caster's own bodies |
+| `ANbr` "Battle Roar" | 1 level; `Nbr1` 10; `Area` 650; `Dur`/`HeroDur` 10; `Cost` 50; buff `BNbr`; `targs1` air,ground,friend,self | `A0SL` writes its own `atar`, `adur`, `ahdu` and `aare` |
+| `ANfl` "Sea Witch - Forked Lightning" | `Ocl1` 85, `Ocl2` 3, `Ucs3` 900, `Ucs4` 300; `Area` 125; `Dur` 0.7; `Cost` 110; no `BuffID`; `targs1` air,ground,enemy,neutral,organic | `A086`/`A03O` write no `atar` and no `aare` - both the filter and the corridor's near half-width are the base's |
+| `AHbz` "Arch Mage - Blizzard" | already in the tree as `AHBZ_ROW`; the base's `targs1` is `_`, which the parse table's `""` already expresses, and its `BuffID` `BHbd,BHbz` is presentation only | `A03N` writes no `atar` (and needs none) |
+
+Three shapes are new to `CastLevel` rather than to a base row: a **flat** damage buff (`Nbr1`, beside
+the `Roa1` fraction the tree already carries), a **target count** on a travelling wave (`Ocl2`,
+beside the `Ucs2` damage cap the carrion wave carries - and a forked wave must not read its data-B
+as that cap), and a **per-interval damage budget** with a structure factor (`Ncs1`/`Ncs2`/`Ncs4`/
+`Ncs5`/`Ncs6`). The `stampede`, `silence` and `multiboard`/`attack` walls need no new field: the
+first two are casts whose numbers are 0 on the map's rows except `Nsi3`, and the last two are a
+presentation handle and an order target.
