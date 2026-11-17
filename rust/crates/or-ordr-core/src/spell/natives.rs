@@ -83,6 +83,14 @@ pub const WORLD_NATIVES: &[&str] = &[
     // armour reduction already reads (`EpisodeState::lane_armor`), so a script formula and a port hit
     // share it. See `Caps::unit_armor` for the two reads that still refuse.
     "BlzGetUnitArmor",
+    // FOUNDATION checkpoint 55: the multiboard cell **view**. `MultiboardGetItem` returns a new
+    // handle per call over a cell that lives on the board (common.j :23455's doc comment), and
+    // `MultiboardReleaseItem`/`MultiboardSetItemValue`/`MultiboardSetItemIcon` write that view - a
+    // presentation object, not a body or a number (`engine-external:multiboard-item`).
+    "MultiboardGetItem",
+    "MultiboardReleaseItem",
+    "MultiboardSetItemValue",
+    "MultiboardSetItemIcon",
 ];
 
 /// FOUNDATION checkpoint 33: the two `playerstate` counters the port owns, from `common.j`

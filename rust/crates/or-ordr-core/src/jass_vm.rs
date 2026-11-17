@@ -849,6 +849,14 @@ pub struct VmUnit {
     /// checkpoint 22). A script dummy carries the order the port issued to it; a world body never
     /// does, because the port issues no order to one (the host answers that read as unmodelled).
     pub order: i32,
+    /// FOUNDATION checkpoint 55: the **target** of the order in [`Self::order`], when the script
+    /// named one - the engine's explicit `goalentity` (`engine-external:attack-order`: "The explicit
+    /// `goalentity` remains the target while legal; automatic target search is a separate path").
+    /// It is a **world body's** key ([`crate::spell::body_key`]/`crate::spell::lane_key`), which is
+    /// the only target kind a port handler orders a body at; an order that names no body leaves it
+    /// `None`. Read before the engine's own acquisition
+    /// ([`crate::spell::WorldHost::check_armed`]).
+    pub order_target: Option<u64>,
     /// FOUNDATION checkpoint 23: the current fly height a script dummy has been set to
     /// (`SetUnitFlyHeight`/`GetUnitFlyHeight`, common.j :17084). A world body's height is the
     /// episode's, so the host refuses to read one.

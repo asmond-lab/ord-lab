@@ -79,6 +79,11 @@ impl RoundCombat {
                 } else {
                     None
                 },
+                order_target: if state.army_order.is_none() {
+                    state.spell_body_order_goals.get(&key).copied()
+                } else {
+                    None
+                },
                 move_speed: map.spell_move_speed(&raw),
                 acquire_range: map.spell_acquire_range(&raw),
                 prop_window: state.spell_prop_now(map, key, &raw),
@@ -156,6 +161,7 @@ impl RoundCombat {
                 user_data: state.spell_user_data.get(&lane_key(index, row.sid)).copied().unwrap_or(0),
                 // A lane row walks under the lane model, not under an order: no claim.
                 order: None,
+                order_target: None,
                 move_speed: map.spell_move_speed(&raw),
                 acquire_range: map.spell_acquire_range(&raw),
                 prop_window: state.spell_prop_now(map, lane_key(index, row.sid), &raw),
@@ -197,6 +203,7 @@ impl RoundCombat {
                 user_data: state.spell_user_data.get(&crate::spell::stage_body_key(index)).copied().unwrap_or(0),
                 // The stage body never moves, so "no order" is the whole claim.
                 order: Some(state.spell_body_orders.get(&crate::spell::stage_body_key(index)).copied().unwrap_or(0)),
+                order_target: state.spell_body_order_goals.get(&crate::spell::stage_body_key(index)).copied(),
                 move_speed: map.spell_move_speed(raw),
                 acquire_range: map.spell_acquire_range(raw),
                 prop_window: state.spell_prop_now(map, crate::spell::stage_body_key(index), raw),
@@ -429,8 +436,19 @@ impl RoundCombat {
                 // FOUNDATION checkpoint 26: `IssueImmediateOrder(body,"holdposition")` from `fPt`
                 // (`:5224`). The engine keeps it as the body's current order; the port records it
                 // per body so a later `GetUnitCurrentOrder` answers it (`spell_body_orders`).
-                Effect::Order { key, id, .. } => {
+                // FOUNDATION checkpoint 55: an `attack` order's explicit `goalentity` is kept beside
+                // the id (`spell_body_order_goals`), and an order without one clears the goal the
+                // previous one had - the engine's order replaces the last.
+                Effect::Order { key, id, goal, .. } => {
                     state.spell_body_orders.insert(key, id);
+                    match goal {
+                        Some(body) => {
+                            state.spell_body_order_goals.insert(key, crate::spell::body_key(body));
+                        }
+                        None => {
+                            state.spell_body_order_goals.remove(&key);
+                        }
+                    }
                 }
                 // FOUNDATION checkpoint 28: `SetUnitPropWindow(u, radians)` on a world body. The
                 // map's only write is 64° (`SetUnitPropWindowBJ(u,64.)`, `:7755` and 7 more) as its
@@ -611,6 +629,7 @@ impl RoundCombat {
             user_data: state.spell_user_data.get(&key).copied().unwrap_or(0),
             // The script's own `attack` order (`851983`) is the order this body was given.
             order: Some(851983),
+            order_target: None,
             move_speed: map.spell_move_speed(&raw),
             acquire_range: map.spell_acquire_range(&raw),
             prop_window: state.spell_prop_now(map, key, &raw),

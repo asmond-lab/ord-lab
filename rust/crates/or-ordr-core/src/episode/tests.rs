@@ -1082,6 +1082,17 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
         (("h01J".to_owned(), "carrionswarm out of range".to_owned()), 75),
         (("h023".to_owned(), "carrionswarm out of range".to_owned()), 109),
         (("h01R".to_owned(), "chainlightning out of range".to_owned()), 86),
+        // FOUNDATION checkpoint 55: four machines now run past the walls they used to stop on and
+        // reach their own cast's range check on this lane - `H099`/`H0C9` (`gmo` :53242) 145 each,
+        // whose `A0ST` cluster rockets is aimed at a point farther than the row's 1,500 `aran`, and
+        // `h00Q`/`h024` 28/56, whose `A086`/`A03O` forked wave is aimed at a body farther than
+        // 1,750. It is the same presentation gap the `carrionswarm` and `chainlightning` entries
+        // record: a body stands at its lane station while the row it attacks is drawn at
+        // `pos_at(row.position)`.
+        (("H099".to_owned(), "clusterrockets out of range".to_owned()), 145),
+        (("H0C9".to_owned(), "clusterrockets out of range".to_owned()), 145),
+        (("h00Q".to_owned(), "forkedlightning out of range".to_owned()), 28),
+        (("h024".to_owned(), "forkedlightning out of range".to_owned()), 56),
     ]
     .into_iter()
     .collect();
@@ -1147,13 +1158,14 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     assert_eq!(
         with_timers,
         [
-            "H05N", "H08B", "H08E", "H08J", "H08V", "H08W", "H08X", "H08Y", "H090", "H092", "H094", "H095", "H096", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AE",
-            "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CO", "h012", "h01Q", "h01T", "h01X",
-            "h01Y", "h021", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02U", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043", "h046",
-            "h048", "h049", "h04A", "h04B", "h04D", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05A", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V",
-            "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N",
-            "h09Q", "h09R", "h09U", "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AF", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ",
-            "h0BW", "h0C2", "h0C8", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
+            "H05N", "H08B", "H08E", "H08J", "H08U", "H08V", "H08W", "H08X", "H08Y", "H090", "H092", "H094", "H095", "H096", "H097", "H098", "H099", "H09A", "H09B", "H09D", "H09E", "H09F",
+            "H09G", "H09H", "H09I", "H0A5", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ",
+            "H0C0", "H0C1", "H0C9", "H0CO", "h012", "h01Q", "h01T", "h01X", "h01Y", "h021", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02U", "h02X", "h02Y", "h02Z", "h032",
+            "h033", "h037", "h03B", "h03G", "h03J", "h03R", "h03S", "h03V", "h040", "h043", "h046", "h048", "h049", "h04A", "h04B", "h04D", "h04E", "h04F", "h04G", "h04P", "h04Q", "h04U",
+            "h057", "h058", "h059", "h05A", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V", "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083",
+            "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08Q", "h08R", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U", "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3",
+            "h0A6", "h0AC", "h0AD", "h0AF", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ",
+            "h0CK", "h0CM", "h0CP",
         ]
     );
     // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -1215,6 +1227,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H08B", "B031:FrostArmor { armor: 0.0 }".to_owned()),
             ("H08E", stun.clone()),
             ("H08J", stun.clone()),
+            ("H08U", "\0\0\0\0:Stun,B03N:FrostArmor { armor: 0.0 }".to_owned()),
             ("H08V", "B031:FrostArmor { armor: 0.0 }".to_owned()),
             ("H08Z", stun.clone()),
             ("H090", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.75, attack_speed: 0.0 }".to_owned()),
@@ -1224,6 +1237,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H096", "Bprg:Purge { initial: 0.8333333, pause: 1.25 },Bslo:Slow { move_speed: 0.4, attack_speed: 0.0 }".to_owned()),
             ("H097", stun.clone()),
             ("H098", stun.clone()),
+            ("H099", stun.clone()),
             ("H09A", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("H09D", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
             ("H09E", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
@@ -1232,6 +1246,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H09H", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("H09I", "B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
             ("H0A5", stun.clone()),
+            ("H0AM", stun.clone()),
             ("H0AY", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("H0B1", stun.clone()),
             ("H0B2", "\0\0\0\0:Stun,B08I:FrostArmor { armor: 0.0 }".to_owned()),
@@ -1249,6 +1264,8 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H0BY", "\0\0\0\0:Stun,B06G:FrostArmor { armor: 0.0 }".to_owned()),
             ("H0BZ", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
             ("H0C0", "\0\0\0\0:Stun,B06N:Bloodlust { attack_speed: 5.0 }".to_owned()),
+            ("H0C1", "\0\0\0\0:Stun,B03N:FrostArmor { armor: 0.0 }".to_owned()),
+            ("H0C9", stun.clone()),
             ("H0CL", "B09H:Bloodlust { attack_speed: 0.0 }".to_owned()),
             ("h00U", "B00F:Bloodlust { attack_speed: 3.6 }".to_owned()),
             ("h01Q", stun.clone()),
@@ -1276,6 +1293,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h039", stun.clone()),
             ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
             ("h03C", "Bprg:Purge { initial: 0.8, pause: 0.3 }".to_owned()),
+            ("h03G", "B00M:FrostArmor { armor: 0.0 }".to_owned()),
             ("h03L", stun.clone()),
             ("h03O", stun.clone()),
             ("h03R", stun.clone()),
@@ -1295,6 +1313,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
             ("h04J", "Bprg:Purge { initial: 0.8, pause: 0.5 }".to_owned()),
+            ("h04P", "B08U:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
             ("h057", "\0\0\0\0:Stun,B03P:FrostArmor { armor: 0.0 }".to_owned()),
             ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
@@ -1310,6 +1329,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h05I", "Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
             ("h067", stun.clone()),
             ("h06A", "\0\0\0\0:Stun,B07O:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h06H", stun.clone()),
             ("h06U", "\0\0\0\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
             ("h06V", stun.clone()),
             ("h06X", "Bfae:Armor { delta: -50.0 }".to_owned()),

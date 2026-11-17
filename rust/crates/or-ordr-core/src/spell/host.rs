@@ -238,8 +238,26 @@ impl WorldHost<'_> {
                     _ => return Err(VmError::Unsupported("two bash rows on an armed dummy".to_owned())),
                 }
             };
-            let (x, y, owner) = (unit.x, unit.y, unit.owner);
+            let (mut x, mut y, owner) = (unit.x, unit.y, unit.owner);
+            let attack_order = order_id("attack");
             let mut chosen = None;
+            // FOUNDATION checkpoint 55: the order's explicit `goalentity` is read **before** the
+            // engine's own search ("The explicit `goalentity` remains the target while legal;
+            // automatic target search is a separate path", `engine-external:attack-order`). While
+            // the named body still stands and is a legal target the dummy keeps it; when it is gone
+            // or illegal the engine would search again, which is the loop below.
+            if unit.order == attack_order {
+                if let Some(goal) = unit.order_target {
+                    if let Some(w) = self.units.iter().find(|w| w.key == goal) {
+                        let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+                        if !st.is_ally(owner, w.owner) && life > 0.405 {
+                            chosen = Some(w.body);
+                            x = unit.x;
+                            y = unit.y;
+                        }
+                    }
+                }
+            }
             for w in self.units.iter() {
                 if st.is_ally(owner, w.owner) || w.classes.contains("invulnerable") {
                     continue;
@@ -258,6 +276,9 @@ impl WorldHost<'_> {
                 break;
             }
             let Some(target) = chosen else { continue };
+            // The dummy stands where the script left it; the `mut` above only exists so the
+            // goalentity branch and the search share one binding.
+            let (x, y) = (x, y);
             let until = match unit.timed_life {
                 Some(life) => st.now + f64::from(life),
                 None => f64::INFINITY,
@@ -335,7 +356,7 @@ impl WorldHost<'_> {
     /// own `BPt==OrderId("holdposition")` branch expects. Every other order form stays unmodelled:
     /// in particular `IssueTargetOrder(body,"attack",…)` (the reachable alternative branch) and the
     /// point/immediate movement orders, which would need a per-body chase the port does not have.
-    pub(crate) fn body_order(&mut self, st: &mut VmState, caster_v: &Value, name: &str, order: &str) -> Result<Value, VmError> {
+    pub(crate) fn body_order(&mut self, st: &mut VmState, caster_v: &Value, name: &str, order: &str, a: &[Value]) -> Result<Value, VmError> {
         // A lane row walks under the port's lane model, not under an order (`WorldUnit::order`).
         let Some(w) = self.world(st, caster_v).map(|w| (w.body, w.key, w.order)) else {
             return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
@@ -359,7 +380,29 @@ impl WorldHost<'_> {
             if let Some(u) = st.unit_mut(caster_v) {
                 u.order = 0;
             }
-            self.effects.push(Effect::Order { target: body, key, id: 0 });
+            self.effects.push(Effect::Order { target: body, key, id: 0, goal: None });
+            return Ok(Value::Bool(true));
+        }
+        // FOUNDATION checkpoint 55: `IssueTargetOrder(body,"attack",target)` - the explicit
+        // `goalentity` the engine keeps while it is legal ("The explicit `goalentity` remains the
+        // target while legal; automatic target search is a separate path",
+        // `engine-external:attack-order`). What the port can do with it, and all it claims: the
+        // order becomes the body's current order and its target is kept beside it, so a later read
+        // in the same dispatch sees both. No number moves - the army's own attack on its lane target
+        // is the episode's tick ([`crate::episode::RoundCombat`]), and the body is already aimed at
+        // the body that struck it (`h06H`'s `rTt` orders the attacker at the unit it just hit).
+        if (name == "IssueTargetOrder" || name == "IssueTargetOrderById") && order == "attack" && self.caps.body_attack_order {
+            let target = a.get(2).cloned().unwrap_or(Value::Null);
+            let goal = self.world(st, &target).map(|w| (w.body, w.key));
+            let Some((goal_body, goal_key)) = goal else {
+                return Err(VmError::Unsupported(format!("{name} {order} to a target that is not a world body")));
+            };
+            let id = order_id(order);
+            if let Some(u) = st.unit_mut(caster_v) {
+                u.order = id;
+                u.order_target = Some(goal_key);
+            }
+            self.effects.push(Effect::Order { target: body, key, id, goal: Some(goal_body) });
             return Ok(Value::Bool(true));
         }
         if name != "IssueImmediateOrder" || order != "holdposition" {
@@ -373,7 +416,7 @@ impl WorldHost<'_> {
                 if let Some(u) = st.unit_mut(caster_v) {
                     u.order = id;
                 }
-                self.effects.push(Effect::Order { target: body, key, id });
+                self.effects.push(Effect::Order { target: body, key, id, goal: None });
                 Ok(Value::Bool(true))
             }
             _ => Err(VmError::Unsupported(format!("{name} {order} to a body with no modellable order"))),
@@ -740,7 +783,7 @@ impl WorldHost<'_> {
         let order = a.get(1).map(Value::string).unwrap_or_default();
         if caster.host_key.is_some() {
             if self.caps.body_order {
-                return self.body_order(st, &caster_v, name, &order);
+                return self.body_order(st, &caster_v, name, &order, a);
             }
             return Err(VmError::Unsupported(format!("{name} {order} to a world unit")));
         }
@@ -867,6 +910,21 @@ impl WorldHost<'_> {
         if spec.kind == CastKind::Purge && !self.caps.purge {
             return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
         }
+        // FOUNDATION checkpoint 55: the five bases this checkpoint prices, each behind its own
+        // [`Caps`] field. Under an earlier configuration they keep the checkpoint-32 refusal string
+        // (`dummy_order_only`'s, which is the wall they stood on), so a measurement's census key does
+        // not move.
+        let cp55 = match spec.kind {
+            CastKind::Stampede => self.caps.stampede,
+            CastKind::ClusterRockets => self.caps.cluster_rockets,
+            CastKind::Silence => self.caps.silence,
+            CastKind::BattleRoar => self.caps.battle_roar,
+            CastKind::ForkedLightning => self.caps.forked_lightning,
+            _ => true,
+        };
+        if !cp55 {
+            return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
+        }
         // FOUNDATION checkpoint 45: an **immediate** cast names no target: the payload is the area
         // around the caster itself (`fanofknives`, `howlofterror`, `roar`).
         if spec.kind.is_immediate() {
@@ -888,6 +946,9 @@ impl WorldHost<'_> {
                 // FOUNDATION checkpoint 52: a blizzard whose waves deal nothing - the shape both of
                 // the map's cast rows have ([`Caps::blizzard`]). A damaging row keeps the
                 // checkpoint-32 refusal, which is the arm below.
+                // FOUNDATION checkpoint 55: a row whose `Hbz2` is non-zero is a cast of waves, each
+                // `Hbz2` inside `aare`, `acas` apart, capped per wave by `Hbz6` and multiplied by
+                // `Hbz4` on a building ([`Caps::blizzard_damage`], `engine-external:blizzard-waves`).
                 CastKind::Blizzard if self.caps.blizzard => {
                     if !point_order {
                         return Ok(Value::Bool(false));
@@ -896,13 +957,28 @@ impl WorldHost<'_> {
                     if lv.cost > 0.0 {
                         return Err(VmError::Unsupported(format!("{order} mana cost")));
                     }
-                    if lv.data_a != 0.0 || lv.wave_dot != 0.0 || lv.max_wave_damage != 0.0 {
+                    if lv.wave_damage == 0.0 && lv.wave_dot == 0.0 && lv.max_wave_damage == 0.0 {
+                        // The zero-damage shape the two cast rows have: the cast answers true and
+                        // changes no number.
+                        if let Some(u) = st.unit_mut(&caster_v) {
+                            u.order = order_id(&order);
+                        }
+                        return Ok(Value::Bool(true));
+                    }
+                    if !self.caps.blizzard_damage {
                         return Err(VmError::Unsupported(format!("{order} damage")));
                     }
-                    if let Some(u) = st.unit_mut(&caster_v) {
-                        u.order = order_id(&order);
-                    }
-                    return Ok(Value::Bool(true));
+                    return self.blizzard(st, &caster_v, &order, &spec, lv, a);
+                }
+                // FOUNDATION checkpoint 55: the three point casts the last thirteen walls needed.
+                CastKind::Stampede if self.caps.stampede => {
+                    return if point_order { self.stampede(st, &caster_v, &order, &spec, level, a) } else { Ok(Value::Bool(false)) };
+                }
+                CastKind::ClusterRockets if self.caps.cluster_rockets => {
+                    return if point_order { self.cluster_rockets(st, &caster_v, &order, &spec, level, a) } else { Ok(Value::Bool(false)) };
+                }
+                CastKind::Silence if self.caps.silence => {
+                    return if point_order { self.silence(st, &caster_v, &order, &spec, level, a) } else { Ok(Value::Bool(false)) };
                 }
                 _ => return Err(VmError::Unsupported(format!("{name} {order} to a dummy"))),
             }
@@ -966,6 +1042,12 @@ impl WorldHost<'_> {
             CastKind::ChainLightning => {
                 return self.chain_lightning(st, &caster_v, &caster, &order, &spec, lv, w.clone());
             }
+            // FOUNDATION checkpoint 55: a forked wave - the carrion wave's corridor with a target
+            // count instead of a damage cap, aimed at the ordered body's point
+            // ([`CastKind::ForkedLightning`]).
+            CastKind::ForkedLightning if self.caps.forked_lightning => {
+                return self.forked_lightning(st, &caster_v, &caster, &order, &spec, lv, &w);
+            }
             CastKind::AcidBomb => {
                 return self.acid_bomb(st, &caster_v, &order, &spec, lv, &w, hero);
             }
@@ -1020,12 +1102,14 @@ impl WorldHost<'_> {
                 (lv.buff, BuffKind::Slow { move_speed: lv.data_a, attack_speed: lv.data_b }, if hero { lv.hero_dur } else { lv.dur })
             }
             // A point cast never reaches this path (the `order` arm returns before it).
-            CastKind::Inferno | CastKind::CarrionSwarm | CastKind::Blizzard => {
+            CastKind::Inferno | CastKind::CarrionSwarm | CastKind::Blizzard | CastKind::Stampede | CastKind::ClusterRockets | CastKind::Silence => {
                 return Err(VmError::Unsupported(format!("{order} needs a point")));
             }
             // FOUNDATION checkpoint 45: the six payloads return above, each from its own arm - an
             // immediate cast before the target lookup, a unit-target one after the shared checks.
-            CastKind::FanOfKnives | CastKind::ChainLightning | CastKind::AcidBomb | CastKind::FaerieFire | CastKind::HowlOfTerror | CastKind::Roar => {
+            // FOUNDATION checkpoint 55: `battleroar` is an immediate cast (the `radial` arm) and
+            // `forkedlightning` a corridor that returns above; neither reaches this table.
+            CastKind::FanOfKnives | CastKind::ChainLightning | CastKind::AcidBomb | CastKind::FaerieFire | CastKind::HowlOfTerror | CastKind::Roar | CastKind::BattleRoar | CastKind::ForkedLightning => {
                 return Err(VmError::Unsupported(format!("{order} needs its own payload")));
             }
             // FOUNDATION checkpoint 52: the purge returns above, before this table (its payload is
@@ -1397,6 +1481,335 @@ impl WorldHost<'_> {
         Ok(Value::Bool(true))
     }
 
+    /// FOUNDATION checkpoint 55: an `ANst` point cast ([`CastKind::Stampede`]) - the Beast Master's
+    /// stampede, whose beasts are **projectiles**, not summoned bodies.
+    ///
+    /// The evidence (`engine-external:stampede`) states the lifecycle and, what matters here, the
+    /// number: a lizard's collision deals `Nst3` ("damage per lizard") inside `Nst4`, and every one
+    /// of the four `ANst` rows this map casts writes `Nst3` **0** - the cast is a spawn of
+    /// presentation projectiles and no number. So a zero-damage row answers true and keeps the
+    /// order, and a row that carries `Nst3` refuses: the port prices no beast's collision, and a 0
+    /// radius (`Nst2`) would make its own sweep meaningless anyway.
+    ///
+    /// Residuals: the emission cadence and the spawn line's distribution are OpenRealm's own model
+    /// (its page lists them as "not proven to be exact retail"), and no port body is a beast, so
+    /// while `Nst3` is 0 neither is a number this port could carry.
+    pub(crate) fn stampede(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, level: i32, a: &[Value]) -> Result<Value, VmError> {
+        let (x, y) = match (a.get(2), a.get(3)) {
+            (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
+            (Some(px), Some(py)) => (px.real(), py.real()),
+            _ => return Err(VmError::Unsupported(format!("{order} without a point"))),
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        if lv.data_a != 0.0 {
+            return Err(VmError::Unsupported(format!("{order} damage")));
+        }
+        let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
+        if lv.range > 0.0 && dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 55: an `ANcs` point cast ([`CastKind::ClusterRockets`]).
+    ///
+    /// What the two sources state (`engine-external:cluster-rockets`): `Ncs1` is the damage **per
+    /// damage interval**, `Ncs2` the interval, `Ncs4` the shared budget one interval may deal (the
+    /// data is "scaled to this budget before integer distribution and capped after rounding", 0 =
+    /// uncapped), `Ncs5` the structure **multiplier** and `Ncs6` the damage-sequence window; `Ncs3`
+    /// is "the presentation-only number of rockets" which does **not** multiply the damage; and
+    /// `BNcs` stuns the eligible **ground** victims of the first wave for `adur` (Warsmash's
+    /// `doChannelTick` stuns on `currentWave == 1` and damages every later one).
+    ///
+    /// The port lands that as two channels: the stun as a [`BuffKind::Stun`] at the cast, and the
+    /// damage as one [`Effect::Dot`] per body - `Ncs1` every `Ncs2` seconds for `Ncs6` seconds, the
+    /// amount held to `Ncs4 / n` (the engine's own division when a wave would overspend) and a
+    /// building multiplied by `Ncs5`. A structure whose factor is 0 takes nothing.
+    ///
+    /// Residuals: the rocket scatter and the launch frames (Warsmash's own constants), and the
+    /// engine's integer distribution inside a wave - neither moves a number while one body takes
+    /// `Ncs1` 10 against a 10 budget.
+    pub(crate) fn cluster_rockets(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, level: i32, a: &[Value]) -> Result<Value, VmError> {
+        let (x, y) = match (a.get(2), a.get(3)) {
+            (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
+            (Some(px), Some(py)) => (px.real(), py.real()),
+            _ => return Err(VmError::Unsupported(format!("{order} without a point"))),
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
+        if lv.range > 0.0 && dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        let now = st.now;
+        let hit = self.area_bodies(st, caster.owner, x, y, lv.area, &lv.targets)?;
+        let count = hit.len() as f32;
+        let mut per = lv.data_a;
+        if lv.max_wave_damage > 0.0 && per * count > lv.max_wave_damage && count > 0.0 {
+            per = lv.max_wave_damage / count;
+        }
+        if per < 0.0 {
+            return Err(VmError::Unsupported(format!("{order} with negative damage")));
+        }
+        if per > 0.0 && (lv.interval <= 0.0 || lv.sequence <= 0.0) {
+            return Err(VmError::Unsupported(format!("{order} without an interval or a window")));
+        }
+        let damage_type = spec.kind.ability_damage_type();
+        let mut land: Vec<(Body, u64, f32, bool, f32)> = Vec::new();
+        for index in hit {
+            let w = &self.units[index];
+            // "air targets can take damage when allowed by `targs` but are **not** stunned": the
+            // body's own `utar` words are the class the check reads.
+            let air = w.classes.iter().any(|c| c.strip_prefix("targ:") == Some("air"));
+            let building = w.classes.contains("structure");
+            let amount = if building { per * lv.building_factor } else { per };
+            let secs = if w.classes.contains("hero") { lv.hero_dur } else { lv.dur };
+            land.push((w.body, w.key, amount, air, secs));
+        }
+        for (body, key, amount, air, secs) in land {
+            if secs > 0.0 && !air {
+                let buff = Buff { kind: BuffKind::Stun, level: level.max(1), from: now, until: now + f64::from(secs) };
+                self.buff_set.entry(key).or_default().insert(lv.buff, Some(buff));
+                self.effects.push(Effect::Buff { target: body, key, id: lv.buff, buff });
+            }
+            if amount > 0.0 {
+                self.effects.push(Effect::Dot {
+                    target: body,
+                    key,
+                    from: now,
+                    until: now + f64::from(lv.sequence),
+                    interval: f64::from(lv.interval),
+                    amount,
+                    attack: ATTACK_TYPE_SPELLS,
+                    damage: damage_type,
+                });
+            }
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 55: an `ANsi` point cast ([`CastKind::Silence`]).
+    ///
+    /// The field is a **flag set**, not a boolean: `Nsi1` is typed `silenceFlags` in Tasyen's field
+    /// test and `ABILITY_ILF_ATTACKS_PREVENTED` in the vendored JASS hints, and the stock row's 8 is
+    /// the word for "spells" (the inference `engine-external:silence-flags` records). `Nsi3`/`Nsi4`
+    /// are **signed fractions** - "At any value over 0.0 the speed increases by that amount" - so the
+    /// map's `A0YU` (`Nsi1` 0, `Nsi3` 0.2, `adur` 3.25) blocks no channel and gives the bodies its
+    /// base `targs1` allows a fifth more movement for 3.25 s.
+    ///
+    /// The port prices the fractions and refuses a row that writes `Nsi1`: its lane rows cast
+    /// nothing, so a channel block would be an effect with no body to land on, and answering true
+    /// would drop it silently. It also refuses a non-zero `Nsi2` (a miss chance no port body rolls).
+    ///
+    /// Residuals: the flag word's other bit values (only 0 and 8 are observed), and whether a
+    /// positive `Nsi3` on a lane row should also scale the port's own track slide - the engine
+    /// states the fraction, not which of the port's movement models it lands on; the lane walk is
+    /// the one number a lane row moves by, so that is where it lands.
+    pub(crate) fn silence(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, level: i32, a: &[Value]) -> Result<Value, VmError> {
+        let (x, y) = match (a.get(2), a.get(3)) {
+            (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
+            (Some(px), Some(py)) => (px.real(), py.real()),
+            _ => return Err(VmError::Unsupported(format!("{order} without a point"))),
+        };
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        if lv.data_a != 0.0 {
+            return Err(VmError::Unsupported(format!("{order} flags")));
+        }
+        let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
+        if lv.range > 0.0 && dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        let now = st.now;
+        let hit = self.area_bodies(st, caster.owner, x, y, lv.area, &lv.targets)?;
+        let mut land: Vec<(Body, u64, f64)> = Vec::new();
+        for index in hit {
+            let w = &self.units[index];
+            let secs = if w.classes.contains("hero") { lv.hero_dur } else { lv.dur };
+            if secs <= 0.0 {
+                return Err(VmError::Unsupported(format!("{order} with duration {secs}")));
+            }
+            land.push((w.body, w.key, f64::from(secs)));
+        }
+        for (body, key, secs) in land {
+            let buff = Buff { kind: BuffKind::Speed { move_speed: lv.move_speed_delta, attack_speed: lv.attack_speed_delta }, level: level.max(1), from: now, until: now + secs };
+            self.buff_set.entry(key).or_default().insert(lv.buff, Some(buff));
+            self.effects.push(Effect::Buff { target: body, key, id: lv.buff, buff });
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 55: an `AHbz` point cast whose waves **carry damage**
+    /// ([`CastKind::Blizzard`], `engine-external:blizzard-waves`).
+    ///
+    /// ScrewTheTrees' retail test states every term: the inter-wave interval is the ability's own
+    /// cast time (`acas`, "Value - Cast Time is the interval between waves", and Warsmash's
+    /// `waveDelay = getCastingTime(); setCastingTime(0)`), `Hbz2` is one wave's damage ("Deals magical
+    /// spell-damage"), `Hbz6` a wave's cap (0 = unlimited, and "Damage will be split equally to all
+    /// affected targets"), and `Hbz4` a **multiplier** on a building ("Setting it to 0 -> No damage to
+    /// buildings"). `targs1` is `_` on the base row, which the port already reads as "every type and
+    /// every relation" (`targets_allow_parts` skips an empty word and falls back to the category
+    /// defaults), and the map's `A03N` writes no `atar` - so a wave hits every body in `aare`.
+    ///
+    /// The port lands one [`Effect::Dot`] per body: `Hbz2` every `acas` for `Hbz1` waves, the amount
+    /// held to `Hbz6 / n` when a wave would overspend, a building multiplied by `Hbz4` (0 = nothing).
+    ///
+    /// Residual: the engine's own ~0.9 s shard-fall delay before a wave lands, which ScrewTheTrees
+    /// states as an observation rather than a field - the port lands the waves on its clock and
+    /// records the delay, the way it does for the chain's jump spacing.
+    pub(crate) fn blizzard(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, lv: &CastLevel, a: &[Value]) -> Result<Value, VmError> {
+        let (x, y) = match (a.get(2), a.get(3)) {
+            (Some(point), None) => st.location(point).ok_or_else(|| VmError::Unsupported(format!("{order} of a null location")))?,
+            (Some(px), Some(py)) => (px.real(), py.real()),
+            _ => return Err(VmError::Unsupported(format!("{order} without a point"))),
+        };
+        if lv.wave_dot != 0.0 {
+            // `Hbz5` ("Damage a second") is a buff-borne DoT whose tick field the port has no reading
+            // for beyond the first hit; the two cast rows write it 0, so a row that carries one
+            // refuses rather than dropping it.
+            return Err(VmError::Unsupported(format!("{order} damage over time")));
+        }
+        let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
+        let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
+        if lv.range > 0.0 && dist > lv.range {
+            return Err(VmError::Unsupported(format!("{order} out of range")));
+        }
+        if lv.waves < 1.0 || lv.interval <= 0.0 {
+            return Err(VmError::Unsupported(format!("{order} without waves or an interval")));
+        }
+        let now = st.now;
+        let hit = self.area_bodies(st, caster.owner, x, y, lv.area, &lv.targets)?;
+        let count = hit.len() as f32;
+        let mut per = lv.wave_damage;
+        if lv.max_wave_damage > 0.0 && per * count > lv.max_wave_damage && count > 0.0 {
+            per = lv.max_wave_damage / count;
+        }
+        let damage_type = spec.kind.ability_damage_type();
+        let mut land: Vec<(Body, u64, f32)> = Vec::new();
+        for index in hit {
+            let w = &self.units[index];
+            // An army body has no hit points in this port: the hit is the `dropped_army_hits`
+            // residual every script damage to one carries, counted rather than silently dropped.
+            if matches!(w.body, Body::Army(_)) {
+                self.dropped_army_hits += 1;
+                continue;
+            }
+            let amount = if w.classes.contains("structure") { per * lv.building_factor } else { per };
+            land.push((w.body, w.key, amount));
+        }
+        for (body, key, amount) in land {
+            if amount <= 0.0 {
+                continue;
+            }
+            self.effects.push(Effect::Dot {
+                target: body,
+                key,
+                from: now,
+                until: now + f64::from(lv.interval) * f64::from(lv.waves),
+                interval: f64::from(lv.interval),
+                amount,
+                attack: ATTACK_TYPE_SPELLS,
+                damage: damage_type,
+            });
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 55: an `ANfl`/`ACfl` cast ([`CastKind::ForkedLightning`]).
+    ///
+    /// The order names a **unit**, but the payload is the wave `AUcs` already models: OpenWarcraft3's
+    /// "Travelling Carrion Swarm and Crushing Wave" page states the geometry for the field positions
+    /// the two bases share ("The clicked point determines direction only ... `DataC` determines the
+    /// travelled distance, `Area` the initial half-width, `DataD` the final half-width ... Targets
+    /// already hit are remembered ... and cannot be hit again"). `ANfl` puts `Ocl2` - a **target
+    /// count** - where `AUcs` puts its damage cap, so the port stops after `Ocl2` bodies and never
+    /// reads a total (the reading `engine-external:forked-lightning` names as the one the old wall
+    /// got wrong).
+    ///
+    /// The map orders it at the body it struck (`IssueTargetOrder(Pdt,"forkedlightning",hdt)`), so
+    /// the wave runs from the caster toward **that body's point**; a body beyond `Ucs3` is not hit
+    /// (the corridor's own length), which is why the two map rows write 1,700 for a target up to
+    /// 1,750 away.
+    ///
+    /// Residuals: which bodies the count leaves out when more are inside the corridor (the engine's
+    /// group order, the same residual `Efk3` carries - the port takes them in world order) and the
+    /// wave's travel time (the hits land with the cast, as the carrion wave's do).
+    pub(crate) fn forked_lightning(&mut self, st: &mut VmState, caster_v: &Value, caster: &VmUnit, order: &str, spec: &CastSpec, lv: &CastLevel, w: &WorldUnit) -> Result<Value, VmError> {
+        if lv.max_targets < 1.0 {
+            return Err(VmError::Unsupported(format!("{order} without a target count")));
+        }
+        if lv.distance <= 0.0 || lv.area < 0.0 || lv.final_area < 0.0 {
+            return Err(VmError::Unsupported(format!("{order} without a channel")));
+        }
+        let dx0 = f64::from(w.x) - f64::from(caster.x);
+        let dy0 = f64::from(w.y) - f64::from(caster.y);
+        let aim = (dx0 * dx0 + dy0 * dy0).sqrt();
+        let (dx, dy) = if aim > 1e-6 {
+            (dx0 / aim, dy0 / aim)
+        } else {
+            // A wave aimed at the caster's own point runs along its facing, the rule the carrion
+            // wave's own-point arm already records.
+            let radians = f64::from(caster.facing).to_radians();
+            (radians.cos(), radians.sin())
+        };
+        let len = f64::from(lv.distance);
+        let (near, far) = (f64::from(lv.area), f64::from(lv.final_area));
+        let mut hit: Vec<(Body, f32)> = Vec::new();
+        for other in self.units.iter() {
+            let px = f64::from(other.x) - f64::from(caster.x);
+            let py = f64::from(other.y) - f64::from(caster.y);
+            let along = px * dx + py * dy;
+            if along < 0.0 || along > len {
+                continue;
+            }
+            let radius = near + (far - near) * (along / len);
+            let off = (px * px + py * py - along * along).max(0.0).sqrt();
+            if off > radius {
+                continue;
+            }
+            let ally = st.is_ally(caster.owner, other.owner);
+            let life = self.life_set.get(&other.key).copied().unwrap_or(other.life);
+            match targets_allow(&lv.targets, caster.owner, other, ally, life > 0.405) {
+                Ok(true) => hit.push((other.body, lv.data_a)),
+                Ok(false) => {}
+                Err(e) => return Err(VmError::Unsupported(e)),
+            }
+        }
+        hit.truncate(lv.max_targets as usize);
+        let damage_type = spec.kind.ability_damage_type();
+        for (body, amount) in hit {
+            if amount > 0.0 {
+                self.damage(body, amount, ATTACK_TYPE_SPELLS, damage_type);
+            }
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
     /// FOUNDATION checkpoint 45: one **immediate** cast's payload - the area around the caster.
     ///
     /// * [`CastKind::FanOfKnives`]: `Efk1` damage to every body the row's `atar` allows inside
@@ -1456,6 +1869,30 @@ impl WorldHost<'_> {
                 }
                 for (body, key, secs) in land {
                     let buff = Buff { kind: BuffKind::Damage { fraction: lv.damage_fraction }, level: level.max(1), from: now, until: now + secs };
+                    self.buff_set.entry(key).or_default().insert(lv.buff, Some(buff));
+                    self.effects.push(Effect::Buff { target: body, key, id: lv.buff, buff });
+                }
+            }
+            // FOUNDATION checkpoint 55: `battleroar` - `Nbr1` as a **flat** attack-damage increase on
+            // the bodies the row's `atar` allows inside `aare` for `adur`/`ahdu`. The map's `A0SL`
+            // is `Nbr1` 70,000 in 99,999 on `atar` `invulnerable,sapper,ground,player`, i.e. the
+            // caster's own army - which is exactly the body whose attack the port computes.
+            CastKind::BattleRoar => {
+                if lv.area <= 0.0 || lv.dur <= 0.0 {
+                    return Err(VmError::Unsupported(format!("{order} without an area or a duration")));
+                }
+                let hit = self.area_bodies(st, caster.owner, caster.x, caster.y, lv.area, &lv.targets)?;
+                let mut land: Vec<(Body, u64, f64)> = Vec::new();
+                for index in hit {
+                    let w = &self.units[index];
+                    let secs = if w.classes.contains("hero") { lv.hero_dur } else { lv.dur };
+                    if secs <= 0.0 {
+                        continue;
+                    }
+                    land.push((w.body, w.key, f64::from(secs)));
+                }
+                for (body, key, secs) in land {
+                    let buff = Buff { kind: BuffKind::FlatDamage { amount: lv.data_a }, level: level.max(1), from: now, until: now + secs };
                     self.buff_set.entry(key).or_default().insert(lv.buff, Some(buff));
                     self.effects.push(Effect::Buff { target: body, key, id: lv.buff, buff });
                 }
@@ -2671,6 +3108,32 @@ impl Host for WorldHost<'_> {
                 self.order(st, plain, &by_string)?
             }
             "IssueTargetOrder" | "IssuePointOrder" | "IssuePointOrderLoc" | "IssueImmediateOrder" => self.order(st, name, a)?,
+            // FOUNDATION checkpoint 55: the multiboard family (
+            // `engine-external:multiboard-item`). `MultiboardGetItem` answers a **new opaque handle
+            // per call** over the (row, column) cell - "Acquires and returns a new handle for the
+            // multiboard cell", "The handle is different even if you retrieve the same cell" - and
+            // every other native of the family writes that view rather than a body or a number
+            // ("Cell data lives on the board, not on the item view"). The port keeps no board, so
+            // the handle carries only the cell's coordinates: nothing in this script reads a cell
+            // back (the one reader is `h040`'s own machine, which writes the text it just built).
+            "MultiboardGetItem" if self.caps.multiboard_item => {
+                if st.unit(&arg(0)).is_some() {
+                    return Err(st.rt("multiboard read of a unit"));
+                }
+                let board = arg(0).handle().unwrap_or(0);
+                Value::Handle(st.alloc(HandleObj::Opaque(format!("multiboarditem:{board}:{}:{}", n(1), n(2)))))
+            }
+            name if self.caps.multiboard_item
+                && (name == "MultiboardReleaseItem"
+                    || name.starts_with("MultiboardSet")
+                    || name == "MultiboardDisplay"
+                    || name == "MultiboardMinimize"
+                    || name == "MultiboardClear") =>
+            {
+                // A write to the board's own store, or a display switch, neither of which is a body
+                // or a number the episode simulates.
+                Value::Null
+            }
             "UnitRemoveBuffs" => {
                 let (positive, negative) = (a.get(1).is_some_and(|v| matches!(v, Value::Bool(true))), a.get(2).is_some_and(|v| matches!(v, Value::Bool(true))));
                 if let Some(w) = self.world(st, &arg(0)) {

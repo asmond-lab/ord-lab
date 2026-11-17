@@ -151,6 +151,42 @@ pub enum CastKind {
     /// the bodies a `targs1` of `_` allows are not numbers this tree states. Sources:
     /// `docs/engine-external-evidence.md` `engine-external:blizzard`.
     Blizzard,
+    /// FOUNDATION checkpoint 55: `ANst` ("Beast Master - Stampede"), a **point** cast whose beasts
+    /// are presentation: OpenWarcraft3 states the lifecycle ("Both are point-targeted channels, not
+    /// summons", "Each lizard is a modelled, fixed-target server projectile with a captured caster
+    /// generation") and names every field's consumer, and the four `ANst` rows this map casts all
+    /// write `Nst3` ("Damage per lizard") **0** - so a beast that collides deals 0 in `Nst4` and the
+    /// cast changes no number. A row that carries `Nst3` keeps refusing (the port prices no beast
+    /// projectile's collision). Sources: `engine-external:stampede`.
+    Stampede,
+    /// FOUNDATION checkpoint 55: `ANcs` ("Tinkerer - Cluster Rockets"), a **point** cast whose
+    /// payload is a damage budget per interval: `Ncs1` (damage per interval), `Ncs2` (the interval),
+    /// `Ncs4` (the shared budget one interval may deal), `Ncs5` (the structure factor, a *multiplier*
+    /// whose base row is 1) and `Ncs6` (the sequence window), then `BNcs`'s stun for the row's own
+    /// `adur` on the **ground** victims of the first wave. `Ncs3` (the rocket count) is presentation
+    /// and does not multiply the damage. Sources: `engine-external:cluster-rockets` (OpenWarcraft3'
+    /// field table and Warsmash's `CAbilityClusterRockets.doChannelTick`).
+    ClusterRockets,
+    /// FOUNDATION checkpoint 55: `ANsi` ("Dark Ranger - Silence"), a **point** cast whose fields are
+    /// a **flag set** and two signed fractions: `Nsi1` (`silenceFlags`, which channel kinds to block),
+    /// `Nsi2` (miss chance), `Nsi3`/`Nsi4` (movement/attack speed, positive = faster). The map's one
+    /// row (`A0YU`) writes `Nsi1` **0** - no channel blocked - and `Nsi3` 0.2, so its payload is a
+    /// fifth of the body's movement speed for `adur`/`ahdu`. A row that writes `Nsi1` keeps refusing:
+    /// the port's lane rows cast nothing, so a channel block has no term to land on. Sources:
+    /// `engine-external:silence-flags`.
+    Silence,
+    /// FOUNDATION checkpoint 55: `ANbr` ("Battle Roar"), an **immediate** cast whose payload is
+    /// `Nbr1` as a **flat** attack-damage increase on the caster's own bodies inside `aare` for
+    /// `adur`/`ahdu` - the flat sibling of [`Self::Roar`]'s `Roa1` fraction (ScrewTheTrees: "Unlike
+    /// roar, it provides a flat damage increase", and its stock `DataA1` 10 is a flat +10 rather than
+    /// a 1.10 multiplier). Sources: `engine-external:battle-roar`.
+    BattleRoar,
+    /// FOUNDATION checkpoint 55: `ANfl`/`ACfl` ("Sea Witch - Forked Lightning"), a **unit-target**
+    /// order whose payload is the same travelling corridor `AUcs` carries - but with `Ocl2` ("Target
+    /// Count") in the position `AUcs` puts its damage cap, so the wave stops after `Ocl2` bodies
+    /// instead of after a total. `Ocl1` is the damage per target, `Ucs3` the distance and `Ucs4` the
+    /// final half-width, growing from `aare`. Sources: `engine-external:forked-lightning`.
+    ForkedLightning,
 }
 
 impl CastKind {
@@ -174,6 +210,14 @@ impl CastKind {
             "Asds" => Some(Self::SelfDestruct),
             "Aprg" => Some(Self::Purge),
             "AHbz" => Some(Self::Blizzard),
+            // FOUNDATION checkpoint 55: the five bases the last thirteen walls needed. `ACfl` is the
+            // map's own alias of `ANfl` (ScrewTheTrees lists the pair as "RawCode `ANfl ACfl`"), so
+            // both spellings land on the same kind.
+            "ANst" => Some(Self::Stampede),
+            "ANcs" => Some(Self::ClusterRockets),
+            "ANsi" => Some(Self::Silence),
+            "ANbr" => Some(Self::BattleRoar),
+            "ANfl" | "ACfl" => Some(Self::ForkedLightning),
             _ => None,
         }
     }
@@ -199,17 +243,36 @@ impl CastKind {
             Self::SelfDestruct => "selfdestruct",
             Self::Purge => "purge",
             Self::Blizzard => "blizzard",
+            Self::Stampede => "stampede",
+            Self::ClusterRockets => "clusterrockets",
+            Self::Silence => "silence",
+            Self::BattleRoar => "battleroar",
+            Self::ForkedLightning => "forkedlightning",
         }
     }
 
     /// Whether the cast names a point (`IssuePointOrder*`), not a unit.
+    ///
+    /// FOUNDATION checkpoint 55: `stampede`, `clusterrockets` and `silence` are point casts too - the
+    /// three the map orders with `IssuePointOrder*` at `:10279`, `:53350`, `:54833`, `:57071` and
+    /// `:35582`. A `forkedlightning` is deliberately **not** here: its order names a unit (the engine
+    /// then aims the corridor at that body's point, `engine-external:forked-lightning`) and
+    /// [`Self::corridor`] is the flag that describes it.
     pub fn is_point(self) -> bool {
-        matches!(self, Self::Inferno | Self::CarrionSwarm | Self::Blizzard)
+        matches!(self, Self::Inferno | Self::CarrionSwarm | Self::Blizzard | Self::Stampede | Self::ClusterRockets | Self::Silence)
     }
     /// Whether the cast names **nothing** (`IssueImmediateOrder`): the payload is the area around
-    /// the caster itself. FOUNDATION checkpoint 45.
+    /// the caster itself. FOUNDATION checkpoint 45; checkpoint 55 adds `battleroar`.
     pub fn is_immediate(self) -> bool {
-        matches!(self, Self::FanOfKnives | Self::HowlOfTerror | Self::Roar)
+        matches!(self, Self::FanOfKnives | Self::HowlOfTerror | Self::Roar | Self::BattleRoar)
+    }
+
+    /// FOUNDATION checkpoint 55: whether the payload is a **travelling corridor** aimed from the
+    /// caster at the ordered body's point - [`Self::ForkedLightning`], which takes a unit-target
+    /// order (the map's `IssueTargetOrder(Pdt,"forkedlightning",hdt)`) but lands along the wave
+    /// `AUcs` already models. The other corridor base ([`Self::CarrionSwarm`]) is a point cast.
+    pub fn corridor(self) -> bool {
+        matches!(self, Self::ForkedLightning)
     }
 
     /// Whether this cast is one of the six payloads FOUNDATION checkpoint 45 added (the kinds behind
@@ -247,10 +310,20 @@ impl CastKind {
             // FOUNDATION checkpoint 47: a sleep and a banish deal no damage at all - the sleep is a
             // stun and the banish is the ethereal state, both of which carry no number of their
             // own, so the column stays 0 and no arm reads it.
-            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno | Self::FaerieFire | Self::HowlOfTerror | Self::Roar | Self::Sleep | Self::Banish | Self::Purge | Self::Blizzard => 0,
+            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno | Self::FaerieFire | Self::HowlOfTerror | Self::Roar | Self::Sleep | Self::Banish | Self::Purge | Self::Stampede | Self::Silence | Self::BattleRoar => 0,
             // FOUNDATION checkpoint 48: the self-destruct's blast, `CDamageType.DEMOLITION`
             // (Warsmash `CAbilityKaboom`, common.j :2348).
             Self::SelfDestruct => super::DAMAGE_TYPE_DEMOLITION,
+            // FOUNDATION checkpoint 55: the three bases this checkpoint fires, from Hive 316271's
+            // per-base table as `engine-external:ability-damage-type` registers it - `Cluster
+            // Rockets` under **Force** (Warsmash's `doChannelTick` passes `CDamageType.FIRE`, the
+            // reimplementation's own choice; the retail table's row is the engine's statement and
+            // wins), `Blizzard` under **Cold**, and `Forked Lightning` in the **Lightning** row beside
+            // Chain Lightning ("Chain Lightning Forked Lightning ... Same as Magic"). All three
+            // bypass armour, which is the only thing the port's pipeline asks the column.
+            Self::ClusterRockets => super::DAMAGE_TYPE_FORCE,
+            Self::Blizzard => super::DAMAGE_TYPE_COLD,
+            Self::ForkedLightning => super::DAMAGE_TYPE_LIGHTNING,
         }
     }
 }
@@ -345,6 +418,27 @@ pub struct CastLevel {
     /// (`Prg5`/`DataE` is the hero window; a lane row and the stage are never heroes, so the
     /// non-hero one is the only number read). 0 on every other base.
     pub pause: f32,
+    /// FOUNDATION checkpoint 55: the seconds between two damage **intervals** of a periodic cast -
+    /// `Ncs2` of a [`CastKind::ClusterRockets`] row, and the ability's own cast time (`acas`) for an
+    /// [`CastKind::Blizzard`], which Warsmash and ScrewTheTrees agree is the inter-wave interval
+    /// ("`this.waveDelay = getCastingTime(); setCastingTime(0);`" / "Value - Cast Time is the
+    /// interval between waves"). 0 on every other base.
+    pub interval: f32,
+    /// FOUNDATION checkpoint 55: `Ncs6` ("Duration", `ABILITY_RLF_EFFECT_DURATION`) - the length of a
+    /// cluster rockets' damage sequence, which is **not** the row's `adur` (that one is the stun's). 0
+    /// on every other base.
+    pub sequence: f32,
+    /// FOUNDATION checkpoint 55: `Hbz1` ("Amount Waves") - how many waves a blizzard casts. 0 on
+    /// every other base.
+    pub waves: f32,
+    /// FOUNDATION checkpoint 55: `Nsi3` (`ABILITY_RLF_MOVEMENT_SPEED_MODIFIER`) - the **signed**
+    /// movement-speed fraction a [`CastKind::Silence`] row applies (positive = faster). 0 on every
+    /// other base.
+    pub move_speed_delta: f32,
+    /// FOUNDATION checkpoint 55: `Nsi4` (`ABILITY_RLF_ATTACK_SPEED_MODIFIER`) - the signed
+    /// attack-speed fraction of a [`CastKind::Silence`] row. 0 on every other base, and 0 on the one
+    /// row this map casts.
+    pub attack_speed_delta: f32,
     /// FOUNDATION checkpoint 48: `Sds1` (`ABILITY_RLF_BUILDING_DAMAGE_FACTOR_SDS1`, :8286) - the
     /// factor a self-destruct's damage takes on a building. 0 on every other base; a `Sds1` the row
     /// leaves unwritten is 0, and the cast arm refuses rather than pricing a building at nothing.
@@ -818,6 +912,16 @@ pub enum BuffKind {
     /// army's attack gate (the body below cannot attack) and every site that prices a hit on the
     /// body (`EpisodeState::spell_ethereal_scale`).
     Ethereal { move_speed: f32 },
+    /// FOUNDATION checkpoint 55: an `ANsi` row's **speed** payload - the signed fractions
+    /// `Nsi3`/`Nsi4` of a [`CastKind::Silence`] cast, held for `adur`/`ahdu`. A positive fraction is
+    /// a speedup (the map's `A0YU` is `Nsi3` 0.2), a negative one a slow; the lane walk adds it to
+    /// the speed it already computes, so it composes with a `Slow`/`Ethereal` reduction instead of
+    /// replacing it.
+    Speed { move_speed: f32, attack_speed: f32 },
+    /// FOUNDATION checkpoint 55: an `ANbr` row's **flat** attack-damage increase (`Nbr1`) - not a
+    /// fraction: the engine adds it to the body's own swing damage. Read where the port prices an
+    /// army body's own attack (`crate::episode::combat`), beside the `Damage` fraction.
+    FlatDamage { amount: f32 },
 }
 
 impl BuffKind {
@@ -826,7 +930,14 @@ impl BuffKind {
     /// harm on the body it lands on, and the map's own `N3o` (:20994-:21014) does exactly this: it
     /// strips the body's negative buffs and then re-orders `berserk`.
     pub fn negative(self) -> bool {
-        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. } | Self::Armor { .. } | Self::Damage { .. } | Self::Sleep | Self::Ethereal { .. } | Self::Purge { .. })
+        match self {
+            // FOUNDATION checkpoint 55: a signed speed/attack-speed fraction and a flat damage
+            // amount are harm only when the number is below zero - the map's `A0YU` (+0.2 speed)
+            // and `A0SL` (+70,000 damage) are buffs on the caster's own side.
+            Self::Speed { move_speed, attack_speed } => move_speed < 0.0 || attack_speed < 0.0,
+            Self::FlatDamage { amount } => amount < 0.0,
+            _ => matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. } | Self::Armor { .. } | Self::Damage { .. } | Self::Sleep | Self::Ethereal { .. } | Self::Purge { .. }),
+        }
     }
 }
 
