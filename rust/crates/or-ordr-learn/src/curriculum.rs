@@ -980,7 +980,7 @@ mod tests {
         let preflight = FakePreflight::ok();
         let mut writes = Vec::new();
         // The gate is injected as empty: the test is about the runner admitting the stage when the
-        // gate is closed, not about the real catalog (which has two open families).
+        // gate is closed, not about the real catalog (which checkpoint 59 left with none).
         let evaluation = evaluate_stage_gated(
             &preflight,
             Difficulty::Easy,
@@ -1269,7 +1269,7 @@ mod tests {
     fn run_curriculum_walks_stages_when_the_catalog_has_no_gap() {
         let preflight = FakePreflight::ok();
         let mut writes = Vec::new();
-        // Injected empty gate: the real catalog has two open families, so the runner's
+        // Injected empty gate: the real catalog has none open since checkpoint 59, so the runner's
         // admit path is exercised with the gate it is meant to see when everything is settled.
         let report = run_curriculum_gated(
             &preflight,
