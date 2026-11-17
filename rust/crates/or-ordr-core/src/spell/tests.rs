@@ -5617,3 +5617,42 @@ fn temp_dump_rows() {
         }
     }
 }
+
+/// FOUNDATION checkpoint 46: a **slice** of `sampled_dispatch_is_clean_for_exactly_these_handlers`,
+/// so the 272 x 400 run can be executed on a box that kills processes after a few minutes. It
+/// measures exactly what the pin measures - `sample_handler(layer, unit, 100)` under [`LAYER_CAPS`],
+/// i.e. 100 attacks on a lane row and 100 on the stage, each at initial and at full army mana - over
+/// the handlers `[CP46_FROM, CP46_TO)` in the layer's own order, and asserts for each one that no
+/// dispatch raised an error and that its clean/not-clean outcome is the one `SAMPLED_CLEAN` records.
+///
+/// ```text
+/// CP46_FROM=0 CP46_TO=25 cargo test -p or-ordr-core --lib spell_cp46_pin_slice -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp46_pin_slice() {
+    let layer = layer_for_tests();
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP46_FROM", 0), env_num("CP46_TO", usize::MAX));
+    let mut index = 0usize;
+    let mut measured = 0usize;
+    let mut clean = Vec::new();
+    for h in layer.handlers.values() {
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        measured += 1;
+        let (ok, _, errors) = sample_handler(layer, &h.unit, 100);
+        assert!(errors.is_empty(), "{} {:?}", h.unit, errors.first());
+        let was = SAMPLED_CLEAN.contains(&h.unit.as_str());
+        assert_eq!(ok == 400, was, "{} measured {ok} of 400, SAMPLED_CLEAN says clean={was}", h.unit);
+        if ok == 400 {
+            clean.push(h.unit.as_str());
+        }
+    }
+    println!("SPELLCP46PIN from={from} to={to} measured={measured} clean={} order_ok={}", clean.len(), clean.windows(2).all(|w| SAMPLED_CLEAN.iter().position(|u| *u == w[0]) < SAMPLED_CLEAN.iter().position(|u| *u == w[1])));
+}
