@@ -285,6 +285,11 @@ pub(crate) enum Command {
         /// L2 weight decay on the descent direction, in [0, 1).
         #[arg(long, default_value_t = 0.0)]
         weight_decay: f64,
+        /// How a round's orders are ranked into the label preference: `count` (every issue counts,
+        /// the corpus frequency), `replay` (one per replay per round, so click spam cannot outrank
+        /// breadth) or `sequence` (the order the round first issued them in).
+        #[arg(long, default_value = "count")]
+        bucket_ranking: String,
         /// `ordr` (the real map simulator) or `bandit` (a three-action test fixture; not ORDR).
         #[arg(long, default_value = "ordr")]
         backend: String,
