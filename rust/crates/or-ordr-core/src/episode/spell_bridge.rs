@@ -31,7 +31,7 @@ impl RoundCombat {
             if unit.hero.is_some() {
                 classes.insert("hero".to_owned());
             }
-            let life = state.spell_life_now(map, unit.uid, &raw, now);
+            let life = state.spell_life_now(map, unit.uid, &raw, at.0, at.1, now);
             let buffs = state.spell_buffs_now(key, now);
             let mut abilities: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
                 // A form's own `uabi` at level 1: what a unit of that type starts with.
@@ -65,7 +65,7 @@ impl RoundCombat {
                 life_known: life.is_some(),
                 abilities,
                 classes,
-                mana: state.spell_mana_now(map, unit.uid, &raw, now, unit.hero.as_ref().map(|h| h.attribute(2))),
+                mana: state.spell_mana_now(map, unit.uid, &raw, at.0, at.1, now, unit.hero.as_ref().map(|h| h.attribute(2))),
                 buffs,
                 hero: unit.hero.as_ref().map(|h| (h.level as i32, [h.attribute(0), h.attribute(1), h.attribute(2)])),
                 user_data: state.spell_user_data.get(&key).copied().unwrap_or(0),
@@ -569,13 +569,20 @@ impl RoundCombat {
         }
         let buffs = state.spell_buffs_now(key, now);
         abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+        // FOUNDATION checkpoint 54: the two friendly regeneration auras a carrier holds cover the
+        // carrier itself (`atar` names `self`), so its own pool reads include them - a `Hab1` row is
+        // a flat mana per second and a `Uau2` row a fraction of the body's own rate. The map's
+        // `h08M` carries both, and its life counter is what `sct` reads (`== 45.`), so the term has
+        // to be in the same number the handler sees.
+        let aura_mana = state.spell_aura_mana_regen(channel.x, channel.y, now);
+        let aura_life = state.spell_aura_life_regen(channel.x, channel.y, now);
         let mana = map.spell_mana(&raw).map(|(init, max, regen)| {
             let (value, at) = state.spell_mana.get(&uid).copied().unwrap_or((init, now));
-            (((value + regen * (now - at).max(0.0)).min(max)) as f32, max as f32)
+            (((value + (regen + aura_mana) * (now - at).max(0.0)).min(max)) as f32, max as f32)
         });
         let life = map.spell_life(&raw).map(|(max, regen)| {
             let (value, at) = state.spell_life.get(&uid).copied().unwrap_or((max, now));
-            ((value + regen * (now - at).max(0.0)).min(max) as f32, max as f32)
+            ((value + regen * (1.0 + aura_life) * (now - at).max(0.0)).min(max) as f32, max as f32)
         });
         let life_known = life.is_some();
         let (life, max_life) = life.unwrap_or((1.0, 1.0));

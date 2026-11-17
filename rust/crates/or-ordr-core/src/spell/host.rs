@@ -81,19 +81,7 @@ impl WorldHost<'_> {
         // `A1CU`, an Endurance-Aura row with `aare` 1 and `atar` naming `self`) buffs the carrier's
         // own swing - the attack-speed fraction `Oae2` at the level the row is held at, applied the
         // way a `Isx1` item row is (`interval / (1 + Oae2)`).
-        let self_aura: f64 = if self.caps.self_attack_aura {
-            caster
-                .abilities
-                .iter()
-                .filter_map(|(id, level)| {
-                    let rows = self.self_auras.get(id)?;
-                    let at = (*level as usize).saturating_sub(1).min(rows.len().saturating_sub(1));
-                    Some(f64::from(rows[at]))
-                })
-                .sum()
-        } else {
-            0.0
-        };
+        let self_aura = self.carrier_attack_speed(&caster.abilities);
         self.effects.push(Effect::ScriptAttack {
             unit: u64::from(index),
             type_id: caster.type_id,
@@ -154,6 +142,37 @@ impl WorldHost<'_> {
             }
         }
         Ok(())
+    }
+
+    /// FOUNDATION checkpoint 54: the attack-speed fraction a carrier's **own rows** give its swing.
+    ///
+    /// Two shapes, both applied as `interval / (1 + Σ)`: a self-only `AOae` row (`spell_self_auras`,
+    /// checkpoint 52's `A1CU`) and, from checkpoint 54, a **friendly** `AOae` row whose `atar` names
+    /// `self` - the map's `A0J8` 0.45, `A10J` 0.3 and `A0D1` 0.15, which cover the carrier itself
+    /// before they cover anyone else. The area side of a friendly row is the episode's
+    /// ([`Effect::Aura`] -> `EpisodeState::spell_aura_attack_speed`).
+    fn carrier_attack_speed(&self, abilities: &BTreeMap<i32, i32>) -> f64 {
+        let self_rows: f64 = if self.caps.self_attack_aura {
+            abilities
+                .iter()
+                .filter_map(|(id, level)| {
+                    let rows = self.self_auras.get(id)?;
+                    let at = (*level as usize).saturating_sub(1).min(rows.len().saturating_sub(1));
+                    Some(f64::from(rows[at]))
+                })
+                .sum()
+        } else {
+            0.0
+        };
+        let friendly: f64 = if self.caps.friendly_attack_aura {
+            abilities
+                .iter()
+                .filter_map(|(id, _level)| self.auras.get(id).map(|spec| f64::from(spec.attack_speed)))
+                .sum()
+        } else {
+            0.0
+        };
+        self_rows + friendly
     }
 
     /// FOUNDATION checkpoint 49: what the engine does with an armed unit that has no order -
@@ -262,7 +281,10 @@ impl WorldHost<'_> {
                 dmg: armed.dmg,
                 dice: armed.dice,
                 sides: armed.sides,
-                interval: armed.interval(),
+                // FOUNDATION checkpoint 54: the carrier's own attack-speed rows (a self-only `AOae`
+                // row and a friendly one that covers it) divide the interval here too - the engine's
+                // aura does not care whether the swing was ordered.
+                interval: armed.interval() / (1.0 + self.carrier_attack_speed(&unit.abilities)),
                 range: armed.range,
                 bashes,
                 orb,
@@ -575,6 +597,15 @@ impl WorldHost<'_> {
                 if spec.damage != 0.0 && !self.caps.dummy_command_aura {
                     return Err(VmError::Unsupported(format!("aura {} on a dummy", rawcode(id))));
                 }
+                // FOUNDATION checkpoint 54: a **friendly** attack-speed aura (`Oae1` 0, positive
+                // `Oae2`) and the two regeneration bases are admitted only under their own fields,
+                // so the checkpoint-53 configuration keeps refusing a carrier that holds one.
+                if spec.attack_speed != 0.0 && !self.caps.friendly_attack_aura {
+                    return Err(VmError::Unsupported(format!("aura {} on a dummy", rawcode(id))));
+                }
+                if (spec.life_regen != 0.0 || spec.mana_regen != 0.0) && !self.caps.dummy_regen_aura {
+                    return Err(VmError::Unsupported(format!("aura {} on a dummy", rawcode(id))));
+                }
                 // FOUNDATION checkpoint 39: a carrier with **no** timed life. Checkpoints 31-38
                 // refused one as "an unbounded area ... invented"; the engine's answer is not
                 // unbounded, it is the carrier's own life - an aura is a per-unit state
@@ -610,6 +641,8 @@ impl WorldHost<'_> {
                         attack_speed: f64::from(spec.attack_speed),
                         armor: f64::from(spec.armor),
                         damage: f64::from(spec.damage),
+                        life_regen: f64::from(spec.life_regen),
+                        mana_regen: f64::from(spec.mana_regen),
                         until,
                     },
                 });

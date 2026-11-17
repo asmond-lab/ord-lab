@@ -2530,3 +2530,108 @@ metric for an engine citation: the engine's own route is still unmodelled, and �
   row whose `aran` is 9,999. A caster that cannot move never arrives, so the order stands and the
   cast never happens - the checkpoint-49 reading, widened from the point cast to a unit target.
   A **moving** caster still refuses: the port prices no walk-then-cast for a unit target.
+
+## Foundation checkpoint 54 (2026-11-17): three armed types' kits - a trait button, a Channel row, a morph pair, an inventory marker, and two friendly regeneration auras
+
+The `trait` family's three remaining `A04M` writers (`h049`'s `cHo`, `h08M`'s `sct`, `h067`/`h0AF`'s
+`vUF`) are blocked one layer before their handler: `MapData::spell_armed_dummies` refuses to place the
+type because of six `uabi` rows. This checkpoint settles each row from the row itself, the map's own
+text (`war3map.wts`) and the registered engine data below, and prices the two that carry numbers.
+
+### engine-external:trait-button-row - `Arsg` is an active summon the map uses as a trait button
+
+* Sources read 2026-11-17:
+  - The stock ability-function row `[Arsg] Order=spiritwolf` - the `warpack-stock-data` crate's
+    mirror of `data/units/campaignabilityfunc.txt`
+    (https://docs.rs/crate/warpack-stock-data/latest/source/data/units/campaignabilityfunc.txt,
+    fetched 2026-11-17): `// Summon Grizzly (campaign) [Arsg] Buttonpos=0,2 Researchbuttonpos=0,0
+    Order=spiritwolf`.
+  - OpenWarcraft3's ability-implementation note (https://corepunch.github.io/open-realm/games/warcraft-3/ability-implementation/,
+    fetched 2026-11-17): "Rexxar learns campaign ability `Arsg`, whose AbilityData base is Feral
+    Spirit `AOsf` ... `Arsg` summons one `ngzc`; the base `AOsf` row summons two Spirit Wolves" -
+    i.e. `Arsg` is an **active summon**, and its order is inherited from `AOsf` (`spiritwolf`).
+  - Hive thread 319484's ability-code list (fetched 2026-11-17) contains `Arsg` among the
+    `AbilityData.slk` codes, and Blizzard's Reforged forum thread 24826 lists "[arsg] Summon Misha".
+  - The map's own text: `war3map.wts` TRIGSTR_3467 `A11O` = "T특성강화", TRIGSTR_3474 "특성강화 ::
+    피안화", TRIGSTR_3475 "- 코스트 : 특성포인트 4 필요"; TRIGSTR_3113/3137 `A14M` the same row for
+    "나는야 최강".
+* Map half: 71 `war3map.w3a` rows have base `Arsg`; the shape is `BTNStatUp.blp` art, `aare` 0,
+  `amcs` 0, `acdn` 5, `alev` 1 and an `Osf1` set to the empty rawcode - a button, not a payload. The
+  three registered trait rows are `Kdt(12,$4131314f,Xtt)` (:82462), `Kdt(12,$4131344d,d9t)` (:82398)
+  and `Kdt(12,$4131304f,ZIt)` (:82849) - the map's trait-use table, whose handlers the port runs
+  through `TraitBook`/`env::use_trait`. No site issues `spiritwolf`
+  (`grep -c spiritwolf war3map-recovered.j` is 0).
+* What the port does: `ORDER_ONLY_BASES` gains `("Arsg","spiritwolf")` - checkpoint 32's rule, "a unit
+  carrying an active does nothing until it is ordered, and an order naming one is refused". Placing an
+  armed type that carries one therefore changes no number, and the type keeps refusing anything else.
+
+### engine-external:channel-row - `ANcl` is the engine's own do-nothing active
+
+* Source: the CASC `AbilityData.slk` row `ANcl`, comment "Illidan - Channel", whose only per-level
+  data column is `DataF1` `channel` with `targs1` `_` (`scratch/cp31/AbilityData.slk`, the sheet
+  `engine-external:ability-data-rows` registers), plus the vendored JASS hints' names for its option
+  fields (`ABILITY_ILF_TARGET_TYPE` = `Ncl2`, `ABILITY_ILF_OPTIONS` = `Ncl3`,
+  `scratch/cp31/common.lua`). Its order string is the stock ability-function row's
+  (`[ANcl] ... Order=channel`, the same `warpack-stock-data` mirror).
+* Map half: `A10O` (on `h08M`) writes `Ncl1` 0.95, `Ncl3` 1, `Ncl4` 0.95 and `acdn` 75; its payload
+  is the map's own trigger (`war3map.wts` TRIGSTR_3586: "사용시 '선물상자'를 하나 획득합니다 ... 로이드,
+  요르가 3초간 소환됩니다"). No site issues `channel`.
+* What the port does: `ORDER_ONLY_BASES` gains `("ANcl","channel")`. The row's cast deals no damage,
+  buffs nothing and moves no number, but its follow-through holds the caster (a state the port does
+  not model), so an order naming it is refused - fail-closed - and the carried row itself changes
+  nothing.
+
+### engine-external:inventory-row - `AInv` is the stock Inventory marker
+
+* Source: the `AbilityData.slk` rows whose `code` is `AInv` (`alias` `AInv` "Inventory", `Apak`
+  "Inventory (Pack Mule)", `Aion`/`Aihn`/`Aien`/`Aiun` "Inventory(2 slot ...)"), each with **no**
+  per-level data column at all (`scratch/cp31/AbilityData.slk`). The row grants a unit item slots;
+  it has no damage, buff, aura or timer field.
+* Map half: `h067`/`h0AF` carry it beside `Avul` and no `war3map.w3a` row of this map defines it (so
+  the rawcode itself is the row). No `UnitAddItem*` call of the map's handlers names a script dummy,
+  and the port models no item state at all (its item store is the map's own charge counters,
+  checkpoint 34).
+* What the port does: the row is a **marker** in `spell_armed_dummies` (`INVENTORY_ROW`), like `Avul`
+  and `Aloc`: a body carrying it carries no number.
+
+### engine-external:regen-auras - `AUau`/`AHab` on a script dummy's own side
+
+* Sources: the `AbilityData.slk` rows - `AUau` "Death Knight - Unholy Aura", `targs1`
+  `air,ground,friend,self,vuln,invu`, `BuffID1` `BUau`; `AHab` "Arch Mage - Brilliance Aura", the same
+  `targs1`, `BuffID1` `BHab`. The field names are the vendored 1.31 JASS hints
+  (`scratch/cp31/common.lua`): `ABILITY_RLF_MOVEMENT_SPEED_INCREASE_PERCENT_UAU1` = `Uau1`,
+  `ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT` = `Uau2`,
+  `ABILITY_RLF_MANA_REGENERATION_INCREASE` = `Hab1`.
+* What the fields mean, read as the names state them: `Hab1` is a **flat** mana per second added to
+  the body's own regeneration; `Uau2` is a **fraction** by which the body's own life-regeneration rate
+  is increased (`2.0` = three times the rate). The port holds each body's own rate
+  (`MapData::spell_life`'s `uhpr` and `spell_mana`'s `umpr` through the parent chain), so both terms
+  are exact numbers rather than invented ones.
+* Map half: `A10K` (on `h08M`) writes `Uau1` 0 / `Uau2` 2.0 with `aare` 800 and `atar`
+  `air,invulnerable,organic,self,ground,vulnerable,friend`; `A10M` (same type) writes `Hab1` 1.75 and
+  leaves `atar` to the base row. The carrier's own tooltip (`war3map.wts` TRIGSTR_3600) states the
+  three effects the same kit carries: "체력재생 +2 / 마나재생 +1.75 / 공격속도 +30%" - the numbers the
+  rows hold, read by the author as flat where the engine's field name says percent; the port follows
+  the field name, which is the only registered statement of the *shape*.
+* What the port does: `Caps::dummy_regen_aura` admits the two bases as `AuraSpec`/`AuraSource` deltas
+  and prices them where the port keeps a pool - `EpisodeState::spell_life_now`/`spell_mana_now` for an
+  army body and `spell_bridge`'s script-body presentation for a dummy's own counters (which is what
+  `sct` reads). A row whose `Uau1` is non-zero, or whose payload is not positive, stays out.
+
+### engine-external:friendly-attack-aura - an `AOae` row on the carrier's own side
+
+* Sources: the same `AOae` pair (`Oae1` movement, `Oae2` attack speed) checkpoint 31/52 registered,
+  read on the other side of the target filter. `AbilityData.slk`'s stock `AOae` `targs1` is
+  `air,ground,friend,self,vuln,invu`, and Warsmash's aura behavior applies a row to every unit its
+  `targs` allows - the carrier included.
+* Map half: three of the four types this checkpoint places carry one: `A0J8` (`h049`: `Oae1` 0,
+  `Oae2` 0.45, `aare` 825), `A10J` (`h08M`: 0.3, 800), `A0D1` (`h067`/`h0AF`: 0.15, 1,250), each with
+  `atar` `air,invulnerable,self,ground,vulnerable,friend`. `A0VM` (`e0AE`'s only row, 0.25, 800) is the
+  same shape. A **self-only** row (`atar` naming `self` and no `friend`, the map's `A1CU`) is not this
+  class: it stays `spell_self_auras`' row and is priced on the carrier's own swing alone.
+* What the port does: `Caps::friendly_attack_aura` admits the friendly shape as
+  `AuraSpec::attack_speed`, read in two places where the port prices a body on the carrier's side -
+  the carrier's own swing interval (`interval / (1 + Σ Oae2)`, `WorldHost::attack`) and an army
+  body's attack cadence inside `aare` (`EpisodeState::spell_aura_attack_speed`, the same term
+  `attack_interval` takes for an item aura). A lane row's own attack is no number this port computes,
+  so an enemy-side shape stays out - the residual `Caps::dummy_command_aura` already records.
