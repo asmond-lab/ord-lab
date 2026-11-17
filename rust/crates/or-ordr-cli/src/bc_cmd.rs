@@ -21,9 +21,43 @@ use crate::common::{
 pub(crate) struct ReplayCorpus {
     timelines: Vec<or_ordr_learn::bc::ReplayTimeline>,
     failures: Vec<(String, String)>,
+    /// Numeric (unit/ability) orders per label, counted on every run: the distribution the
+    /// `unit_orders=...` summary line prints whether or not the buckets were fed them.
+    unit_orders: BTreeMap<String, usize>,
+    /// Numeric orders with a target point, with how many fall within `REGION_TOLERANCE` of each of
+    /// the simulator's four army order points (`or-ordr-core::env::action::ARMY_ORDER_POINTS`).
+    target_regions: BTreeMap<String, usize>,
+    /// Numeric order records that carry a target point at all.
+    target_bearing: usize,
+    unit_order_total: usize,
+    /// `0x7B` command-card presses, and the ability each one pressed: the map's ability surface,
+    /// which has no order event of its own (`RawTimeline::presses`).
+    presses: usize,
+    ability_counts: BTreeMap<String, usize>,
 }
 
-pub(crate) fn load_replay_corpus(path: &Path) -> Result<ReplayCorpus, Box<dyn Error>> {
+/// How close a decoded target point has to be to an army order point to count as aimed at it.
+/// 100 map units is the tolerance `rust/notes/REPLAY_BC_20261115.md` §11 reports against: the four
+/// points are ~100-unit rect centres, so anything wider would start merging them.
+pub(crate) const REGION_TOLERANCE: f64 = 100.0;
+
+/// The four army order points `move:<uid>:<target>` names, in `MOVE_TARGETS` order, read from the
+/// simulator's own table so the two cannot drift.
+fn army_order_points() -> [(&'static str, f64, f64); 4] {
+    let targets = or_ordr_core::env::MOVE_TARGETS;
+    let points = or_ordr_core::env::ARMY_ORDER_POINTS;
+    [
+        (targets[0], points[0].0, points[0].1),
+        (targets[1], points[1].0, points[1].1),
+        (targets[2], points[2].0, points[2].1),
+        (targets[3], points[3].0, points[3].1),
+    ]
+}
+
+pub(crate) fn load_replay_corpus(
+    path: &Path,
+    unit_orders: bool,
+) -> Result<ReplayCorpus, Box<dyn Error>> {
     let files = replay_probe::timeline::replay_files(path)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     if files.is_empty() {
@@ -31,12 +65,46 @@ pub(crate) fn load_replay_corpus(path: &Path) -> Result<ReplayCorpus, Box<dyn Er
     }
     let mut timelines = Vec::with_capacity(files.len());
     let mut failures = Vec::new();
+    let mut aggregate: BTreeMap<String, usize> = BTreeMap::new();
+    let mut regions: BTreeMap<String, usize> = BTreeMap::new();
+    let mut unit_order_total = 0usize;
+    let mut target_bearing = 0usize;
+    let mut presses = 0usize;
+    let mut ability_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let points = army_order_points();
     for file in files {
         match replay_probe::timeline::parse_file(&file) {
             Ok(raw) => {
+                // Numeric orders are unit and ability orders (`smart`, `attack`, `stop`, ...). They
+                // are decoded and counted here, but the bucket timeline takes the rawcode orders
+                // unless the run asks for them, because no action in `OrderMap` names one: adding
+                // them by default would change every existing BC number without labelling anything
+                // new (`rust/notes/REPLAY_BC_20261115.md` §11).
+                for event in raw.numeric_orders() {
+                    *aggregate.entry(event.order.clone()).or_insert(0) += 1;
+                    unit_order_total += 1;
+                    if let Some(target) = event.target {
+                        target_bearing += 1;
+                        for (name, x, y) in points {
+                            let distance = ((f64::from(target[0]) - x).powi(2)
+                                + (f64::from(target[1]) - y).powi(2))
+                            .sqrt();
+                            if distance <= REGION_TOLERANCE {
+                                *regions.entry(name.to_owned()).or_insert(0) += 1;
+                            }
+                        }
+                    }
+                }
+                for press in &raw.presses {
+                    presses += 1;
+                    if let Some(ability) = &press.ability_id {
+                        *ability_counts.entry(ability.clone()).or_insert(0) += 1;
+                    }
+                }
                 let orders: Vec<or_ordr_learn::bc::ReplayOrder> = raw
                     .events
                     .iter()
+                    .filter(|event| unit_orders || event.is_rawcode())
                     .map(|event| or_ordr_learn::bc::ReplayOrder {
                         time_ms: event.time_ms,
                         player_id: event.player_id,
@@ -54,6 +122,12 @@ pub(crate) fn load_replay_corpus(path: &Path) -> Result<ReplayCorpus, Box<dyn Er
     Ok(ReplayCorpus {
         timelines,
         failures,
+        unit_orders: aggregate,
+        target_regions: regions,
+        target_bearing,
+        unit_order_total,
+        presses,
+        ability_counts,
     })
 }
 
@@ -87,10 +161,11 @@ pub(crate) fn run_replay_timeline(
     replays: &Path,
     player: Option<u8>,
     bucket_window: u32,
+    unit_orders: bool,
     order_map: Option<&Path>,
     out: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
-    let corpus = load_replay_corpus(replays)?;
+    let corpus = load_replay_corpus(replays, unit_orders)?;
     for (file, error) in &corpus.failures {
         eprintln!("skip {file}: {error}");
     }
@@ -116,6 +191,46 @@ pub(crate) fn run_replay_timeline(
         .map(|(slot, count)| format!("{slot}:{count}"))
         .collect();
     println!("players(order counts): {}", slots.join(" "));
+    // What the fourcc filter drops: the unit and ability orders the replays also carry. Reported
+    // whether or not they were fed to the buckets, because the number itself is the point (§11).
+    println!(
+        "unit_orders={} distinct={} fed_to_buckets={unit_orders}",
+        corpus.unit_order_total,
+        corpus.unit_orders.len()
+    );
+    let mut unit_ranked: Vec<(&String, &usize)> = corpus.unit_orders.iter().collect();
+    unit_ranked.sort_by(|a, b| b.1.cmp(a.1));
+    for (order, count) in unit_ranked.iter().take(20) {
+        let share = **count as f64 / corpus.unit_order_total.max(1) as f64;
+        println!("  {count:>7}  {share:.4}  {order:<16} -");
+    }
+    let targeted: usize = corpus.target_regions.values().sum();
+    let mut regions: Vec<(&String, &usize)> = corpus.target_regions.iter().collect();
+    regions.sort_by(|a, b| b.1.cmp(a.1));
+    println!(
+        "unit_order_targets_within_{:.0}mu={:?}",
+        REGION_TOLERANCE,
+        regions
+            .iter()
+            .map(|(name, count)| format!("{name}:{count}"))
+            .collect::<Vec<_>>()
+    );
+    println!(
+        "unit_order_targets_at_an_army_point={targeted} of {target_bearing} target-bearing records",
+        target_bearing = corpus.target_bearing
+    );
+    let mut abilities: Vec<(&String, &usize)> = corpus.ability_counts.iter().collect();
+    abilities.sort_by(|a, b| b.1.cmp(a.1));
+    println!(
+        "command_card_presses={} abilities={} top={:?}",
+        corpus.presses,
+        corpus.ability_counts.len(),
+        abilities
+            .iter()
+            .take(6)
+            .map(|(ability, count)| format!("{ability}:{count}"))
+            .collect::<Vec<_>>()
+    );
     println!("top orders:");
     for (order, count) in buckets.global.ranked.iter().take(20) {
         let share = *count as f64 / buckets.orders.max(1) as f64;
@@ -141,6 +256,10 @@ pub(crate) fn run_replay_timeline(
             "bucket_window": bucket_window,
             "mapped_orders": mapped,
             "unmapped_orders": unmapped,
+            "unit_orders": corpus.unit_orders,
+            "unit_orders_fed_to_buckets": unit_orders,
+            "unit_order_targets_at_an_army_point": corpus.target_regions,
+            "unit_order_target_bearing_records": corpus.target_bearing,
             "rounds": buckets
                 .buckets
                 .iter()
@@ -259,7 +378,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         require_family_gaps(difficulty)?;
         Vec::new()
     };
-    let corpus = load_replay_corpus(replays)?;
+    let corpus = load_replay_corpus(replays, false)?;
     for (file, error) in &corpus.failures {
         eprintln!("skip {file}: {error}");
     }

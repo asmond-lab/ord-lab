@@ -1,4 +1,4 @@
-//! `.w3g` order timeline extraction: game time, player slot and order rawcode per command.
+//! `.w3g` order timeline extraction: game time, player slot and order id per command.
 //!
 //! A replay cannot be replayed step by step in this simulator (the map reads the engine RNG and a
 //! `.w3g` does not carry that seed), but the **order log** is time-stamped and player-stamped, and
@@ -8,10 +8,12 @@
 //!
 //! # What counts as an order
 //!
-//! Three shapes carry a named order in a Warcraft III replay:
+//! Three shapes carry an order id in a Warcraft III replay:
 //!
-//! * `0x10`/`0x11`/`0x12` — `UnitBuildingAbility*`, whose `order_id` is the order's fourcc,
-//!   including plain unit orders;
+//! * `0x10`/`0x11`/`0x12` — `UnitBuildingAbility*`, whose `order_id` is either a fourcc (a shop,
+//!   research or item rawcode) or a **numeric order id** (`0xD0000 + n`: `smart`, `attack`, `stop`,
+//!   `holdposition`, and the map's ability orders). The position-bearing arms also carry the target
+//!   point, which [`OrderEvent::target`] keeps;
 //! * `0x13` — `GiveItemToUnit`, same `order_id` shape;
 //! * `0x7A` — the right-click/order card. `w3grs` keeps it as an [`Action::OpaqueDroppedAction`]
 //!   with its payload intact, and the payload packs `u32 x, u32 y` before the order fourcc, so the
@@ -20,16 +22,38 @@
 //!   (`replays/nightmare_isekai_clears/`, 15 files) holds **no** `0x7A` record at all: every order
 //!   there arrives through `0x10` (a no-target order) or `0x7B` (a command-card press), so this arm
 //!   is kept for the corpora that do carry the payload scan and contributes 0 orders here. See
-//!   `rust/notes/REPLAY_BC_20261115.md` §10 for the measured opcode table.
+//!   `rust/notes/REPLAY_BC_20261115.md` §10 for the measured opcode table and §11 for the
+//!   numeric-order decode.
+//!
+//! `0x7B` is read twice, for two different things: its `order_id` is a purchase rawcode and becomes
+//! an [`OrderEvent`] like any other named order, and its `ability_id` is the button that was pressed
+//! and becomes a [`CommandCardPress`]. The press keeps the id so nothing is lost, but a numeric
+//! `order_id` in a press is **not** added to [`RawTimeline::events`]: measured on the corpus, 13,552
+//! of the 26,176 presses sit at the same timestamp, slot and order id as an `0x10`/`0x11`/`0x12`
+//! record, so counting both arms would count those orders twice. The action records are the engine's
+//! own game actions and are the arm the timeline takes for numeric orders (§11).
 //!
 //! Two order-bearing records this module does not read: `0x14`/`0x15`, the two-target-position
 //! variants, whose `order_id1`/`order_id2` are dropped. They are absent from the committed corpus
 //! (0 records), so nothing is lost there today; a corpus that issues them would need the pair read
 //! the same way the single-target variants are.
 //!
+//! # Fourcc ids
+//!
 //! A fourcc is kept only when it is shaped like a rawcode (`h`/`H` + three alphanumerics, or
-//! `R` + three digits): the payload scan sees coordinate bytes, and an unfiltered scan turns them
-//! into thousands of fake orders.
+//! `R` + a digit + two alphanumerics): the payload scan sees coordinate bytes, and an unfiltered scan
+//! turns them into thousands of fake orders. That filter is unchanged, so the corpus' 10,111
+//! shop/research orders extract exactly as they did before numeric decoding existed.
+//!
+//! # Numeric ids
+//!
+//! The four bytes in the order-id slot are a **little-endian `u32`**. For a named order the engine
+//! stores the fourcc reversed (`F 6 0 h` = `h06F`), and for a standard order it stores
+//! `0x000D0000 + n`, which on disk is `NN 00 0D 00`: the byte pattern §10 saw. Reading the slot as
+//! `u32::from_le_bytes` therefore gives `0xD0000 + n` directly, and any id whose high half is
+//! `0x000D` is numeric rather than fourcc-shaped. [`numeric_order_name`] names the ids whose name is
+//! established by two public order lists (see [`NUMERIC_ORDERS`]); an id outside that table is still
+//! kept, labelled `num:0x000d0123`, so the extraction never silently drops one.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,23 +63,166 @@ use w3grs::action::Action;
 /// `normalized_opcode` of the dropped right-click/order-card action.
 pub const ORDER_OPCODE: u8 = 122;
 
+/// Base of the engine's numeric order ids: a numeric id is `NUMERIC_ORDER_BASE + n`.
+pub const NUMERIC_ORDER_BASE: u32 = 0x000D_0000;
+
+/// The numeric order ids this corpus issues, plus the standard unit-order block every Warcraft III
+/// replay can carry.
+///
+/// Two independent public lists agree on this block:
+///
+/// * the Hive Workshop order-id list (WaterKnight, 2023, extended since), which was compiled by
+///   issuing orders in game and reading `GetIssuedOrderId`/`OrderId2String`, so its `order string`
+///   column is the game's own;
+/// * the engine-derived constant table in `WarRaft/Order` (`data/_orders_hex.txt`), which names the
+///   same ids `ORDER_SMART`, `ORDER_STOP`, `ORDER_ATTACK`, `ORDER_MOVE`, `ORDER_HOLDPOS`, ...
+///
+/// A name here is the order string the game itself reports (`OrderId2String`), in the list's own
+/// lower-case spelling. Where the two lists disagree on what an id is (`0xD0006`, `0xD0007`,
+/// `0xD0013`, `0xD001A`) the id is left out rather than guessed, and [`numeric_order_name`] falls
+/// back to `num:0x...` for it. Entries above the standard block are the ability orders the corpus
+/// actually issued; their counts are in `rust/notes/REPLAY_BC_20261115.md` §11.
+pub const NUMERIC_ORDERS: &[(u32, &str)] = &[
+    // The standard block, from both lists.
+    (0x000D_0002, "rally"),
+    (0x000D_0003, "smart"),
+    (0x000D_0004, "stop"),
+    (0x000D_0008, "cancel_build"),
+    (0x000D_000C, "setrally"),
+    (0x000D_000D, "getitem"),
+    (0x000D_000F, "attack"),
+    (0x000D_0010, "attackground"),
+    (0x000D_0011, "attackonce"),
+    (0x000D_0012, "move"),
+    (0x000D_0014, "AImove"),
+    (0x000D_0016, "patrol"),
+    (0x000D_0019, "holdposition"),
+    // The ability orders the corpus issued (Hive's `order string`, `num:` when it has none).
+    (0x000D_0059, "dispel"),
+    (0x000D_0062, "innerfire"),
+    (0x000D_0064, "innerfireoff"),
+    (0x000D_0068, "militia"),
+    (0x000D_0079, "blizzard"),
+    (0x000D_007F, "thunderbolt"),
+    (0x000D_0080, "thunderclap"),
+    (0x000D_0081, "waterelemental"),
+    (0x000D_0099, "earthquake"),
+    (0x000D_009B, "mirrorimage"),
+    (0x000D_009E, "spiritwolf"),
+    (0x000D_009F, "stomp"),
+    (0x000D_00A3, "ambush"),
+    (0x000D_00C0, "rejuvination"),
+    (0x000D_00C1, "renew"),
+    (0x000D_00C4, "roar"),
+    (0x000D_00D4, "metamorphosis"),
+    (0x000D_00D8, "tranquility"),
+    (0x000D_00D9, "acolyteharvest"),
+    (0x000D_00DA, "antimagicshell"),
+    (0x000D_00DC, "cannibalize"),
+    (0x000D_00DD, "cripple"),
+    (0x000D_00F1, "unholyfrenzy"),
+    (0x000D_0106, "fingerofdeath"),
+    (0x000D_0107, "firebolt"),
+    (0x000D_0108, "inferno"),
+    // `AIta`/`AIta`: the item/area detection order. Hive's `order string` column is empty for it and
+    // WarRaft names it `ORDER_ITEM_DETECT_AOE`, so it is `num:`-labelled with that name.
+    (0x000D_012E, "num:item_detect_aoe"),
+    (0x000D_01F9, "cloudoffog"),
+    (0x000D_0200, "magicleash"),
+    (0x000D_0206, "banish"),
+    (0x000D_0209, "summonphoenix"),
+    (0x000D_022D, "blink"),
+    (0x000D_022E, "fanofknives"),
+    (0x000D_022F, "shadowstrike"),
+    (0x000D_0231, "absorb"),
+    (0x000D_025A, "shadowsight"),
+    (0x000D_0265, "charm"),
+    (0x000D_026C, "howlofterror"),
+    (0x000D_026F, "monsoon"),
+    (0x000D_0270, "silence"),
+    (0x000D_0272, "summongrizzly"),
+    (0x000D_0280, "num:spellbook"),
+    (0x000D_02AC, "clusterrockets"),
+    (0x000D_02B6, "acidbomb"),
+    (0x000D_02BF, "incineratearrowon"),
+];
+
+/// The name of a numeric order id, or `None` for one the table does not cover.
+pub fn numeric_order_name(id: u32) -> Option<&'static str> {
+    NUMERIC_ORDERS
+        .binary_search_by_key(&id, |(candidate, _)| *candidate)
+        .ok()
+        .map(|index| NUMERIC_ORDERS[index].1)
+}
+
+/// Where an order id came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderId {
+    /// A fourcc rawcode (`h06F`, `R000`): a shop, research or item order.
+    Rawcode,
+    /// A WC3 numeric order id (`0xD0000 + n`); the value is that full id.
+    Numeric(u32),
+}
+
 /// One order as the replay recorded it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OrderEvent {
     /// Game time of the command block the action belongs to (`TimedAction::time_ms`).
     pub time_ms: u32,
     /// The player slot that issued the command.
     pub player_id: u8,
-    /// The order rawcode, decoded from its fourcc (e.g. `h06F`, `R000`).
+    /// The order's label: its rawcode (`h06F`, `R000`) for a fourcc, else the numeric order's name
+    /// (`smart`, `attack`), else `num:0x000d0123` for an id the table does not cover.
     pub order: String,
+    /// Which of the two id spaces `order` was decoded from.
+    pub id: OrderId,
+    /// The target point of a position-bearing arm (`0x11`/`0x12`), in map coordinates.
+    pub target: Option<[f32; 2]>,
+    /// The object net tag of an object-bearing arm (`0x12`); the game writes
+    /// `[u32::MAX; 2]` when the order has no object target (a ground click).
+    pub object: Option<[u32; 2]>,
+}
+
+impl OrderEvent {
+    /// True when this is a shop/research/item rawcode rather than a unit or ability order.
+    pub fn is_rawcode(&self) -> bool {
+        matches!(self.id, OrderId::Rawcode)
+    }
+
+    /// True when the order carries a map position (the `0x11`/`0x12` arms).
+    pub fn has_target(&self) -> bool {
+        self.target.is_some()
+    }
+}
+
+/// One `0x7B` command-card press: the button that was pressed and the object it names.
+///
+/// The `order_id` of a press is the same id an `0x10`/`0x12` record carries for the same click, so a
+/// press is evidence of *which button* issued an order, not a second order of its own. This is where
+/// the map's ability presses live (§10: 18,763 with a non-zero `ability_id`, 232 distinct).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandCardPress {
+    /// Game time of the command block the press belongs to.
+    pub time_ms: u32,
+    /// The player slot that pressed.
+    pub player_id: u8,
+    /// Net tag of the unit the command card belongs to.
+    pub source_unit_tag: [u32; 2],
+    /// The pressed button's fourcc (`Aque`, `Asel`, `A05D`), or `None` when the field is all zeros.
+    pub ability_id: Option<String>,
+    /// The press' `order_id` when it decodes as a fourcc rawcode (`h06F`, `R000`).
+    pub order: Option<String>,
 }
 
 /// Every order one replay holds, in command order.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RawTimeline {
     /// The file this came from, as given to [`parse_bytes`].
     pub source: String,
     pub events: Vec<OrderEvent>,
+    /// Every `0x7B` command-card press, kept beside the orders so the button behind an order is not
+    /// lost (the press' own `order_id` is not in `events` when it is numeric; see the module docs).
+    pub presses: Vec<CommandCardPress>,
     /// Highest command time in the file; the header carries no game length.
     pub duration_ms: u32,
 }
@@ -83,6 +250,43 @@ impl RawTimeline {
         }
         best.map(|(player, _)| player)
     }
+
+    /// Only the shop/research/item rawcode orders: the set `or-ordr-learn`'s order table can name.
+    pub fn named_orders(&self) -> impl Iterator<Item = &OrderEvent> {
+        self.events.iter().filter(|event| event.is_rawcode())
+    }
+
+    /// Only the numeric (unit and ability) orders.
+    pub fn numeric_orders(&self) -> impl Iterator<Item = &OrderEvent> {
+        self.events
+            .iter()
+            .filter(|event| matches!(event.id, OrderId::Numeric(_)))
+    }
+
+    /// Each numeric order's label with how often it was issued, most first.
+    pub fn numeric_order_counts(&self) -> Vec<(String, usize)> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for event in self.numeric_orders() {
+            *counts.entry(event.order.clone()).or_insert(0) += 1;
+        }
+        let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ranked
+    }
+
+    /// Each pressed ability with how often it was pressed, most first.
+    pub fn ability_counts(&self) -> Vec<(String, usize)> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for press in &self.presses {
+            let Some(ability) = &press.ability_id else {
+                continue;
+            };
+            *counts.entry(ability.clone()).or_insert(0) += 1;
+        }
+        let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ranked
+    }
 }
 
 /// Decode a fourcc into the rawcode string the map script uses (`06FA` bytes -> `h06FA` minus the
@@ -109,19 +313,119 @@ pub fn is_plausible_order(raw: &str) -> bool {
     }
 }
 
-/// The order a single parsed action names, if it names one.
+/// The numeric order id an order-id slot holds, or `None` when the slot is not one.
+///
+/// The slot is a little-endian `u32` (see the module docs): `NN 00 0D 00` is `0xD0000 + NN`.
+pub fn numeric_order_id(fourcc: &[u8; 4]) -> Option<u32> {
+    let value = u32::from_le_bytes(*fourcc);
+    (value >> 16 == NUMERIC_ORDER_BASE >> 16).then_some(value)
+}
+
+/// The label for a numeric order id: its order string when the table names it, else `num:0x...`.
+pub fn numeric_order_label(id: u32) -> String {
+    match numeric_order_name(id) {
+        Some(name) => name.to_owned(),
+        None => format!("num:{id:#010x}"),
+    }
+}
+
+/// One parsed action's order id, decoded but not yet stamped with a time: the label, the id space it
+/// came from, and the target the record carried.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedOrder {
+    pub order: String,
+    pub id: OrderId,
+    pub target: Option<[f32; 2]>,
+    pub object: Option<[u32; 2]>,
+}
+
+/// The order a single parsed action names, if it names one: a rawcode, or a numeric order's label.
 pub fn order_from_action(action: &Action) -> Option<String> {
+    decode_action(action).map(|decoded| decoded.order)
+}
+
+/// Decode one parsed action's order id and whatever target the record carries.
+pub fn decode_action(action: &Action) -> Option<DecodedOrder> {
     match action {
-        Action::UnitBuildingAbilityNoParams { order_id, .. }
-        | Action::UnitBuildingAbilityTargetPosition { order_id, .. }
-        | Action::UnitBuildingAbilityTargetPositionObject { order_id, .. }
-        | Action::GiveItemToUnit { order_id, .. }
-        | Action::CommandCardSource { order_id, .. } => named_order(order_id),
+        Action::UnitBuildingAbilityNoParams { order_id, .. } => decode_slot(order_id, None, None),
+        Action::UnitBuildingAbilityTargetPosition {
+            order_id, target, ..
+        } => decode_slot(order_id, Some(*target), None),
+        Action::UnitBuildingAbilityTargetPositionObject {
+            order_id,
+            target,
+            object,
+            ..
+        } => decode_slot(order_id, Some(*target), Some(*object)),
+        Action::GiveItemToUnit {
+            order_id, target, ..
+        } => decode_slot(order_id, Some(*target), None),
+        Action::CommandCardSource { order_id, .. } => decode_slot(order_id, None, None),
         Action::OpaqueDroppedAction {
             normalized_opcode,
             payload,
             ..
-        } if *normalized_opcode == ORDER_OPCODE => order_from_payload(payload),
+        } if *normalized_opcode == ORDER_OPCODE => {
+            order_from_payload(payload).map(|order| DecodedOrder {
+                order,
+                id: OrderId::Rawcode,
+                target: None,
+                object: None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Decode one order-id slot: a numeric id first (it is a whole `u32`), then a fourcc rawcode.
+fn decode_slot(
+    fourcc: &[u8; 4],
+    target: Option<[f32; 2]>,
+    object: Option<[u32; 2]>,
+) -> Option<DecodedOrder> {
+    if let Some(id) = numeric_order_id(fourcc) {
+        return Some(DecodedOrder {
+            order: numeric_order_label(id),
+            id: OrderId::Numeric(id),
+            target,
+            object,
+        });
+    }
+    named_order(fourcc).map(|order| DecodedOrder {
+        order,
+        id: OrderId::Rawcode,
+        target,
+        object,
+    })
+}
+
+/// Build the timeline event for one action, if it carries an order id.
+pub fn event_from_action(action: &Action, time_ms: u32, player_id: u8) -> Option<OrderEvent> {
+    decode_action(action).map(|decoded| OrderEvent {
+        time_ms,
+        player_id,
+        order: decoded.order,
+        id: decoded.id,
+        target: decoded.target,
+        object: decoded.object,
+    })
+}
+
+/// The command-card press one action records, if it is one.
+pub fn press_from_action(action: &Action, time_ms: u32, player_id: u8) -> Option<CommandCardPress> {
+    match action {
+        Action::CommandCardSource {
+            source_unit_tag,
+            ability_id,
+            order_id,
+            ..
+        } => Some(CommandCardPress {
+            time_ms,
+            player_id,
+            source_unit_tag: *source_unit_tag,
+            ability_id: (*ability_id != [0u8; 4]).then(|| fourcc_label(ability_id)),
+            order: named_order(order_id),
+        }),
         _ => None,
     }
 }
@@ -160,21 +464,27 @@ pub fn parse_bytes(bytes: &[u8], source: impl Into<String>) -> Result<RawTimelin
         .parse(bytes)
         .map_err(|error| format!("replay parse failed: {error:?}"))?;
     let mut events = Vec::new();
+    let mut presses = Vec::new();
     let mut duration_ms = 0u32;
     for timed in output.iter_timed_actions() {
         duration_ms = duration_ms.max(timed.time_ms);
-        let Some(order) = order_from_action(timed.action) else {
+        if let Some(press) = press_from_action(timed.action, timed.time_ms, timed.player_id) {
+            presses.push(press);
+        }
+        let Some(event) = event_from_action(timed.action, timed.time_ms, timed.player_id) else {
             continue;
         };
-        events.push(OrderEvent {
-            time_ms: timed.time_ms,
-            player_id: timed.player_id,
-            order,
-        });
+        // A numeric `order_id` on a `0x7B` press repeats an action record at the same timestamp (see
+        // the module docs), so the press contributes its ability id, never a second order event.
+        if matches!(timed.action, Action::CommandCardSource { .. }) && !event.is_rawcode() {
+            continue;
+        }
+        events.push(event);
     }
     Ok(RawTimeline {
         source: source.into(),
         events,
+        presses,
         duration_ms,
     })
 }
@@ -212,6 +522,10 @@ pub fn replay_files(path: &Path) -> Result<Vec<PathBuf>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn numeric_slot(id: u32) -> [u8; 4] {
+        id.to_le_bytes()
+    }
 
     #[test]
     fn a_fourcc_decodes_to_the_map_rawcode() {
@@ -252,22 +566,228 @@ mod tests {
                     time_ms: 0,
                     player_id: 1,
                     order: "h06F".to_owned(),
+                    id: OrderId::Rawcode,
+                    target: None,
+                    object: None,
                 },
                 OrderEvent {
                     time_ms: 10,
                     player_id: 2,
                     order: "h06F".to_owned(),
+                    id: OrderId::Rawcode,
+                    target: None,
+                    object: None,
                 },
                 OrderEvent {
                     time_ms: 20,
                     player_id: 2,
                     order: "R000".to_owned(),
+                    id: OrderId::Rawcode,
+                    target: None,
+                    object: None,
                 },
             ],
+            presses: Vec::new(),
             duration_ms: 20,
         };
         assert_eq!(timeline.players().get(&2), Some(&2));
         assert_eq!(timeline.dominant_player(), Some(2));
         assert_eq!(RawTimeline::default().dominant_player(), None);
+    }
+
+    #[test]
+    fn a_numeric_slot_is_a_little_endian_order_id() {
+        // On disk: `NN 00 0D 00`. Read little-endian that is `0xD0000 + NN`.
+        assert_eq!(numeric_slot(0x000D_0003), [0x03, 0x00, 0x0D, 0x00]);
+        assert_eq!(
+            numeric_order_id(&[0x03, 0x00, 0x0D, 0x00]),
+            Some(0x000D_0003)
+        );
+        assert_eq!(
+            numeric_order_id(&[0x12, 0x02, 0x0D, 0x00]),
+            Some(0x000D_0212)
+        );
+        // A fourcc and a coordinate pair are not numeric ids.
+        assert_eq!(numeric_order_id(&[b'F', b'6', b'0', b'h']), None);
+        assert_eq!(numeric_order_id(&[0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn numeric_ids_are_named_and_unknown_ones_keep_their_number() {
+        assert_eq!(numeric_order_name(0x000D_0003), Some("smart"));
+        assert_eq!(numeric_order_name(0x000D_000F), Some("attack"));
+        assert_eq!(numeric_order_name(0x000D_0019), Some("holdposition"));
+        assert_eq!(numeric_order_name(0x000D_022D), Some("blink"));
+        assert_eq!(numeric_order_name(0x000D_0123), None);
+        assert_eq!(numeric_order_label(0x000D_0012), "move");
+        assert_eq!(numeric_order_label(0x000D_0123), "num:0x000d0123");
+        // The table is sorted, which `numeric_order_name`'s binary search relies on.
+        assert!(NUMERIC_ORDERS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    }
+
+    #[test]
+    fn a_position_order_carries_its_target_and_a_no_param_order_does_not() {
+        let position = Action::UnitBuildingAbilityTargetPosition {
+            ability_flags: 0x0011,
+            order_id: numeric_slot(0x000D_0003),
+            target: [-4960.0, 5632.0],
+        };
+        let event = event_from_action(&position, 19_643, 1).expect("event");
+        assert_eq!(event.order, "smart");
+        assert_eq!(event.id, OrderId::Numeric(0x000D_0003));
+        assert_eq!(event.target, Some([-4960.0, 5632.0]));
+        assert_eq!(event.object, None);
+
+        let object = Action::UnitBuildingAbilityTargetPositionObject {
+            ability_flags: 0x0011,
+            order_id: numeric_slot(0x000D_000F),
+            target: [-3456.0, -9696.0],
+            object: [25_575, 26_959],
+        };
+        let event = event_from_action(&object, 21_507, 2).expect("event");
+        assert_eq!(event.order, "attack");
+        assert_eq!(event.target, Some([-3456.0, -9696.0]));
+        assert_eq!(event.object, Some([25_575, 26_959]));
+
+        let ground = Action::UnitBuildingAbilityTargetPositionObject {
+            ability_flags: 0x0011,
+            order_id: numeric_slot(0x000D_0003),
+            target: [1259.8899, 3673.2727],
+            object: [u32::MAX; 2],
+        };
+        let event = event_from_action(&ground, 48_300, 2).expect("event");
+        assert_eq!(event.object, Some([u32::MAX; 2]));
+        assert!(!event.is_rawcode());
+
+        let no_params = Action::UnitBuildingAbilityNoParams {
+            ability_flags: 0x0011,
+            order_id: numeric_slot(0x000D_0019),
+        };
+        let event = event_from_action(&no_params, 41_582, 1).expect("event");
+        assert_eq!(event.order, "holdposition");
+        assert_eq!(event.target, None);
+    }
+
+    #[test]
+    fn the_existing_rawcode_arms_decode_exactly_as_before() {
+        // `h06F` from a `0x10` record: same label, same event, no target.
+        let no_params = Action::UnitBuildingAbilityNoParams {
+            ability_flags: 0x0011,
+            order_id: [b'F', b'6', b'0', b'h'],
+        };
+        assert_eq!(
+            order_from_action(&no_params).as_deref(),
+            Some("h06F"),
+            "the named-order surface is unchanged"
+        );
+        let event = event_from_action(&no_params, 50_757, 2).expect("event");
+        assert_eq!(event.order, "h06F");
+        assert_eq!(event.id, OrderId::Rawcode);
+        assert!(event.is_rawcode());
+        assert_eq!(event.target, None);
+
+        // `R000` from a `0x7B` press is still an event; an ability press is not a second order.
+        let press = Action::CommandCardSource {
+            source_unit_tag: [1, 2],
+            ability_id: [b'e', b'u', b'q', b'A'],
+            order_id: [b'0', b'0', b'0', b'R'],
+            raw_opcode: 0x7B,
+            normalized_opcode: 0x7B,
+        };
+        assert_eq!(order_from_action(&press).as_deref(), Some("R000"));
+        let numeric_press = Action::CommandCardSource {
+            source_unit_tag: [1, 2],
+            ability_id: [0, 0, 0, 0],
+            order_id: numeric_slot(0x000D_0019),
+            raw_opcode: 0x7B,
+            normalized_opcode: 0x7B,
+        };
+        assert_eq!(
+            order_from_action(&numeric_press).as_deref(),
+            Some("holdposition"),
+            "a numeric order id in a press still decodes"
+        );
+        let event = event_from_action(&numeric_press, 41_582, 1).expect("event");
+        assert!(
+            !event.is_rawcode(),
+            "but `parse_bytes` does not add it as an order"
+        );
+    }
+
+    #[test]
+    fn a_command_card_press_keeps_its_ability_and_names_a_zero_one_as_none() {
+        let press = press_from_action(
+            &Action::CommandCardSource {
+                source_unit_tag: [25_575, 26_959],
+                ability_id: [b'e', b'u', b'q', b'A'],
+                order_id: [b'F', b'6', b'0', b'h'],
+                raw_opcode: 0x7B,
+                normalized_opcode: 0x7B,
+            },
+            50_757,
+            2,
+        )
+        .expect("press");
+        assert_eq!(press.ability_id.as_deref(), Some("Aque"));
+        assert_eq!(press.order.as_deref(), Some("h06F"));
+        assert_eq!(press.source_unit_tag, [25_575, 26_959]);
+
+        let zero = press_from_action(
+            &Action::CommandCardSource {
+                source_unit_tag: [1, 2],
+                ability_id: [0, 0, 0, 0],
+                order_id: numeric_slot(0x000D_0019),
+                raw_opcode: 0x7B,
+                normalized_opcode: 0x7B,
+            },
+            41_582,
+            1,
+        )
+        .expect("press");
+        assert_eq!(zero.ability_id, None);
+        assert_eq!(zero.order, None);
+
+        let timeline = RawTimeline {
+            source: "fixture".to_owned(),
+            events: vec![
+                OrderEvent {
+                    time_ms: 1,
+                    player_id: 1,
+                    order: "h06F".to_owned(),
+                    id: OrderId::Rawcode,
+                    target: None,
+                    object: None,
+                },
+                OrderEvent {
+                    time_ms: 2,
+                    player_id: 1,
+                    order: "smart".to_owned(),
+                    id: OrderId::Numeric(0x000D_0003),
+                    target: Some([0.0, 0.0]),
+                    object: None,
+                },
+                OrderEvent {
+                    time_ms: 3,
+                    player_id: 1,
+                    order: "smart".to_owned(),
+                    id: OrderId::Numeric(0x000D_0003),
+                    target: Some([1.0, 1.0]),
+                    object: None,
+                },
+            ],
+            presses: vec![press, zero],
+            duration_ms: 3,
+        };
+        assert_eq!(timeline.named_orders().count(), 1);
+        assert_eq!(timeline.numeric_orders().count(), 2);
+        assert_eq!(
+            timeline.numeric_order_counts(),
+            vec![("smart".to_owned(), 2)]
+        );
+        assert_eq!(
+            timeline.ability_counts(),
+            vec![("Aque".to_owned(), 1)],
+            "a press with no ability id is not counted"
+        );
     }
 }

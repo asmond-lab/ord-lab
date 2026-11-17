@@ -230,6 +230,12 @@ pub(crate) enum Command {
         /// Replay slot to read; omitted, each file's dominant slot (the player who ordered most).
         #[arg(long)]
         player: Option<u8>,
+        /// Feed the decoded unit and ability orders (`smart`, `attack`, `stop`, ...) into the round
+        /// buckets too, not only the shop/research rawcodes. No `OrderMap` entry names one, so they
+        /// land in `unmapped_orders`; the flag exists to measure that, and the `unit_orders=...`
+        /// summary reports the distribution either way.
+        #[arg(long)]
+        unit_orders: bool,
         /// Rounds of neighbourhood searched when a round has no recorded order.
         #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BUCKET_WINDOW)]
         bucket_window: u32,
