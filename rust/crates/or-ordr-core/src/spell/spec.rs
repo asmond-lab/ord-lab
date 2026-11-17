@@ -303,6 +303,15 @@ pub const BERSERK_ORDER: &str = "berserk";
 /// row whose comments read `Chieftain - Endurance Aura`). FOUNDATION checkpoint 31.
 pub const AURA_BASE: &str = "AOae";
 
+/// FOUNDATION checkpoint 46: the `war3map.w3a` base of the **third** kind of dummy aura - `ACac`,
+/// the CASC `AbilityData.slk` comment "Command Aura". Its payload is `Cac1` at the row's own level,
+/// the fraction of damage dealt its allies gain inside `aare` (`episode::data`'s `DataAura` reads
+/// the same field for the One Piece grants `A0KR`/`A0WQ`). The aura's own map rows split by sign and
+/// by `atar`: a positive `Cac1` on `friend`/`self` is a buff to the carrier's side, a negative one
+/// on `enemies` is a reduction of theirs. Only the first shape is a number this port computes (an
+/// enemy lane row's own attack damage is not), so only it is admitted.
+pub const COMMAND_AURA_BASE: &str = "ACac";
+
 /// FOUNDATION checkpoint 38: the `war3map.w3a` base of the **second** kind of dummy aura - `AHad`,
 /// the CASC `AbilityData.slk` comment "Paladin - Devotion Aura" (`scratch/cp31/AbilityData.slk`, the
 /// sheet `engine-external:ability-data-rows` registers). Its payload is `Had1`, the armour the
@@ -361,6 +370,10 @@ pub struct BerserkSpec {
 ///
 /// FOUNDATION checkpoint 38 adds the [`ARMOR_AURA_BASE`] rows to the same type: one of the two
 /// payload channels is non-zero on every admitted row, the other two are 0.
+///
+/// FOUNDATION checkpoint 46 adds the [`COMMAND_AURA_BASE`] rows: `Cac1` is a **damage-dealt
+/// fraction** the aura's allies receive (`episode::data` reads the same field for the One Piece
+/// grants), so an admitted row's payload is [`AuraSpec::damage`] and the other three are 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AuraSpec {
     /// `aare`, else the base row's `Area1` 900.
@@ -374,6 +387,11 @@ pub struct AuraSpec {
     /// FOUNDATION checkpoint 38: `Had1` of an [`ARMOR_AURA_BASE`] row - the armour the aura adds
     /// (or, negative, removes) on the bodies its `atar` names. 0 on every `AOae` row.
     pub armor: f32,
+    /// FOUNDATION checkpoint 46: `Cac1` of a [`COMMAND_AURA_BASE`] row at the aura's own level -
+    /// the **fraction of damage dealt** the carrier's allies gain while inside `aare`. 0 on every
+    /// `AOae`/`AHad` row. It is the same channel [`crate::spell::BuffKind::Damage`] carries for a
+    /// `Acht`/`Aroa` howl, read where the port computes an army body's own attack.
+    pub damage: f32,
 }
 
 /// FOUNDATION checkpoint 44: a script dummy type whose payload is its **own auto-attack**
@@ -428,6 +446,10 @@ pub struct AuraSource {
     /// FOUNDATION checkpoint 38: the `Had1` armour delta of an [`ARMOR_AURA_BASE`] row, 0 for an
     /// `AOae` one. It is read where the port computes a body's armour inside the aura.
     pub armor: f64,
+    /// FOUNDATION checkpoint 46: the `Cac1` damage-dealt fraction of a [`COMMAND_AURA_BASE`] row, 0
+    /// for the two other bases. It is read where the port computes an attack on the carrier's own
+    /// side (an army body's, or a script dummy's swing).
+    pub damage: f64,
     pub until: f64,
 }
 

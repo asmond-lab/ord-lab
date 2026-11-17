@@ -1808,3 +1808,59 @@ army bodies (whose own `targ` words carry `invulnerable`) and not on a vulnerabl
   from (`scratch/step43/wc3data/base/base_abilities.json`) is not in the tree, so a row whose payload
   needs a base number the map does not write is refused rather than filled in. The six payloads above
   read their base numbers from the sheet named here, row by row.
+
+### engine-external:command-aura — `Cac1` on a dummy carrier (checkpoint 46)
+
+* `vendor/common.j` :8781 - the map's own `common.j` (the same file the port vendors):
+
+  ```text
+  constant abilityreallevelfield ABILITY_RLF_ATTACK_DAMAGE_INCREASE_CAC1 = ConvertAbilityRealLevelField('Cac1')
+  ```
+
+  `Cac1` is the row's **attack-damage increase**, the number the object editor calls "*Damage
+  Increase*" for a Command Aura.
+* CASC 3.0.1.24371 `AbilityData.slk`, base `ACac` ("Aura - Command (Creep)" family): `DataA1` 0.1 -
+  a fraction, which is how `episode::data::DataAura` already reads it for the One Piece grants
+  (`A0KR` `Cac1` 0.3, whose tooltip reads 아군의 공격력이 30% 증가) and how the lane's army attack has
+  carried it since checkpoint 12.
+* `war3map.w3a` `A0QD`: `Cac1@1` 0.2, `aare@1` 825, `atar@1`
+  `air,invulnerable,organic,self,ground,vulnerable,friend`, `abuf@1` `B036`, single level; the site
+  that writes it is `gJo` :52700-:52712 - a `h0F5` dummy at `GetUnitLoc(attacker)`, `UnitAddAbility(A0QD)`
+  and `UnitApplyTimedLife` 5 s.
+
+What this establishes: a dummy carrying an `ACac` row of that shape grants the carrier's **own side**
+`1 + Cac1` on its damage while inside `aare`, and the port's existing damage-fraction channel
+(`BuffKind::Damage`, `EpisodeState::spell_damage_dealt`) is that number. `Caps::dummy_command_aura`
+lands it as `AuraSource::damage` and reads it at the two places the port prices an attack on that
+side - an army body's own attack and a script dummy's swing. The enemy-side shape (`Cac1` negative on
+`atar` `enemies`) is not admitted: the number it would move is a lane row's own attack damage, which,
+the same section records, the port computes nowhere.
+
+### engine-external:script-unit-calls — `KillUnit` of a lane row, `holdposition` on a dummy
+
+No new source; both read natives already registered:
+
+* `KillUnit` (common.j :16810, "Kills the unit"): the unit's life becomes 0 and the death is its own -
+  no killer, no bounty. The port's lane death route *is* that write (`Effect::Life` 0 on a
+  `Body::Lane`, which the caller's death handling lands), so `Caps::body_kill` adds no number of its
+  own. An army body and the stage keep refusing: an army body's life is a presented number with no
+  death route, and killing the stage is the story's own path (`story_stage`/`story_hp`).
+* `holdposition` on a script dummy: checkpoint 26's rule for a world body (`Caps::body_order`) is
+  unchanged - a held unit stands and still attacks what is in range, and the port models no chase to
+  cancel - so the order is recorded and nothing else moves. The site is `XVt` :33104-:33156, whose
+  last statement is `fPt(PVt,cVt,GetUnitCurrentOrder(iVt))`, and `fPt` (:5224-:5239) issues
+  `IssueImmediateOrder(VPt,"holdposition")`.
+
+### What checkpoint 46 does not claim (the field names it found, and why a name is not a number)
+
+The map's vendored `common.j` names several of the walls' fields. Each name settles *what kind of
+quantity* the field is, and none settles the arithmetic the engine does with it, so none of them is
+priced here:
+
+| field | constant (vendor/common.j) | what is still missing |
+|---|---|---|
+| `Usl1` | `ABILITY_RLF_STUN_DURATION_USL1` :7841 | a `Sleep` is a stun that **ends when the unit takes damage**; the map's rows write `Usl1` and `adur` to the same value, and the wake rule is in no registered source |
+| `Hbh1`/`Hbh2`/`Hbh3` | `CHANCE_TO_BASH` :8021 / `DAMAGE_MULTIPLIER_HBH2` :8026 / `DAMAGE_BONUS_HBH3` :8031 | a `Bash` is a **proc on the attacker's swing**; the port has no proc channel on a script dummy's swing, and the map's rows write two different shapes of the same three fields (`A07E` `Hbh3` 172500 with `adur` 0, `A0CX` `Hbh1` 50 with `Hbh3` 0) |
+| `Hbn1` | `ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_PERCENT_HBN1` :9401 | `Banish`'s ethereal half (spell damage taken, no attack) has no term in the port |
+| `pxf1`/`pxf2` | `INITIAL_DAMAGE_PXF1` :9441 / `DAMAGE_PER_SECOND_PXF2` :9446 | `Phoenix Fire` fires by itself; which body it fires at is the engine's acquisition, unregistered |
+| `Nbr1` | `ABILITY_RLF_DAMAGE_INCREASE` :8606 | `ANbr` ("Battle Roar", `AbilityData.slk` `DataA1` 10, `targs1` `air,ground,friend,self`) - 10 cannot be a fraction for a +damage roar, but no registered source says the engine adds it flat, and the port's only damage-increase channel is a fraction |

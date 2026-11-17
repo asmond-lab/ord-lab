@@ -439,7 +439,10 @@ impl RoundCombat {
                         let amount = base
                             * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
                             * map.type_multiplier(&dummy_raw, &target_raw)
-                            * damage_scale(effective_a11s_level(row.a11s));
+                            * damage_scale(effective_a11s_level(row.a11s))
+                            // FOUNDATION checkpoint 46: an `ACac` command aura at the dummy's own
+                            // stand buffs its swing the way it buffs an army body's attack.
+                            * (1.0 + state.spell_aura_damage(f64::from(channel.x), f64::from(channel.y), now));
                         *lane.entry(index).or_insert(0.0) += amount;
                     }
                     crate::spell::Body::Stage => {
@@ -463,7 +466,8 @@ impl RoundCombat {
                         }
                         let dealt = base
                             * crate::misc::armor_multiplier_with(state.story_armor, map.misc.defense_armor())
-                            * map.type_multiplier(&dummy_raw, raw);
+                            * map.type_multiplier(&dummy_raw, raw)
+                            * (1.0 + state.spell_aura_damage(f64::from(channel.x), f64::from(channel.y), now));
                         stage += dealt;
                         stage_type = channel.type_id;
                     }
@@ -1101,12 +1105,23 @@ impl RoundCombat {
                     crate::spell::body_key(crate::spell::Body::Army(uid)),
                     self.round_game_t0 + t,
                 );
+                // FOUNDATION checkpoint 46: an `ACac` command aura a script dummy carries at the
+                // army body's own station (`Cac1`). It is the same damage-dealt channel as the
+                // `Acht`/`Aroa` buff above, measured from the carrier's point instead of from a buff
+                // on the body, the way the checkpoint-38 `AHad` term is measured.
+                let aura_dealt = if armed {
+                    let home = state.army.units[army_index].position;
+                    state.spell_aura_damage(home.0, home.1, self.round_game_t0 + t)
+                } else {
+                    0.0
+                };
                 let hit = base
                     * armor_factor
                     * type_factor
                     * (1.0 + state.item_dmg)
                     * (1.0 + damage_taken)
                     * (1.0 + dealt)
+                    * (1.0 + aura_dealt)
                     * damage_scale(effective_a11s_level(state.line[target].a11s));
                 let cd = state.army.units[army_index].cd;
                 // FOUNDATION checkpoint 11: AGI times `AgiAttackSpeedBonus` (0.01) joins the sum.

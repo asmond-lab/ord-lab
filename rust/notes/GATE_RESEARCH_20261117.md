@@ -290,3 +290,126 @@ the map does not write is refused rather than filled in.
 0 failed, 21 ignored; `cargo test -p or-ordr-core --test scenarios` 304 passed.
 `sampled_dispatch_is_clean_for_exactly_these_handlers` is the 272 x 400 x 2 run the local box cannot
 finish inside its limit; CI runs it, and it is the pin that says nothing dropped.
+
+## 9. Checkpoint 46 (2026-11-17): three script-unit answers, and the 48 named one by one
+
+`Caps::CP46` adds three answers, all of them widenings of natives [`WORLD_NATIVES`] already lists
+(no new native name). **None of the 48 remaining handlers finishes**: the sample is 224 -> 224, and
+nothing dropped (`spell_cp46_report` over all 272 handlers at `n=25`:
+`clean_prev=225 clean_now=225 added=[] dropped=[]`). What the batch bought is that four walls are
+gone, two handlers reach twice as far, and every remaining handler's first wall is now written down
+with the source that would have to move for it.
+
+### 9.1 The three answers
+
+| answer | what it is | evidence |
+|---|---|---|
+| `Caps::dummy_command_aura` | an `ACac` row on a script dummy is a **damage-dealt aura**: `Cac1` is `ABILITY_RLF_ATTACK_DAMAGE_INCREASE_CAC1` (vendor/common.j :8781), the number `episode::data::DataAura` already reads for the One Piece grants (`A0KR` +0.3). The carrier becomes an `AuraSource::damage`, read by `EpisodeState::spell_aura_damage` where the port prices an attack on the carrier's own side: an army body's own attack (`combat`, at the unit's station) and a script dummy's swing (`run_script_attackers`). | the map row `A0QD` (`Cac1` 0.2, `aare` 825, `atar` `air,invulnerable,organic,self,ground,vulnerable,friend`) and its site `gJo` :52700-:52712; the base sheet `ACac`'s `DataA1` 0.1 |
+| `Caps::dummy_order_hold` | `IssueImmediateOrder(dummy,"holdposition")` - checkpoint 26's body rule (a held unit stands and still attacks what is in range; the port models no chase to cancel), kept on the VM's own unit, so `GetUnitCurrentOrder` answers it and no `Effect` is emitted (the episode holds no dummy) | `XVt` :33104-:33156 ends with `fPt(PVt,cVt,GetUnitCurrentOrder(iVt))`, and `fPt` (:5224-:5239) issues `holdposition` |
+| `Caps::body_kill` | `KillUnit` of a **lane row** is the port's own lane death route: common.j :16810 kills the unit (life 0, no killer, no bounty) and `Effect::Life` 0 on a `Body::Lane` *is* that write - the caller's death handling picks the row up. An army body and the stage keep refusing (an army body's life is a presented number, and killing the stage is the story's own path) | the census's `KillUnit` group, now split by the kind of body it names |
+
+Two of the three change a number, and both only under the `autonomous` profile (`armed` in `combat`),
+so `compat` stays bit-identical:
+
+* an `ACac` carrier inside 825 of the army body raises that body's hit by `1 + Cac1`; the map's
+  `A0QD` site creates the carrier at `GetUnitLoc(attacker)`, so the army body is always inside it;
+* a second `ACac` carrier with a negative `Cac1` subtracts (no map row of that shape is written by a
+  handler, so the shape is tested and not exercised).
+
+`collect_auras` refuses an `ACac` row under the checkpoint-45 caps and the `UnitAddAbility` arm
+refuses the write, so the older column of the sample is measured where it was.
+
+### 9.2 The 48 handlers, first wall each (checkpoint 46, `n=100`, `Caps::CP46`)
+
+`cargo test -p or-ordr-core --lib spell_cp46_report -- --ignored --nocapture` with `CP46_SHORT_ONLY=1`
+prints these lines. `prev -> now` is the clean count of 400 dispatches under `CP45` and `CP46`.
+
+| handler | body | prev -> now | wall kind | first wall (count of 100 dispatches) |
+|---|---|---|---|---|
+| `H096`, `H0BN` | `gJo` :52664 | 168 -> **336** | attack | `IssueTargetOrder purge on an ability the port does not model` (64) |
+| `h040` | `oJt` :62793 | 394 -> 394 | attack | `timer: dummy \0\0\0\0 carries abilities` (6) |
+| `h04D` | `XVt` :33104 | 364 -> 364 | attack | `armed dummy h08H never ordered to attack` (36) |
+| `h088`, `h06H` | `nUF` :61730, `rTt` :68504 | 200 -> 200 | attack | `timer: KillUnit of an army body` (200) |
+| `H0CO` | `dEo` :38823 | 392 -> 392 | attack | `dummy h0CP carries abilities` (8) |
+| `h039` | `eFF` :49921 | 386 -> 386 | attack | `dummy h07F carries abilities` (14) |
+| `h042`, `h0A8` | `qFF` :65379 | 378 -> 378 | attack | `dummy h085`/`h0A9 carries abilities` (22) |
+| `h049` | `cHo` :37738 | 327 -> 327 | attack | `dummy h056`/`h05J carries abilities` (37/34) |
+| `h05A` | `put` :65051 | 364 -> 364 | attack | `armed dummy h076`/`h077 never ordered` (16/12), `dummy h079` (8) |
+| `h067`, `h0AF` | `vUF` :73878 | 356/357 | attack | `timer: armed dummy h088 never ordered` (29), `timer: dummy h04O` (15) |
+| `h08M` | `sct` :69863 | 360 -> 360 | attack | `timer: dummy h0CG carries abilities` (40) |
+| `h0CC` | `VPF` :31097 | 0 -> 0 | attack | `dummy h0CD carries abilities` (400) |
+| `h01Z` | `RGo` :25925 | 364 -> 364 | attack | `dummy e01C carries abilities` (36) |
+| `h084` | `xsF` :77555 | 0 -> 0 | timer | `dummy h086 carries abilities` (52 + 348 on the timer) |
+| `h02N` | `puo` :65014 | 0 -> 0 | attack | `armed dummy h05D never ordered to attack` (400) |
+| `h04B` | `FFF` :11827 | 192 -> 192 | attack | `IssuePointOrderLoc move to a dummy` (200), `dummy h0BH` (8) |
+| `h05B` | `CTt` :8386 | 360 -> 360 | attack | `UnitAddAbility A0CA on a dummy` (40) |
+| `h083` | `n7o` :61326 | 200 -> 200 | attack | `UnitAddAbility A10X on a dummy` (200) |
+| `H099`, `H0C9` | `gmo` :53242 | 384 -> 384 | attack | `UnitAddAbility A0SL on a dummy` (16) |
+| `h00Q` | `Ldt` :19482 | 360 -> 360 | attack | `UnitAddAbility A086 on a dummy` (40) |
+| `h024` | `ecF` :50706 | 348 -> 348 | attack | `UnitAddAbility A03O on a dummy` (52) |
+| `h014` | `XMt` :33030 | 348 -> 348 | attack | `UnitAddAbility A08O on a dummy` (52) |
+| `h0C2` | `nLF` :61694 | 0 -> 0 | timer | `UnitAddAbility A0SG` (36 + 364), `BlzGetUnitArmor` (112) |
+| `h037` | `VNF` :31071 | 0 -> 0 | timer | `timer: UnitAddAbility A0CX on a dummy` (400) |
+| `h021` | `upF` :72287 | 348 -> 348 | timer | `timer: SetUnitAbilityLevel AIsr on a world unit` (52) |
+| `H090`, `h02U` | `xpF` :77495, `wAF` :74534 | 346 -> 346 | attack | `timer: SetUnitX on a lane body` (54) |
+| `h02V`, `h03C`, `h04J` | `ysF` :78591, `xJo` :76732, `gfo` :53124 | 0/348/360 | attack | `IssueTargetOrder purge` (400/52/40) |
+| `H08B`, `H08V`, `h01P` | `PYo` :24434, `uht` :72125 | 0/360 | attack | `IssuePointOrder(Loc) blizzard` (400/40) |
+| `H08U`, `H0C1` | `RQF` :26319 | 384 -> 384 | attack | `timer: IssuePointOrder stampede` (16) |
+| `h03G` | `EOo` :10262 | 0 -> 0 | attack | `IssuePointOrderLoc stampede` (400) |
+| `H0AM`, `h04P` | `KJF` :18192, `AFo` :5378 | 200/0 | attack | `(timer:) IssuePointOrder(Loc) clusterrockets` |
+| `h027` | `AWF` :5973 | 360 -> 360 | attack | `IssueTargetOrder selfdestruct` (40) |
+| `h08R` | `gTo` :52999 | 200 -> 200 | attack | `timer: IssuePointOrderLoc silence` (200) |
+| `h04A`, `h0AV`, `h06A` | `XHt` :32906, `ypF` :78547 | 200 -> 200 | attack | `dreadlordinferno out of range` |
+
+A handler appears once per group it belongs to, so the table is longer than 48; the census counts
+48 distinct handlers.
+
+### 9.3 What the three answers actually moved
+
+* **`H096`/`H0BN` (`gJo` :52664) 168 -> 336.** Every dispatch that used to roll back at
+  `UnitAddAbility A0QD` now runs the aura, the timed life and the rest of the body, and stops where
+  the handler's own `purge` (`ysF`) is. The count doubling is the measurement that the aura is on a
+  real path and not only in a test.
+* **`h040` (`oJt` :62793)**: its `KillUnit` is a **lane row**, so the kill now lands and the machine
+  walks on to a `CreateUnitAtLoc` of rawcode 0 (`LoadInteger` of a missing key). The engine's answer
+  for an unknown rawcode is not in any registered source, so that creation keeps refusing - the
+  wall moved past the kill, which is what the checkpoint can honestly claim.
+* **`h04D` (`XVt` :33104)**: `holdposition` lands and the handler stops at its `h08H` never ordered.
+* **`h0CB`, `th088`-family (`nUF` :61730, `rTt` :68504)**: `KillUnit` of an **army body**, which has
+  no death route in the port. The refusal message is now the sharper `KillUnit of an army body`, and
+  the timers pin (`episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`)
+  records that name for `h0CB`.
+
+### 9.4 Why the rest stay refused (the fields that are now read, and what is still missing)
+
+The batch found the RLF name table the map's own `common.j` carries (`vendor/common.j`, the
+`ConvertAbilityRealLevelField` constants) and it names several of the walls' fields:
+
+| field | RLF constant | line | what that does **not** settle |
+|---|---|---|---|
+| `Usl1` | `ABILITY_RLF_STUN_DURATION_USL1` | :7841 | the map's sleep rows write `Usl1` **and** `adur` to the same value; a sleep is a stun that ends on damage, and the wake rule is in no registered source |
+| `Hbh1`/`Hbh2`/`Hbh3` | `CHANCE_TO_BASH` (:8021), `DAMAGE_MULTIPLIER_HBH2` (:8026), `DAMAGE_BONUS_HBH3` (:8031) | | a bash is a **proc on the attacker's swing**: the port would have to roll it inside `run_script_attackers` for a dummy that carries the row, and the map's rows write `Hbh3` 172500 with `adur` 0 (`A07E`) and `Hbh1` 50 with `Hbh3` 0 (`A0CX`) - two different shapes of the same three fields |
+| `Hbn1` | `ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_PERCENT_HBN1` | :9401 | Banish's ethereal state (spell damage taken, no attack) is the ability's other half and has no term in the port |
+| `pxf1`/`pxf2` | `INITIAL_DAMAGE_PXF1` (:9441), `DAMAGE_PER_SECOND_PXF2` (:9446) | | Phoenix Fire fires *by itself*: which body it fires at is the engine's acquisition, unregistered (the same wall `check_armed` records) |
+| `Nbr1` | `ABILITY_RLF_DAMAGE_INCREASE` | :8606 | the base's `DataA1` is 10 for a creep ability that grants +10 damage, so the number cannot be a fraction - but no registered source says the engine adds it **flat**, and the port's only damage-increase channel is a fraction |
+| `Cac1` | `ABILITY_RLF_ATTACK_DAMAGE_INCREASE_CAC1` | :8781 | **settled by this batch**: the port already reads it as the fraction `episode::data::DataAura` prices for the One Piece grants, so the dummy aura is the same number |
+
+Still refused with no new source at all: `blizzard` (the base's `targs1` is `_` and no map row writes
+`atar`), `stampede`/`clusterrockets`/`silence`/`selfdestruct` (`Nst*`/`Ncs*`/`Nsi*`/`Dda*` are in no
+registered sheet), `purge` (the slow is the base buff `Bprg`'s), `AIsr` (the base row's `alev` is not
+in the tree: the map ships the custom copy `A04R` with `alev` 26, and clamping a write to 1 would be
+a level the script then reads back), `SetUnitX` of a lane row (its position is one number on the lane
+track, and projecting a coordinate onto it would be the port's invention), `IssuePointOrderLoc move`
+to a dummy (a dummy's walk needs a per-dummy march the port does not tick), the dummy types whose kit
+carries `Agho` (rawcode the map's `w3a` does not define), and `BlzGetUnitArmor` (a world body's
+armour is the lane model's sum, not a value the presentation carries).
+
+### 9.5 Verification
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 394 passed, 0 failed, 24 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 304 passed, 0 failed |
+| `spell_cp46_report`, all 272 handlers, `CP46_N=25` | `clean_prev=225 clean_now=225 added=[] dropped=[]` |
+| `spell_cp46_report`, the 48, `CP46_N=100`, `CP46_SHORT_ONLY=1` | 48 measured, 0 finished (the table above) |
+| `sampled_dispatch_is_clean_for_exactly_these_handlers` (272 x 400) | run **in slices** on the authoring box (`spell_cp46_pin_slice`, the same `sample_handler(.., 100)` the pin calls, 30 slices covering indices 0-272): every handler's 400-dispatch outcome matched its `SAMPLED_CLEAN` membership exactly, and no dispatch raised an error - so `SAMPLED_CLEAN` is unchanged at 224. The single-process run does not finish inside the box's 5-minute process limit (two handlers in the `h0-` block alone need ~2 minutes each), and on this pass GitHub Actions could not start the job at all (the account's Actions billing state: "The job was not started because recent account payments have failed or your spending limit needs to be increased"), so the sliced local run is the evidence the merge rests on |

@@ -399,6 +399,11 @@ impl WorldHost<'_> {
                 if spec.armor != 0.0 && !self.caps.armor_aura {
                     return Err(VmError::Unsupported(format!("aura {} on a dummy", rawcode(id))));
                 }
+                // FOUNDATION checkpoint 46: an `ACac` command aura is admitted only under its own
+                // field, so the checkpoint-45 configuration keeps refusing a carrier that holds one.
+                if spec.damage != 0.0 && !self.caps.dummy_command_aura {
+                    return Err(VmError::Unsupported(format!("aura {} on a dummy", rawcode(id))));
+                }
                 // FOUNDATION checkpoint 39: a carrier with **no** timed life. Checkpoints 31-38
                 // refused one as "an unbounded area ... invented"; the engine's answer is not
                 // unbounded, it is the carrier's own life - an aura is a per-unit state
@@ -433,6 +438,7 @@ impl WorldHost<'_> {
                         move_speed: f64::from(spec.move_speed),
                         attack_speed: f64::from(spec.attack_speed),
                         armor: f64::from(spec.armor),
+                        damage: f64::from(spec.damage),
                         until,
                     },
                 });
@@ -476,6 +482,18 @@ impl WorldHost<'_> {
         if order == "stop" && self.caps.stop_order {
             if let Some(u) = st.unit_mut(&caster_v) {
                 u.order = 0;
+            }
+            return Ok(Value::Bool(true));
+        }
+        // FOUNDATION checkpoint 46: `holdposition` on a dummy - the order `fPt` (:5224-:5239) gives
+        // the `XVt` body's `h0F5` dummy. Checkpoint 26's rule for a world body holds unchanged (a
+        // held unit stands and still attacks what is in range, and the port models no chase to
+        // cancel); the order is kept on the VM's own dummy, so a `GetUnitCurrentOrder` read later in
+        // the same dispatch answers it.
+        if order == "holdposition" && self.caps.dummy_order_hold {
+            let id = order_id("holdposition");
+            if let Some(u) = st.unit_mut(&caster_v) {
+                u.order = id;
             }
             return Ok(Value::Bool(true));
         }
@@ -1244,7 +1262,13 @@ impl Host for WorldHost<'_> {
                 // reproducible.
                 let dummy_aura = !host
                     && self.caps.dummy_aura
-                    && self.auras.get(&ability).is_some_and(|spec| spec.armor == 0.0 || self.caps.armor_aura);
+                    && self.auras.get(&ability).is_some_and(|spec| {
+                        (spec.armor == 0.0 || self.caps.armor_aura)
+                            // FOUNDATION checkpoint 46: an `ACac` command aura is admitted only under
+                            // its own field, so the checkpoint-45 configuration keeps refusing the
+                            // write where it refused it before.
+                            && (spec.damage == 0.0 || self.caps.dummy_command_aura)
+                    });
                 // FOUNDATION checkpoint 33: an [`ORDER_ONLY_BASES`] row added at runtime to a script
                 // dummy - `jko` (:21549-:21555) gives the map's per-player helper `h068` an `Ainf`
                 // row and an `Arej` row beside two `AUfa` rows. The row is inert until ordered, and
@@ -2133,8 +2157,30 @@ impl Host for WorldHost<'_> {
                     // hiding (a hidden body is not seen, not selected and not attacked; every site
                     // that hides a body also kills or re-shows it).
                     Some(Some(_)) if self.caps.body_show && name == "ShowUnit" => {}
-                    // A world body's death or visibility is the episode's (`SetUnitState` above already
-                    // refuses a lane row's life write), so those stay unmodelled on one.
+                    // FOUNDATION checkpoint 46: `KillUnit` of a **lane row**. common.j :16810,
+                    // "Kills the unit": the unit's life becomes 0 and the death is its own - no
+                    // killer, no bounty. The port's lane death route is exactly that write
+                    // (`Effect::Life` 0 on a `Body::Lane`, which the caller's death handling picks
+                    // up), so the model adds no number of its own. An army body and the stage keep
+                    // refusing on the arm below: neither has a death route in the port.
+                    Some(Some(_)) if self.caps.body_kill && name == "KillUnit" => {
+                        let Some(w) = self.world(st, &target).map(|w| (w.body, w.key)) else {
+                            return Err(VmError::Unsupported(format!("{name} of a world unit")));
+                        };
+                        if !matches!(w.0, Body::Lane(_)) {
+                            let what = if matches!(w.0, Body::Army(_)) { "an army body" } else { "the stage body" };
+                            return Err(VmError::Unsupported(format!("{name} of {what}")));
+                        }
+                        if let Some(u) = st.unit_mut(&target) {
+                            u.dead = true;
+                        }
+                        self.life_set.insert(w.1, 0.0);
+                        self.effects.push(Effect::Life { target: w.0, value: 0.0 });
+                    }
+                    // A world body's other lifecycle calls stay unmodelled: a lane row's death is
+                    // the episode's (`KillUnit` above takes it), an army body's and the stage's have
+                    // no death route in the port, pausing one is a freeze the port does not model,
+                    // and hiding one would take a simulated body out of the world.
                     Some(Some(_)) => return Err(VmError::Unsupported(format!("{name} of a world unit"))),
                     _ => {
                         if let Some(u) = st.unit_mut(&target) {
