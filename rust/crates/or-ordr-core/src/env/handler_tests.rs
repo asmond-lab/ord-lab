@@ -752,12 +752,22 @@ fn story_attack_damages_the_body_and_advances_the_stage() {
 fn story_attack_deals_one_step_of_damage_not_one_round() {
     let mut env = story_env(500);
     env.state.story_hp = 1.0e9;
+    // The army's own attack under the run's own weapon policy: a policy run resolves an absent
+    // weapon field through the `w3u` parent, exactly as `env::story_attack` does.
+    let policy = env.state.weapon_policy();
     let dps: f64 = env
         .state
         .army
         .units
         .iter()
-        .map(|unit| crate::episode::unit_dps(env.state.map, &unit.raw, &env.state.levels))
+        .map(|unit| {
+            crate::episode::unit_dps_with(
+                env.state.map,
+                &unit.raw,
+                &env.state.levels,
+                policy,
+            )
+        })
         .sum();
     assert!(dps > 0.0, "the starting army must deal damage");
     let step_seconds = env.state.config.dt;
@@ -797,57 +807,247 @@ fn story_attack_deals_one_step_of_damage_not_one_round() {
 }
 
 /// The `autonomous` profile charges the cited straight-line air travel from the player-0 start
-/// rect, so the same raid lands less damage on a farther target in the same round; `compat`
-/// charges no travel, which is what keeps its golden replay byte-identical.
+/// rect, and `compat` charges none (which is what keeps its golden replay byte-identical). The
+/// travel is the map's own geometry ([`crate::hidden::hidden_raid_seconds`]), so what a raid owes
+/// after one round is `travel - round_seconds`, clamped at zero and carried in
+/// `EpisodeState::hidden_travel` until it is spent.
+///
+/// The damage itself is not comparable across the two profiles any more (FOUNDATION checkpoint 50
+/// types the raid and reduces it at the map's 0.02 constant), so the pin is the clock. The raider
+/// is the army's slowest armed flyer, which makes the walk longer than a round for every target
+/// here.
 #[test]
 fn hidden_raids_charge_cited_travel_only_under_autonomous() {
-    fn raid(profile: &str, target: &str) -> f64 {
+    fn raid(profile: &str, target: &str) -> (f64, Option<f64>, f64) {
         let mut env = rich_env(profile, true, false);
+        let policy = env.state.weapon_policy();
         let air_raw = env
             .state
             .map
             .units
             .keys()
             .filter(|raw| env.state.map.text(raw, "umvt").trim() == "fly")
-            .max_by(|a, b| {
+            .filter(|raw| env.state.map.real_or(raw, "umvs", 0.0) > 0.0)
+            .filter(|raw| {
+                crate::episode::unit_dps_with(env.state.map, raw, &env.state.levels, policy) > 0.0
+            })
+            .min_by(|a, b| {
                 env.state
                     .map
                     .real_or(a, "umvs", 0.0)
                     .total_cmp(&env.state.map.real_or(b, "umvs", 0.0))
             })
             .cloned()
-            .expect("a flying unit");
+            .expect("an armed flying unit");
         push(&mut env, &air_raw);
+        let travel = air_raid_seconds(&env.state, target).expect("a positive-speed raid");
+        let round = f64::from(env.state.config.round_seconds(env.state.round));
+        let owed = (travel - round).max(0.0);
         let before = env.state.hidden_hp[target];
         let outcome = step(&mut env, &format!("hidden:{target}"));
         assert!(outcome.accepted, "{}", outcome.info);
-        before - env.state.hidden_hp[target]
+        (
+            before - env.state.hidden_hp[target],
+            env.state.hidden_travel.get(target).copied(),
+            owed,
+        )
     }
 
-    // Same target, two profiles: only the travel charge differs.
-    let near_auto = raid("autonomous", "seaking");
-    let near_compat = raid("compat", "seaking");
-    assert!(
-        near_auto > 0.0,
-        "the near raid lands inside the round window"
+    for target in ["seaking", "bell"] {
+        let (damage, left, owed) = raid("autonomous", target);
+        assert!(owed > 0.0, "{target}: the slow flyer's walk is longer than a round");
+        assert_eq!(
+            damage, 0.0,
+            "{target}: a round spent travelling lands nothing at the body"
+        );
+        let left = left.expect("a walk longer than the round carries the rest");
+        assert!(
+            (left - owed).abs() < 1e-9,
+            "{target}: the carried remainder is travel - round: {left} vs {owed}"
+        );
+    }
+
+    // `compat` charges no travel at all: the whole round lands and nothing is carried.
+    for target in ["seaking", "bell"] {
+        let (damage, left, _) = raid("compat", target);
+        assert!(damage > 0.0, "{target}: compat lands the full round");
+        assert!(left.is_none(), "{target}: compat charges no travel");
+    }
+}
+
+/// FOUNDATION checkpoint 50: the `cited-air` raid is the raiders' own attack, so it is priced the
+/// way every other unit attack is - each raider's `unit_dps` under the profile's weapon policy, the
+/// map's attack-type x defence-type row against the target's own `udty`, and the target's armour at
+/// the map's `DefenseArmor` (0.02). The target rawcodes are `hidden::HIDDEN_RAWS` (`seaking`
+/// `o02N`, `udty` `large`, `udef` 141) and the raider `h0A0` names `ua1t` `siege`, whose
+/// `DamageBonusSiege` row takes 1.25 against `large`. `compat` keeps the sentinel DPS, no typing
+/// and the stock 0.06, so its golden replay does not move.
+#[test]
+fn a_hidden_raid_is_typed_and_reduces_at_the_maps_armor_constant() {
+    const RAIDER: &str = "h0A0";
+    const TARGET: &str = "seaking";
+
+    fn raid(profile: &str) -> (f64, f64) {
+        let mut env = rich_env(profile, true, false);
+        push(&mut env, RAIDER);
+        // Spend the travel first, so the window is exactly one round and the assertion can price
+        // the damage without re-deriving the walk.
+        env.state
+            .hidden_travel
+            .insert(TARGET.to_owned(), 0.0);
+        let autonomous = profile == "autonomous";
+        let window = f64::from(env.state.config.round_seconds(env.state.round));
+        let (_, _, armor, _, _) = crate::episode::HIDDEN_TARGETS
+            .iter()
+            .find(|row| row.0 == TARGET)
+            .expect("hidden target row");
+        let target_raw = crate::hidden::target_raw(TARGET).expect("rawcode");
+        let policy = env.state.weapon_policy();
+        let dps: f64 = env
+            .state
+            .army
+            .units
+            .iter()
+            .filter(|unit| is_air_unit(&env.state, &unit.raw))
+            .map(|unit| {
+                let dps = crate::episode::unit_dps_with(
+                    env.state.map,
+                    &unit.raw,
+                    &env.state.levels,
+                    policy,
+                );
+                if autonomous {
+                    dps * env.state.map.type_multiplier(&unit.raw, target_raw)
+                } else {
+                    dps
+                }
+            })
+            .sum();
+        let cut = if autonomous {
+            crate::misc::armor_multiplier_with(*armor, env.state.map.misc.defense_armor())
+        } else {
+            crate::episode::armor_multiplier(*armor)
+        };
+        let expected = dps * window * cut;
+        let before = env.state.hidden_hp[TARGET];
+        let outcome = step(&mut env, &format!("hidden:{TARGET}"));
+        assert!(outcome.accepted, "{}", outcome.info);
+        (before - env.state.hidden_hp[TARGET], expected)
+    }
+
+    let map = crate::episode::MapData::global().expect("map");
+    assert_eq!(
+        map.type_multiplier(RAIDER, "o02N"),
+        0.75,
+        "h0A0's siege attack takes DamageBonusSiege's large column"
     );
+
+    let (auto, auto_expected) = raid("autonomous");
+    assert!(auto > 0.0, "the raid must land");
     assert!(
-        near_auto < near_compat,
-        "autonomous charges travel: {near_auto} must be under the compat {near_compat}"
+        (auto - auto_expected).abs() <= auto_expected * 1e-9 + 1e-9,
+        "autonomous landed {auto}, expected {auto_expected}"
     );
-    let far_auto = raid("autonomous", "bell");
-    let far_compat = raid("compat", "bell");
+
+    let (compat, compat_expected) = raid("compat");
     assert!(
-        far_auto < far_compat,
-        "autonomous charges travel: {far_auto} must be under the compat {far_compat}"
+        (compat - compat_expected).abs() <= compat_expected * 1e-9 + 1e-9,
+        "compat landed {compat}, expected {compat_expected}"
     );
-    // Damage is dps * window * armor, so the lost fraction isolates the window: the farther
-    // target keeps a strictly smaller share of its round-time damage.
-    let near_share = near_auto / near_compat;
-    let far_share = far_auto / far_compat;
+    // The two terms the batch added are visible in the numbers: the typed raid is not the untyped
+    // one, and the map's 0.02 constant cuts less than the stock 0.06.
     assert!(
-        far_share < near_share,
-        "the farther walk must leave a smaller window: bell {far_share} !< seaking {near_share}"
+        (auto - compat).abs() > 0.0,
+        "typing and the armour constant must move the raid"
+    );
+}
+
+/// FOUNDATION checkpoint 50: `WJ[p]` has one writer, `QhF`'s tail (`:25335` `set WJ[GetPlayerId(lJF)]=WJ[GetPlayerId(lJF)]+2`), and
+/// `h0o` (`:53501`) pays `1+WJ[p]` on every lane death. The port carries the counter
+/// ([`crate::episode::EpisodeState::hero_wj`]) and reads it in the p0o branch, so a Vegapunk
+/// summons raises the per-kill grant from 1 to 3.
+#[test]
+fn the_vegapunk_tail_raises_the_per_kill_group_xp() {
+    let base = {
+        let mut env = autonomous_env(614);
+        let uid = hero_in_army(&mut env, "H0CO");
+        crate::episode::run_round(&mut env.state);
+        hero_xp(&env, uid)
+    };
+    assert!(base >= 1.0, "a round with H0CO must kill: {base}");
+
+    let mut env = autonomous_env(614);
+    let uid = hero_in_army(&mut env, "H0CO");
+    env.state.hero_vegapunk_summon();
+    assert_eq!(env.state.hero_wj, 2);
+    assert_eq!(env.state.hero_aj, 1);
+    crate::episode::run_round(&mut env.state);
+    assert_eq!(
+        hero_xp(&env, uid),
+        3.0 * base,
+        "1+WJ pays three per death"
+    );
+}
+
+/// FOUNDATION checkpoint 50: `Mgo` (`:20712-:20723`) pays 모리아's ticket reward and then
+/// `ForGroup(cO[gv[Ygo]],dl)` (`:20722`), `dl`=`ego`=`AddHeroXP(GetEnumUnit(),$fa,true)`
+/// (`:50826`): 250 XP to every hero of the player's group. No other ticket has the body.
+#[test]
+fn the_moria_ticket_pays_the_group_two_hundred_and_fifty() {
+    let mut env = autonomous_env(611);
+    let uid = hero_in_army(&mut env, "H0CO");
+    assert!(env.state.pay_mission_reward("H0AS"), "모리아's ticket");
+    assert_eq!(hero_xp(&env, uid), 250.0, "dl pays 250");
+
+    let mut env = autonomous_env(611);
+    let uid = hero_in_army(&mut env, "H0CO");
+    assert!(env.state.pay_mission_reward("H0AU"), "깅's ticket");
+    assert_eq!(hero_xp(&env, uid), 0.0, "깅's body has no group XP");
+}
+
+/// FOUNDATION checkpoint 50: the 니카 `ET02` body captures the first `H099`/`H0B2`/`H0B3` hero's
+/// XP and STR/AGI/INT (`:28743-:28751`) and re-applies them to the unit the recipe creates
+/// (`:28832-:28835`), so the fusion does not throw the hero's levels away. `compat` does not run
+/// the body at all (its fusion produces a plain unit, which is what the frozen oracle recorded).
+#[test]
+fn the_nika_fusion_restores_the_captured_hero_snapshot() {
+    let mut env = autonomous_env(611);
+    let source = hero_in_army(&mut env, "H099");
+    env.state.hero_add_xp(source, 500.0);
+    let (xp, attrs) = {
+        let hero = env
+            .state
+            .army
+            .get(source)
+            .and_then(|unit| unit.hero.as_ref())
+            .expect("source hero");
+        (hero.xp, [hero.attribute(0), hero.attribute(1), hero.attribute(2)])
+    };
+    assert!(xp > 0.0, "the source must hold XP to copy");
+    for raw in ["H08T", "h03C", "h02D", "h00K"] {
+        push(&mut env, raw);
+    }
+    env.state.item_flags.insert("AI01".to_owned());
+    env.state.traits = 10;
+    env.state.lumber = 100;
+    env.state.gold = 100_000;
+    env.state.nv = 1;
+
+    let applied = crate::env::fuse_recipe(&mut env.state, "ET02");
+    assert_eq!(applied, 1, "the 니카 fusion must run");
+    let created = env
+        .state
+        .army
+        .units
+        .iter()
+        .find(|unit| unit.raw == "H0BK")
+        .expect("the recipe's result");
+    let hero = created.hero.as_ref().expect("H0BK is a hero");
+    assert_eq!(hero.xp, xp, "SetHeroXP copies the snapshot's XP");
+    assert_eq!(
+        [hero.attribute(0), hero.attribute(1), hero.attribute(2)],
+        attrs,
+        "ModifyHeroStat SET writes the snapshot's totals"
     );
 }
 

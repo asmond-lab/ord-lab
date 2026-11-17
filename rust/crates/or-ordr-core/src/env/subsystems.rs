@@ -161,12 +161,28 @@ pub(crate) fn hidden(state: &mut EpisodeState, name: &str) {
         return;
     }
     let round_time = f64::from(state.config.round_seconds(state.round));
+    let autonomous = state.config.profile == "autonomous";
+    let policy = state.weapon_policy();
+    // The raid is the air units' own attack, so it is priced the way every other unit attack is:
+    // each raider's `unit_dps` under the profile's weapon policy, times the map's
+    // attack-type x defence-type row for its `ua1t` against the target's own `udty`
+    // (`war3mapMisc` `DamageBonus*`, `MapData::type_multiplier`). `compat` keeps the frozen
+    // oracle's terms exactly: the sentinel DPS and no typing (`? 1.0`), so the golden replay's
+    // bytes do not move.
+    let target_raw = crate::hidden::target_raw(name).unwrap_or_default();
     let dps: f64 = state
         .army
         .units
         .iter()
         .filter(|unit| is_air_unit(state, &unit.raw))
-        .map(|unit| crate::episode::unit_dps(state.map, &unit.raw, &state.levels))
+        .map(|unit| {
+            let dps = crate::episode::unit_dps_with(state.map, &unit.raw, &state.levels, policy);
+            if autonomous {
+                dps * state.map.type_multiplier(&unit.raw, target_raw)
+            } else {
+                dps
+            }
+        })
         .sum::<f64>();
     let window = if state.config.profile == "autonomous" {
         let Some(travel) = air_raid_seconds(state, name) else {
@@ -185,8 +201,16 @@ pub(crate) fn hidden(state: &mut EpisodeState, name: &str) {
         round_time
     };
     let damage = dps * window;
+    // The target's armour reduction at the map's own `DefenseArmor` (0.02, `war3mapMisc.txt`) for a
+    // policy run: the same one constant every other damage site uses. `compat` keeps the engine's
+    // stock 0.06 the frozen oracle read, so its golden replay stays bit-identical.
+    let cut = if autonomous {
+        crate::misc::armor_multiplier_with(*armor, state.map.misc.defense_armor())
+    } else {
+        crate::episode::armor_multiplier(*armor)
+    };
     if let Some(hp) = state.hidden_hp.get_mut(name) {
-        *hp -= damage * crate::episode::armor_multiplier(*armor);
+        *hp -= damage * cut;
     }
     if state.hidden_hp.get(name).copied().unwrap_or(0.0) <= 0.0 {
         state.hidden_done.insert(name.to_owned());

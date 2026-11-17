@@ -240,6 +240,23 @@ pub struct EpisodeState {
     /// to -11. FOUNDATION checkpoint 11; skipped from the fingerprint like `shared_missions`.
     #[serde(skip, default)]
     pub hero_aa: i64,
+    /// `WJ[p]` (init 0): the per-kill hero-XP coefficient `h0o` (`:53501`
+    /// `AddHeroXP(GetEnumGroup, 1+WJ[p])`) reads. Its only writer is `QhF`'s tail (`:25335`
+    /// `set WJ[GetPlayerId(lJF)]=WJ[GetPlayerId(lJF)]+2`), so a Vegapunk summons body raises the
+    /// per-kill grant from 1 to 3 on the crew's next kills. FOUNDATION checkpoint 50.
+    #[serde(skip, default)]
+    pub hero_wj: i64,
+    /// `AJ[p]`: the Vegapunk summon count `QhF` charges its own food/lumber gate against
+    /// (`:25294` `set thF=2*AJ[GetPlayerId(lJF)]` food and `:25301` `set ohF=7*AJ[GetPlayerId(lJF)]`
+    /// lumber, raised by `:25337`). Runtime-only.
+    #[serde(skip, default)]
+    pub hero_aj: i64,
+    /// The `Teo` snapshot: `:28743-:28751` captures the first `H099`/`H0B2`/`H0B3` hero's
+    /// current STR/AGI/INT (`GetHeroStatBJ(...,false)`) and XP the first time the 니카 `ET02`
+    /// fusion runs, and `:28832-:28835` re-applies that snapshot to the unit the fusion created
+    /// (`SetHeroXP`, `ModifyHeroStat ... SET`). Runtime-only, and `None` until the first capture.
+    #[serde(skip, default)]
+    pub teo_restore: Option<TeoRestore>,
     /// `PC[p]` (`CQF` `:8207`): the hero that used `A0RS`; `XC`/`AIF` is registered on it.
     #[serde(skip, default)]
     pub pc_hero: Option<u32>,
@@ -475,6 +492,20 @@ pub(crate) fn default_shared() -> SharedOi {
     SharedOi::new(1)
 }
 
+/// The `Teo` (니카 `ET02`) hero snapshot: the STR/AGI/INT and XP `:28766-:28777` captures and
+/// `:28832-:28835` re-applies.
+///
+/// `GetHeroStatBJ(bj_HEROSTAT_*, unit, false)` reads the attribute *without* the ability bonuses, so
+/// `attrs` holds the three totals the hero had ([`crate::hero::HeroStats::attribute`]), and `xp` is
+/// `GetHeroXP`'s value. `ModifyHeroStat(..., SET, v)` writes the total, which is
+/// [`crate::hero::HeroStats::set_attribute`]; `SetHeroXP` only raises, which is
+/// [`crate::hero::HeroStats::raise_xp`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TeoRestore {
+    pub xp: f64,
+    pub attrs: [i64; 3],
+}
+
 /// Terminal summary of one episode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EpisodeResult {
@@ -660,6 +691,9 @@ impl EpisodeState {
             hidden_done: BTreeSet::new(),
             shared_missions: 0,
             hero_aa: 0,
+            hero_wj: 0,
+            hero_aj: 0,
+            teo_restore: None,
             pc_hero: None,
             hero_group: BTreeSet::new(),
             a11y_casters: Vec::new(),
@@ -874,6 +908,9 @@ impl EpisodeState {
         self.hidden_done.clear();
         self.shared_missions = 0;
         self.hero_aa = 0;
+        self.hero_wj = 0;
+        self.hero_aj = 0;
+        self.teo_restore = None;
         self.pc_hero = None;
         self.hero_group.clear();
         self.a11y_casters.clear();
@@ -982,6 +1019,79 @@ impl EpisodeState {
         }
     }
 
+    /// `QhF`'s tail (`:25335-:25337`), the only writer of `WJ`:
+    /// `set WJ[GetPlayerId(lJF)]=WJ[GetPlayerId(lJF)]+2` and
+    /// `set AJ[GetPlayerId(lJF)]=AJ[GetPlayerId(lJF)]+1`.
+    ///
+    /// The food/lumber gate the body checks first (`:25294-:25313`: `2*AJ[p]` food and `7*AJ[p]`
+    /// lumber for the 릴리스/아틀라스 rows) is the caller's, since it is the price of the summon the
+    /// ability casts; this method is the counter side only. `WJ` is what `h0o` (`:53501`) reads, so
+    /// every later lane kill pays the group `1+WJ`
+    /// ([`crate::episode`]'s `RoundCombat` p0o branch).
+    pub fn hero_vegapunk_summon(&mut self) {
+        self.hero_wj += 2;
+        self.hero_aj += 1;
+    }
+
+    /// `Teo`'s capture half (`:28743-:28751`): once, from the first `H099`/`H0B2`/`H0B3` hero the
+    /// player owns, take `GetHeroXP` and `GetHeroStatBJ(..., false)` for STR/AGI/INT.
+    ///
+    /// The map's `geo` boolean is what makes it once-only: the later casts of 니카 re-apply the very
+    /// first snapshot, even after the captured unit is gone. The engine's
+    /// `GroupEnumUnitsOfPlayer` order is not registered, so the port takes the first such hero in
+    /// army order and records that as the residual.
+    pub fn teo_capture(&mut self) {
+        if self.teo_restore.is_some() {
+            return;
+        }
+        const TEO_TYPES: [&str; 3] = ["H099", "H0B2", "H0B3"];
+        let Some(hero) = self
+            .army
+            .units
+            .iter()
+            .filter(|unit| TEO_TYPES.contains(&unit.raw.as_str()))
+            .find_map(|unit| unit.hero.as_ref())
+        else {
+            return;
+        };
+        self.teo_restore = Some(TeoRestore {
+            xp: hero.xp,
+            attrs: [hero.attribute(0), hero.attribute(1), hero.attribute(2)],
+        });
+    }
+
+    /// `Teo`'s restore half (`:28832-:28835`): `SetHeroXP(Zeo, Xeo, false)` and one
+    /// `ModifyHeroStat(..., SET, value)` per attribute on the unit the fusion produced.
+    ///
+    /// `Zeo` is `FirstOfGroup(vI)`, the unit the recipe creation body just made, so the caller names
+    /// it by its rawcode and this takes the army's last unit of that type (the one `fuse_one`
+    /// appended). Uids are assigned lazily ([`crate::unit::Army::assign_ids`]), so a rawcode is the
+    /// only handle a just-created unit has.
+    pub fn teo_restore_into(&mut self, raw: &str) {
+        let Some(snapshot) = self.teo_restore else {
+            return;
+        };
+        let misc = self.map.misc.clone();
+        let Some(unit) = self
+            .army
+            .units
+            .iter_mut()
+            .rev()
+            .find(|unit| unit.raw == raw)
+        else {
+            return;
+        };
+        let Some(hero) = unit.hero.as_mut() else {
+            return;
+        };
+        // Both natives are `SetHeroXP`/`ModifyHeroStat`; neither fires the level event `XC` the
+        // trait body registers (`:8209` registers it on the `CQF` caster only), so no `AIF` runs.
+        hero.raise_xp(snapshot.xp, &misc);
+        for (index, value) in snapshot.attrs.iter().enumerate() {
+            hero.set_attribute(index, *value);
+        }
+    }
+
     /// `CQF` `:8192-:8218` (the `A0RS` trait body) before its ability writes: `PC=unit` (`:8207`),
     /// `XC` registered (`:8209`), `SetHeroXP(unit, GetHeroXP + 270*AA)` (`:8210-:8211`), `AA=-11`
     /// (`:8212`). The `UnitAddAbility(A0RU)` / `UnitRemoveAbility(A0RS)` / FOOD writes that follow
@@ -1012,15 +1122,25 @@ impl EpisodeState {
     /// own 400 damage, and `h05P` takes the parent's 16 damage and 400 range. Every other weapon
     /// field (`ua1d`/`ua1s`/`ua1c`) keeps the documented A9 defaults either way.
     pub fn make_unit(&self, raw: &str) -> Attacker {
-        let policy = if self.config.profile == "autonomous" {
-            crate::unit::WeaponPolicy::ParentChain
-        } else {
-            crate::unit::WeaponPolicy::PythonCompat
-        };
+        let policy = self.weapon_policy();
         self.map
             .make_attacker_with(raw, policy)
             .unwrap_or_else(|error| panic!("make_attacker({raw}): {error}"))
             .with_position(self.army_xy)
+    }
+
+    /// The weapon policy the profile reads every `w3u` weapon field under: the installed engine's
+    /// parent chain for `autonomous`, the frozen oracle's sentinel for `compat`.
+    ///
+    /// Every place that prices a *unit's own attack* (a lane body's queue, [`Self::make_unit`], the
+    /// hidden air raid's DPS, the story body's DPS) reads the same policy, so the same unit cannot
+    /// attack at one damage on the lane and another in a raid.
+    pub fn weapon_policy(&self) -> WeaponPolicy {
+        if self.config.profile == "autonomous" {
+            WeaponPolicy::ParentChain
+        } else {
+            WeaponPolicy::PythonCompat
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1115,6 +1235,11 @@ impl EpisodeState {
         self.traits += i64::from(mission.trait_points);
         if mission.dig > 0 {
             self.dig_stack = (self.dig_stack + i64::from(mission.dig)).min(10);
+        }
+        // `Mgo`'s tail (`:20722` `call ForGroup(cO[gv[Ygo]],dl)`): 250 XP to every hero of the
+        // player's group. Only 모리아's ticket carries the body.
+        if mission.group_xp > 0.0 {
+            self.hero_xp_group(mission.group_xp);
         }
         true
     }

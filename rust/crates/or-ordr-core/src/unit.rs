@@ -603,10 +603,36 @@ pub const BASE_DEFENSE_ROWS: &[(&str, &str, f64)] = &[
 ];
 
 /// Base hero attributes (`STR`/`AGI`/`INT`, `STRplus`/`AGIplus`/`INTplus`, `Primary`) from the same
-/// `UnitBalance.slk`. Only `Hvwd` is a hero base among the 16 parents; the other 15 carry `-`
-/// (no attribute, read as 0) and `Primary` `_` (none).
-pub const BASE_HERO_ROWS: &[(&str, [f64; 3], [f64; 3], &str)] =
-    &[("Hvwd", [18.0, 19.0, 15.0], [1.9, 1.5, 2.6], "AGI")];
+/// `UnitBalance.slk`.
+///
+/// Only `Hvwd` is a hero base among the 16 parents; the other 15 carry `-` in all six attribute
+/// columns (no attribute, read as 0) and `Primary` `_` (none). Every row is written here rather than
+/// left to the absent-row fallback so that "this parent states no start attribute" is the SLK's
+/// own answer instead of the port's silence: a custom `H`-row whose `w3u` parent is `hrif` or
+/// `hfoo` therefore starts 0/0/0 with no primary, which is what the map's 48 hrif rows that write
+/// only `ustp`/`uagp`/`uinp` and its 12 rows that write nothing inherit (FOUNDATION checkpoint 50;
+/// `episode::tests::the_hero_rows_split_into_the_attr_carrying_and_the_parent_zeros`).
+pub const BASE_HERO_ROWS: &[(&str, [f64; 3], [f64; 3], &str)] = &[
+    ("Hvwd", [18.0, 19.0, 15.0], [1.9, 1.5, 2.6], "AGI"),
+    // `-`, `-`, `-` / `-`, `-`, `-` / `_` for each of the fifteen non-hero parents this map's `w3u`
+    // rows use (CASC 3.0.1.24371 `Units/UnitBalance.slk`, base -> `_Balance/Custom_V0` ->
+    // `_Balance/Custom_V1`, later layer wins).
+    ("ewsp", [0.0; 3], [0.0; 3], "_"),
+    ("hbla", [0.0; 3], [0.0; 3], "_"),
+    ("hfoo", [0.0; 3], [0.0; 3], "_"),
+    ("hhou", [0.0; 3], [0.0; 3], "_"),
+    ("hpea", [0.0; 3], [0.0; 3], "_"),
+    ("hrif", [0.0; 3], [0.0; 3], "_"),
+    ("hvlt", [0.0; 3], [0.0; 3], "_"),
+    ("ncp2", [0.0; 3], [0.0; 3], "_"),
+    ("ndog", [0.0; 3], [0.0; 3], "_"),
+    ("nfgo", [0.0; 3], [0.0; 3], "_"),
+    ("nfro", [0.0; 3], [0.0; 3], "_"),
+    ("nrac", [0.0; 3], [0.0; 3], "_"),
+    ("ogru", [0.0; 3], [0.0; 3], "_"),
+    ("otbk", [0.0; 3], [0.0; 3], "_"),
+    ("ushd", [0.0; 3], [0.0; 3], "_"),
+];
 
 /// [`BASE_DEFENSE_ROWS`] lookup: `(defType, def)`.
 pub fn base_defense(parent: &str) -> Option<(&'static str, f64)> {

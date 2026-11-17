@@ -73,21 +73,32 @@ reading, not the map's.
 
 ### 2.4 What still blocks `advance`
 
-1. XP sources the port does not run: `QhF` :25281-:25336 (`WJ[p]+2`, which raises `h0o` :53501's
-   per-kill group XP from 1 to 3), `Mgo` :20712-:20723 (`ForGroup(cO,dl)`, +250), the `Teo` copy
-   :28832-:28835, `Cqt` :8764-:8785 (`AA+1`, which scales `CQF`'s `270*AA` payout).
+**Answered on 2026-11-17 by the `advance` batch (§14); the list is kept as it was written so the
+record shows what changed.** Items 1 and 3 are closed, item 2 is closed except for the 72 generic
+proc rows, and item 4 is now measured instead of guessed.
+
+1. ~~XP sources the port does not run~~: `QhF` :25281-:25336 (`WJ[p]+2`), `Mgo` :20712-:20723
+   (`ForGroup(cO,dl)`, +250), the `Teo` copy :28832-:28835 and `Cqt` :8764-:8785 are all read now -
+   three wired to the episode model, `Cqt` proven unreachable (§14.1).
 2. Proc/rider damage carries no attack-type × defence-type factor even where its call site names
    one; a proc row whose call site states no damage type keeps the fail-closed armour reduction;
    the hidden-target raid still uses the stock 0.06 curve and no typing; and the raid's air DPS
    comes from `episode::unit_dps`, which still reads the compat sentinel for a row that leaves
    `ua1b`/`ua1r` to its parent (the lane bodies the same unit would attack with now read the parent
    chain, so a raid projection and a lane hit can disagree on such a unit - the next batch should
-   thread the policy through `unit_dps`).
-3. 46 of the 70 `H`-rows carry no `ustr`/`uagi`/`uint` over a non-hero parent (`hrif`/`hfoo`), so
-   they start at 0/0/0 with no primary: that is what the base row's `-` hero columns say, but no
-   registered source states it for a non-hero parent.
+   thread the policy through `unit_dps`). **Answered except the last clause of the first sentence:**
+   the raid is typed and reads the map's 0.02 constant, `unit_dps_with` threads the policy, and the
+   rider and royal proc sites carry their call site's attack type; the 72 `SKILL_ROWS` rows still
+   carry only their damage type (§14.2).
+3. ~~46 of the 70 `H`-rows~~ - **60** of them: 50 `hrif` children (48 write only the gains) and 10
+   `hfoo` children carry no `ustr`/`uagi`/`uint`, and the base rows they inherit state `-` in all six
+   attribute columns and `_` as primary in CASC `UnitBalance.slk`. `unit::BASE_HERO_ROWS` now writes
+   all 16 parents row by row instead of leaving the reading to a fallback (§14.3).
 4. The two acquisition residuals (engine runtime, already registered as engine-approximate
-   evidence; they only stop blocking once no map-data residual is left).
+   evidence; they only stop blocking once no map-data residual is left). **Measured:** 134 of the
+   1,408 `w3u` rows have `uacq > ua1r` (87 of the 435 armed player-pool rows) and the map's own
+   line units write both to 420; the walk has no term to land in because the lane model has no
+   per-attacker position (§14.4).
 
 ## 3. `story_portal`
 
@@ -690,7 +701,7 @@ actually depends on now, and which piece lives **outside** the spell layer.
 
 | family | what keeps it `Partial` | measured today | whose module |
 |---|---|---|---|
-| `advance` | (a) the hero model's three open items: the XP sources the port does not run (`QhF` :25281-:25336, `Mgo` :20712-:20723, the `Teo` copy :28832-:28835, `Cqt` :8764-:8785), proc/rider damage carrying no attack-type x defence-type factor with the hidden raid still on the stock 0.06 curve and `unit_dps` still reading the compat sentinel, and 46 of the 70 `H`-rows starting 0/0/0 over a non-hero parent; (b) the acquisition residual: the engine selects targets by `uacq` and walks a unit when `uacq > ua1r`, the env selects the nearest line unit within `ua1r` from its station. | the env's model is unchanged by this batch: the lane's own acquisition is still `ua1r`-nearest, and CP49's `dummy_acquire` answers a **script dummy's** acquisition (a spell-layer body the env never sees) - the two must not be read as one. The army's death route is new (`Caps::army_kill`) and *is* an `advance`-side model: a `KillUnit` on an army body now removes it. | **outside the spell layer**: (a) is `episode`/`hero`/`env` + map data, (b) is the env lane model. Neither is a spell-layer residual - no further handler can close `advance`. |
+| `advance` | (a) the hero model's three open items: the XP sources the port does not run (`QhF` :25281-:25336, `Mgo` :20712-:20723, the `Teo` copy :28832-:28835, `Cqt` :8764-:8785), proc/rider damage carrying no attack-type x defence-type factor with the hidden raid still on the stock 0.06 curve and `unit_dps` still reading the compat sentinel, and 46 of the 70 `H`-rows starting 0/0/0 over a non-hero parent; (b) the acquisition residual: the engine selects targets by `uacq` and walks a unit when `uacq > ua1r`, the env selects the nearest line unit within `ua1r` from its station. **Re-read 2026-11-17 by the `advance` batch (§14): (a) is closed - the four XP paths are wired or proven unreachable, the raid and the rider/royal procs are typed and read the map's 0.02 constant, the DPS reads the profile's weapon policy, and the 60 zero-attribute `H`-rows are the SLK's own answer; the only piece left in (a) is the 72 `SKILL_ROWS` rows' attack type. (b) stays, now measured: 134 of 1,408 rows are in the walk case and the lane model has no per-attacker position to walk from.** | the env's model is unchanged by this batch: the lane's own acquisition is still `ua1r`-nearest, and CP49's `dummy_acquire` answers a **script dummy's** acquisition (a spell-layer body the env never sees) - the two must not be read as one. The army's death route is new (`Caps::army_kill`) and *is* an `advance`-side model: a `KillUnit` on an army body now removes it. | **outside the spell layer**: (a) is `episode`/`hero`/`env` + map data, (b) is the env lane model. Neither is a spell-layer residual - no further handler can close `advance`. |
 | `story_portal` | (a) `Def5` (the stage's magic-taken multiplier) has no **spell-typed** source at the stage: the modelled stage hits are `ua1t` attacks (piercing/other) and the one `attacker_skill` proc; the army's own engine damage abilities (bases `Apxf`, `Aroc`, `AHbh`, `Aspo`, `Aliq`, `AIfb`, `Atdg`, `ACbz`, `ACfb`, `AEfk`, `AHtc`, `AHtb`, `AOws`, `AOeq`, `ANcs`, `Afod`) are the missing half; (b) the engine pathfinding detail of the two walked story legs. | the spell layer's half is 236/272 handlers, 36 stopping; the stopping set's walls are the table above and none of them is a spell that reaches the stage - the handlers that do dispatch already send their `spells`-typed damage through `Def5` (`episode::tests::a_ported_map_handler_hits_the_player_five_stage_through_def5`). | split: (a) is **half spell layer** (the handlers' casts) and **half `episode`** (the army's engine damage abilities, which no handler owns); (b) is `story` (already on the grid; only the engine's search remains). |
 | `trait` | the `A04M` writers (`lEt`/`hft`-driven) among the handlers that stop: the group mechanism is wired (CP44 presents `cO`), and `hft` walks the presented bodies (CP44's pin), so what is left is the writers' own bodies - `UnitAddAbility A0CA`, `fanofknives`/`purge`/`howlofterror`, `GetItemCharges`, `UnitCountBuffsEx`. | 236 of 272 handlers complete the 400-dispatch sample; 36 stop. Of the `A04M` writers the entry names, `h05B` (`CTt` :8386, the `A0CA` write and its sleep order) is clean as of this batch, and what still stops is the writer kit itself: `h067`/`h0AF` (`vUF` :73878, the `h04O` `Apiv` row), `h049` (`cHo` :37738, `h056`/`h05J`'s `AHpx`/`AHbh`), `h08M` (`sct` :69863, `h0CG`'s `AHpx`) and `h0CC` (`VPF` :31097, `h0CD`'s `AIcb`) - each one a dummy type the kit table does not admit. | **spell layer** (the writers' bodies), except the `A11Y` pulse, which is `episode`'s and modelled. The family cannot be closed by an `episode` change. |
 
@@ -796,3 +807,88 @@ above, which is why `EXPECTED_OFF_GAPS` is unchanged. **Closing the gate is not 
 | `cargo check --workspace --locked` | finished |
 | `spell_cp50_report`, the 36 checkpoint-49 left, `CP50_N=100`, `CP50_SHORT_ONLY=1` | 36 measured, 11 finished, 25 remain |
 | `spell_cp50_pin_slice` (the 272 x 400 pin in slices) | **34 slices covering indices 0-272**: 272 handlers measured, `order_ok=true` in every slice, no assertion failure, no dispatch error. Index 36 and 37 ran as one-handler slices (they are the two machines that need ~2 minutes each) |
+
+## 14. The `advance` batch (2026-11-17, `feat/advance-gate-hero-and-combat`)
+
+This batch ran on a clean checkout beside the CP50 spell lane (which merged to `main` while this batch ran, and moved `SAMPLED_CLEAN`
+236 -> 247) and touched only the `advance` family's
+own modules: `episode`'s hero/proc/raid arithmetic, `env`'s fusion and mission bodies, `unit`'s base
+rows, and `hidden`'s target rawcodes. No handler and no cap moved: `spell::SAMPLED_CLEAN` stays at what CP50 left it (247).
+
+### 14.1 The four XP paths
+
+| path | what it does | port |
+|---|---|---|
+| `QhF` :25281-:25336 | Vegapunk summon: `WJ[p]+2` (`:25335`), `AJ[p]+1` (`:25337`); `h0o` (`:53501`) pays `1+WJ[p]` per lane death | `EpisodeState::hero_vegapunk_summon` (`hero_wj`/`hero_aj`), read by the p0o branch. `env::handler_tests::the_vegapunk_tail_raises_the_per_kill_group_xp` pins 1 -> 3 per death |
+| `Mgo` :20712-:20723 | 모리아 ticket: gold/wood/`hUt`, then `ForGroup(cO[gv[Ygo]],dl)` (`:20722`); `dl` is `ego` (`:79403`) = `AddHeroXP(GetEnumUnit(),$fa,true)` (`:50826`) = 250 XP | `Mission::group_xp` 250 paid by `pay_mission_reward`, 모리아's row only (`env::handler_tests::the_moria_ticket_pays_the_group_two_hundred_and_fifty`) |
+| `Teo` :28743-:28751, :28832-:28835 | 니카 `ET02` body: once, capture the first `H099`/`H0B2`/`H0B3` hero's `GetHeroXP` and `GetHeroStatBJ(...,false)`; after the recipe, `SetHeroXP(Zeo,Xeo,false)` + three `ModifyHeroStat ... SET` on the created unit | `EpisodeState::teo_capture`/`teo_restore_into`, run by `fuse_recipe` before `fuse_one` (capture) and by `on_fusion` (restore), policy profile only (`env::handler_tests::the_nika_fusion_restores_the_captured_hero_snapshot`). Residual: the engine's `GroupEnumUnitsOfPlayer` order is unregistered, so "the first such hero" is army order here |
+| `Cqt` :8764-:8785 | 패스트 유니크: `GetUnitAbilityLevel(FirstOfGroup(vI),$41304239)>0 and Dk<8` (`:8771`) pays one `e018` and `AA+1` | **unreachable, not modelled.** `A0423` occurs in no object row (0 in `w3u`/`w3a`/`w3t`/`w3h`/`wts`) and no `UnitAddAbility` site writes it; the five script sites are four reads plus the sell registration `call Kdt(12,$41304239,mWt)` (`:83546`). The condition cannot hold, so the `AA+1` it would bank (`CQF`'s `270*AA`) never runs |
+
+`EpisodeState::fast_unique_done` remains a declared, never-written field because of that; it is left in
+place rather than removed, so no serialised fingerprint moves.
+
+### 14.2 The raid, the procs and the weapon policy
+
+* `episode::unit_dps_with(map, raw, levels, policy)`; `unit_dps` keeps `PythonCompat`.
+  `EpisodeState::weapon_policy()` is the one place the profile picks a policy, and `make_unit` reads it
+  too, so one unit cannot fight at two weapon readings in one state. `env::hidden` and `env::story_attack`
+  both use it.
+* `hidden::HIDDEN_RAWS` gives each hidden target's object-data rawcode (`n00E`/`n00F`/`n00G`/`o02N`/
+  `n002`/`n00C`/`o02Q`, destructables `B004`/`B005`/`B008`), so `MapData::type_multiplier` can read the
+  raider's `ua1t` against the target's `udty`. `MapData::type_multiplier_kind` takes the attack type
+  directly, for a call site that names one.
+* The raid reduces with `misc::armor_multiplier_with(armor, map.misc.defense_armor())` (0.02) under a
+  policy run and with the stock 0.06 under `compat`; `compat` also keeps the sentinel DPS and no typing,
+  so the golden replay is bit-identical.
+* `proc_amount_typed(amount, armor, damage_type, k, type_factor)` is `proc_amount_with` plus the attack x
+  defence row. Typed sites: the `A0II` rider (`CPF` :8190, NORMAL/UNIVERSAL) and the royal `A0IW` proc
+  (`sPo` :69689, CHAOS/UNIVERSAL). Both are autonomous-only branches.
+* Still open: the 72 `SKILL_ROWS` proc rows record only their `DAMAGE_TYPE_*`; a value+radius walk over
+  the script does not resolve their `ATTACK_TYPE_*` (the damage is often an expression such as
+  `I2R(LoadInteger(RR,0,...))*550000.`, and where a literal matches, several call sites disagree), so
+  they keep the 1.0 factor instead of a guessed type. A destructable target keeps 1.0 as well: its
+  armour type lives in `war3map.w3b`, which the port does not read.
+
+### 14.3 The `H`-rows
+
+`war3map.w3u` has 70 upper-case rawcodes: 50 `hrif`, 10 `hfoo`, 10 `Hvwd`. Ten rows write
+`ustr`/`uagi`/`uint` (all of them `Hvwd` children); 48 `hrif` children write only `ustp`/`uagp`/`uinp`
+(one 0.85, two 0.21) with the map's `upra`; 2 `hrif` children and all 10 `hfoo` children write neither.
+The base rows they inherit carry `-` in all six attribute columns and `Primary` `_` in CASC
+3.0.1.24371 `Units/UnitBalance.slk`, and `unit::BASE_HERO_ROWS` now states all 16 parents row by row
+(`Hvwd` 18/19/15 +1.9/1.5/2.6 AGI, the other 15 as 0/0/0 with no primary) instead of relying on an
+absent-row fallback. `episode::tests::the_hero_rows_split_into_the_attr_carrying_and_the_parent_zeros`
+pins the split, the gains, the primary and the base rows.
+
+### 14.4 `uacq`: the review
+
+The engine acquires at the unit's `uacq` and walks it when `uacq > ua1r` (`engine-external:jassdoc-acquire-range`,
+`engine-external:helper-uniteditor`). Measured on this map (`war3map.w3u` + the 16 base rows):
+
+| rows | `uacq` vs `ua1r` |
+|---|---|
+| 853 of 1,408 | no weapon at all (`rangeN1` `-` through the parent) - nothing to acquire |
+| 318 | equal |
+| 134 | `uacq > ua1r` (the walk case) |
+| 103 | `uacq < ua1r` |
+
+The player pool's 435 armed rows split 318 / 87 / 30 the same way, and the map's own line units
+`h001`-`h009` write both to 420, so the wave lane's own bodies never exercise the walk. It is not
+modelled: the lane model attacks from a station and has no per-attacker position, so the walk has no
+term to land in (`Caps::dummy_acquire` answers only a script dummy's acquisition, which is a different
+body). The residual therefore stays recorded, now with its size.
+
+### 14.5 Verification (this batch)
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 420 passed, 0 failed, 31 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 304 passed, 0 failed |
+| `cargo check --workspace --locked` | finished (one pre-existing `proc_amount` dead-code warning) |
+
+Two existing tests were re-based on the new truth rather than worked around:
+`env::handler_tests::hidden_raids_charge_cited_travel_only_under_autonomous` now pins the travel clock
+(the carried remainder is `travel - round`) instead of comparing cross-profile damage, which is no longer
+comparable now that typing and the armour constant differ too;
+`env::handler_tests::story_attack_deals_one_step_of_damage_not_one_round` computes its expected step
+with `unit_dps_with(..., weapon_policy())`, the same reading the action now uses.

@@ -370,10 +370,11 @@ impl RoundCombat {
                 let _ = state.spawn_bounty_chest(owner_rank.saturating_sub(1));
             }
             // `:63866` `ForGroup(cO[gv[N0o]],OH)`, `OH` = `h0o` (`:53501`):
-            // `AddHeroXP(hero, 1+WJ[p])` on every hero of the player's group. `WJ`
-            // only grows in `QhF` (`:25281-:25336`), which the port does not run,
-            // so it stays 0 here (FOUNDATION checkpoint 11).
-            state.hero_xp_group(1.0);
+            // `AddHeroXP(hero, 1+WJ[p])` on every hero of the player's group. `WJ` has exactly one
+            // writer, `QhF`'s tail (`:25335` `set WJ[GetPlayerId(lJF)]=WJ[GetPlayerId(lJF)]+2`), and
+            // the port carries it as [`EpisodeState::hero_wj`], so the per-kill grant is the map's
+            // 1+`WJ` and not a constant 1.
+            state.hero_xp_group(1.0 + state.hero_wj as f64);
         }
     }
 
@@ -1406,8 +1407,25 @@ impl RoundCombat {
                             if dist(pos_at(row.position), point) > radius {
                                 continue;
                             }
-                            *hits.entry(index).or_insert(0.0) +=
-                                proc_amount_with(damage, row.armor, Some("DAMAGE_TYPE_UNIVERSAL"), proc_k);
+                            // The rider's own call site is `CPF` `:8190`:
+                            // `aVo(caster, GetEnumUnit(), LoadReal(...), 1., 1.,
+                            // ATTACK_TYPE_NORMAL, DAMAGE_TYPE_UNIVERSAL)` - a NORMAL attack typed
+                            // UNIVERSAL, so the attack x defence row applies and armour does not.
+                            let raw = row
+                                .boss_raw
+                                .clone()
+                                .unwrap_or_else(|| map.round_unit(self.r).unwrap_or_default());
+                            let typed = map.type_multiplier_kind(
+                                Some(crate::misc::AttackKind::Normal),
+                                &raw,
+                            );
+                            *hits.entry(index).or_insert(0.0) += proc_amount_typed(
+                                damage,
+                                row.armor,
+                                Some("DAMAGE_TYPE_UNIVERSAL"),
+                                proc_k,
+                                typed,
+                            );
                         }
                     }
                 }
@@ -1425,8 +1443,23 @@ impl RoundCombat {
                                 {
                                     continue;
                                 }
-                                *hits.entry(index).or_insert(0.0) +=
-                                    proc_amount_with(damage, row.armor, Some("DAMAGE_TYPE_UNIVERSAL"), proc_k);
+                                // `sPo` `:69689` pays `IHo(...,ATTACK_TYPE_CHAOS,DAMAGE_TYPE_UNIVERSAL)`:
+                                // the chaos row against the target's own defence type.
+                                let raw = row
+                                    .boss_raw
+                                    .clone()
+                                    .unwrap_or_else(|| map.round_unit(self.r).unwrap_or_default());
+                                let typed = map.type_multiplier_kind(
+                                    Some(crate::misc::AttackKind::Chaos),
+                                    &raw,
+                                );
+                                *hits.entry(index).or_insert(0.0) += proc_amount_typed(
+                                    damage,
+                                    row.armor,
+                                    Some("DAMAGE_TYPE_UNIVERSAL"),
+                                    proc_k,
+                                    typed,
+                                );
                             }
                         }
                     }
@@ -1842,10 +1875,29 @@ pub(crate) fn proc_amount_with(
     damage_type: Option<&str>,
     k: f64,
 ) -> f64 {
+    proc_amount_typed(amount, armor, damage_type, k, 1.0)
+}
+
+/// [`proc_amount_with`] with the attack-type x defence-type factor of the call site that pays it.
+///
+/// A JASS damage call names both types (`UnitDamageTarget`/`UnitDamagePointLoc` take an
+/// `ATTACK_TYPE_*` and a `DAMAGE_TYPE_*`), and the engine applies the first against the target's
+/// `udty` before the second decides whether armour reduces ([`crate::misc::GameplayConstants::damage_bonus`]).
+/// [`MapData::type_multiplier_kind`] answers that factor for a call site's literal attack type and
+/// the target body's own rawcode, and 1.0 when either side does not resolve. A proc row whose
+/// call site is not identified keeps 1.0 - the run does not guess a type the map does not state.
+pub(crate) fn proc_amount_typed(
+    amount: f64,
+    armor: f64,
+    damage_type: Option<&str>,
+    k: f64,
+    type_factor: f64,
+) -> f64 {
     let reduces = damage_type.is_none()
         || damage_type == Some("DAMAGE_TYPE_NORMAL")
         || damage_type == Some("DAMAGE_TYPE_ENHANCED");
     amount
+        * type_factor
         * if reduces {
             crate::misc::armor_multiplier_with(armor, k)
         } else {

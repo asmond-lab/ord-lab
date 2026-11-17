@@ -109,9 +109,22 @@ pub fn expected_proc_dps(map: &MapData, raw: &str, cd: f64) -> f64 {
 }
 
 /// `episode.unit_dps`.
+///
+/// [`WeaponPolicy::PythonCompat`]: the frozen oracle's reading, kept for the `compat` golden.
 pub fn unit_dps(map: &MapData, raw: &str, levels: &LevelState) -> f64 {
+    unit_dps_with(map, raw, levels, WeaponPolicy::PythonCompat)
+}
+
+/// [`unit_dps`] under an explicit weapon policy.
+///
+/// The DPS is a *body's own attack*, so a policy run reads it exactly the way the lane body the
+/// same unit attacks with is read ([`WeaponPolicy::ParentChain`]): an absent `ua1b`/`ua1d`/`ua1s`
+/// resolves through the unit's `w3u` parent instead of the compat sentinel. The hidden air raid's
+/// DPS and the story body's DPS are the two callers that name a policy (2026-11-17); `compat`
+/// keeps [`unit_dps`] and stays bit-identical.
+pub fn unit_dps_with(map: &MapData, raw: &str, levels: &LevelState, policy: WeaponPolicy) -> f64 {
     let attacker = map
-        .make_attacker(raw)
+        .make_attacker_with(raw, policy)
         .unwrap_or_else(|error| panic!("unit_dps({raw}): {error}"));
     let (mult, bonus) = expected_mult(map, raw);
     let average_dice = attacker.dice as f64 * (attacker.sides + 1) as f64 / 2.0;

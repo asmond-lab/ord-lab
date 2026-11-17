@@ -214,6 +214,40 @@ pub fn w3b_life(bytes: &[u8]) -> Result<BTreeMap<String, f64>, W3bError> {
 /// The point a hidden raid launches from: player 0's start rect centre (`Sc`, `:81290`).
 pub const HIDDEN_RAID_ORIGIN: (f64, f64) = STORY_ENTRY_P0;
 
+/// The object-data rawcode of each hidden target: the body the raid's damage actually lands on.
+///
+/// A unit target is the rawcode its `CreateUnit` names (the ten spawn lines cited at the top of
+/// this module); the three destructables are `war3map.w3b` rows at the rawcodes their
+/// `CreateDestructable` lines name. The raidee's own `udty`/parent row ([`crate::episode::MapData::defense_kind`])
+/// and the raider's `ua1t` ([`crate::episode::MapData::attack_kind`]) are what the
+/// attack-type x defence-type table needs, so the port needs the rawcode and not just the name.
+///
+/// * `creep1` `n00E` :19046, `creep2` `n00F` :73613, `creep3` `n00G` :10076 (the three `YW` rects).
+/// * `seaking` `o02N` :36495, `alabasta` `n002` :4167, `dressrosa` `n00C` :31796.
+/// * `admiral` `o02Q` :8473 - the rawcode that line creates in rect `oc`; the death events at
+///   :6948-:6950 register the whole `o02Q`/`o02M`/`o02R` family, and the spawned body is `o02Q`.
+/// * `bell` `B005` :81354, `door` `B004` :81353, `ghosts` `B008` :81355.
+pub const HIDDEN_RAWS: [(&str, &str); 10] = [
+    ("creep1", "n00E"),
+    ("creep2", "n00F"),
+    ("creep3", "n00G"),
+    ("seaking", "o02N"),
+    ("bell", "B005"),
+    ("door", "B004"),
+    ("ghosts", "B008"),
+    ("alabasta", "n002"),
+    ("dressrosa", "n00C"),
+    ("admiral", "o02Q"),
+];
+
+/// The object-data rawcode behind one hidden target's name.
+pub fn target_raw(name: &str) -> Option<&'static str> {
+    HIDDEN_RAWS
+        .iter()
+        .find(|(target, _)| *target == name)
+        .map(|(_, raw)| *raw)
+}
+
 /// One hidden target's spawn point.
 pub struct HiddenSpawn {
     /// `episode::HIDDEN_TARGETS` name.
