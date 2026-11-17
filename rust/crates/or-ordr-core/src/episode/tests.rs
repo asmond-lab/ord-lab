@@ -1135,6 +1135,10 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // FOUNDATION checkpoint 48 adds the one of its two that starts a timer here - `h0C2` (`nLF`
     // :61694, the machine whose timer reads `BlzGetUnitArmor`) - for 125 of the 229; `h027` (`AWF`
     // :5973, the self-destruct) lands its blast inside the attack and runs no timer on this lane.
+    // FOUNDATION checkpoint 53 adds the one type whose timers now run from a **script dummy's**
+    // swing rather than from its own attack: `h05A` (`put` :65051) leaves an armed dummy swinging at
+    // the row, and that swing fires the dummy type's own on-attack handler
+    // (`Caps::dummy_on_attack`), whose machine starts a timer - for 135 of the 259.
     // FOUNDATION checkpoint 52 adds the nine of its twelve that start a timer here - `H08B`/`H08V`
     // (the zero-damage blizzard), `H090`/`h02U`/`h021` (the lane row's own position write), `H096`/
     // `H0BN` (the purge), `H0CO` (the `h0CP` armed dummy) and `h04B` (the marching dummy) - for 134
@@ -1146,7 +1150,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             "H05N", "H08B", "H08E", "H08J", "H08V", "H08W", "H08X", "H08Y", "H090", "H092", "H094", "H095", "H096", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AE",
             "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CO", "h012", "h01Q", "h01T", "h01X",
             "h01Y", "h021", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02U", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043", "h046",
-            "h048", "h049", "h04A", "h04B", "h04D", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V",
+            "h048", "h049", "h04A", "h04B", "h04D", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05A", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V",
             "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N",
             "h09Q", "h09R", "h09U", "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AF", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ",
             "h0BW", "h0C2", "h0C8", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
@@ -1294,7 +1298,11 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
             ("h057", "\0\0\0\0:Stun,B03P:FrostArmor { armor: 0.0 }".to_owned()),
             ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
-            ("h05A", "B071:Damage { fraction: -0.33 }".to_owned()),
+            // FOUNDATION checkpoint 53: `h05A`'s own buff is its `B071` damage mark; the leading
+            // unnamed stun is the one a **script dummy it leaves swinging** lands - that swing's
+            // on-attack handler is a `AHbh` bash row, and the port rolls it on the channel
+            // (`Caps::dummy_on_attack`, `run_script_attackers`).
+            ("h05A", "\0\0\0\0:Stun,B071:Damage { fraction: -0.33 }".to_owned()),
             ("h05B", stun.clone()),
             ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
             ("h05F", stun.clone()),
@@ -2851,4 +2859,244 @@ fn liquid_fire_lands_on_the_lane_row_with_no_armour_term() {
     let expect = ability.amount * bonus;
     assert!((dealt - expect).abs() < 1e-3, "{dealt} vs {expect}");
     assert_eq!(state.line[0].armor, 40.0, "the row's armour is untouched");
+}
+
+/// FOUNDATION checkpoint 53: a **script dummy's swing** fires the map's on-attack handler for its
+/// type, the way an army body's swing does, and the weapon swing lands on top of the handler's
+/// payload.
+///
+/// `h05J`'s handler is `RHo` (`:25949-:25970`), which the map registers on the type's attack:
+/// `IHo(PHo,0.,400.,GHo,75000.,1.,1.,ATTACK_TYPE_NORMAL,DAMAGE_TYPE_UNIVERSAL)` - one universal
+/// point hit of 75,000 on the body it struck - then a 5 % `Mto` roll of 200,000 direct plus 300,000
+/// in 550. The row stands at the dummy's own point with `A11S` 21, so both numbers take the same
+/// attack-type x defence-type row the port reads for every script hit (`spell_damage`,
+/// `h05J`'s weapon row against the round unit's defence): the weapon is `ua1b` 72,500 plus its die,
+/// and the handler adds exactly 75,000 raw - universal bypasses armour, not the type row.
+#[test]
+fn a_script_dummies_swing_fires_the_maps_on_attack_handler_for_its_type() {
+    use crate::spell::Body;
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 0.0);
+    let armed = map.armed.get(&crate::spell::type_id("h05J")).expect("h05J is an armed type").clone();
+    assert!(
+        map.spell_layer().expect("layer").handlers.contains_key("h05J"),
+        "the map registers an on-attack handler for the type"
+    );
+    let (x, y) = crate::episode::pos_at(0.0);
+    let t0 = state.game_time;
+    state.script_attackers.push(ScriptAttacker {
+        unit: 0,
+        type_id: crate::spell::type_id("h05J"),
+        x,
+        y,
+        target: Body::Lane(0),
+        target_sid: 0,
+        next: t0,
+        until: t0 + 3.0,
+        interval: armed.interval(),
+        range: armed.range,
+        dmg: armed.dmg,
+        dice: armed.dice,
+        sides: armed.sides,
+        bashes: Vec::new(),
+        orb: None,
+        ordered: true,
+    });
+    let hp = state.line[0].hp;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    assert_eq!(state.spell_dispatches, 1, "the swing dispatched the handler once");
+    assert!(state.spell_rollbacks.is_empty(), "no native rolled back: {:?}", state.spell_rollbacks);
+    assert!(state.spell_errors.is_empty(), "no runtime fault: {:?}", state.spell_errors);
+    let round_raw = map.round_unit(1).unwrap_or_default();
+    // The two hits read two different rows, and the map's own numbers say so:
+    // * the weapon swing is the dummy's `ua1t` against the row's defence - the type x type row
+    //   (`spell_damage`'s lane arm, `map.type_multiplier`), `UA1D` 1 die of `UA1S` 1 side, so
+    //   exactly 72,500 + 1;
+    // * the handler's `aVo` names its attack type in the call (`ATTACK_TYPE_NORMAL`, 0) and its
+    //   damage type `DAMAGE_TYPE_UNIVERSAL` (26), so it takes the attack-type row that pair states -
+    //   universal, i.e. no armour term and no type row - and lands its 75,000 whole.
+    let weapon = (armed.dmg + 1) as f64 * map.type_multiplier("h05J", &round_raw);
+    let dealt = hp - state.line[0].hp;
+    assert!(
+        (dealt - (weapon + 75_000.0)).abs() < 1e-6,
+        "the weapon's {weapon} plus the handler's 75,000 (dealt {dealt})"
+    );
+}
+
+/// FOUNDATION checkpoint 53: a script dummy whose type has **no** on-attack handler swings exactly
+/// its weapon - the same number it had before the checkpoint. `h078` is one of the armed types with
+/// no registered body, so nothing dispatches and nothing is added.
+#[test]
+fn a_script_dummy_without_a_handler_swings_only_its_weapon() {
+    use crate::spell::Body;
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 0.0);
+    assert!(
+        !map.spell_layer().expect("layer").handlers.contains_key("h078"),
+        "the type carries no handler"
+    );
+    let armed = map.armed.get(&crate::spell::type_id("h078")).expect("h078 is an armed type").clone();
+    let (x, y) = crate::episode::pos_at(0.0);
+    let t0 = state.game_time;
+    state.script_attackers.push(ScriptAttacker {
+        unit: 0,
+        type_id: crate::spell::type_id("h078"),
+        x,
+        y,
+        target: Body::Lane(0),
+        target_sid: 0,
+        next: t0,
+        until: t0 + 3.0,
+        interval: armed.interval(),
+        range: armed.range,
+        dmg: armed.dmg,
+        dice: armed.dice,
+        sides: armed.sides,
+        bashes: Vec::new(),
+        orb: None,
+        ordered: true,
+    });
+    let hp = state.line[0].hp;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    assert_eq!(state.spell_dispatches, 0, "no handler to fire");
+    let round_raw = map.round_unit(1).unwrap_or_default();
+    let scale = map.type_multiplier("h078", &round_raw) * damage_scale(effective_a11s_level(21));
+    let weapon = (hp - state.line[0].hp) / scale;
+    assert!(
+        (armed.dmg as f64 + 1.0..=armed.dmg as f64 + armed.sides as f64).contains(&weapon),
+        "the weapon's own {weapon} and nothing else"
+    );
+}
+
+/// FOUNDATION checkpoint 53: the presented body's **pools** are the dummy's own, so the counter a
+/// handler keeps in `GetUnitState`/`SetUnitState` advances from swing to swing.
+///
+/// `VPF` (`:31097-:31129`) is `h0CC`'s handler and uses the attacker's mana as a charge counter:
+/// `if GetUnitState(yPF,UNIT_STATE_MANA)==120. then set ...=0. and TriggerExecute(gJ) else set ...=
+/// ... +1.` `h0CC`'s row starts at `umpi` 0 with a maximum of 120, so the first swing takes it to 1
+/// and the second to 2 - which is only possible if the presentation answers the write back
+/// ([`RoundCombat::script_attacker_unit`], the episode's own store for the presented id).
+#[test]
+fn a_script_dummies_own_mana_is_the_counter_its_handler_advances() {
+    use crate::spell::Body;
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 0.0);
+    let (init, max, _) = map.spell_mana("h0CC").expect("h0CC has a mana pool");
+    assert_eq!((init, max), (0.0, 120.0), "the row's own `umpi`/`umpm`");
+    let armed = map.armed.get(&crate::spell::type_id("h0CC")).expect("h0CC is an armed type").clone();
+    let interval = armed.interval();
+    let (x, y) = crate::episode::pos_at(0.0);
+    let t0 = state.game_time;
+    state.script_attackers.push(ScriptAttacker {
+        unit: 0,
+        type_id: crate::spell::type_id("h0CC"),
+        x,
+        y,
+        target: Body::Lane(0),
+        target_sid: 0,
+        next: t0,
+        until: t0 + 30.0,
+        interval,
+        range: armed.range,
+        dmg: armed.dmg,
+        dice: armed.dice,
+        sides: armed.sides,
+        bashes: Vec::new(),
+        orb: None,
+        ordered: true,
+    });
+    let present = crate::episode::script_body(0);
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    let first = state.spell_mana.get(&present).map(|(v, _)| *v).expect("the write landed");
+    assert!((first - 1.0).abs() < 1e-9, "one swing, one charge: {first}");
+    // One interval later the second swing charges it again.
+    for _ in 0..20 {
+        combat.tick(&mut state);
+        if state.spell_mana.get(&present).map(|(v, _)| *v).unwrap_or(0.0) > first + 0.5 {
+            break;
+        }
+    }
+    let second = state.spell_mana.get(&present).map(|(v, _)| *v).expect("still tracked");
+    assert!(second > first, "the counter advanced: {first} -> {second}");
+}
+
+/// FOUNDATION checkpoint 53 report: every armed script dummy type whose swing now dispatches its
+/// own on-attack handler, and the outcome of the first swing under the episode (`n=1`, the row at
+/// the dummy's own point, `Caps::CP53`).
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib script_swing_cp53_report -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn script_swing_cp53_report() {
+    use crate::spell::Body;
+    let map = MapData::global().expect("map");
+    let layer = map.spell_layer().expect("layer");
+    let mut clean = 0;
+    let mut rolled: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
+    let mut bare = 0;
+    for (id, armed) in map.armed.clone() {
+        let raw = crate::spell::rawcode(id);
+        let Some(handler) = layer.handlers.get(&raw) else {
+            bare += 1;
+            continue;
+        };
+        let mut state = aura_state("h013");
+        state.army.units.clear();
+        lane_at(&mut state, 0.0);
+        let (x, y) = crate::episode::pos_at(0.0);
+        let t0 = state.game_time;
+        state.script_attackers.push(ScriptAttacker {
+            unit: 0,
+            type_id: id,
+            x,
+            y,
+            target: Body::Lane(0),
+            target_sid: 0,
+            next: t0,
+            until: t0 + 3.0,
+            interval: armed.interval(),
+            range: armed.range,
+            dmg: armed.dmg,
+            dice: armed.dice,
+            sides: armed.sides,
+            bashes: Vec::new(),
+            orb: None,
+            ordered: true,
+        });
+        let hp = state.line[0].hp;
+        let mut combat = RoundCombat::new(&mut state);
+        combat.tick(&mut state);
+        let dealt = hp - state.line.first().map(|r| r.hp).unwrap_or(0.0);
+        let plain = (armed.dmg as f64 + (1 + armed.sides) as f64 / 2.0)
+            * map.type_multiplier(&raw, &map.round_unit(1).unwrap_or_default())
+            * damage_scale(effective_a11s_level(21));
+        if state.spell_dispatches == 0 {
+            bare += 1;
+            println!("{raw} {}: no dispatch, dealt {dealt}", handler.name);
+        } else if state.line.is_empty() {
+            clean += 1;
+            println!("{raw} {}: clean, the row died (dealt {dealt:.1})", handler.name);
+        } else if state.spell_rollbacks.is_empty() && state.spell_errors.is_empty() {
+            clean += 1;
+            println!("{raw} {}: clean, dealt {dealt:.1} (plain ~{plain:.1})", handler.name);
+        } else {
+            for (native, n) in &state.spell_rollbacks {
+                *rolled.entry(native.clone()).or_insert(0) += *n as u32;
+            }
+            println!("{raw} {}: {:?} {:?}", handler.name, state.spell_rollbacks, state.spell_errors.first());
+        }
+    }
+    println!("clean {clean}, no handler {bare}");
+    println!("rollback natives: {rolled:?}");
 }

@@ -323,6 +323,18 @@ impl RoundCombat {
                 // at the order's own time - it lands on the next combat tick (<= dt later), the
                 // granularity checkpoint 31 recorded for a blast's HP change.
                 Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range, bashes, orb, ordered } => {
+                    // FOUNDATION checkpoint 53: the dummy's own pools start where the map starts
+                    // them, in the store the presented body reads ([`Self::script_attacker_unit`]) -
+                    // the type's initial mana and full life - unless a handler already wrote them
+                    // (`SetUnitState` on the dummy inside the dispatch that made the order).
+                    let raw = crate::spell::rawcode(type_id);
+                    let present = crate::episode::script_body(unit);
+                    if let Some((init, _, _)) = map.spell_mana(&raw) {
+                        state.spell_mana.entry(present).or_insert((init, now));
+                    }
+                    if let Some((max, _)) = map.spell_life(&raw) {
+                        state.spell_life.entry(present).or_insert((max, now));
+                    }
                     let target_sid = match target {
                         Body::Lane(index) => state.line.get(index).map(|row| row.sid).unwrap_or(0),
                         _ => 0,
@@ -514,6 +526,161 @@ impl RoundCombat {
             }
         }
         stage_killed
+    }
+
+    /// FOUNDATION checkpoint 53: the body a **swinging script dummy** is presented as - its own type,
+    /// its own point and facing, its own pools, and the rows a handler has written on it.
+    ///
+    /// The engine has one rule here and it is not dummy-specific: an attack raises
+    /// `EVENT_UNIT_ATTACKED` with `GetAttacker()` the unit that swung, whoever owns it, and the map's
+    /// on-attack trigger for the type fires with the target as `GetTriggerUnit()`. The port already
+    /// presents that pair for an army attacker ([`Self::spell_world`]); what was missing was a
+    /// presentation for a body the script itself created, which lives in the VM as a script unit and
+    /// has no `Body` of its own.
+    ///
+    /// The presentation is a device, and is named as one: the dummy stands at `channel.x`/`channel.y`
+    /// (the point the script created it at; the port gives it no walk) and its body is
+    /// [`crate::episode::script_body`] - an army-shaped id derived from its VM unit index, which no army
+    /// unit of the episode can hold. That is what lets a write to the dummy land in the episode's own
+    /// stores (`spell_mana`/`spell_life` per presented id, `spell_ability_levels` per body key) without
+    /// pretending the dummy is a lane row or the stage. A write that names an *army* number the port
+    /// keeps (a position, a buff) lands on that id and reaches no real unit, which is the honest
+    /// answer: the port has no army body for this unit.
+    ///
+    /// The pools start where the map starts them: `spell_mana`'s initial value is the type's own
+    /// `umpi` (the map uses mana as a swing counter - `cHo` fires at 115, `VPF` at 120, `sct` at 75 -
+    /// so the start value, not the maximum, is the counter's zero) and life is the type's own maximum,
+    /// moved by any `SetUnitState` the body itself writes.
+    pub(crate) fn script_attacker_unit(
+        &self,
+        state: &EpisodeState,
+        channel: &ScriptAttacker,
+        target: crate::spell::Body,
+        map: &MapData,
+        now: f64,
+    ) -> crate::spell::WorldUnit {
+        use crate::spell::{body_key, Body, WorldUnit};
+        let uid = crate::episode::script_body(channel.unit);
+        let key = body_key(Body::Army(uid));
+        let raw = crate::spell::rawcode(channel.type_id);
+        let mut abilities: BTreeMap<i32, i32> = map.spell_uabi(&raw);
+        if let Some(levels) = state.spell_ability_levels.get(&key) {
+            abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
+        }
+        let buffs = state.spell_buffs_now(key, now);
+        abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+        let mana = map.spell_mana(&raw).map(|(init, max, regen)| {
+            let (value, at) = state.spell_mana.get(&uid).copied().unwrap_or((init, now));
+            (((value + regen * (now - at).max(0.0)).min(max)) as f32, max as f32)
+        });
+        let life = map.spell_life(&raw).map(|(max, regen)| {
+            let (value, at) = state.spell_life.get(&uid).copied().unwrap_or((max, now));
+            ((value + regen * (now - at).max(0.0)).min(max) as f32, max as f32)
+        });
+        let life_known = life.is_some();
+        let (life, max_life) = life.unwrap_or((1.0, 1.0));
+        let (x, y) = (channel.x as f32, channel.y as f32);
+        let (tx, ty) = match target {
+            Body::Lane(index) => state.line.get(index).map(|_| state.lane_point(index)).unwrap_or((channel.x, channel.y)),
+            _ => (channel.x, channel.y),
+        };
+        let facing = (ty as f32 - y).atan2(tx as f32 - x).to_degrees();
+        WorldUnit {
+            body: Body::Army(uid),
+            key,
+            type_id: channel.type_id,
+            owner: 0,
+            x,
+            y,
+            facing,
+            life,
+            max_life,
+            life_known,
+            abilities,
+            classes: map.spell_classes(&raw),
+            mana,
+            buffs,
+            hero: map.hero_stats(&raw).map(|h| (h.level as i32, [h.attribute(0), h.attribute(1), h.attribute(2)])),
+            user_data: state.spell_user_data.get(&key).copied().unwrap_or(0),
+            // The script's own `attack` order (`851983`) is the order this body was given.
+            order: Some(851983),
+            move_speed: map.spell_move_speed(&raw),
+            acquire_range: map.spell_acquire_range(&raw),
+            prop_window: state.spell_prop_now(map, key, &raw),
+            prop_window_default: map.spell_prop_window_degrees(&raw),
+            // A script unit's defence is its type's `udef` through a base-SLK fallback the port does
+            // not hold (checkpoint 48's own refusal), so the read stays unmodelled.
+            armor: None,
+        }
+    }
+
+    /// FOUNDATION checkpoint 53: fire the map's on-attack handler for the type of a **script dummy's**
+    /// swing, the way [`Self::spell_on_attack`] fires it for an army body's.
+    ///
+    /// Returns whether the handler ran to completion on modelled natives. A path that reaches an
+    /// unmodelled native is rolled back (`spell_rollbacks`) and the caller leaves the swing as the
+    /// plain weapon hit it was - the fail-closed rule the army dispatch has always used, so a
+    /// handler's payload is never half-applied.
+    pub(crate) fn spell_script_on_attack(
+        &mut self,
+        state: &mut EpisodeState,
+        channel: &ScriptAttacker,
+        target: crate::spell::Body,
+        hits: &mut BTreeMap<usize, f64>,
+        now: f64,
+    ) -> bool {
+        use crate::spell::Effect;
+        if state.config.profile != "autonomous" || !crate::spell::LAYER_CAPS.dummy_on_attack {
+            return false;
+        }
+        let map = self.map;
+        let Ok(layer) = map.spell_layer() else {
+            return false;
+        };
+        let raw = crate::spell::rawcode(channel.type_id);
+        let Some(handler) = layer.handlers.get(&raw) else {
+            return false;
+        };
+        if !layer.enabled(&raw) {
+            return false;
+        }
+        if state.shared.state() == 0 {
+            return false;
+        }
+        state.spell_mana_init(map, now);
+        state.spell_life_init(map, now);
+        let attacker = self.script_attacker_unit(state, channel, target, map, now);
+        let mut units = self.spell_world(state, None, layer, now);
+        units.insert(0, attacker);
+        let max_level = layer.body_ability_levels.clone();
+        let mut oi = state.shared.state();
+        let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
+        vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
+        for (id, level) in &state.levels.0 {
+            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        }
+        let rng = &mut state.rng;
+        let mut draw = || rng.random();
+        let dispatch = layer.on_attack(vm, &units, target, &max_level, &mut oi, now, &mut draw);
+        state.spell_dispatches += 1;
+        if let Some(native) = dispatch.unsupported {
+            *state.spell_rollbacks.entry(native).or_insert(0) += 1;
+            return false;
+        }
+        state.shared = SharedOi::new(oi);
+        if let Some(error) = dispatch.error {
+            state.spell_errors.push(format!("{raw} {} :{} (script swing): {error}", handler.name, handler.line));
+            return false;
+        }
+        if dispatch.effects.iter().any(|e| matches!(e, Effect::Damage { .. })) {
+            state.procs += 1;
+        }
+        let label = format!("{raw} {} (script swing)", handler.name);
+        // The attacker is a script unit, not an army body: no army index reaches the applier, so a
+        // write a handler aims at its own army keeps the applier's own refusal for it.
+        self.spell_apply(state, dispatch.effects, hits, now, &label, None);
+        true
     }
 
     /// FOUNDATION checkpoints 15-16: run the attacker type's own on-attack handler (`tLt`
