@@ -31,16 +31,20 @@ impl RoundCombat {
             if unit.hero.is_some() {
                 classes.insert("hero".to_owned());
             }
-            let life = state.spell_life_now(map, unit.uid, &raw, at.0, at.1, now).or_else(|| {
+            let life = state.spell_life_now(map, unit.uid, &raw, at.0, at.1, now, unit.hero.as_ref()).or_else(|| {
                 // Checkpoint 56: a non-hero army body's pool is map data - its `uhpm` through
                 // [`MapData::spell_life`] - so a script hit has somewhere to land
-                // (`Effect::Damage` on a `Body::Army`). A hero body's pool is the hero model's
-                // (level's HP plus the map's bonuses), which the port keeps nowhere, so its life
-                // stays unmodelled and a hit on it stays the `dropped_army_hits` count.
-                if unit.hero.is_some() {
-                    return None;
+                // (`Effect::Damage` on a `Body::Army`).
+                //
+                // Checkpoint 58 closes the hero half the same way: a hero body's pool is its
+                // type's row plus the hero model's STR terms ([`MapData::spell_life_hero`]), which
+                // the port holds (`Attacker::hero`), so `life_known` is true for it too and a hit
+                // on one lands instead of the `dropped_army_hits` count.
+                match unit.hero.as_ref() {
+                    Some(hero) => map.spell_life_hero(&raw, hero),
+                    None => map.spell_life(&raw),
                 }
-                map.spell_life(&raw).map(|(max, _regen)| (max as f32, max as f32))
+                .map(|(max, _regen)| (max as f32, max as f32))
             });
             let buffs = state.spell_buffs_now(key, now);
             let mut abilities: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
@@ -344,7 +348,15 @@ impl RoundCombat {
                     // the one thing this arm must not do. The presentation refuses the same row
                     // (`life_known` false), so the host counts the hit as dropped instead of
                     // reaching this arm.
-                    let Some((max, _regen)) = map.spell_life(&raw) else { continue };
+                    //
+                    // Checkpoint 58: a hero body's pool is the hero model's, through the same row
+                    // with the STR terms ([`MapData::spell_life_hero`]).
+                    let hero = state.army.get(uid).and_then(|unit| unit.hero.clone());
+                    let row = match &hero {
+                        Some(hero) => map.spell_life_hero(&raw, hero),
+                        None => map.spell_life(&raw),
+                    };
+                    let Some((max, _regen)) = row else { continue };
                     let current = state.spell_life.get(&uid).copied().unwrap_or((max, now)).0;
                     let dealt = spell_damage(map, amount, attack, damage, &raw, 0.0);
                     let left = (current - dealt).max(0.0);
@@ -362,7 +374,7 @@ impl RoundCombat {
                 // kept on the episode's clock (`run_script_attackers`), and the first swing is due
                 // at the order's own time - it lands on the next combat tick (<= dt later), the
                 // granularity checkpoint 31 recorded for a blast's HP change.
-                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range, bashes, orb, ordered } => {
+                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, self_attack_speed, range, bashes, orb, ordered } => {
                     // FOUNDATION checkpoint 53: the dummy's own pools start where the map starts
                     // them, in the store the presented body reads ([`Self::script_attacker_unit`]) -
                     // the type's initial mana and full life - unless a handler already wrote them
@@ -372,7 +384,7 @@ impl RoundCombat {
                     if let Some((init, _, _)) = map.spell_mana(&raw) {
                         state.spell_mana.entry(present).or_insert((init, now));
                     }
-                    if let Some((max, _)) = map.spell_life(&raw) {
+                    if let Some((max, _)) = map.spell_life_start(&raw) {
                         state.spell_life.entry(present).or_insert((max, now));
                     }
                     let target_sid = match target {
@@ -389,6 +401,7 @@ impl RoundCombat {
                         next: now,
                         until,
                         interval: interval.max(0.01),
+                        self_attack_speed,
                         range: f64::from(range),
                         dmg,
                         dice,
@@ -631,7 +644,7 @@ impl RoundCombat {
             let (value, at) = state.spell_mana.get(&uid).copied().unwrap_or((init, now));
             (((value + (regen + aura_mana) * (now - at).max(0.0)).min(max)) as f32, max as f32)
         });
-        let life = map.spell_life(&raw).map(|(max, regen)| {
+        let life = map.spell_life_start(&raw).map(|(max, regen)| {
             let (value, at) = state.spell_life.get(&uid).copied().unwrap_or((max, now));
             ((value + regen * (1.0 + aura_life) * (now - at).max(0.0)).min(max) as f32, max as f32)
         });

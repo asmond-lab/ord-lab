@@ -2264,6 +2264,7 @@ fn a_script_dummy_swings_on_the_lane_at_its_weapon_interval() {
         next: t0,
         until: t0 + 3.0,
         interval: armed.interval(),
+        self_attack_speed: 0.0,
         range: armed.range,
         dmg: armed.dmg,
         dice: armed.dice,
@@ -2439,6 +2440,7 @@ fn a_bash_proc_stuns_the_row_the_script_dummy_hits() {
         next: t0,
         until: t0 + 10.0,
         interval: armed.interval(),
+        self_attack_speed: 0.0,
         range: armed.range,
         dmg: armed.dmg,
         dice: armed.dice,
@@ -2489,6 +2491,7 @@ fn an_orb_row_leaves_its_armour_penalty_only_on_an_ordered_swing() {
             next: t0,
             until: t0 + 10.0,
             interval: armed.interval(),
+            self_attack_speed: 0.0,
             range: armed.range,
             dmg: armed.dmg,
             dice: armed.dice,
@@ -2931,6 +2934,7 @@ fn a_script_dummies_swing_fires_the_maps_on_attack_handler_for_its_type() {
         next: t0,
         until: t0 + 3.0,
         interval: armed.interval(),
+        self_attack_speed: 0.0,
         range: armed.range,
         dmg: armed.dmg,
         dice: armed.dice,
@@ -2988,6 +2992,7 @@ fn a_script_dummy_without_a_handler_swings_only_its_weapon() {
         next: t0,
         until: t0 + 3.0,
         interval: armed.interval(),
+        self_attack_speed: 0.0,
         range: armed.range,
         dmg: armed.dmg,
         dice: armed.dice,
@@ -3040,6 +3045,7 @@ fn a_script_dummies_own_mana_is_the_counter_its_handler_advances() {
         next: t0,
         until: t0 + 30.0,
         interval,
+        self_attack_speed: 0.0,
         range: armed.range,
         dmg: armed.dmg,
         dice: armed.dice,
@@ -3100,6 +3106,7 @@ fn a_swinging_h049_body_lands_the_map_five_a04m_stacks_on_the_lane() {
         next: t0,
         until: t0 + 3.0,
         interval: armed.interval(),
+        self_attack_speed: 0.0,
         range: armed.range,
         dmg: armed.dmg,
         dice: armed.dice,
@@ -3162,6 +3169,7 @@ fn a_swinging_h08m_body_lands_the_map_a04r_stack_on_the_lane() {
         next: t0,
         until: t0 + 300.0,
         interval: armed.interval(),
+        self_attack_speed: 0.0,
         range: armed.range,
         dmg: armed.dmg,
         dice: armed.dice,
@@ -3334,6 +3342,7 @@ fn script_swing_cp53_report() {
             next: t0,
             until: t0 + 3.0,
             interval: armed.interval(),
+            self_attack_speed: 0.0,
             range: armed.range,
             dmg: armed.dmg,
             dice: armed.dice,
@@ -3501,6 +3510,230 @@ fn a_script_hit_on_an_army_body_lands_on_its_pool_and_kills_at_zero() {
     // no number is invented for it.
     combat.spell_apply(&mut state, hit(10.0), &mut BTreeMap::new(), 10.0, "test", None);
     assert_eq!(state.spell_life[&uid].0, 0.0);
+}
+
+/// FOUNDATION checkpoint 58: the `trait` family's last **A** item - a hero army body's pool.
+///
+/// The engine gives a hero a pool like any other body: its type's `uhpm` plus
+/// `StrHitPointBonus * STR` (and `StrRegenBonus * STR` on the rate), the two terms
+/// `engine-external:warsmash-hero-attributes` states. Both halves are map data the port holds
+/// (`MapData::spell_life_row` and `hero::HeroStats`), so a script hit on a hero body has somewhere
+/// to land instead of being counted as dropped, and the number is the one a script-visible
+/// `GetUnitState` read answers. This map sets both constants to 0 (`war3mapMisc.txt`), so the pool
+/// is the type row - the arithmetic that *would* add them is pinned in `hero::tests`.
+#[test]
+fn a_script_hit_on_a_hero_army_body_lands_on_its_pool_and_kills_at_zero() {
+    use crate::spell::{Body, Effect};
+    let raw = "H0CO";
+    let mut state = aura_state(raw);
+    assert!(state.army.units[0].hero.is_some(), "a hero rawcode carries hero state");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let uid = state.army.units[0].uid;
+    let hero = state.army.units[0].hero.clone().expect("hero state");
+    let (max, _regen) = map().spell_life_hero(raw, &hero).expect("the map states H0CO's pool");
+    assert!(max > 0.0);
+    let (type_max, type_regen) = map().spell_life(raw).expect("the type row behind the hero");
+    assert_eq!(map().misc.str_hit_point_bonus(), 0.0);
+    assert_eq!(map().misc.str_regen_bonus(), 0.0);
+    assert_eq!((max, _regen), (type_max, type_regen), "this map adds no STR term");
+    // A hit under the pool: the pool loses exactly the dealt amount (`spell_damage`, the one rule
+    // every hit shares) and the body survives.
+    let hit = |amount: f32| vec![Effect::Damage { target: Body::Army(uid), amount, attack: 1, damage: 26 }];
+    let small = (max / 2.0) as f32;
+    let dealt = super::combat::spell_damage(map(), small, 1, 26, raw, 0.0);
+    combat.spell_apply(&mut state, hit(small), &mut BTreeMap::new(), 10.0, "test", None);
+    let (life, _at) = state.spell_life[&uid];
+    assert_eq!(life, max - dealt, "the hero's own pool, less the hit");
+    assert!(state.army_dead.is_empty(), "a hit under the pool does not kill the body");
+    // A hit past the pool: 0 life and a death, the same route `KillUnit` takes.
+    combat.spell_apply(&mut state, hit(1.0e9), &mut BTreeMap::new(), 10.0, "test", None);
+    assert_eq!(state.spell_life[&uid].0, 0.0);
+    assert!(state.army_dead.contains(&uid), "the hero body left the army");
+    state.reap_army_dead();
+    assert!(state.army.units.is_empty());
+}
+
+/// The map half of the same item: every hero row `war3map.w3u` defines has a type-life row behind
+/// it, so no hero body's pool is a number the port lacks.
+#[test]
+fn every_hero_row_the_map_defines_carries_a_pool() {
+    let map = map();
+    let mut heroes = 0;
+    for raw in map.units.keys() {
+        if !raw.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+            continue;
+        }
+        heroes += 1;
+        let hero = map.hero_stats(raw).unwrap_or_else(|| panic!("{raw} carries hero state"));
+        let row = map.spell_life_row(raw).unwrap_or_else(|| panic!("{raw} carries a type life row"));
+        assert_eq!(map.spell_life_hero(raw, &hero), Some(row), "{raw}: this map adds no STR term");
+        assert_eq!(map.spell_life_start(raw), Some(row), "{raw}: the starting pool is the same row");
+    }
+    assert_eq!(heroes, 70, "the hero-shaped rows in war3map.w3u");
+}
+
+/// FOUNDATION checkpoint 58: the `trait` residual that said "a lane row inside `aare` takes no speed
+/// term" - measured against the rows the port admits.
+///
+/// An aura is applied by the engine to every body its `atar` names. The port admits a row only when
+/// its `atar` matches the side the payload belongs to (`episode::parse::spell_dummy_auras`), so an
+/// admitted **friendly** row (an `AOae` attack-speed term, an `AUau` `Uau2` rate, an `AHab` `Hab1`
+/// rate, an `ACac` command term) names `friend`/`self` and never `enemies`, and an admitted
+/// **enemy** row (an `AOae` movement slow, an `AHad` armour cut) names `enemies`. A lane row is
+/// `Player(6)`, an enemy of every carrier the episode places, so it is not a body the friendly rows
+/// name at all - the premise of the old item ("a lane row inside `aare`") is not a state the map
+/// produces. What the two sides do price is pinned separately: the enemy rows on the lane walk and
+/// on `lane_armor`, the friendly ones on the carrier's own swing, an army body's cadence and pool,
+/// and (checkpoint 58) a script dummy's swing inside a neighbouring carrier's area.
+#[test]
+fn the_admitted_aura_rows_name_only_the_bodies_the_port_prices() {
+    use super::data::AbilValue;
+    use super::parse::{find_unpack_dir, parse_w3a};
+    let map = map();
+    let unpack = find_unpack_dir().expect("unpack");
+    let abilities = parse_w3a(&std::fs::read(unpack.join("war3map.w3a")).expect("w3a")).expect("w3a parse");
+    let mut friendly = 0;
+    let mut enemy = 0;
+    for (id, spec) in &map.dummy_auras {
+        let raw = crate::spell::rawcode(*id);
+        let (_, fields) = abilities.get(&raw).unwrap_or_else(|| panic!("{raw} is an admitted row, so a map row"));
+        let own = fields
+            .get(&("atar".to_owned(), 1))
+            .map(AbilValue::as_str)
+            .unwrap_or_default();
+        let targets = if own.trim().is_empty() {
+            // An `AUau`/`AHab` row that writes no `atar` takes the base row's `targs1`
+            // (`air,ground,friend,self,vuln,invu`), the fallback the parser applies.
+            "air,ground,friend,self,vuln,invu".to_owned()
+        } else {
+            own
+        };
+        let friendly_shape = spec.attack_speed > 0.0
+            || spec.life_regen > 0.0
+            || spec.mana_regen > 0.0
+            || spec.damage > 0.0;
+        if friendly_shape {
+            friendly += 1;
+            assert!(
+                targets.contains("friend") || targets.contains("self"),
+                "{raw}: a friendly payload on `atar` \"{targets}\""
+            );
+            assert!(
+                !targets.contains("enemies") && !targets.contains("enemy"),
+                "{raw}: a friendly payload that also names enemies: \"{targets}\""
+            );
+        } else {
+            enemy += 1;
+            assert!(spec.move_speed < 0.0 || spec.armor != 0.0, "{raw}: an enemy payload with no number");
+            assert!(targets.contains("enemies"), "{raw}: an enemy payload on `atar` \"{targets}\"");
+        }
+    }
+    // The map's own counts at this commit: 58 rows carry a friendly payload (`AOae` attack-speed,
+    // `AUau`/`AHab` regeneration and `ACac` command rows) and every one of them names `friend`/`self`
+    // only, so no lane row - a `Player(6)` body - is a body any of them names.
+    assert_eq!(friendly, 58, "friendly aura rows admitted, none naming an enemy");
+    assert!(enemy >= 1, "the enemy rows the lane prices");
+}
+
+/// FOUNDATION checkpoint 58: a **tick channel** on an army body. Checkpoint 56 gave a non-hero army
+/// body its pool and checkpoint 58 the hero half, so a wave that lands on one (the map's damaging
+/// blizzard has no target filter) reduces it instead of being dropped. Two ticks of `H` a second for
+/// two seconds: the pool falls by two `spell_damage` amounts and a lethal channel kills the body.
+#[test]
+fn a_wave_channel_lands_on_an_army_bodys_pool() {
+    use crate::episode::SpellDot;
+    use crate::spell::{Body, ATTACK_TYPE_SPELLS};
+    let raw = "H0CO";
+    let mut state = aura_state(raw);
+    let uid = state.army.units[0].uid;
+    let hero = state.army.units[0].hero.clone().expect("hero state");
+    let (max, _regen) = map().spell_life_hero(raw, &hero).expect("the map states H0CO's pool");
+    let amount = (max / 4.0) as f32;
+    let dealt = super::combat::spell_damage(map(), amount, ATTACK_TYPE_SPELLS, 27, raw, 0.0);
+    let mut combat = RoundCombat::new(&mut state);
+    let t0 = state.game_time;
+    state.spell_dots.push(SpellDot {
+        target: Body::Army(uid),
+        key: crate::spell::body_key(Body::Army(uid)),
+        next: t0,
+        until: t0 + 5.0,
+        interval: 0.5,
+        amount,
+        attack: ATTACK_TYPE_SPELLS,
+        damage: 27,
+    });
+    combat.tick(&mut state);
+    assert!(
+        (state.spell_life.get(&uid).copied().unwrap_or((max, t0)).0 - (max - dealt)).abs() < 1e-6,
+        "one tick lands on the hero pool"
+    );
+    assert!(state.army_dead.is_empty());
+    // A lethal amount kills: the body leaves the army through `army_dead`.
+    state.spell_life.insert(uid, (dealt / 2.0, state.game_time));
+    for _ in 0..40 {
+        combat.tick(&mut state);
+        if state.army_dead.contains(&uid) {
+            break;
+        }
+    }
+    assert_eq!(state.spell_life[&uid].0, 0.0);
+    assert!(state.army_dead.contains(&uid));
+}
+
+/// FOUNDATION checkpoint 58: a script dummy's swing step takes a **neighbouring** carrier's friendly
+/// attack-speed area, and not its own (its own rows are already the `self_attack_speed` term).
+#[test]
+fn a_script_dummys_swing_takes_a_neighbouring_carriers_area_and_not_its_own() {
+    use crate::spell::{AuraSource, Body};
+    let mut state = aura_state("h0CC");
+    lane_at(&mut state, 0.0);
+    let (x, y) = crate::episode::pos_at(0.0);
+    let t0 = state.game_time;
+    // Two carriers stand on the same point: the dummy itself (VM unit 7) and a neighbour (unit 9).
+    let aura = |attack_speed: f64| AuraSource {
+        x,
+        y,
+        radius: 800.0,
+        move_speed: 0.0,
+        attack_speed,
+        armor: 0.0,
+        damage: 0.0,
+        life_regen: 0.0,
+        mana_regen: 0.0,
+        until: f64::INFINITY,
+    };
+    state.spell_auras.insert(7, aura(0.45));
+    state.spell_auras.insert(9, aura(0.30));
+    // Its own aura (7) is excluded, the neighbour's (9) is not.
+    assert!((state.spell_aura_attack_speed(x, y, t0) - 0.75).abs() < 1e-12);
+    assert!((state.spell_aura_attack_speed_but(x, y, t0, Some(7)) - 0.30).abs() < 1e-12);
+    // The step: interval / (1 + own rows + the neighbour's area).
+    let armed = map().armed.get(&crate::spell::type_id("h0CC")).expect("an armed type").clone();
+    state.script_attackers.push(ScriptAttacker {
+        unit: 7,
+        type_id: crate::spell::type_id("h0CC"),
+        x,
+        y,
+        target: Body::Lane(0),
+        target_sid: 0,
+        next: t0,
+        until: t0 + 30.0,
+        interval: armed.interval(),
+        self_attack_speed: 0.2,
+        range: armed.range,
+        dmg: armed.dmg,
+        dice: armed.dice,
+        sides: armed.sides,
+        bashes: Vec::new(),
+        orb: None,
+        ordered: true,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    let step = state.script_attackers[0].next - t0;
+    let want = armed.interval() / (1.0 + 0.2 + 0.30);
+    assert!((step - want).abs() < 1e-9, "step {step} != {want}");
 }
 
 // ---------------------------------------------------------------------------

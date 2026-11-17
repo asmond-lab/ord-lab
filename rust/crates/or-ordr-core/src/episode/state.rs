@@ -1548,10 +1548,18 @@ impl EpisodeState {
 
     /// FOUNDATION checkpoint 16: start tracking army unit life (spawned at full life) for the
     /// spell layer's `GetUnitState`/`SetUnitState` counters.
+    ///
+    /// FOUNDATION checkpoint 58: a **hero** army body starts at the hero model's pool - its type's
+    /// `uhpm` plus `StrHitPointBonus * STR` ([`MapData::spell_life_hero`]) - so a script hit on one
+    /// has the same number a script-visible read answers.
     pub fn spell_life_init(&mut self, map: &MapData, now: f64) {
         for unit in &self.army.units {
             if !self.spell_life.contains_key(&unit.uid) {
-                if let Some((max, _)) = map.spell_life(&unit.raw) {
+                let row = match &unit.hero {
+                    Some(hero) => map.spell_life_hero(&unit.raw, hero),
+                    None => map.spell_life(&unit.raw),
+                };
+                if let Some((max, _)) = row {
                     self.spell_life.insert(unit.uid, (max, now));
                 }
             }
@@ -1563,8 +1571,15 @@ impl EpisodeState {
     /// FOUNDATION checkpoint 54: a **friendly** life-regeneration aura covering the body scales its
     /// own rate by `1 + Uau2` ([`Self::spell_aura_life_regen`]); the map's carriers are
     /// `Uau2` 2.0, i.e. three times a body's own `uhpr` while it stands in the aura.
-    pub fn spell_life_now(&self, map: &MapData, uid: u32, raw: &str, x: f64, y: f64, now: f64) -> Option<(f32, f32)> {
-        let (max, regen) = map.spell_life(raw)?;
+    ///
+    /// FOUNDATION checkpoint 58: `hero` is the body's own hero state, so a hero's pool and rate
+    /// carry the hero model's STR terms ([`MapData::spell_life_hero`]); a non-hero body passes
+    /// `None` and reads its type row.
+    pub fn spell_life_now(&self, map: &MapData, uid: u32, raw: &str, x: f64, y: f64, now: f64, hero: Option<&crate::hero::HeroStats>) -> Option<(f32, f32)> {
+        let (max, regen) = match hero {
+            Some(hero) => map.spell_life_hero(raw, hero)?,
+            None => map.spell_life(raw)?,
+        };
         let regen = regen * (1.0 + self.spell_aura_life_regen(x, y, now));
         let (life, at) = *self.spell_life.get(&uid)?;
         Some(((life + regen * (now - at).max(0.0)).min(max) as f32, max as f32))
@@ -1909,16 +1924,31 @@ impl EpisodeState {
     /// naming `friend`/`self` (the map's `A0J8` 0.45 inside 825, `A10J` 0.3 inside 800 and `A0D1`
     /// 0.15 inside 1,250). Read where the port prices a body on the carrier's own side: an army
     /// body's attack cadence (`attack_interval`'s `aura_as`) and the carrier's own swing
-    /// (`WorldHost::attack`, from the rows the type carries). A lane row's own attack is no number
-    /// the port computes, and an enemy-side shape is not admitted.
+    /// (`WorldHost::attack`, from the rows the type carries), and a script dummy's swing step
+    /// ([`Self::spell_aura_attack_speed_but`], checkpoint 58). A lane row is not a body these rows
+    /// name - their `atar` is `friend`/`self` and a row is an enemy of every carrier - so no enemy
+    /// shape is admitted.
     pub fn spell_aura_attack_speed(&self, x: f64, y: f64, now: f64) -> f64 {
+        self.spell_aura_attack_speed_but(x, y, now, None)
+    }
+
+    /// FOUNDATION checkpoint 58: the same sum **without** the aura carried by the VM unit `except`.
+    ///
+    /// A script dummy's swing is priced from its own rows
+    /// ([`crate::spell::Caps::friendly_attack_aura`]'s carrier term, which counts a friendly `AOae`
+    /// row the carrier itself holds). The same row is also registered as an area at the carrier's
+    /// own point, so a body standing inside its own area would be counted twice if the two reads
+    /// were added; the episode's swing step excludes its own carrier for exactly that reason, and
+    /// every other friendly carrier's area lands on it the way the engine applies one aura to every
+    /// body its `atar` names.
+    pub fn spell_aura_attack_speed_but(&self, x: f64, y: f64, now: f64, except: Option<u64>) -> f64 {
         if self.spell_auras.is_empty() {
             return 0.0;
         }
         self.spell_auras
-            .values()
-            .filter(|a| a.covers(x, y, now))
-            .map(|a| a.attack_speed)
+            .iter()
+            .filter(|(unit, a)| Some(**unit) != except && a.covers(x, y, now))
+            .map(|(_, a)| a.attack_speed)
             .sum()
     }
 

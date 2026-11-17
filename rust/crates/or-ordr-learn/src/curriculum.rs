@@ -843,8 +843,10 @@ mod tests {
     /// `or_ordr_core::audit` `fidelity_gate_tests::EXPECTED_OFF_GAPS`). Engine residuals are no longer
     /// scoped away as `out-of-episode`, so `trait` blocks every difficulty. FOUNDATION checkpoint 7
     /// added `advance` (no hero attribute/XP model in lane combat). Checkpoint 57 (2026-11-18)
-    /// removed `story_portal`, which is `EngineApprox` now that the army's own casts are modelled.
-    const HONEST_OFF_GAPS: [&str; 2] = ["advance", "trait"];
+    /// removed `story_portal`, which is `EngineApprox` now that the army's own casts are modelled, and
+    /// checkpoint 58 (2026-11-18) removed `trait`, which is `EngineApprox` now that a hero army body's
+    /// pool is priced and its three remaining items are registered engine runtime.
+    const HONEST_OFF_GAPS: [&str; 1] = ["advance"];
 
     #[test]
     fn gaps_come_from_the_audit_catalog() {

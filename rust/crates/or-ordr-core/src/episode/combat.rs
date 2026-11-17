@@ -655,7 +655,12 @@ impl RoundCombat {
                         break;
                     }
                 }
-                channel.next += channel.interval;
+                // FOUNDATION checkpoint 58: the step is the weapon's own interval divided by the
+                // attack-speed terms the engine applies to this body - its own rows
+                // (`self_attack_speed`) and every friendly `AOae` area covering it, its own aura
+                // excepted because that one is already in the first term.
+                let aura_as = state.spell_aura_attack_speed_but(channel.x, channel.y, now, Some(channel.unit));
+                channel.next += channel.interval / (1.0 + channel.self_attack_speed + aura_as);
             }
             if channel.next.is_finite() {
                 live.push(channel);
@@ -851,11 +856,38 @@ impl RoundCombat {
                         let incoming = spell_incoming(dot.attack);
                         state.damage_story_at(dealt, incoming, now);
                     }
-                    // The port never arms a tick channel at an army body (the map's acid casts are
-                    // aimed at the body the army attacked).
-                    _ => {
-                        alive = false;
-                        break;
+                    // FOUNDATION checkpoint 58: a tick channel on an **army** body. Checkpoint 56
+                    // gave a non-hero army body its `uhpm` pool and this checkpoint the hero half, so
+                    // a wave that lands on one (the map's damaging blizzard, `A03N`, has no target
+                    // filter) reduces that pool with the same rule every script hit takes and drops
+                    // the body at 0 through `army_dead`. A body the map prices no pool for ends the
+                    // channel rather than being ticked for nothing.
+                    crate::spell::Body::Army(uid) => {
+                        let Some(raw) = state.army.get(uid).map(|unit| unit.raw.clone()) else {
+                            alive = false;
+                            break;
+                        };
+                        let hero = state.army.get(uid).and_then(|unit| unit.hero.clone());
+                        let row = match &hero {
+                            Some(hero) => map.spell_life_hero(&raw, hero),
+                            None => map.spell_life(&raw),
+                        };
+                        let Some((max, _regen)) = row else {
+                            alive = false;
+                            break;
+                        };
+                        let ethereal = state.spell_ethereal_taken(map, dot.key, now, crate::episode::spell_attack_kind(dot.attack), dot.damage);
+                        state.note_hit(dot.key);
+                        // An army body's own armour is a number the port prices nowhere (no lane row
+                        // deals it damage), so the armour term is 0 - the reading the one-hit arm in
+                        // `spell_bridge` records.
+                        let dealt = crate::episode::spell_damage(map, dot.amount, dot.attack, dot.damage, &raw, 0.0) * ethereal;
+                        let (current, _at) = state.spell_life.get(&uid).copied().unwrap_or((max, now));
+                        let left = (current - dealt).max(0.0);
+                        state.spell_life.insert(uid, (left, now));
+                        if left <= 0.0 {
+                            state.army_dead.insert(uid);
+                        }
                     }
                 }
                 dot.next += dot.interval;

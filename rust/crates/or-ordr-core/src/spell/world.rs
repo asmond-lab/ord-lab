@@ -447,8 +447,15 @@ pub enum Effect {
         dmg: i64,
         dice: i64,
         sides: i64,
-        /// Seconds between swings (`ua1c / (1 + Isx1)`).
+        /// The weapon's own interval (`ua1c`), before any attack-speed term. The episode divides it
+        /// by `1 + self_attack_speed` plus the friendly `AOae` auras covering the dummy at every
+        /// re-arm, so a carrier's own rows and a neighbouring carrier's area are both priced and
+        /// neither is counted twice (FOUNDATION checkpoint 58).
         interval: f64,
+        /// The attack-speed fraction the dummy's **own** rows give it - a self-only `AOae` row and a
+        /// friendly one that covers the carrier ([`crate::spell::Caps::self_attack_aura`] /
+        /// [`crate::spell::Caps::friendly_attack_aura`]).
+        self_attack_speed: f64,
         /// `ua1r`.
         range: f64,
         /// FOUNDATION checkpoint 47: the `AHbh` row the dummy carries, if any - the proc the engine

@@ -92,7 +92,8 @@ impl WorldHost<'_> {
             dmg: armed.dmg,
             dice: armed.dice,
             sides: armed.sides,
-            interval: armed.interval() / (1.0 + self_aura),
+            interval: armed.interval(),
+            self_attack_speed: self_aura,
             range: armed.range,
             bashes,
             orb,
@@ -326,7 +327,8 @@ impl WorldHost<'_> {
                 // FOUNDATION checkpoint 54: the carrier's own attack-speed rows (a self-only `AOae`
                 // row and a friendly one that covers it) divide the interval here too - the engine's
                 // aura does not care whether the swing was ordered.
-                interval: armed.interval() / (1.0 + self.carrier_attack_speed(&unit.abilities)),
+                interval: armed.interval(),
+                self_attack_speed: self.carrier_attack_speed(&unit.abilities),
                 range: armed.range,
                 bashes,
                 orb,
@@ -1728,12 +1730,12 @@ impl WorldHost<'_> {
         let mut land: Vec<(Body, u64, f32)> = Vec::new();
         for index in hit {
             let w = &self.units[index];
-            // An army body has no hit points in this port: the hit is the `dropped_army_hits`
-            // residual every script damage to one carries, counted rather than silently dropped.
-            if matches!(w.body, Body::Army(_)) {
-                self.dropped_army_hits += 1;
-                continue;
-            }
+            // Checkpoint 56/58: an army body carries a pool (its type's `uhpm`, plus the hero
+            // model's STR terms on a hero), so a wave's damage lands on it through the same
+            // `Effect::Damage`/`Effect::Dot` arms every other body takes. Only a body whose pool the
+            // presentation cannot state (`life_known` false: a type with no `uhpm` row) keeps the
+            // counted `dropped_army_hits` residual, and that count is made in `damage()` when the
+            // wave lands rather than here.
             let amount = if w.classes.contains("structure") { per * lv.building_factor } else { per };
             land.push((w.body, w.key, amount));
         }
@@ -1940,8 +1942,8 @@ impl WorldHost<'_> {
     /// enemy body within 500 of the caster takes 10,000. What the port does not claim: the engine's
     /// cast-range check (`CAbilityKaboom.populateData` adds 128 to the base row's range, which this
     /// tree does not hold), the body's `canReach` collision term (the port measures point distance,
-    /// the reading every other area cast records), and a hit on an **army** body, which is the same
-    /// `dropped_army_hits` residual every script damage to an army body has.
+    /// the reading every other area cast records). A hit on an **army** body is priced (checkpoint
+    /// 56's `uhpm` pool, checkpoint 58's hero half), so it lands like any other.
     pub(crate) fn self_destruct(&mut self, st: &mut VmState, caster_v: &Value, caster: &VmUnit, order: &str, spec: &CastSpec, level: i32) -> Result<Value, VmError> {
         let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
         if lv.full_radius <= 0.0 && lv.partial_radius <= 0.0 {
@@ -2120,8 +2122,10 @@ impl WorldHost<'_> {
         match target {
             // Checkpoint 56: a non-hero army body's pool is map data (`uhpm`), so a script hit on it
             // lands as `Effect::Damage` and the episode reduces the pool (and drops the unit at 0).
-            // A body whose pool the presentation does not know (a hero) keeps the counted residual
-            // instead of being hit for zero.
+            // Checkpoint 58: a **hero** body's pool is the same row plus the hero model's STR terms
+            // (`MapData::spell_life_hero`), so it lands too. A body whose pool the presentation
+            // cannot state (a type with no `uhpm` row) keeps the counted residual instead of being
+            // hit for zero.
             Body::Army(_) if self.units.iter().any(|u| u.body == target && u.life_known) => {
                 self.effects.push(Effect::Damage { target, amount, attack, damage })
             }
