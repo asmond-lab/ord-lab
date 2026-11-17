@@ -325,6 +325,11 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
                 drops.bucket_corpus,
                 drops.corpus_bucket_would_have_labelled
             );
+            // Where in the map the drops sit, against how many decisions that round took: a round
+            // that lost every decision and one that lost a tenth of them read the same in the row
+            // above. The rawcode row then names what the round asked for and the state refused, so
+            // the next run does not need a rebuilt harness to say which shop row was the wall.
+            println!("  drops by round: {}", drops.round_summary());
         }
     }
     std::fs::write(out, policy.to_json()?)?;

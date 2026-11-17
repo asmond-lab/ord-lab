@@ -309,7 +309,19 @@ fn the_report_says_why_each_decision_went_unlabelled() {
     assert_eq!(drops.mapped_but_illegal_now_with_other_mapped_legal, 0);
     assert_eq!(drops.corpus_bucket_would_have_labelled, 0);
     assert_eq!(drops.bucket_round, epoch.decisions);
-
+    // And the same rows name where and what: every decision sat in round 1, and round 1's bucket
+    // ranked `h06F` (the only mappable order it holds), which this state never offers.
+    assert_eq!(
+        drops.decisions_by_round,
+        std::collections::BTreeMap::from([(1, epoch.decisions)])
+    );
+    assert_eq!(
+        drops.illegal_orders_by_round,
+        std::collections::BTreeMap::from([(
+            1,
+            std::collections::BTreeMap::from([("h06F".to_owned(), epoch.unlabelled)])
+        )])
+    );
     // And the same rows are what a run writes into its JSON report.
     let json = serde_json::to_value(&report).expect("report json");
     let reported = &json["epochs"][0]["label_drops"];
@@ -322,6 +334,14 @@ fn the_report_says_why_each_decision_went_unlabelled() {
         Some(epoch.unlabelled as u64)
     );
     assert_eq!(reported["no_bucket"].as_u64(), Some(0));
+    assert_eq!(
+        reported["decisions_by_round"]["1"].as_u64(),
+        Some(epoch.decisions as u64)
+    );
+    assert_eq!(
+        reported["illegal_orders_by_round"]["1"]["h06F"].as_u64(),
+        Some(epoch.unlabelled as u64)
+    );
 }
 
 #[test]

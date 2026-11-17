@@ -606,6 +606,13 @@ impl Default for BcConfig {
 ///   offered a mapped action, just not one this round's bucket ranks), and
 ///   `corpus_bucket_would_have_labelled` measures how many of the drops widening the source would
 ///   recover.
+///
+/// The three rows say *that* something was refused; `illegal_orders_by_round` says **what** was
+/// refused, which is the pair a core-rule fix is written from, and `decisions_by_round` is the
+/// denominator that turns the count into a rate. An epoch whose `unlabelled_by_round` is `{2: 61}`
+/// and whose `decisions_by_round` is `{2: 63}` lost that round; the same count against 400 decisions
+/// would not matter. Neither row changes what is trained -- they are read from the same decision the
+/// counters already sit at -- so a run's weights are identical with or without them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct LabelDropReport {
     /// Decisions with no bucket at all. The corpus-wide bucket is non-empty whenever the corpus is,
@@ -635,12 +642,59 @@ pub struct LabelDropReport {
     pub corpus_bucket_would_have_labelled: usize,
     /// Unlabelled decisions per round, so a run shows where in the map the drops sit.
     pub unlabelled_by_round: BTreeMap<u32, usize>,
+    /// Every decision the label stage saw, per round: the denominator for
+    /// [`Self::unlabelled_by_round`], so a round that lost one decision and a round that lost all
+    /// of them do not read alike.
+    pub decisions_by_round: BTreeMap<u32, usize>,
+    /// Per round, the corpus rawcodes whose mapped action was illegal at a `mapped_but_illegal_now`
+    /// drop, counted once per dropped decision. This is the row that names the bottleneck: `h06F`
+    /// under round 3 says the cheap shop's stock was the wall, `R00F` says the research cap was,
+    /// and the rawcode is what the mask, the shop row and the cost table are read against.
+    ///
+    /// A decision can contribute several rawcodes (the round's bucket ranked them all and every one
+    /// was refused), so this map sums to more than the drop count; it is a set per decision, never a
+    /// second count of decisions.
+    pub illegal_orders_by_round: BTreeMap<u32, BTreeMap<String, usize>>,
 }
 
 impl LabelDropReport {
     /// Every decision that reached the label stage without a label.
     pub fn dropped(&self) -> usize {
         self.no_bucket + self.bucket_without_mapped_order + self.mapped_but_illegal_now
+    }
+
+    /// One epoch's drops as readable text: `r<round>=dropped/total [orderxcount ...]`.
+    ///
+    /// The counters say *that* a round lost decisions; this says **how much of the round** and
+    /// **which corpus order** the state refused, ordered by how many decisions hit it. `r2=61/63
+    /// [R00Fx50 h06Fx39]` names the research cap and the cheap shop's stock as the walls, in the
+    /// round they were hit, which is the line a core batch is read from. The rounds keep the map's
+    /// order, so two runs of the same corpus line up.
+    pub fn round_summary(&self) -> String {
+        let rounds: Vec<String> = self
+            .unlabelled_by_round
+            .iter()
+            .map(|(round, dropped)| {
+                // A round whose decisions were never counted still reports its drops rather than
+                // dividing by zero.
+                let total = self.decisions_by_round.get(round).copied().unwrap_or(*dropped);
+                let refused = self
+                    .illegal_orders_by_round
+                    .get(round)
+                    .map(|orders| {
+                        let mut rows: Vec<(&String, &usize)> = orders.iter().collect();
+                        rows.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+                        let listed: Vec<String> = rows
+                            .iter()
+                            .map(|(order, count)| format!("{order}x{count}"))
+                            .collect();
+                        format!(" [{}]", listed.join(" "))
+                    })
+                    .unwrap_or_default();
+                format!("r{round}={dropped}/{total}{refused}")
+            })
+            .collect();
+        rounds.join(" ")
     }
 
     /// Fold one episode's counters into an epoch total. The per-round map is summed, not replaced,
@@ -659,6 +713,15 @@ impl LabelDropReport {
         self.corpus_bucket_would_have_labelled += other.corpus_bucket_would_have_labelled;
         for (round, count) in &other.unlabelled_by_round {
             *self.unlabelled_by_round.entry(*round).or_insert(0) += count;
+        }
+        for (round, count) in &other.decisions_by_round {
+            *self.decisions_by_round.entry(*round).or_insert(0) += count;
+        }
+        for (round, orders) in &other.illegal_orders_by_round {
+            let entry = self.illegal_orders_by_round.entry(*round).or_default();
+            for (order, count) in orders {
+                *entry.entry(order.clone()).or_insert(0) += count;
+            }
         }
     }
 }
@@ -689,6 +752,18 @@ fn count_drop(
         drops.mapped_but_illegal_now_with_other_mapped_legal += 1;
     } else {
         drops.mapped_but_illegal_now_without_any_mapped_legal += 1;
+    }
+    // The rawcodes the round asked for and the state refused. Each one is counted once for this
+    // decision however often the corpus issued it, so the number is "decisions that hit this wall",
+    // which is comparable across rounds; the corpus frequency is `RoundBucket::ranked`'s job.
+    let refused = drops.illegal_orders_by_round.entry(round).or_default();
+    for (order, _count) in &bucket.ranked {
+        let Some(token) = map.lookup(order) else {
+            continue;
+        };
+        if !legal.iter().any(|action| action.as_str() == token.as_str()) {
+            *refused.entry(order.clone()).or_insert(0) += 1;
+        }
     }
     if source != BucketSource::Corpus && label_index(&dataset.global, map, legal).is_some() {
         drops.corpus_bucket_would_have_labelled += 1;
@@ -874,6 +949,7 @@ fn roll_episode<S: Sim>(
         let phis = state.vectors(&observation, legal.iter());
         let (scores, probabilities) = policy.probabilities(&phis)?;
 
+        *roll.drops.decisions_by_round.entry(round).or_insert(0) += 1;
         let resolved = dataset.resolve_bucket(round, config.bucket_window);
         match resolved {
             Some((_, BucketSource::Round)) => roll.drops.bucket_round += 1,
@@ -1877,5 +1953,135 @@ mod tests {
         assert_eq!(drops.dropped(), 0);
         assert_eq!(drops.bucket_round, epoch.decisions);
         assert!(drops.unlabelled_by_round.is_empty());
+        // The denominator is counted for every decision, labelled or not, and nothing was refused.
+        assert_eq!(
+            drops.decisions_by_round,
+            BTreeMap::from([(1, epoch.decisions)])
+        );
+        assert!(drops.illegal_orders_by_round.is_empty());
+    }
+
+    #[test]
+    fn the_drop_report_names_the_order_and_the_round_it_was_refused_in() {
+        // The corpus' round-1 bucket holds `h06F` twice and `H0AZ` once; the state is at round 2 and
+        // affords neither. Round 2 is unrecorded, so the neighbour answers, and the refusals are
+        // counted against the round the *decision* was played in -- which is the round whose state
+        // the next core fix is read against.
+        let orders = [(0, 0, "h06F"), (1_000, 0, "h06F"), (2_000, 0, "H0AZ")];
+        let (_, epoch) = drop_run(&orders, 2.0, &["noop", "advance"]);
+        let drops = &epoch.label_drops;
+        assert_eq!(drops.mapped_but_illegal_now, epoch.unlabelled);
+        assert_eq!(
+            drops.decisions_by_round,
+            BTreeMap::from([(2, epoch.decisions)]),
+            "every decision sat in round 2"
+        );
+        assert_eq!(
+            drops.illegal_orders_by_round,
+            BTreeMap::from([(
+                2,
+                BTreeMap::from([
+                    ("h06F".to_owned(), epoch.decisions),
+                    ("H0AZ".to_owned(), epoch.decisions),
+                ])
+            )]),
+            "each refused rawcode is counted once per dropped decision, not once per corpus order"
+        );
+    }
+
+    #[test]
+    fn an_unmapped_rawcode_is_never_listed_as_a_refused_order() {
+        // `A0IW` has no action, so it is a corpus gap and not a state refusal: the bucket row counts
+        // it and the refused-order row must stay empty rather than blame the shop for it.
+        let (_, epoch) = drop_run(&[(0, 0, "h06F"), (1_000, 0, "A0IW")], 1.0, &["noop", "advance"]);
+        let drops = &epoch.label_drops;
+        assert_eq!(drops.mapped_but_illegal_now, epoch.unlabelled);
+        assert_eq!(
+            drops.illegal_orders_by_round,
+            BTreeMap::from([(
+                1,
+                BTreeMap::from([("h06F".to_owned(), epoch.unlabelled)])
+            )])
+        );
+
+        // A bucket with nothing mappable is the other row and leaves the refused-order row empty:
+        // round 40's bucket holds `A0IW` alone, so the label was lost to the corpus, not to the state.
+        let (_, unmapped_only) =
+            drop_run(&[(0, 0, "h06F"), (round_start_ms(40), 0, "A0IW")], 40.0, &["noop", "advance"]);
+        assert_eq!(unmapped_only.label_drops.bucket_without_mapped_order, unmapped_only.unlabelled);
+        assert!(unmapped_only
+            .label_drops
+            .illegal_orders_by_round
+            .is_empty());
+    }
+
+    #[test]
+    fn an_epoch_sums_the_per_round_rows_across_its_episodes() {
+        let timelines = corpus(&[(0, 0, "h06F"), (1_000, 0, "H0AZ")]);
+        let config = BcConfig {
+            epochs: 1,
+            learning_rate: 2.0,
+            seeds: vec![2000, 2001],
+            max_steps: 16,
+            max_decisions: 4,
+            bucket_window: 2,
+            weight_decay: 0.0,
+            player: None,
+            order_map: OrderMap::simulator(),
+        };
+        let mut policy = LinearSoftmaxPolicy::new();
+        let report = train_bc(&mut policy, &timelines, &config, |_seed| {
+            ScriptSim::with_legal(2.0, &["noop", "advance"])
+        })
+        .expect("BC run");
+        let epoch = &report.epochs[0];
+        let drops = &epoch.label_drops;
+        assert_eq!(drops.decisions_by_round.get(&2), Some(&epoch.decisions));
+        assert_eq!(
+            drops.illegal_orders_by_round[&2].get("h06F"),
+            Some(&epoch.unlabelled),
+            "one entry per dropped decision across both seeds"
+        );
+        assert_eq!(drops.illegal_orders_by_round[&2].get("H0AZ"), Some(&epoch.unlabelled));
+    }
+
+    #[test]
+    fn the_round_summary_names_the_rate_and_the_refused_orders() {
+        let drops = LabelDropReport {
+            unlabelled_by_round: BTreeMap::from([(2, 61), (3, 51)]),
+            decisions_by_round: BTreeMap::from([(1, 60), (2, 63), (3, 54)]),
+            illegal_orders_by_round: BTreeMap::from([
+                (
+                    2,
+                    BTreeMap::from([
+                        ("h06F".to_owned(), 39),
+                        ("R00F".to_owned(), 50),
+                        ("h0AX".to_owned(), 29),
+                    ]),
+                ),
+                (
+                    3,
+                    BTreeMap::from([("h06F".to_owned(), 44), ("R00F".to_owned(), 46)]),
+                ),
+            ]),
+            ..LabelDropReport::default()
+        };
+        // Counted per dropped decision and ordered by how many decisions hit the rawcode, then by
+        // rawcode, so two runs of the same corpus print the same line.
+        assert_eq!(
+            drops.round_summary(),
+            "r2=61/63 [R00Fx50 h06Fx39 h0AXx29] r3=51/54 [R00Fx46 h06Fx44]"
+        );
+    }
+
+    #[test]
+    fn a_round_summary_without_a_denominator_or_a_refusal_still_prints() {
+        let drops = LabelDropReport {
+            unlabelled_by_round: BTreeMap::from([(5, 2), (6, 1)]),
+            decisions_by_round: BTreeMap::from([(6, 9)]),
+            ..LabelDropReport::default()
+        };
+        assert_eq!(drops.round_summary(), "r5=2/2 r6=1/9");
+        assert_eq!(LabelDropReport::default().round_summary(), "");
     }
 }
