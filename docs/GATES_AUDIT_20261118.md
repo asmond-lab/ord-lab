@@ -386,9 +386,9 @@ is a literal on the same line. Re-read across all 72 rows:
 
 | type | rows | which |
 |---|---|---|
-| `ATTACK_TYPE_NORMAL` (the object editor's `spells` column) | **60** | every row not listed below |
+| `ATTACK_TYPE_NORMAL` (the object editor's `spells` column) | **61** | every row not listed below |
 | `ATTACK_TYPE_CHAOS` | **10** | `H09D`, `H0BL`, `H0BO`, `h028`, `h031`, `h03M`, `h04A`, `h05C`, `h05W`, `h06X` |
-| `ATTACK_TYPE_SIEGE` | **2** | `h02K`'s primary, `h01Q`'s AoE action damage |
+| `ATTACK_TYPE_SIEGE` | **1** | `h02K`'s primary (the 23 AoE action damages add 20 `spells`, 4 `chaos` and 1 `siege`) |
 
 Where several sites pay the same amount they agree on the type; the four rows whose number is the
 map author's tooltip (`H090`, `H096`, `H09H`, `H0B4`) and the four that are the trait table's
