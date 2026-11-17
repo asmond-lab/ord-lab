@@ -990,6 +990,9 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // :31071, whose bash dummy `QWF` :25114 builds on a timer) and `h083` (`n7o` :61326, the
     // helper unit's `A10X` sleep) - for 124 of the 227; `h014` (`XMt` :33030, the `A08O` carrier)
     // runs no timer on this lane.
+    // FOUNDATION checkpoint 48 adds the one of its two that starts a timer here - `h0C2` (`nLF`
+    // :61694, the machine whose timer reads `BlzGetUnitArmor`) - for 125 of the 229; `h027` (`AWF`
+    // :5973, the self-destruct) lands its blast inside the attack and runs no timer on this lane.
     assert_eq!(
         with_timers,
         [
@@ -998,7 +1001,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
             "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
             "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h087", "h08F", "h08I", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
-            "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AI", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CB",
+            "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AI", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CB",
             "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
         ]
     );
@@ -1043,6 +1046,8 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // `h0AH`/`h0AI` (a `B06Y` -20 armour cut from the acid cast) - for 104 of the 224.
     // FOUNDATION checkpoint 47 adds `h083`, whose `A10X` sleep lands on the body it names, for
     // 105 of the 227: the row's own `Usl1` is the stun and the port keeps it as its own kind.
+    // FOUNDATION checkpoint 48 adds `h0C2`, whose machine casts a `B07I` frost armour and a `B08N`
+    // bloodlust on the row once its timer's armour read is answered, for 106 of the 229.
     assert_eq!(
         with_buffs,
         [
@@ -1149,6 +1154,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h0BC", stun.clone()),
             ("h0BM", stun.clone()),
             ("h0BW", stun.clone()),
+            ("h0C2", "B07I:FrostArmor { armor: 0.0 },B08N:Bloodlust { attack_speed: 2.5 }".to_owned()),
             ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
             ("h0CI", stun.clone()),
@@ -1344,8 +1350,83 @@ fn an_armor_aura_row_lowers_the_armour_of_the_bodies_inside_it() {
     assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
 }
 
-/// FOUNDATION checkpoint 28: `SetUnitPropWindow` is a body's own state, so the write has to
-/// outlive the dispatch that made it. The map's eight write sites are its busy flag
+/// FOUNDATION checkpoint 48: the lane model's armour is **one** number, and the engine's own getter
+/// is that number. The row's `A04M`/`A04N`/`A04O`/`A04P` ladders, an armour-cut buff and a covering
+/// `AHad` aura all join it, a spell hit reduces by exactly `armor_multiplier_with(lane_armor)`, and
+/// `BlzGetUnitArmor` answers the same value through the world snapshot - which is what makes the
+/// map's own armour formulas and the port's damage agree on one body.
+#[test]
+fn one_armour_sum_is_what_the_spell_hit_and_the_armour_getter_share() {
+    use crate::spell::{lane_key, type_id, A04N, A04O, A04P, AuraSource, Body, Buff, BuffKind, Effect};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let layer = state.map.spell_layer().expect("layer");
+    let key = lane_key(0, state.line[0].sid);
+    let p = crate::episode::pos_at(state.line[0].position);
+    // `A04M` is the row's own field; the three ladders and the row's cuts are the rest of the sum.
+    for (ability, level) in [(A04N, 2), (A04O, 2), (A04P, 41)] {
+        combat.spell_apply(
+            &mut state,
+            vec![Effect::Level { target: Body::Lane(0), key, ability, level }],
+            &mut BTreeMap::new(),
+            10.0,
+            "test",
+            None,
+        );
+    }
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Buff {
+            target: Body::Lane(0),
+            key,
+            id: type_id("B05L"),
+            buff: Buff { kind: BuffKind::Armor { delta: -4.0 }, level: 1, from: 10.0, until: 20.0 },
+        }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Aura {
+            unit: 9,
+            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, until: 20.0 },
+        }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    let map = state.map;
+    let (row_armor, row_a04m) = (state.line[0].armor, state.line[0].a04m);
+    let expected = row_armor
+        + map.a04m_armor(row_a04m)
+        + map.ladder_armor(A04N, 2)
+        + map.ladder_armor(A04O, 2)
+        + map.ladder_armor(A04P, 41)
+        - 4.0
+        - 15.0;
+    assert!((state.lane_armor(map, 0, 10.0) - expected).abs() < 1e-9, "every term in one sum");
+    assert_eq!(state.body_armor(map, Body::Lane(0), 10.0), Some(expected));
+    assert_eq!(state.body_armor(map, Body::Army(1), 10.0), None, "an army body's defence is unpriced");
+    // The one damage site that used to carry its own copy (`spell_bridge`) reads the same number.
+    let raw = state.line[0].boss_raw.clone().unwrap_or_else(|| map.round_unit(1).unwrap_or_default());
+    let mut hit = BTreeMap::new();
+    combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 1000.0, attack: 0, damage: 4 }], &mut hit, 10.0, "test", None);
+    let expected_hit = crate::episode::spell_damage(map, 1000.0, 0, 4, &raw, expected);
+    assert!((hit[&0] - expected_hit).abs() < 1e-6, "{:?} vs {}", hit, expected_hit);
+    // The world snapshot the handlers see carries the same value (`BlzGetUnitArmor`).
+    let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
+    let presented = units.iter().find(|u| u.body == Body::Lane(0)).expect("lane row");
+    assert_eq!(presented.armor, Some(expected), "the presentation is the same number");
+    let army = units.iter().find(|u| matches!(u.body, Body::Army(_))).expect("army body");
+    assert_eq!(army.armor, None, "an army body presents no armour");
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// FOUNDATION checkpoint 28: `SetUnitPropWindow` is a body's own state, so the write has to/// outlive the dispatch that made it. The map's eight write sites are its busy flag
 /// (`SetUnitPropWindowBJ(u,64.)` beside `GetUnitPropWindow(u)*bj_RADTODEG != 64.`), and the guard
 /// that matters is the *next* attack's, i.e. a later dispatch over a freshly built world.
 #[test]

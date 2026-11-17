@@ -2014,3 +2014,141 @@ holds no army hit points - the same residual every script damage to an army body
 * `A03O`/`A086` (`ACfl`: rows that write `Ocl1`/`Ocl2` on a base that does not carry them),
   `purge`, `blizzard`, `stampede`, `clusterrockets`, `silence`, `selfdestruct`: unchanged, each for
   the reason checkpoint 45 recorded.
+
+## Foundation checkpoint 48 (2026-11-17): the engine's armour getter, and the sapper's own blast
+
+Two answers this batch, each with its own source. Every URL below was fetched 2026-11-17 KST with
+HTTP 200. The first needs no reimplementation at all: the map ships the native's own documentation.
+
+### engine-external:unit-armor — `BlzGetUnitArmor` is the number the damage uses
+
+* `vendor/common.j` :26991-:27000 (the registered 1.31 `common.j`, the file this repository includes
+  as `spell::COMMON_J`):
+
+  ```text
+  /**
+  Get the current unit armor of a specific unit.
+
+  *Returns TOTAL amount of armor a unit has, including bonus (green) armor from auras, buffs, agility and items. If you need just base or bonus armor, you need to calculate base armor yourself (for heroes: -2 + agility (excluding bonuses) * 0.3). Agility bonus also counts as bonus armor, e.g. +1 agility will be displayed as + 0.3 armor with default gameplay constants.*
+
+  @patch 1.29.2.9231
+  */
+  native BlzGetUnitArmor                             takes unit whichUnit returns real
+  ```
+
+  The sentence that matters is "**TOTAL** amount of armor ... including bonus (green) armor from
+  auras, buffs, agility and items": the getter is the engine's own armour stat, the same value its
+  reduction uses, so a port that answers it from anything other than its damage model's number would
+  be giving the script a second, disagreeing copy.
+* The map's four call sites, and what each does with the number:
+  * `uLF` :71761-:71771 (`h0C2`'s `TriggerExecute(TJ)` machine): `ZLF = -armor` when the body's
+    armour is negative (`ZLF = armor` clamped to 0 otherwise), `ZLF = ZLF*.04+1`, an `LEt(gLF,12)`
+    stack when it exceeds 1, then two `aVo` hits of `ZLF*2250000` (CHAOS/NORMAL and
+    CHAOS/UNIVERSAL) - the map's own "the softer the body, the harder this hits";
+  * `KLF` :18241 (`h0C2`'s sibling in the same family): the same shape with `.05` and `LEt(...,20)`
+    and `ZLF*3750000`;
+  * `aLF` :35385: `ZLF*.03+1` times `(250000. + LoadReal(...))`;
+  * `xTo` :15900-:15939: a damage **scale** helper - `1/(1+armor*.02)` for a non-negative armour and
+    `2 - .94^(-armor)` capped at 1.71 for a negative one, divided into the caller's amount.
+* What this establishes: `BlzGetUnitArmor` answers the total the engine reduces with, and the map's
+  own formulas divide through it - so the port must answer exactly the sum its damage sites use. The
+  refactor this checkpoint lands is that one sum (`EpisodeState::lane_armor`: the row's own
+  `udef`-derived number, its `A04M`/`A04N`/`A04O`/`A04P` ladders, an `ANab`/`Afae` armour-cut buff
+  and any dummy's `AHad` aura), read by all six damage sites *and* by the getter.
+
+What it does not claim: an **army body**'s total. The port prices no army body's defence anywhere (a
+lane row deals it no damage in this model), so the read refuses rather than inventing the number; a
+**script unit**'s armour would be its type's `udef` through a base-SLK fallback this tree does not
+carry, so that read refuses too. Neither shape appears at the map's four sites (each reads a body its
+handler was handed). The `xTo` scale helper's own `2 - .94^(-armor)` branch is the map's script
+arithmetic, not the engine's curve: the port does not run `xTo` (no handler in the sample reaches it)
+and does not read it as a second armour rule.
+
+### engine-external:self-destruct — `Asds`, a blast centred on the caster
+
+* URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/abilities/skills/neutral/sappers/CAbilityKaboom.java
+
+  ```java
+  public void populateData(final GameObject worldEditorAbility, final int level) {
+      fullDamageAmount = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
+      fullDamageRadius = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_A + level, 0);
+      partialDamageAmount = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_D + level, 0);
+      partialDamageRadius = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_C + level, 0);
+      explodesOnDeath = worldEditorAbility.getFieldAsBoolean(AbilityFields.DATA_F + level, 0);
+      buildingDamageFactor = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_E + level, 0);
+      setCastRange(getCastRange() + 128);
+  }
+
+  public boolean doEffect(...) { exploding = true; caster.kill(simulation); return false; }
+
+  private void explode(final CSimulation simulation, final CUnit caster) {
+      final float radius = StrictMath.max(partialDamageRadius, fullDamageRadius);
+      simulation.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), radius, (enumUnit) -> {
+          if (enumUnit.canBeTargetedBy(simulation, caster, getTargetsAllowed())) {
+              float damageAmount;
+              if (caster.canReach(enumUnit, fullDamageRadius)) damageAmount = fullDamageAmount;
+              else damageAmount = partialDamageAmount;
+              if (enumUnit.isBuilding()) damageAmount *= buildingDamageFactor;
+              enumUnit.damage(simulation, caster, false, true, CAttackType.SPELLS, CDamageType.DEMOLITION,
+                      CWeaponSoundTypeJass.WHOKNOWS.name(), damageAmount);
+          }
+          return false;
+      });
+  }
+  ```
+
+* `vendor/common.j` :8266-:8286 names the six fields the same way, in the same order:
+  `ABILITY_RLF_FULL_DAMAGE_RADIUS_DDA1` (`Dda1`), `:FULL_DAMAGE_AMOUNT_DDA2` (`Dda2`),
+  `:PARTIAL_DAMAGE_RADIUS` (`Dda3`), `:PARTIAL_DAMAGE_AMOUNT` (`Dda4`),
+  `:BUILDING_DAMAGE_FACTOR_SDS1` (`Sds1`), and `SDS6` as `ABILITY_BLF_EXPLODES_ON_DEATH` (:10235).
+  Two independent sources agreeing on the order is what makes `DataA..F` = `Dda1..Dda4`/`Sds1`/`Sds6`
+  a reading rather than a guess.
+* `war3map.w3a`: `A03A` (the row `h06O` carries) writes `Dda1` 500, `Dda2` 10000, `Dda3`/`Dda4` 0,
+  `Sds1` 1, `adur`/`ahdu` 0.01, `atar` `air,enemies,ground`; `A07D` (the row `h06P` carries) writes
+  `Dda1` 500, `Dda2` 500000, no partial zone and **no** `Sds1` (a building in that blast would refuse
+  rather than be priced at nothing). Site: `AWF` :5973-:5981 - the `h06O` carrier is created at
+  `GetUnitLoc(attacker)`, given a 3.5 s timed life and ordered
+  `IssueTargetOrderById(xWF,OrderId("selfdestruct"),sWF)` at the body its attacker hit.
+* `CDamageType.DEMOLITION` is the JASS `DAMAGE_TYPE_DEMOLITION` (common.j :2348,
+  `ConvertDamageType(22)`), and `CAttackType.SPELLS` the JASS `ATTACK_TYPE_NORMAL` (the same mapping
+  the checkpoint-40 ability-damage block records) - outside `DAMAGE_TYPE_NORMAL`, so the port's
+  `spell_damage` applies the defence-type multiplier and no armour.
+
+What this establishes: the cast's payload is the area around the **caster** (the ordered body is only
+the engine's targeting check), `Dda2` inside `Dda1` and `Dda4` outside it, times `Sds1` on a
+building, with the caster killed as `doEffect` does. The port keeps it as
+`CastKind::SelfDestruct` -> `WorldHost::self_destruct`, which lands an `Effect::Damage` per body the
+row's `atar` allows inside `max(Dda1, Dda3)` and marks the caster dead.
+
+What it does not claim: the engine's cast-range check on the order (the row carries no `aran`; the
+base `Asds` row is not in this tree and Warsmash adds a hardcoded 128 to it), so the port accepts the
+order and lands the blast where the caster stands; the `canReach` collision term of the blast (the
+port measures point distance, as every other area cast records); and a blast hit on an **army** body,
+which is the same `dropped_army_hits` residual every script damage to an army body has.
+
+### What checkpoint 48 does not claim
+
+* `A0SL` (`ANbr`, `Nbr1` 70000): **two readings disagree by five orders of magnitude**, and neither
+  is the engine's own base row. `vendor/common.j` :8606 names `Nbr1`
+  `ABILITY_RLF_DAMAGE_INCREASE`; Warsmash's `core/assets/abilityBehaviors/nightElfUnitActives.json`
+  entry 0 (`Aroa`/`ANbr`, `onEndCasting`) creates a `createNonStackingStatBuff` of type
+  `ALLATKPCT` from `getAbilityDataAsFloat("A")` and applies it to every valid target for
+  `getAbilityDuration`, i.e. a **fraction**; but the field's own stock value is 10 (a creep roar that
+  grants "+10 damage") and this map's row writes 70000, which as a fraction would be +7,000,000%.
+  A `/anbr` row (`A0J3`) writes `Nbr1` 0 and `Roa3` 50 instead, so the map's two roar rows do not even
+  use the same fields. The port refuses the write and the cast rather than pick a shape.
+* `AIsr`: `SetUnitAbilityLevel(u,AIsr,+3)` (`YpF` :33909) writes the **base** row's level, whose
+  ladder (`isr2` per level) is not in this tree - `A04R` is the map's 26-level copy and the map's own
+  arithmetic reads `1+.01*(level-1)`, but a copy's rows are not the base's. A level clamped to 1 would
+  be a number the script then reads back.
+* `purge` (5), `blizzard` (3), `stampede` (3), `clusterrockets` (2), `silence` (1): unchanged, and
+  the rows now sharpen the reasons. `A0Q0` (`ANst`) writes `Nst3` (damage) 0 and spawns beasts the
+  port has no march for; `A0BZ` (`ANcs`) writes `Ncs1` 0 (no damage) and a 500 mana cost; `A097`/
+  `A0I9` (`AHbz`) write no `atar`, no damage and no wave interval; `A0YU` (`ANsi`) writes `Nsi1` 0
+  (attacks *not* prevented) yet Warsmash's silence behavior adds `DISABLE_MELEE_ATTACK`/
+  `DISABLE_RANGED_ATTACK`/`DISABLE_SPELLS` unconditionally - the field's own name and the
+  reimplementation's reading contradict each other, so neither is the engine's answer the port could
+  price.
+* `KillUnit` of an **army body**, `SetUnitX` of a lane row, `IssuePointOrderLoc move` to a dummy and
+  `dreadlordinferno out of range`: unchanged from checkpoint 46/47, each for the reason recorded
+  there.

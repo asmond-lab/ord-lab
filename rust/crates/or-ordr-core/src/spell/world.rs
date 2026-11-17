@@ -83,6 +83,15 @@ pub struct WorldUnit {
     /// Nothing in this script reads it; it is carried so the native answers the row instead of
     /// staying half-modelled. See [`Caps::default_values`].
     pub prop_window_default: Option<f32>,
+    /// FOUNDATION checkpoint 48: the body's **total** armour, `BlzGetUnitArmor`'s answer (common.j
+    /// :27000: "Returns TOTAL amount of armor a unit has, including bonus (green) armor from auras,
+    /// buffs, agility and items"). `Some` for a lane row
+    /// ([`EpisodeState::lane_armor`] - the row's own number, its `A04M`/`A04N`/`A04O`/`A04P`
+    /// ladders, an armour-cut buff and any dummy's `AHad` aura covering it) and for the stage body
+    /// (`EpisodeState::story_armor`, the stage's `udef` plus its techs); `None` for an army body,
+    /// whose defence the port prices nowhere, so a read of one stays unmodelled rather than
+    /// answering a number the port does not use.
+    pub armor: Option<f64>,
 }
 
 /// Handlers whose dispatch never reached an unmodelled native over the sample
@@ -272,12 +281,18 @@ pub struct WorldUnit {
 /// volley). Nothing dropped (whole-table scan at n=25: `dropped=[]`). `h05B` (`CTt` :8386) still
 /// stops, now on its timer's own `h06H` dummy - checkpoint 44's fail-closed acquisition rule - and
 /// `h0C2` (`nLF` :61694) still stops on `BlzGetUnitArmor`.
-pub const SAMPLED_CLEAN: [&str; 227] = [
+/// FOUNDATION checkpoint 48 answers `BlzGetUnitArmor` from the one armour sum every damage site
+/// already reads (`EpisodeState::lane_armor`) and prices the `Asds` self-destruct
+/// (`Caps::self_destruct`), and re-measured under `Caps::CP48`, finding **229**: `h0C2` (`nLF`
+/// :61694, 0 -> 400 - the engine's own armour getter, now the lane model's number) and `h027`
+/// (`AWF` :5973, 360 -> 400 - the `selfdestruct` order the `h06O` kit's row names, whose blast is
+/// centred on the caster). Nothing dropped (whole-table scan at n=25: `dropped=[]`).
+pub const SAMPLED_CLEAN: [&str; 229] = [
     "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094", "H095",
     "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AA",
     "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL",
     "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00T", "h00U", "h00W", "h012", "h013", "h014", "h01J", "h01L",
-    "h01M", "h01Q", "h01R", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h022", "h023", "h025", "h026", "h028", "h029", "h02A", "h02B",
+    "h01M", "h01Q", "h01R", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h022", "h023", "h025", "h026", "h027", "h028", "h029", "h02A", "h02B",
     "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02M", "h02O", "h02P", "h02Q", "h02R",
     "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
     "h036", "h037", "h03A", "h03B", "h03E", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U",
@@ -288,7 +303,7 @@ pub const SAMPLED_CLEAN: [&str; 227] = [
     "h07R", "h07Z", "h081", "h083", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08O", "h08P", "h08Q",
     "h09J", "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X",
     "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0AH", "h0AI", "h0B7",
-    "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CA", "h0CB",
+    "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CA", "h0CB",
     "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
 ];
 

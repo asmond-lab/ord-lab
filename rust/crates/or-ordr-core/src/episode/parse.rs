@@ -299,6 +299,11 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
     // filled in from a sheet this repository does not ship.
     const AUSL_ROW: Base = (1, &[], &[], 0.0, 0.0, 0.0, 0.0, "", "", 0.0);
     const AHBN_ROW: Base = (1, &[], &[], 0.0, 0.0, 0.0, 0.0, "", "", 0.0);
+    // FOUNDATION checkpoint 48: `Asds` ("Goblin Sapper - Self-Destruct") carries no base number the
+    // map's row does not write either - `A03A` writes `Dda1` 500, `Dda2` 10000, `Dda3`/`Dda4` 0 and
+    // `Sds1` 1 with `atar` air,enemies,ground - so the base row is zeros and a row that leaves one
+    // of them alone lands 0 there (and refuses at the cast arm, never filled in).
+    const ASDS_ROW: Base = (1, &[], &[], 0.0, 0.0, 0.0, 0.0, "", "", 0.0);
     // The field ids each kind reads, in the same order as [`Extra`]; `""` is a field the base does
     // not carry (`AbilityMetaData.slk`'s per-base data columns).
     type Ids = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str);
@@ -329,6 +334,7 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
             CastKind::Roar => (AROA_ROW, "", "", AROA, ACHT_IDS),
             CastKind::Sleep => (AUSL_ROW, "", "", AUSL, AUSL_IDS),
             CastKind::Banish => (AHBN_ROW, "", "", AHBN, AHBN_IDS),
+            CastKind::SelfDestruct => (ASDS_ROW, "Dda2", "", NO_EXTRA, NO_IDS),
         };
         let (wave_max, wave_distance, wave_final) = match kind {
             CastKind::CarrionSwarm => AUCS_CHANNEL,
@@ -336,7 +342,10 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
         };
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
-        let pick = |v: &[f32], l: i32| v[((l - 1).max(0) as usize).min(v.len() - 1)];
+        // A base row with no data column (`&[]`) has no number to fall back on: 0 is read and the
+        // cast arm refuses on it rather than filling the value in from a sheet this tree does not
+        // ship (the checkpoint-47 reading, extended to the self-destruct's empty base row).
+        let pick = |v: &[f32], l: i32| v.get(((l - 1).max(0) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0.0);
         let levels = get("alev", 0).and_then(AbilValue::as_f64).map_or(base.0, |v| v as i32).max(1);
         let order = get("aord", 0).map(AbilValue::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| kind.order().to_owned());
         let missile_speed = get("amsp", 0).and_then(AbilValue::as_f64).map(|v| v as f32);
@@ -379,6 +388,14 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
                     damage_fraction: x(ids.7, ex.7),
                     stun_duration: x(ids.8, ex.8),
                     move_speed_slow: x(ids.9, ex.9),
+                    // FOUNDATION checkpoint 48: the self-destruct's four other numbers, read from
+                    // the row's own `Dda`/`Sds1` fields. No other base carries them, so a row that
+                    // writes none reads 0 - and a self-destruct row that leaves one out refuses at
+                    // the cast arm instead of being filled in from a sheet this tree does not ship.
+                    full_radius: num("Dda1", l, 0.0),
+                    partial_radius: num("Dda3", l, 0.0),
+                    partial_damage: num("Dda4", l, 0.0),
+                    building_factor: num("Sds1", l, 0.0),
                 }
             })
             .collect();

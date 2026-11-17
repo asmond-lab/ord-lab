@@ -1595,6 +1595,57 @@ impl EpisodeState {
             .sum()
     }
 
+    /// FOUNDATION checkpoint 48: the **one** number the port prices a lane row's defence with - the
+    /// row's own `udef`-derived armour, every armour ladder it carries (`A04M` on the row's own
+    /// level, `A04N`/`A04O`/`A04P` on the levels the script wrote), a cast's armour-cut buff
+    /// (`ANab`'s `Nab3`, `Afae`'s `Fae1`) and every script dummy's `AHad` aura covering the body's
+    /// own point.
+    ///
+    /// Before this checkpoint each site that priced a hit carried its own copy of part of that sum:
+    /// the army's lane hit knew `A04M`, a cast's armour buff and a dummy's aura; the armed dummy's
+    /// swing knew the aura and the buff; the acid's tick knew only `A04M`; and `spell_bridge`'s lane
+    /// hit carried all five terms. Two sources on one tick could therefore hit the same body at two
+    /// different armours - a port defect, not a map number. The sum lives here once, and
+    /// [`Self::body_armor`] (`BlzGetUnitArmor`'s answer) reads the same function, which is what the
+    /// engine's own getter is: the value the armour reduction uses, not a presentation copy of it.
+    pub fn lane_armor(&self, map: &MapData, index: usize, now: f64) -> f64 {
+        let Some(row) = self.line.get(index) else { return 0.0 };
+        let key = crate::spell::lane_key(index, row.sid);
+        let level_of = |id: i32| {
+            self.spell_ability_levels
+                .get(&key)
+                .and_then(|levels| levels.get(&id))
+                .copied()
+                .unwrap_or(0)
+                .max(0) as u32
+        };
+        let p = pos_at(row.position);
+        row.armor
+            + map.ladder_armor(crate::spell::A04M, row.a04m)
+            + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
+            + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
+            + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
+            + self.spell_buff_armor(key, now)
+            + self.spell_aura_armor(p.0, p.1, now)
+    }
+
+    /// FOUNDATION checkpoint 48: the armour `BlzGetUnitArmor` (common.j :27000) answers for a body -
+    /// [`Self::lane_armor`] for a lane row, the stage's own `udef`-plus-tech number
+    /// ([`Self::story_stats`]) for the stage body, and `None` for an army body.
+    ///
+    /// An army body's defence is a number the port prices **nowhere**: a lane row deals no damage in
+    /// the port's model (the lane bodies take every hit and deal none, the residual checkpoints 44-47
+    /// record), so no site reads an army body's armour and there is no reading of the map's own rows
+    /// for the port to answer from. `None` keeps such a read unmodelled instead of inventing the
+    /// number.
+    pub fn body_armor(&self, map: &MapData, body: crate::spell::Body, now: f64) -> Option<f64> {
+        match body {
+            crate::spell::Body::Lane(index) => self.line.get(index).map(|_| self.lane_armor(map, index, now)),
+            crate::spell::Body::Stage => Some(self.story_armor),
+            crate::spell::Body::Army(_) => None,
+        }
+    }
+
     /// The damage-dealt fraction of every script dummy's aura covering `(x, y)` at `now` - an `ACac`
     /// carrier's `Cac1` (FOUNDATION checkpoint 46). Positive on every admitted row (a buff to the
     /// carrier's own side), so a body inside one deals `1 + fraction` of its attack. Distinct

@@ -110,6 +110,19 @@ pub enum CastKind {
     /// nothing to it (Warsmash `CUnitDefaultEtherealDamageModListener`). Sources:
     /// `engine-external:banish`.
     Banish,
+    /// FOUNDATION checkpoint 48: `Asds` (CASC `AbilityData.slk` comment "Goblin Sapper -
+    /// Self-Destruct", Warsmash `CAbilityKaboom`). A **unit-target** order whose payload is centred
+    /// on the **caster**, not on the ordered body: `Dda1` is the full-damage radius, `Dda2` its
+    /// amount, `Dda3`/`Dda4` the partial-damage radius and amount, and `Sds1` the building factor
+    /// (vendor/common.j :8266-:8286 names all five: `ABILITY_RLF_FULL_DAMAGE_RADIUS_DDA1`,
+    /// `:FULL_DAMAGE_AMOUNT_DDA2`, `:PARTIAL_DAMAGE_RADIUS`, `:PARTIAL_DAMAGE_AMOUNT`,
+    /// `:BUILDING_DAMAGE_FACTOR_SDS1`). Warsmash's `doEffect` kills the caster and, on its death,
+    /// enumerates `max(partialRadius, fullRadius)` around it, landing the full amount inside
+    /// `fullDamageRadius` and the partial amount outside it, times `buildingDamageFactor` on a
+    /// building, typed `CAttackType.SPELLS` / `CDamageType.DEMOLITION`. The map's `A03A` writes
+    /// `Dda1` 500 and `Dda2` 10000 with no partial zone and `Sds1` 1. Sources:
+    /// `engine-external:self-destruct`.
+    SelfDestruct,
 }
 
 impl CastKind {
@@ -130,6 +143,7 @@ impl CastKind {
             "Aroa" => Some(Self::Roar),
             "AUsl" => Some(Self::Sleep),
             "AHbn" => Some(Self::Banish),
+            "Asds" => Some(Self::SelfDestruct),
             _ => None,
         }
     }
@@ -152,6 +166,7 @@ impl CastKind {
             Self::Roar => "roar",
             Self::Sleep => "sleep",
             Self::Banish => "banish",
+            Self::SelfDestruct => "selfdestruct",
         }
     }
 
@@ -159,7 +174,6 @@ impl CastKind {
     pub fn is_point(self) -> bool {
         matches!(self, Self::Inferno | Self::CarrionSwarm)
     }
-
     /// Whether the cast names **nothing** (`IssueImmediateOrder`): the payload is the area around
     /// the caster itself. FOUNDATION checkpoint 45.
     pub fn is_immediate(self) -> bool {
@@ -170,6 +184,14 @@ impl CastKind {
     /// [`Caps::order_payloads`]).
     pub fn order_payload(self) -> bool {
         matches!(self, Self::FanOfKnives | Self::ChainLightning | Self::AcidBomb | Self::FaerieFire | Self::HowlOfTerror | Self::Roar)
+    }
+
+    /// FOUNDATION checkpoint 48: whether the payload is an area around the **caster** rather than
+    /// around the ordered body - an [`Self::SelfDestruct`], whose `doEffect` never reads the target
+    /// (Warsmash `CAbilityKaboom`). The order it answers is still a unit-target one, so it cannot
+    /// use [`Self::is_immediate`].
+    pub fn caster_centred(self) -> bool {
+        matches!(self, Self::SelfDestruct)
     }
 
     /// FOUNDATION checkpoint 40: the **damage type** the engine's own row carries for this base.
@@ -194,6 +216,9 @@ impl CastKind {
             // stun and the banish is the ethereal state, both of which carry no number of their
             // own, so the column stays 0 and no arm reads it.
             Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno | Self::FaerieFire | Self::HowlOfTerror | Self::Roar | Self::Sleep | Self::Banish => 0,
+            // FOUNDATION checkpoint 48: the self-destruct's blast, `CDamageType.DEMOLITION`
+            // (Warsmash `CAbilityKaboom`, common.j :2348).
+            Self::SelfDestruct => super::DAMAGE_TYPE_DEMOLITION,
         }
     }
 }
@@ -265,6 +290,20 @@ pub struct CastLevel {
     /// vendor/common.j :9401) - the fraction a [`CastKind::Banish`] takes off the target's movement
     /// speed while it is ethereal. 0 on every other base.
     pub move_speed_slow: f32,
+    /// FOUNDATION checkpoint 48: `Dda1` (`ABILITY_RLF_FULL_DAMAGE_RADIUS_DDA1`, vendor/common.j
+    /// :8266) - the radius a [`CastKind::SelfDestruct`] hits at its **full** amount. 0 on every
+    /// other base (`Dda1` is a field only the `Asds` rows carry).
+    pub full_radius: f32,
+    /// FOUNDATION checkpoint 48: `Dda3` (`ABILITY_RLF_PARTIAL_DAMAGE_RADIUS`, :8276) - the outer
+    /// radius a self-destruct's partial amount reaches. 0 on every other base.
+    pub partial_radius: f32,
+    /// FOUNDATION checkpoint 48: `Dda4` (`ABILITY_RLF_PARTIAL_DAMAGE_AMOUNT`, :8281) - the amount
+    /// between [`Self::full_radius`] and [`Self::partial_radius`]. 0 on every other base.
+    pub partial_damage: f32,
+    /// FOUNDATION checkpoint 48: `Sds1` (`ABILITY_RLF_BUILDING_DAMAGE_FACTOR_SDS1`, :8286) - the
+    /// factor a self-destruct's damage takes on a building. 0 on every other base; a `Sds1` the row
+    /// leaves unwritten is 0, and the cast arm refuses rather than pricing a building at nothing.
+    pub building_factor: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
