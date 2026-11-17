@@ -3411,10 +3411,10 @@ below. The gate record is `docs/GATES_AUDIT_20261118.md` §5; the notes are
   (`ordr/skills_extract.py`, git 7900ee7) read the **damage** argument and never the attack-type
   argument, so the gate carried "the 72 rows carry no `ATTACK_TYPE_*`" for three checkpoints. The two
   arguments sit side by side at every site, and a row whose amount is an expression still names its
-  attack type as a literal beside it. Measured across all 72 rows: **60 pay `ATTACK_TYPE_NORMAL`**
+  attack type as a literal beside it. Measured across all 72 primary hits: **61 pay `ATTACK_TYPE_NORMAL`**
   (the Spells column), **10 pay `ATTACK_TYPE_CHAOS`** (`H09D`, `H0BL`, `H0BO`, `h028`, `h031`,
-  `h03M`, `h04A`, `h05C`, `h05W`, `h06X`), **2 pay `ATTACK_TYPE_SIEGE`** (`h02K`'s primary and
-  `h01Q`'s AoE action damage). Where several sites pay the same amount they agree on the type; the
+  `h03M`, `h04A`, `h05C`, `h05W`, `h06X`) and **1 pays `ATTACK_TYPE_SIEGE`** (`h02K`). The 23 AoE
+  action damages the `hft` callbacks pay add 20 `NORMAL`, 4 `CHAOS` and `h01Q`'s one `SIEGE`. Where several sites pay the same amount they agree on the type; the
   eight rows whose number is the map author's tooltip rather than a script literal (`H090`, `H096`,
   `H09H`, `H0B4`, `h04A`, `h04G`, `h04Q`, `h0CJ`) are cited at the site that pays the same effect,
   tied by the row's own amount, radius and chance. `h01Y`'s primary is the stored roll
