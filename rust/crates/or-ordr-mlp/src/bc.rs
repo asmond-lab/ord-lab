@@ -247,6 +247,8 @@ fn replay<S: Sim>(sim: &mut S, log: &ActionLog) -> (Vec<StepSample>, bool) {
                 .as_ref()
                 .map(|labels| labels[step])
                 .unwrap_or(true),
+            // A replay carries no clock play: every token in the log is a step the simulator took.
+            forced: false,
         });
         let outcome = sim.step(legal[index].clone());
         if outcome.done {

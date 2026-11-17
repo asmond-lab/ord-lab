@@ -5,7 +5,7 @@
 //! masked slots are filled with `-1e9` before `log_softmax`, so the padded rows carry probability
 //! `~0` and contribute `~0` to the entropy sum.
 
-use or_ordr_learn::FEATURE_WIDTH;
+use or_ordr_learn::{ActionId, FEATURE_WIDTH};
 
 use crate::{net::state_summary, MlpError};
 
@@ -32,6 +32,12 @@ pub struct StepSample {
     /// False when the episode was truncated by the step cap: a truncated episode has no map
     /// outcome, so it must not train (the linear lane excludes it for the same reason).
     pub usable: bool,
+    /// True when the round clock, not the policy, played this step (the argmax stall guard in
+    /// [`crate::ppo`]). Its token is a real step of the run, so an action log keeps it — but it is
+    /// not a policy choice, so an action log marks it as filler exactly as the linear lane's BC
+    /// labels do (`bc.rs` `labelled`). Always false in a sampled rollout: a forced step there would
+    /// be a step the behaviour policy did not take, and PPO would be training on a lie.
+    pub forced: bool,
 }
 
 impl StepSample {
@@ -197,6 +203,43 @@ pub fn argmax(logits: &[f32]) -> usize {
     best
 }
 
+/// The argmax over `logits` with an exact tie broken toward the action that plays a round.
+///
+/// `advance` is the map's round clock in action form (`or-ordr-core/src/env/mask.rs:23` keeps it
+/// legal until the episode ends), and the legal list is priority-ordered with `noop` first
+/// (`or-ordr-learn/src/linear.rs:1152` `prioritize`). A strict-greater scan therefore parks an
+/// all-tied policy on `noop` forever: measured on the linear lane, that ended every episode at
+/// `steps: 0`. The linear lane declares the same tie order (`reinforce.rs` `tie_rank`: `advance`,
+/// then `fuse`, then the token's own name), so an untrained or exactly-tied policy still plays its
+/// round instead of freezing at round 1.
+///
+/// Only the ordering of *tied* candidates changes: a strictly higher logit always wins, so this
+/// cannot override a trained preference.
+pub fn argmax_with_priority(logits: &[f32], legal: &[ActionId]) -> usize {
+    let mut best = 0usize;
+    for (index, logit) in logits.iter().enumerate() {
+        if index >= legal.len() {
+            break;
+        }
+        let current = logits[best];
+        let better = *logit > current
+            || (*logit == current && tie_rank(&legal[index]) < tie_rank(&legal[best]));
+        if better {
+            best = index;
+        }
+    }
+    best
+}
+
+/// Tie order for equal logits, the linear lane's `tie_rank` (`or-ordr-learn/src/reinforce.rs`).
+fn tie_rank(action: &ActionId) -> (u8, &str) {
+    match action.as_str() {
+        "advance" => (0, "advance"),
+        "fuse" => (1, "fuse"),
+        other => (2, other),
+    }
+}
+
 /// `log p(a|s)`, floored so a zero-probability action cannot produce `-inf`.
 pub fn log_prob_of(probabilities: &[f32], index: usize) -> f32 {
     probabilities
@@ -240,6 +283,7 @@ mod tests {
             episode_return: 1.0,
             round: 3,
             usable: true,
+            forced: false,
         };
         let four = StepSample {
             rows: vec![vec![2.0f32; FEATURE_WIDTH]; 4],
@@ -250,6 +294,7 @@ mod tests {
             episode_return: -1.0,
             round: 9,
             usable: true,
+            forced: false,
         };
         let payload = build_payload(&[&two, &four]).expect("payload");
         assert_eq!(payload.shape(), [2, 4, FEATURE_WIDTH]);

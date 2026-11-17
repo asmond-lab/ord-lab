@@ -28,6 +28,8 @@
 //! Weights are copied device→host once per update, and each rollout thread builds its own CPU copy of
 //! the network from those parameters, so no tensor is shared across threads.
 
+use std::time::Instant;
+
 use burn::module::AutodiffModule;
 use burn::optim::{AdamConfig, GradientsParams, Optimizer};
 use burn::prelude::*;
@@ -40,10 +42,12 @@ use or_ordr_core::episode::Difficulty;
 use or_ordr_learn::eval::Selection;
 use or_ordr_learn::reinforce::seed_stream;
 use or_ordr_learn::DifficultyLabel;
-use or_ordr_learn::{compute_state_features, feature_vector_with_state, Lcg, Sim};
+use or_ordr_learn::{compute_state_features, feature_vector_with_state, Lcg, Observation, Sim};
 
 pub use crate::batch::Payload;
-use crate::batch::{build_payload, log_prob_of, sample_index, softmax, StepSample};
+use crate::batch::{
+    argmax_with_priority, build_payload, log_prob_of, sample_index, softmax, StepSample,
+};
 use crate::net::{
     state_summary, Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyValueNet,
     TrainProvenance,
@@ -152,6 +156,17 @@ pub struct PpoUpdateReport {
     pub mean_ratio: f64,
     pub clip_fraction: f64,
     pub params_l2: f64,
+    /// Seconds the update spent rolling the episodes out (the CPU half).
+    pub rollout_s: f64,
+    /// Seconds it spent on the minibatch forward/backward passes (the device half), excluding the
+    /// rollout and the final weight copy.
+    pub train_s: f64,
+    /// Seconds from the start of this update to its log line, so a reader of a tee'd stdout can
+    /// total the run without timing the process around it.
+    pub elapsed_s: f64,
+    /// Steps the round clock played instead of a policy decision. A sampled rollout never takes
+    /// one (see [`run_episode`]), so this is the measured half of that contract.
+    pub forced_advances: usize,
 }
 
 /// The whole run's report.
@@ -186,6 +201,53 @@ pub(crate) struct EpisodeRun {
     pub steps: usize,
     pub line_count: f64,
     pub terminal_reward: f64,
+    /// How many of `steps` were the round clock playing the round (the argmax stall guard).
+    pub forced_advances: usize,
+}
+
+/// The per-round decision budget behind the argmax stall guard.
+///
+/// The map's round clock is a periodic timer, not a player action: `:28071` and `:28079` both
+/// `call TimerStart(Kk,.5,true,SH)`, and `l0o` decrements `Tk` once per tick (`:58286 set
+/// Tk=Tk-1`) until `Tk==0` (`:58279`) pauses it and evaluates the round trigger (`:58282 call
+/// TriggerEvaluate(nQ)`). A player who buys nothing still sees the round end. Only `advance`
+/// (`episode.rs:4445`) plays a round, so a deterministic policy that keeps choosing a
+/// non-advancing action parks the episode: measured on `#44072617381`, all 20 `eval-mlp` argmax
+/// episodes sat at `rounds: 1, steps: 1200` while the same checkpoint's sampled rollouts played to
+/// round 19-25 in about 60 decisions a round. The linear lane proved the same failure and fixes it
+/// the same way (`or-ordr-learn/src/reinforce.rs` `RepeatWatch`, `MAX_SAME_ROUND = 400`: a round's
+/// combat plus its shop phase fits well inside this), so the guard is mirrored here rather than
+/// invented: exhausting the round's decision budget plays the round with the timer's own action.
+///
+/// The watch counts decisions *within one round*, not repeated states. A full state key is not a
+/// safe cycle detector (consecutive `advance`s differ in bookkeeping the policy never chose, and
+/// the linear lane measured keys that missed real loops and keys that reported false ones), while
+/// "the round did not move" is exactly what a non-advancing loop looks like.
+#[derive(Debug, Default)]
+pub(crate) struct RepeatWatch {
+    round: u32,
+    same_round: usize,
+}
+
+impl RepeatWatch {
+    /// The linear lane's budget (`reinforce.rs` `RepeatWatch::MAX_SAME_ROUND`).
+    pub(crate) const MAX_SAME_ROUND: usize = 400;
+
+    /// True once this round has spent its decision budget: the caller must play the round.
+    fn observe(&mut self, observation: &Observation) -> bool {
+        let round = observation.round.max(0.0) as u32;
+        if round != self.round {
+            self.round = round;
+            self.same_round = 0;
+        }
+        self.same_round += 1;
+        self.same_round > Self::MAX_SAME_ROUND
+    }
+
+    /// Rearm after the clock played the round, so the next round gets its own budget.
+    fn rearm(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// Drive one episode with the CPU copy of the policy.
@@ -193,6 +255,19 @@ pub(crate) struct EpisodeRun {
 /// Sampling is the policy's own softmax over the legal actions only, with the uniform draw coming
 /// from [`seed_stream`] — the same per-seed stream the linear lane uses, so a seed's action sequence
 /// does not depend on the order episodes ran in.
+///
+/// # The round clock under `argmax`
+///
+/// A deterministic policy has no way out of a non-advancing loop: the same state yields the same
+/// action, and only `advance` plays a round. So the eval of an argmax policy carries the linear
+/// lane's stall guard ([`RepeatWatch`]): when a round has spent its decision budget, the map's own
+/// timer plays it with a forced `advance`, and the step is recorded with [`StepSample::forced`] so
+/// no reader can mistake it for a policy choice.
+///
+/// A sampled rollout gets no guard. Its exploration is what leaves a round, and a forced step inside
+/// a training episode would be a step the behaviour policy did not take: PPO would be regressing on
+/// an action the log-probability was never measured for. A sampled episode that does stall stays
+/// truncated, and a truncated episode never trains.
 pub(crate) fn run_episode<S: Sim>(
     sim: &mut S,
     policy: &CpuPolicy,
@@ -206,12 +281,53 @@ pub(crate) fn run_episode<S: Sim>(
     let mut done = false;
     let mut won = false;
     let mut lost = false;
+    let guarded = matches!(selection, Selection::Argmax);
+    let mut watch = RepeatWatch::default();
+    let mut forced_advances = 0usize;
 
     while !done && samples.len() < max_steps {
         let observation = sim.observe();
         let legal = sim.legal_actions();
         if legal.is_empty() {
             return Err(MlpError::EmptyActions);
+        }
+        // The round clock, not a decision: see the doc comment above and [`RepeatWatch`]. `advance`
+        // is legal whenever the episode is running (`env/mask.rs:23`), so the fallthrough only
+        // happens on a build that hides it, and then the policy's own choice stands.
+        if guarded && watch.observe(&observation) {
+            if let Some(index) = legal.iter().position(|action| action.as_str() == "advance") {
+                let state = compute_state_features(&observation);
+                let rows: Vec<Vec<f32>> = legal
+                    .iter()
+                    .map(|action| {
+                        feature_vector_with_state(&state, &observation, action)
+                            .iter()
+                            .map(|value| *value as f32)
+                            .collect()
+                    })
+                    .collect();
+                let round = observation.round.max(0.0) as u32;
+                let token = legal[index].as_str().to_owned();
+                let step = sim.step(legal[index].clone());
+                done = step.done;
+                won = step.info.won;
+                lost = step.info.lost;
+                samples.push(StepSample {
+                    rows,
+                    chosen: index,
+                    chosen_token: token,
+                    // Nothing measured this decision under the policy: the clock took it.
+                    log_prob: 0.0,
+                    value: 0.0,
+                    episode_return: 0.0,
+                    round,
+                    usable: false,
+                    forced: true,
+                });
+                forced_advances += 1;
+                watch.rearm();
+                continue;
+            }
         }
         // The observation-only block is the same in every action's row, so it is measured once per
         // decision and copied into each row (the `f32` tensor payload is still per action).
@@ -228,7 +344,9 @@ pub(crate) fn run_episode<S: Sim>(
         let logits = policy.logits(&rows)?;
         let probabilities = softmax(&logits);
         let index = match selection {
-            Selection::Argmax => crate::batch::argmax(&logits),
+            // A tie goes to the action that plays a round: `noop` is first in the legal order, so a
+            // strict scan would keep an all-tied policy at round 1 (the linear lane's `tie_rank`).
+            Selection::Argmax => argmax_with_priority(&logits, &legal),
             Selection::Sample => sample_index(&probabilities, draw()),
         };
         let log_prob = log_prob_of(&probabilities, index);
@@ -250,6 +368,7 @@ pub(crate) fn run_episode<S: Sim>(
             episode_return: 0.0,
             round,
             usable: false,
+            forced: false,
         });
     }
 
@@ -264,8 +383,10 @@ pub(crate) fn run_episode<S: Sim>(
     // A truncated episode has no map outcome, so no step of it may train.
     let usable = done && (won || lost);
     for sample in &mut samples {
-        sample.episode_return = terminal_reward;
-        sample.usable = usable;
+        // A forced step is the clock's, not the policy's: it carries no return and can never train,
+        // even in an episode that ended.
+        sample.episode_return = if sample.forced { 0.0 } else { terminal_reward };
+        sample.usable = usable && !sample.forced;
     }
     Ok(EpisodeRun {
         steps: samples.len(),
@@ -276,6 +397,7 @@ pub(crate) fn run_episode<S: Sim>(
         rounds: observation.round.max(0.0) as u32,
         line_count: observation.line_count,
         terminal_reward,
+        forced_advances,
     })
 }
 
@@ -347,6 +469,10 @@ where
     let mut shuffle = Lcg::new(config.seed);
 
     for update in 0..spec.updates {
+        // Timed per update and printed per update by the CLI, so a tee'd stdout is enough to split
+        // rollout from backprop: the machine that runs this is a Windows box whose `Tee-Object`
+        // keeps the lines but no wall clock around them.
+        let started = Instant::now();
         let seeds: Vec<u64> = (0..spec.episodes_per_update)
             .map(|offset| {
                 spec.seeds[(update * spec.episodes_per_update + offset) % spec.seeds.len()]
@@ -365,6 +491,8 @@ where
                 })
                 .collect::<Result<Vec<_>, MlpError>>()
         })?;
+        let rollout_s = started.elapsed().as_secs_f64();
+        let training_started = Instant::now();
 
         let mut usable: Vec<StepSample> = Vec::new();
         let mut decisions = 0usize;
@@ -393,6 +521,7 @@ where
             }
             aggregate.normalise();
         }
+        let train_s = training_started.elapsed().as_secs_f64();
 
         let episodes = runs.len();
         let wins = runs.iter().filter(|run| run.won).count();
@@ -437,6 +566,10 @@ where
             mean_ratio: aggregate.mean_ratio,
             clip_fraction: aggregate.clip_fraction,
             params_l2,
+            rollout_s,
+            train_s,
+            elapsed_s: started.elapsed().as_secs_f64(),
+            forced_advances: runs.iter().map(|run| run.forced_advances).sum(),
         });
     }
 
@@ -842,5 +975,204 @@ mod tests {
         let params: Vec<ParamRow> = policy.params();
         assert_eq!(params.len(), 12);
         assert_eq!(policy.logits(&rows).expect("logits").len(), 3);
+    }
+
+    /// A round clock only `advance` can move: `noop` is legal, is accepted, and changes nothing.
+    /// This is the shape `#44072617381` measured — 1200 decisions at round 1, never a round played.
+    struct ClockSim {
+        round: u32,
+    }
+
+    impl Sim for ClockSim {
+        fn observe(&mut self) -> or_ordr_learn::Observation {
+            or_ordr_learn::Observation {
+                round: f64::from(self.round),
+                ..or_ordr_learn::Observation::default()
+            }
+        }
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            // `prioritize` puts `noop` first and `advance` second, exactly as the map's mask does.
+            vec![ActionId::from("noop"), ActionId::from("advance")]
+        }
+        fn step(&mut self, action: ActionId) -> or_ordr_learn::StepResult {
+            if action.as_str() == "advance" {
+                self.round += 1;
+            }
+            or_ordr_learn::StepResult {
+                reward: 0.0,
+                done: false,
+                info: or_ordr_learn::StepInfo {
+                    accepted: true,
+                    won: false,
+                    lost: false,
+                },
+            }
+        }
+        fn reset(&mut self, _seed: u64) {
+            self.round = 1;
+        }
+    }
+
+    /// A policy hard-wired to prefer `noop`, so a round can only move if the clock plays it.
+    ///
+    /// The network is `relu`-based, so a hand-built weight vector with one live path is enough:
+    /// `q1` reads the one feature slot that only the `advance` row sets, and `q_out` negates it.
+    /// Every other weight is zero, so `advance`'s logit is `-1` and `noop`'s is `0` in every state.
+    /// This is the fixture the measured stall needs — a policy that cannot leave round 1 — and it is
+    /// not a trained prior: it exists only inside this test.
+    fn a_policy_that_never_advances() -> CpuPolicy {
+        let observation = Observation::default();
+        let state = compute_state_features(&observation);
+        let noop = feature_vector_with_state(&state, &observation, &ActionId::from("noop"));
+        let advance = feature_vector_with_state(&state, &observation, &ActionId::from("advance"));
+        let slot = (0..or_ordr_learn::FEATURE_WIDTH)
+            .find(|slot| advance[*slot] != 0.0 && noop[*slot] == 0.0)
+            .expect("a feature slot only the advance row sets");
+        let mut rows = CpuPolicy::fresh().expect("policy").params();
+        for row in &mut rows {
+            for value in &mut row.values {
+                *value = 0.0;
+            }
+        }
+        // `q1.weight` is `[FEATURE_WIDTH, 128]`: row-major, input-major.
+        let q1 = rows
+            .iter_mut()
+            .find(|row| row.name == "q1.weight")
+            .expect("q1.weight");
+        let hidden = q1.shape[1];
+        q1.values[slot * hidden] = 1.0;
+        // `q2.weight` is `[128, 64]`: unit 0 of the first layer reaches unit 0 of the second.
+        rows.iter_mut()
+            .find(|row| row.name == "q2.weight")
+            .expect("q2.weight")
+            .values[0] = 1.0;
+        // `q_out.weight` is `[64, 1]`: the negated read is the logit.
+        rows.iter_mut()
+            .find(|row| row.name == "q_out.weight")
+            .expect("q_out.weight")
+            .values[0] = -1.0;
+        CpuPolicy::from_params(&rows).expect("policy")
+    }
+
+    #[test]
+    fn the_watch_fires_only_after_a_full_round_budget() {
+        let at = |round: u32| Observation {
+            round: f64::from(round),
+            ..Observation::default()
+        };
+        let mut watch = RepeatWatch::default();
+        for _ in 0..RepeatWatch::MAX_SAME_ROUND {
+            assert!(!watch.observe(&at(1)), "a round's budget is not spent yet");
+        }
+        assert!(
+            watch.observe(&at(1)),
+            "the decision after the budget plays the round"
+        );
+        watch.rearm();
+        assert!(
+            !watch.observe(&at(2)),
+            "the played round starts a fresh budget"
+        );
+        for _ in 1..RepeatWatch::MAX_SAME_ROUND {
+            assert!(!watch.observe(&at(2)));
+        }
+        assert!(watch.observe(&at(2)));
+        assert!(
+            !watch.observe(&at(3)),
+            "a round that moved counts from zero"
+        );
+    }
+
+    #[test]
+    fn the_round_clock_plays_the_round_an_argmax_policy_cannot() {
+        let policy = a_policy_that_never_advances();
+        let mut sim = ClockSim { round: 1 };
+        // Two full decision budgets: without the guard this is 1205 decisions at round 1.
+        let steps = 2 * RepeatWatch::MAX_SAME_ROUND + 5;
+        let run = run_episode(&mut sim, &policy, 4000, steps, Selection::Argmax).expect("episode");
+        assert_eq!(
+            run.forced_advances, 2,
+            "one forced round per spent budget, and the policy never advances on its own"
+        );
+        assert_eq!(run.rounds, 3, "the clock played rounds 1 and 2");
+        assert!(
+            run.samples
+                .iter()
+                .all(|sample| sample.chosen_token == "noop" || sample.forced),
+            "the policy's own choice is `noop` every time"
+        );
+        // A forced step is a real step and an advance, and it carries no policy measurement.
+        for sample in run.samples.iter().filter(|sample| sample.forced) {
+            assert_eq!(sample.chosen_token, "advance");
+            assert!(!sample.usable);
+            assert_eq!(sample.episode_return, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_sampled_rollout_never_takes_a_clock_step() {
+        let policy = a_policy_that_never_advances();
+        let mut sim = ClockSim { round: 1 };
+        let run = run_episode(
+            &mut sim,
+            &policy,
+            2000,
+            2 * RepeatWatch::MAX_SAME_ROUND + 5,
+            Selection::Sample,
+        )
+        .expect("episode");
+        // A forced step in a training rollout would be a step the behaviour policy never took, so a
+        // stalling sampled episode is left alone and discarded as truncated instead.
+        assert_eq!(run.forced_advances, 0);
+        assert!(run.samples.iter().all(|sample| !sample.forced));
+        assert!(run.truncated);
+    }
+
+    #[test]
+    fn an_exactly_tied_policy_advances_instead_of_parking_on_noop() {
+        let mut rows = CpuPolicy::fresh().expect("policy").params();
+        for row in &mut rows {
+            for value in &mut row.values {
+                *value = 0.0;
+            }
+        }
+        let policy = CpuPolicy::from_params(&rows).expect("policy");
+        let mut sim = ClockSim { round: 1 };
+        let run = run_episode(&mut sim, &policy, 4000, 1, Selection::Argmax).expect("episode");
+        assert_eq!(run.samples[0].chosen_token, "advance");
+        assert!(
+            !run.samples[0].forced,
+            "a tie is a policy choice, not the clock's"
+        );
+        assert_eq!(run.rounds, 2);
+    }
+
+    #[test]
+    fn every_update_reports_its_own_seconds() {
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            seeds: vec![2000, 2001],
+            episodes_per_update: 1,
+            updates: 2,
+            max_steps: 4,
+            diagnostic_only: false,
+        };
+        let (_, report) = run(&spec, &PpoConfig::default());
+        for update in &report.updates {
+            assert!(
+                update.elapsed_s.is_finite() && update.elapsed_s >= 0.0,
+                "{update:?}"
+            );
+            assert!(update.rollout_s >= 0.0, "{update:?}");
+            assert!(update.train_s >= 0.0, "{update:?}");
+            assert!(
+                update.rollout_s + update.train_s <= update.elapsed_s + 1e-6,
+                "the two halves are measured inside the update: {update:?}"
+            );
+            assert_eq!(
+                update.forced_advances, 0,
+                "a training rollout samples, so the clock never plays for it"
+            );
+        }
     }
 }

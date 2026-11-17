@@ -41,8 +41,14 @@ pub struct MlEpisodeReport {
     pub reward: f64,
     /// `win and len(line) == 0`: the linear lane's promotion unit.
     pub unit_count_zero: bool,
+    /// Steps the map's round clock played instead of a policy choice (the argmax stall guard).
+    /// A guard step is why a round moved, so an eval that needed one is telling its reader that the
+    /// policy itself could not leave that round — measured, not inferred.
+    pub forced_advances: usize,
     /// The actions the run actually took, in order (only written when `--dump-actions` asked).
     pub actions: Vec<String>,
+    /// One flag per action in `actions`: true where that step was the clock's, not the policy's.
+    pub forced: Vec<bool>,
 }
 
 /// The whole evaluation.
@@ -63,6 +69,8 @@ pub struct EvalReport {
     pub mean_rounds: f64,
     pub threshold: f64,
     pub passes_threshold: bool,
+    /// Sum of the rows' clock plays: 0 means every step of every episode was a policy decision.
+    pub forced_advances: usize,
     pub rows: Vec<MlEpisodeReport>,
 }
 
@@ -88,7 +96,9 @@ impl EvalReport {
                 "line_count": row.line_count,
                 "reward": row.reward,
                 "unit_count_zero": row.unit_count_zero,
+                "forced_advances": row.forced_advances,
                 "actions": row.actions,
+                "forced": row.forced,
             }))?);
             out.push('\n');
         }
@@ -111,6 +121,7 @@ impl EvalReport {
             "mean_rounds": self.mean_rounds,
             "threshold": self.threshold,
             "passes_threshold": self.passes_threshold,
+            "forced_advances": self.forced_advances,
         }))?);
         out.push('\n');
         Ok(out)
@@ -154,6 +165,11 @@ where
                 } else {
                     Vec::new()
                 };
+                let forced = if keep_actions {
+                    run.samples.iter().map(|sample| sample.forced).collect()
+                } else {
+                    Vec::new()
+                };
                 Ok(MlEpisodeReport {
                     seed: *seed,
                     win: run.won,
@@ -164,7 +180,9 @@ where
                     line_count: run.line_count,
                     reward: run.terminal_reward,
                     unit_count_zero: run.won && run.line_count == 0.0,
+                    forced_advances: run.forced_advances,
                     actions,
+                    forced,
                 })
             })
             .collect::<Result<Vec<_>, MlpError>>()
@@ -210,6 +228,7 @@ where
         mean_rounds,
         threshold,
         passes_threshold: clear_rate >= threshold,
+        forced_advances: rows.iter().map(|row| row.forced_advances).sum(),
         rows,
     })
 }
@@ -275,6 +294,10 @@ mod tests {
         for line in jsonl.lines() {
             let value: serde_json::Value = serde_json::from_str(line).expect("json");
             assert!(value["kind"].as_str().unwrap().starts_with("mlp-"));
+            // Zero, because the only legal action is `advance` and the episode ends on it — but the
+            // field has to be there: a reader has to be able to tell a policy's own play from a
+            // round the map's clock had to play.
+            assert_eq!(value["forced_advances"], serde_json::json!(0));
         }
     }
 

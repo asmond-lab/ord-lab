@@ -222,7 +222,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     )?;
     for update in &report.updates {
         println!(
-            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3}",
+            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
             update.update,
             update.episodes,
             update.wins,
@@ -238,7 +238,10 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             update.entropy,
             update.mean_ratio,
             update.clip_fraction,
-            update.params_l2
+            update.params_l2,
+            update.rollout_s,
+            update.train_s,
+            update.elapsed_s
         );
     }
     checkpoint.save(out)?;
@@ -261,8 +264,10 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
         )?;
         // The same writer the replay bridge uses, so `--dump-actions` and `train-bc
-        // --dump-mlp-dataset` cannot drift apart. Every action here is the policy's own choice, so
-        // there is no filler to mask out.
+        // --dump-mlp-dataset` cannot drift apart. A step the round clock played (the argmax stall
+        // guard) is marked `false` in `labels`, exactly as the replay bridge marks its filler: the
+        // token has to stay in the sequence for the replay to reconstruct the states, but it is not
+        // a demonstration of the policy.
         let logs: Vec<ActionLog> = eval
             .rows
             .iter()
@@ -272,14 +277,19 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
                 mode: mode.to_owned(),
                 seed: row.seed,
                 actions: row.actions.clone(),
-                labels: None,
+                labels: if row.forced.iter().any(|forced| *forced) {
+                    Some(row.forced.iter().map(|forced| !forced).collect())
+                } else {
+                    None
+                },
             })
             .collect();
         write_action_log(path, &logs)?;
         println!(
-            "actions: {} episode(s) -> {}",
+            "actions: {} episode(s) -> {} ({} clock-played step(s) marked as filler)",
             logs.len(),
-            path.display()
+            path.display(),
+            eval.forced_advances
         );
     }
     println!(
@@ -397,7 +407,7 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
         None => print!("{jsonl}"),
     }
     eprintln!(
-        "{} {}: {}/{} clear(s) ({:.2}%), {}/{} win(s), mean rounds {:.1}, threshold {:.2} -> {}",
+        "{} {}: {}/{} clear(s) ({:.2}%), {}/{} win(s), mean rounds {:.1}, threshold {:.2} -> {}{}",
         report.difficulty,
         report.selection,
         report.clears,
@@ -407,7 +417,17 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
         report.episodes,
         report.mean_rounds,
         report.threshold,
-        if report.passes_threshold { "PASS" } else { "below" }
+        if report.passes_threshold { "PASS" } else { "below" },
+        if report.forced_advances == 0 {
+            String::new()
+        } else {
+            // The round clock had to play rounds the policy could not: say so, because it is the
+            // difference between "the policy played badly" and "the policy never played".
+            format!(
+                ", {} round(s) played by the clock, not the policy",
+                report.forced_advances
+            )
+        }
     );
     Ok(())
 }
