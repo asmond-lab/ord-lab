@@ -95,6 +95,9 @@ pub struct MapData {
     /// FOUNDATION checkpoint 47: every `war3map.w3a` `AHbh` row by id (`spell_bashes`): the four
     /// numbers a carrier's own swing rolls.
     pub bashes: BTreeMap<i32, crate::spell::BashSpec>,
+    /// FOUNDATION checkpoint 50: every `war3map.w3a` `AIcb` row by id (`spell_orbs`): the swing's
+    /// bonus damage and the armour penalty the struck body keeps for the row's duration.
+    pub orbs: BTreeMap<i32, crate::spell::OrbSpec>,
     /// FOUNDATION checkpoint 47: every `war3map.w3a` `Apxf` row by id (`spell_phoenix_fires`): the
     /// self-fired bolt's numbers.
     pub phoenix_fires: BTreeMap<i32, crate::spell::PhoenixFireSpec>,
@@ -227,6 +230,7 @@ impl MapData {
         let berserks = spell_berserks(&abilities);
         // FOUNDATION checkpoint 47: the two passive bases the census's remaining walls name.
         let bashes = spell_bashes(&abilities);
+        let orbs = spell_orbs(&abilities);
         let phoenix_fires = spell_phoenix_fires(&abilities);
         let dummy_auras = spell_dummy_auras(&abilities);
         // FOUNDATION checkpoint 32: the order-only kit table needs the parent of each type, which
@@ -245,7 +249,7 @@ impl MapData {
             let attacker = crate::unit::Attacker::from_entry(raw, &entries[index], &base, crate::unit::WeaponPolicy::ParentChain, &mut missing).ok()?;
             Some((attacker.dmg, attacker.dice, attacker.sides, attacker.cd, attacker.rng))
         };
-        let armed = spell_armed_dummies(&units, &abilities, &dummy_auras, &mut |raw: &str| weapon_of(raw), &|raw: &str| {
+        let armed = spell_armed_dummies(&units, &abilities, &dummy_auras, &bashes, &orbs, &mut |raw: &str| weapon_of(raw), &|raw: &str| {
             // The type's own `uacq`, else its parent's weapon row (`hrif` 600), the same chain
             // [`Self::spell_acquire_range`] reads once `self` exists.
             match units.get(raw).and_then(|f| f.get("uacq")) {
@@ -374,6 +378,7 @@ impl MapData {
             forms,
             berserks,
             bashes,
+            orbs,
             phoenix_fires,
             dummy_auras,
             order_only_kits,
@@ -572,6 +577,7 @@ impl MapData {
                 body_ability_levels: self.body_ability_levels.clone(),
                 berserks: self.berserks.clone(),
                 bashes: self.bashes.clone(),
+                orbs: self.orbs.clone(),
                 phoenix_fires: self.phoenix_fires.clone(),
                 auras: self.dummy_auras.clone(),
                 collisions: self.spell_collisions(),
@@ -613,6 +619,12 @@ impl MapData {
                     "" | "Aloc" | "Avul" | "Amrf" => {}
                     a if self.casts.contains_key(&type_id(a)) => kit.push(type_id(a)),
                     a if self.dummy_auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                    // FOUNDATION checkpoint 50: an `Apxf` row is a payload the port prices as a
+                    // channel the carrier fires by itself ([`crate::spell::Effect::PhoenixFire`],
+                    // `Caps::phoenix_fire`), so a kit that carries one is placed and the volley
+                    // starts. `e01C` (`A0FE`) is the census's type: a `ewsp` child with no weapon,
+                    // `aare` 1,000, `acdn` 0.09 and `pxf1` 1,250.
+                    a if self.phoenix_fires.contains_key(&type_id(a)) => kit.push(type_id(a)),
                     _ => ok = false,
                 }
             }

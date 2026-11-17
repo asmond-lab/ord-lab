@@ -407,6 +407,55 @@ pub const ARMOR_AURA_BASE: &str = "AHad";
 /// `docs/engine-external-evidence.md` `engine-external:bash`.
 pub const BASH_BASE: &str = "AHbh";
 
+/// FOUNDATION checkpoint 50: the `war3map.w3a` base of the **orb** row a script dummy carries -
+/// `AIcb`, the CASC `AbilityData.slk` comment "Orb of Corruption". Its payload rides on the
+/// carrier's own attack: `Idic` (`ABILITY_ILF_...`, the field `AbilityMetaData.slk` names "Data" at
+/// index 1, comment "damage" in Tasyen's field test) is a flat bonus to the swing, `Iarp`
+/// (`ABILITY_ILF_ARMOR_PENALTY_IARP`, wc3-ts-declarations; "Armor", int, `useSpecific` exactly
+/// `AIcb`) is the armour **penalty** the struck body takes for `adur`/`ahdu`, and `Iob5` is the
+/// attack index the effect is attached to. The orb does not stack - a new hit only refreshes the
+/// duration (Hive 340840) - and, being an orb effect, it lands only on a swing the unit was
+/// **ordered** to make, not on one its own acquisition picked (same thread). Sources:
+/// `docs/engine-external-evidence.md` `engine-external:orb-corruption`.
+pub const ORB_BASE: &str = "AIcb";
+
+/// One `AIcb` row: the swing's bonus damage and the armour penalty it leaves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrbSpec {
+    /// `Idic` - flat damage added to the swing (base row 5; every map row writes 0).
+    pub damage: f32,
+    /// `Iarp` (`ABILITY_ILF_ARMOR_PENALTY_IARP`) - the armour the struck body loses, applied as a
+    /// `-Iarp` delta for the row's duration. 0 on a row that would leave no armour term.
+    pub armor: f32,
+    /// `adur` - seconds on a non-hero body (the base row's `Dur1` 5).
+    pub duration: f32,
+    /// `ahdu` - seconds on a hero body (the base row's `HeroDur1` 5).
+    pub hero_duration: f32,
+}
+
+/// FOUNDATION checkpoint 50: the two **visibility** bases a script dummy's kit carries - `Agho`
+/// (CASC `AbilityData.slk` comment "Ghost") and `Apiv` ("Permanent Invisibility"). Neither is a
+/// `war3map.w3a` row this map defines (`Agho` is the stock code itself), so they are named here
+/// rather than read out of the map's table.
+///
+/// Their whole payload is the three boolean level fields `Gho1`/`Gho2`/`Gho3`
+/// (`AbilityMetaData.slk` `data` 1/2/3, `type` bool; `Gho1`'s `useSpecific` is exactly `Agho,Apiv`)
+/// and, on `Apiv`, the duration (`Dur1`/`HeroDur1` 2 on the base row - a fade time). The map's own
+/// `common.j` names all three: `Gho1` `ABILITY_BLF_AUTO_ACQUIRE_ATTACK_TARGETS` (:10340), `Gho2`
+/// `ABILITY_BLF_IMMUNE_TO_MORPH_EFFECTS_GHO2` (:10345), `Gho3` `ABILITY_BLF_DO_NOT_BLOCK_BUILDINGS`
+/// (:10350). The port models no visibility state (no native reads one and no body of the map ever
+/// targets a script dummy), and of the three fields the one the port *does* price is `Gho1`: whether
+/// the engine picks targets for the body on its own ([`ArmedDummy::auto_acquire`]). Sources:
+/// `docs/engine-external-evidence.md` `engine-external:ghost-rows`.
+pub const GHOST_BASE: &str = "Agho";
+
+/// `Apiv`, "Permanent Invisibility" - the second visibility base ([`GHOST_BASE`]).
+pub const PERMANENT_INVIS_BASE: &str = "Apiv";
+
+/// `Gho1` - the boolean level field `ABILITY_BLF_AUTO_ACQUIRE_ATTACK_TARGETS` (vendor/common.j
+/// :10340) both [`GHOST_BASE`] and [`PERMANENT_INVIS_BASE`] rows carry.
+pub const AUTO_ACQUIRE_FIELD: &str = "Gho1";
+
 /// One `AHbh` row: the roll's four numbers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BashSpec {
@@ -552,6 +601,12 @@ pub struct ArmedDummy {
     pub acquire: f32,
     /// `1 + Σ Isx1` (1.0 for a type with no `AIsx` row).
     pub attack_speed: f64,
+    /// FOUNDATION checkpoint 50: whether the engine's own acquisition picks a target for this body
+    /// at all - the `Gho1` boolean ([`AUTO_ACQUIRE_FIELD`]) of an [`GHOST_BASE`]/[`PERMANENT_INVIS_BASE`]
+    /// row the type carries. `true` for a type that carries no such row (the engine's own default,
+    /// the base rows' `Gho1` 1). A type whose row writes 0 stands and fights only when ordered,
+    /// which is what the map's `h04O` (`A0DA`, `Apiv` with `Gho1` 0) is.
+    pub auto_acquire: bool,
     /// The rows the type carries that the port models beside the weapon - the aura rows
     /// [`crate::spell::Effect::Aura`] reads and the stat-free/order-only rows no number comes from.
     pub abilities: Vec<i32>,
@@ -786,6 +841,9 @@ pub struct SpellLayer {
     /// FOUNDATION checkpoint 47: every `war3map.w3a` `AHbh` row by ability id
     /// (`MapData::spell_bashes`): the four numbers a swing's proc rolls.
     pub bashes: BTreeMap<i32, BashSpec>,
+    /// FOUNDATION checkpoint 50: every `war3map.w3a` `AIcb` row by ability id
+    /// (`MapData::spell_orbs`): the swing's bonus damage and the armour penalty it leaves.
+    pub orbs: BTreeMap<i32, OrbSpec>,
     /// FOUNDATION checkpoint 47: every `war3map.w3a` `Apxf` row by ability id
     /// (`MapData::spell_phoenix_fires`): the self-fired bolt's numbers.
     pub phoenix_fires: BTreeMap<i32, PhoenixFireSpec>,

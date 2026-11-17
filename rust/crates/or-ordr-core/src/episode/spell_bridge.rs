@@ -312,7 +312,7 @@ impl RoundCombat {
                 // kept on the episode's clock (`run_script_attackers`), and the first swing is due
                 // at the order's own time - it lands on the next combat tick (<= dt later), the
                 // granularity checkpoint 31 recorded for a blast's HP change.
-                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range, bash } => {
+                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range, bash, orb, ordered } => {
                     let target_sid = match target {
                         Body::Lane(index) => state.line.get(index).map(|row| row.sid).unwrap_or(0),
                         _ => 0,
@@ -332,6 +332,8 @@ impl RoundCombat {
                         dice,
                         sides,
                         bash,
+                        orb,
+                        ordered,
                     });
                 }
                 // FOUNDATION checkpoint 47: an `Apxf` row a script dummy carries - the self-fired

@@ -63,6 +63,19 @@ impl WorldHost<'_> {
                 _ => return Err(VmError::Unsupported("two bash rows on an armed dummy".to_owned())),
             }
         };
+        // FOUNDATION checkpoint 50: an `AIcb` row the dummy carries rides on the same swing - but only
+        // on a swing the unit was **ordered** to make (Hive 340840: an orb effect does not apply to
+        // a target the unit's own acquisition picked). A type that carries more than one orb row is
+        // refused rather than picking one.
+        let orb = {
+            let rows: Vec<i32> = caster.abilities.keys().copied().filter(|id| self.orbs.contains_key(id)).collect();
+            match rows.as_slice() {
+                [] => None,
+                [id] if self.caps.orb_corruption => Some(*self.orbs.get(id).expect("an orb row")),
+                [id] => return Err(VmError::Unsupported(format!("orb {} on an armed dummy", rawcode(*id)))),
+                _ => return Err(VmError::Unsupported("two orb rows on an armed dummy".to_owned())),
+            }
+        };
         self.effects.push(Effect::ScriptAttack {
             unit: u64::from(index),
             type_id: caster.type_id,
@@ -76,6 +89,8 @@ impl WorldHost<'_> {
             interval: armed.interval(),
             range: armed.range,
             bash,
+            orb,
+            ordered: true,
         });
         Ok(Value::Bool(true))
     }
@@ -167,6 +182,12 @@ impl WorldHost<'_> {
             if self.armed_ordered.contains(&(i as u32)) {
                 continue;
             }
+            // FOUNDATION checkpoint 50: the engine does not give this body a target at all when its
+            // own rows say `Gho1` 0 (`ABILITY_BLF_AUTO_ACQUIRE_ATTACK_TARGETS`) - the map's `h04O`
+            // (`A0DA`, `Apiv`). It stands where it was made and fights only when ordered.
+            if self.caps.ghost_rows && !armed.auto_acquire {
+                continue;
+            }
             // FOUNDATION checkpoint 47's bash admission, unchanged: the swing carries the row the
             // dummy holds, and two bash rows or a non-pure-stun shape keep refusing.
             let bash = {
@@ -202,6 +223,15 @@ impl WorldHost<'_> {
                 Some(life) => st.now + f64::from(life),
                 None => f64::INFINITY,
             };
+            let orb = {
+                let rows: Vec<i32> = unit.abilities.keys().copied().filter(|id| self.orbs.contains_key(id)).collect();
+                match rows.as_slice() {
+                    [] => None,
+                    [id] if self.caps.orb_corruption => Some(*self.orbs.get(id).expect("an orb row")),
+                    [id] => return Err(VmError::Unsupported(format!("orb {} on an armed dummy", rawcode(*id)))),
+                    _ => return Err(VmError::Unsupported("two orb rows on an armed dummy".to_owned())),
+                }
+            };
             self.effects.push(Effect::ScriptAttack {
                 unit: i as u64,
                 type_id: unit.type_id,
@@ -215,6 +245,10 @@ impl WorldHost<'_> {
                 interval: armed.interval(),
                 range: armed.range,
                 bash,
+                orb,
+                // The engine's own acquisition picked this target, so the orb effect does not land
+                // on the swings it starts (Hive 340840).
+                ordered: false,
             });
         }
         Ok(())
@@ -609,10 +643,18 @@ impl WorldHost<'_> {
                 if spec.initial_damage <= 0.0 || spec.radius <= 0.0 || spec.cooldown <= 0.0 {
                     return Err(VmError::Unsupported(format!("phoenix fire {} with no volley", rawcode(id))));
                 }
-                let Some(life) = unit.timed_life else {
-                    return Err(VmError::Unsupported(format!("phoenix fire {} on a dummy with no timed life", rawcode(id))));
+                let until = match unit.timed_life {
+                    Some(life) => st.now + f64::from(life),
+                    // FOUNDATION checkpoint 50: a carrier the script gives no timed life fires until
+                    // the episode's horizon - the reading checkpoint 44's `dummy_attack` and
+                    // checkpoint 39's aura carrier already take for the same shape ("a dummy with no
+                    // timed life runs to the episode's horizon"). The map's `e01C` is exactly that:
+                    // `RGo` :25932 creates it, plays its death animation and never walks it, kills it
+                    // or gives it a life, so the engine keeps it (and its volley) for the rest of the
+                    // game.
+                    None if self.caps.phoenix_no_life => f64::INFINITY,
+                    None => return Err(VmError::Unsupported(format!("phoenix fire {} on a dummy with no timed life", rawcode(id)))),
                 };
-                let until = st.now + f64::from(life);
                 if until <= st.now {
                     continue;
                 }
@@ -1613,7 +1655,12 @@ impl Host for WorldHost<'_> {
                 // map's `A0CX`, priced by the swing the port already charges.
                 let dummy_bash = !host
                     && self.caps.bash
-                    && self.bashes.get(&ability).is_some_and(|b| b.pure_stun() && b.chance > 0.0 && b.duration > 0.0);
+                    && self.bashes.get(&ability).is_some_and(|b| {
+                        let damage = b.bonus == 0.0 && b.multiplier == 0.0;
+                        // FOUNDATION checkpoint 50: a proc that carries damage is admitted too - the
+                        // swing prices `Hbh2`/`Hbh3` in `EpisodeState::run_script_attackers`.
+                        (damage || self.caps.bash_damage) && b.chance > 0.0 && (b.duration > 0.0 || self.caps.bash_damage)
+                    });
                 // FOUNDATION checkpoint 47: an `Apxf` row on a script dummy (`XMt` :33038). The
                 // row's own volley is [`Self::collect_phoenix_fires`]'s, so the write is only what
                 // the dummy holds.

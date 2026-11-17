@@ -238,6 +238,12 @@ pub struct ScriptAttacker {
     /// (`Hbh1` percent) and a proc adds `Hbh3` bonus damage, scales the swing by `1 + Hbh2` and
     /// lands a `BuffKind::Stun` for `adur`/`ahdu` on the row it hit (`engine-external:bash`).
     pub bash: Option<crate::spell::BashSpec>,
+    /// FOUNDATION checkpoint 50: the `AIcb` orb row the carrier holds, if any - its bonus damage and
+    /// the armour penalty a swing leaves on the row it hits (`engine-external:orb-corruption`).
+    pub orb: Option<crate::spell::OrbSpec>,
+    /// FOUNDATION checkpoint 50: whether the channel came from an order the script gave rather than
+    /// from the engine's own acquisition. An orb effect lands only on an ordered swing (Hive 340840).
+    pub ordered: bool,
 }
 
 /// FOUNDATION checkpoint 47: one live **self-fired volley** of an `Apxf` row a script dummy

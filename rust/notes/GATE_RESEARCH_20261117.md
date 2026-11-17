@@ -717,3 +717,82 @@ The pinned tests that moved with the truth are `spell::SAMPLED_CLEAN` (229 -> 23
 `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` (six new timer starters -
 `h02N`, `h04A`, `h04D`, `h06A`, `h088`, `h0AV` - for 131 of 236; six new buff landers, for 112 of 236;
 and `h0CB`'s 290 `KillUnit of an army body` rollbacks gone from the residual map).
+
+## 13. Checkpoint 50 (2026-11-17): the visibility booleans, the orb's armour penalty, the damage-carrying bash, and `summonphoenix`
+
+`Caps::CP50` settles five dummy-kit classes and **eleven handlers finish: 236 -> 247**. Three of the
+four `trait` family's `A04M` writers are among them, and the fourth (`h0CC`) is the fifth class.
+Nothing dropped: the 272 x 400 pin was measured in slices over every index (34 slices, `order_ok=true`
+in each, no dispatch raised an error), so `SAMPLED_CLEAN` (247) is exactly what the pin measures.
+
+### 13.1 The five answers
+
+| answer | what it is | evidence |
+|---|---|---|
+| `Caps::ghost_rows` (`MapData::spell_armed_dummies`) | the two visibility bases, `Agho` ("Ghost") and `Apiv` ("Permanent Invisibility"), are admitted as markers. The only field of them the port prices is `Gho1` (`ABILITY_BLF_AUTO_ACQUIRE_ATTACK_TARGETS`, vendor/common.j :10340; `AbilityMetaData.slk` `data` 1, `type` bool, `useSpecific` exactly `Agho,Apiv`): a row writing 0 means the engine picks no target for the body, so `ArmedDummy::auto_acquire` is false and `acquire_unordered_dummies` leaves it standing. `Gho2`/`Gho3` are morph immunity and the building-block rule, and no body of this map reads either. | the sheet + common.j + the base rows; map half: `h04O`'s `A0DA` (`Gho1` 0), `h05J`/`h085`/`h0A9`/`h086`'s bare `Agho` |
+| `Caps::bash_damage` | an `AHbh` row whose proc **carries damage** is admitted as a write and as a kit row; `EpisodeState::run_script_attackers` already prices `Hbh2` (multiplier) and `Hbh3` (flat bonus) beside the stun | `engine-external:bash` (Warsmash `generalPassives`) |
+| the base-row reading of `spell_bashes` | the four numbers resolve **base-then-row** (base `AHbh`: chance 20, multiplier 0, bonus 25, stun 2/1), because a `war3map.w3a` entry stores only its modifications | `engine-external:ability-data-rows` (Step43's rule) + CASC `AHbh` |
+| `ORDER_ONLY_BASES` + `("AHpx","summonphoenix")` | "Blood Mage - Phoenix" is an instant, no-target hero active whose whole payload is its cast (`UnitID1` `hphx`), so a unit carrying one does nothing until ordered | Hive 350361 (`summonphoenix` 852489 <-> `AHpx`), Hive 250801, Warsmash `CAbilitySummonPhoenix`; the map's 571 `Issue*Order` sites hold no `summonphoenix` |
+| `Caps::orb_corruption` + `MapData::spell_orbs` | an `AIcb` ("Orb of Corruption") row: `Idic` ("damage") added to the swing and `Iarp` (`ABILITY_ILF_ARMOR_PENALTY_IARP`) as a `-Iarp` armour delta for `adur`/`ahdu`, on an **ordered** swing only | Tasyen's 1.31.1 field test (Hive pastebin b2769ab7), wc3-ts-declarations, the base row and its item tooltip, Hive 340840 for the non-stacking and the ordered-only rule |
+
+Two more widenings came along: an `Apxf` row in a **kit** is placed (the volley is priced since
+checkpoint 47) and a carrier with **no timed life** fires to the episode's horizon
+(`Caps::phoenix_no_life`) - the reading checkpoint 44's `dummy_attack` and checkpoint 39's aura
+carrier already take.
+
+### 13.2 What it moved (`spell_cp50_report`, n=100, `Caps::CP50` next to `Caps::CP49`)
+
+| handler | body | prev -> now | what finished it |
+|---|---|---|---|
+| `h067`, `h0AF` | `vUF` :73878 | 78/78 -> **400** | `h04O`'s `Apiv` row (`Gho1` 0) |
+| `h049` | `cHo` :37738 | 66 -> **400** | `h056`'s `AHpx` (order-only) and `h05J`'s `Agho` + `A0J4` bash |
+| `h08M` | `sct` :69863 | 72 -> **400** | `h0CG`'s `AHpx` |
+| `h0CC` | `VPF` :31097 | 0 -> **400** | `h0CD`'s `AIcb` orb |
+| `h039` | `eFF` :49921 | 386 -> **400** | `h07F`'s `A051` + `A07E` bash (base chance 20) |
+| `h042`, `h0A8` | `qFF` :65379 | 378 -> **400** | `h085`/`h0A9`'s `Agho` |
+| `h05A` | `put` :65051 | 392 -> **400** | `h079`'s `A0NM` (a multiplier-only bash) |
+| `h084` | `xsF` :77555 | 0 -> **400** | `h086`'s `Agho` |
+| `h01Z` | `RGo` :25925 | 364 -> **400** | `e01C`'s `A0FE` kit and the no-timed-life reading |
+
+The whole-table short scan at n=100 is `clean_now=11 added=[h01Z, h0CC]` over the 36 the previous
+checkpoint left; the eleven above are the additions (the column is the sample's own count, so the
+first five show as depth moves there and as finishes at 400).
+
+**The 25 that remain** (`n=100`, `CP50_SHORT_ONLY=1`):
+
+| wall | handlers | count |
+|---|---|---:|
+| `purge` (the base buff `Bprg`'s movement factor) | `H096`, `H0BN`, `h02V`, `h03C`, `h04J` | 5 |
+| `blizzard` (base `targs1` `_`, no `atar` on any row) | `H08B`, `H08V`, `h01P` | 3 |
+| `stampede` (`Nst*` in no registered sheet) | `H08U`, `H0C1`, `h03G` | 3 |
+| `clusterrockets` (`Ncs*`) | `H0AM`, `h04P` | 2 |
+| `silence` (`Nsi1` 0 vs Warsmash's four unconditional disables) | `h08R` | 1 |
+| `UnitAddAbility` (`A0SL` `Nbr1`, `A086`/`A03O` `ACfl`) | `H099`, `H0C9`, `h00Q`, `h024` | 4 |
+| `SetUnitX` of a lane row | `H090`, `h021`, `h02U` | 3 |
+| a dummy whose kit is a row the port does not price | `h040` (`\0\0\0\0`), `H0CO` (`h0CP`) | 2 |
+| `IssuePointOrderLoc move` to a dummy | `h04B` | 1 |
+| `IssueTargetOrder attack` to a world unit (the stage body) | `h06H` | 1 |
+
+### 13.3 The `trait` family, re-read
+
+`h067`/`h0AF`, `h049`, `h08M` and `h0CC` were the four `A04M` writers checkpoint 49 §12.5 named as
+the family's whole remaining spell-layer work, and all four dispatch all 400 times now. What is left
+in the family is **not** the spell layer, and it was already recorded:
+
+* the engine's own group order inside `GroupEnumUnitsInRangeOfLoc` (the blast takes its targets in
+  line order), and the blast's HP change landing at the next combat tick;
+* `Hive`-scale residuals the `trait` entry of `audit.rs` lists (the buff strip, the `A04M`-scaled
+  damage formulas beside the writers, and the `UseTrait` book's own rows).
+
+So the family's spell-layer blocker list is empty; the gate itself still refuses on the residuals
+above, which is why `EXPECTED_OFF_GAPS` is unchanged. **Closing the gate is not this batch's claim.**
+
+### 13.4 Verification
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 414 passed, 0 failed, 30 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 304 passed, 0 failed (compat untouched: the new numbers are policy-only) |
+| `cargo check --workspace --locked` | finished |
+| `spell_cp50_report`, the 36 checkpoint-49 left, `CP50_N=100`, `CP50_SHORT_ONLY=1` | 36 measured, 11 finished, 25 remain |
+| `spell_cp50_pin_slice` (the 272 x 400 pin in slices) | **34 slices covering indices 0-272**: 272 handlers measured, `order_ok=true` in every slice, no assertion failure, no dispatch error. Index 36 and 37 ran as one-handler slices (they are the two machines that need ~2 minutes each) |

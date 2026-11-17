@@ -2248,3 +2248,95 @@ the ability is not on the body.
   path that moves it is `EpisodeState`'s own.
 * `KillUnit` of the **stage** body: the stage's death is the story's completion path, not a unit death.
 * The acquisition's `targs1` filter (above) and the engine's enumeration order.
+
+## Foundation checkpoint 50 (2026-11-17): the visibility booleans, the orb's armour penalty, and `summonphoenix`
+
+Three new sources, and one reading that was already registered but not applied (a `war3map.w3a` row
+stores only its modifications). Each closes a dummy-kit row the `trait` family's four `A04M` writers
+were stopping on.
+
+### engine-external:ghost-rows — `Agho` and `Apiv`
+
+* Field: `AbilityMetaData.slk` (the mirror Step43 registers,
+  `theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/AbilityMetaData.slk`) row `Gho1`:
+  `field` `Data`, `slk` `AbilityData`, `index` `-1`, `repeat` `4`, `data` `1`, `type` **`bool`**,
+  `useSpecific` **`Agho,Apiv`** (verbatim). `Gho2` (`data` 2) and `Gho3` (`data` 3) are the same
+  shape with `useSpecific` `Agho` alone.
+* Names: the map's own `vendor/common.j` :10340 `ABILITY_BLF_AUTO_ACQUIRE_ATTACK_TARGETS =
+  ConvertAbilityBooleanLevelField('Gho1')`, :10345 `..._IMMUNE_TO_MORPH_EFFECTS_GHO2`, :10350
+  `ABILITY_BLF_DO_NOT_BLOCK_BUILDINGS = ...('Gho3')`; the same three lines in the 1.31 JASS hints
+  (`scratch/cp31/common.lua` :1517-:1519, the file checkpoint 31 registers).
+* Base rows (CASC 3.0.1.24371 `AbilityData.slk`, `scratch/cp31/AbilityData.slk`): `Agho`
+  comments "Ghost", `levels` 1, `targs1` `_`, `DataA1` 1 / `DataB1` 1 / `DataC1` 0, `Dur1` 0,
+  `HeroDur1` 0; `Apiv` comments "Permanent Invisibility", `levels` 1, `targs1` `_`, `DataA1` 1,
+  `Dur1` 2, `HeroDur1` 2.
+* Map half: `h04O`'s `uabi` is `A0D9,A0DA,Avul,Aloc,A07O`; `A0DA` is an `Apiv` row writing `Gho1`
+  **0**, `adur`/`ahdu` -1, `aite` 1. `h05J`, `h085`, `h0A9`, `h086` carry the bare `Agho` code,
+  which the map's `war3map.w3a` does not define (the stock row is the base).
+* What the port does with it: `Caps::ghost_rows`. The port models no visibility state (no native
+  reads one, and no body of this map ever targets a script dummy) and `Gho2`/`Gho3` are the morph
+  immunity and the building-block rule a script dummy never meets, so the one field priced is
+  `Gho1`: whether the engine picks targets for the body on its own. `h04O`'s row says no, which is
+  exactly why its 38,000-damage weapon deals nothing on the path `vUF` (:73878) builds - the body is
+  created and never ordered. Residual: two visibility rows on one body would need the engine's own
+  precedence between two `Gho1` writes; no type of this map has that shape.
+* Independently corroborated: Hive "Permanent Invisibility" is a passive that leaves the unit
+  invisible while it does not attack, and the object editor's "Stats - Auto Acquire Attack Targets"
+  boolean is that row's first data field (the `useSpecific` column is the sheet's own statement that
+  only `Agho`/`Apiv` carry it).
+
+### engine-external:orb-corruption — `AIcb`
+
+* Fields: `AbilityMetaData.slk` rows `Idic` (`data` 1, `type` `int`, `useSpecific`
+  `AIcb,AIlb,AIpb`), `Iarp` (`data` 2, `type` `int`, `useSpecific` **`AIcb`**), `Iob5` (`data` 5,
+  `type` `int`).
+* Names: Tasyen's field test of `AbilityMetaData.slk` on 1.31.1 (Hive pastebin
+  `b2769ab71109c3634b3115937deaa34a.24187`, fetched 2026-11-17) lists `Idic` -> "damage" (int),
+  `Iarp` -> **"Armor"** (int, `useSpecific` `AIcb`), `Iob5` -> "Attack Index" (int). The JASS enum
+  `wc3-ts-declarations` (`wc3ts.github.io/wc3-ts-declarations`,
+  `abilityintegerlevelfield.html`) names the same code `ABILITY_ILF_ARMOR_PENALTY_IARP =
+  ConvertAbilityIntegerLevelField('Iarp')`.
+* Base row (CASC `AbilityData.slk`): `AIcb` comments "Orb of Corruption", `item` 1, `levels` 1,
+  `targs1` `ground,air,ward`, `Dur1` 5, `HeroDur1` 5, `DataA1` 5, `DataB1` 5, `DataE1` 2,
+  `BuffID1` `BIcb`. The stock item tooltip names `DataA1` as bonus damage and `Dur1` as the seconds
+  the armour stays down ("Attacks reduce armor"), and the buff `BIcb`'s text is "This unit was hit by
+  an Orb of Corruption; its armor is temporarily reduced".
+* Behaviour: Hive thread 340840 (Pyrogasm, 2022) - "Corruption can't have a chance associated with
+  it, it always fires. Corruption can't stack, it only refreshes the duration of the debuff.
+  Corruption (because it's an orb effect) also will not apply when the unit auto-acquires a target
+  instead of being told to attack".
+* Map half: five `AIcb` rows, every one writing `Idic` 0 and `Iarp` 20/40/60/70 with a 20 s or 200 s
+  duration (`A0ZM` 40/200 on `h0CD`, `A0IH` 70, `A0IG` 60, `A062` 40, `A061` 20).
+* What the port does with it: `Caps::orb_corruption`. A carrier's **ordered** swing adds `Idic` to
+  the swing and leaves `BuffKind::Armor { delta: -Iarp }` on the row it hit for `adur` (a lane row is
+  never a hero), refreshed rather than stacked. A swing the engine's own acquisition opened carries
+  nothing - the `ordered` flag on `Effect::ScriptAttack` is that distinction. Residual: `Iob5`
+  selects which of a unit's attacks carries the orb and is read nowhere (every carrier here has one
+  attack).
+
+### engine-external:summon-phoenix — `AHpx` as an order-only active
+
+* Row: CASC `AbilityData.slk` `AHpx`, comments "Blood Mage - Phoenix", `hero` 1, `levels` 1,
+  `targs1` `_`, `Cast1` 0 (instant, no target), `Cool1` 180, `Cost1` 175, `Area1` 200, `DataA1` 1,
+  `UnitID1` `hphx`. Its whole payload is the cast: a summoned unit.
+* Order: the Hive order-id table (thread 350361, WaterKnight's list, row
+  `0xD0209 | 852489 | summonphoenix | AHpx | summonphoenix`) names `AHpx`'s order string; a Hive
+  thread about ordering the ability (250801) says the same ("It has to be summonphoenix"). Warsmash
+  has `CAbilitySummonPhoenix` for the same ability (commit 8277a51).
+* Map half: the script's own `Issue*Order` inventory is 571 call sites over 35 order names, and
+  **none** of them is `summonphoenix` (0 occurrences of "phoenix" as an order), so no site of this
+  map can cast the row. The two dummy kits that carry it are `h056` (`Avul` + `A080`, the decoy
+  `cHo` :37775/:37804 builds) and `h0CG` (`A10P` + `Avul`, the one `sct` :69863's machine builds).
+* What the port does with it: `ORDER_ONLY_BASES` gains `("AHpx", "summonphoenix")`, so a carrying
+  dummy is placed and an order naming it is refused rather than answered `false`.
+
+### The bash numbers a `war3map.w3a` row does not write
+
+Checkpoint 47's `engine-external:bash` entry reads `Hbh1`/`Hbh2`/`Hbh3`/`adur` off the map's row.
+A `war3map.w3a` entry stores only its **modifications** (the rule Step43 registers for `A904`/`A04Q`),
+so a row that omits a field takes the base row's: CASC `AbilityData.slk` `AHbh` is `DataA1` 20
+(chance), `DataB1` 0 (multiplier), `DataC1` 25 (bonus), `Dur1` 2, `HeroDur1` 1. Over checkpoints
+47-49 the port read the omitted fields as 0, which made `A07E` (`Hbh3` 172,500, no `Hbh1`) a proc
+that never fires and `A13P` (`Hbh3` 30,000, no `Hbh1`) the same. Checkpoint 50 resolves the four
+numbers base-then-row (`crate::episode::spell_bashes`), the shape `spell_berserks` already takes for
+its `bsk*` fields.

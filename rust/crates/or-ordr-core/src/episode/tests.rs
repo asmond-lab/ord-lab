@@ -998,12 +998,12 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
         with_timers,
         [
             "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H092", "H094", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AE",
-            "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
-            "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
-            "h046", "h048", "h04A", "h04D", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06A", "h06V", "h071",
-            "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h087", "h088", "h08F", "h08I", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
-            "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CB",
-            "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
+            "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q", "h01T", "h01X",
+            "h01Y", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043", "h046",
+            "h048", "h049", "h04A", "h04D", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V",
+            "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N",
+            "h09Q", "h09R", "h09U", "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AF", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ",
+            "h0BW", "h0C2", "h0C8", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
         ]
     );
     // Dummy casts on this lane: `h02G` (`nmF` :62035) `A0F1` bloodlust on the attacker;
@@ -1049,6 +1049,11 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // 105 of the 227: the row's own `Usl1` is the stun and the port keeps it as its own kind.
     // FOUNDATION checkpoint 48 adds `h0C2`, whose machine casts a `B07I` frost armour and a `B08N`
     // bloodlust on the row once its timer's armour read is answered, for 106 of the 229.
+    // FOUNDATION checkpoint 50 adds ten: seven unnamed `A0VF`-style stuns from the dummy machines
+    // (`h039`, `h042`, `h067`, `h0A8`, `h0AF`, `h084` and `h049`, whose `B038` frost armour rides
+    // beside it), `h05A` a `B071` -33% damage-dealt fraction from its `A0NM` bash machine, `h08M` a
+    // `Bslo` 0.3 slow and `h0CC` a `B078` frost armour with a 0.5 slow - for 116 of the 247.
+    // `h01Z` lands nothing on this lane: its `e01C` only carries the self-fired volley.
     assert_eq!(
         with_buffs,
         [
@@ -1107,6 +1112,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h032", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
             ("h035", stun.clone()),
             ("h036", "B06Z:Damage { fraction: 0.3 }".to_owned()),
+            ("h039", stun.clone()),
             ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
             ("h03L", stun.clone()),
             ("h03O", stun.clone()),
@@ -1116,8 +1122,10 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h03Y", stun.clone()),
             ("h03Z", stun.clone()),
             ("h041", stun.clone()),
+            ("h042", stun.clone()),
             ("h047", stun.clone()),
             ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h049", "\0\0\0\0:Stun,B038:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04A", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.45, attack_speed: 0.0 }".to_owned()),
             ("h04C", "B064:Bloodlust { attack_speed: 0.45 }".to_owned()),
             ("h04D", "\0\0\0\0:Stun,B03E:FrostArmor { armor: 0.0 }".to_owned()),
@@ -1126,11 +1134,13 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
             ("h057", "\0\0\0\0:Stun,B03P:FrostArmor { armor: 0.0 }".to_owned()),
             ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h05A", "B071:Damage { fraction: -0.33 }".to_owned()),
             ("h05B", stun.clone()),
             ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
             ("h05F", stun.clone()),
             ("h05G", stun.clone()),
             ("h05I", "Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+            ("h067", stun.clone()),
             ("h06A", "\0\0\0\0:Stun,B07O:FrostArmor { armor: 0.0 }".to_owned()),
             ("h06U", "\0\0\0\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
             ("h06V", stun.clone()),
@@ -1139,11 +1149,11 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h076", stun.clone()),
             ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
             ("h07M", stun.clone()),
-            // FOUNDATION checkpoint 47: `h083` (`n7o` :61326) sleeps the body it names; the buff
-            // is its own `BuffKind::Sleep`, not the unnamed stun.
             ("h083", "\0\0\0\0:Sleep".to_owned()),
+            ("h084", stun.clone()),
             ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
             ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h08M", "Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
             ("h08O", stun.clone()),
             ("h09M", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
             ("h09U", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
@@ -1152,8 +1162,10 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h0A1", "\0\0\0\0:Stun,B081:FrostArmor { armor: 0.0 },B08E:Bloodlust { attack_speed: 0.0 }".to_owned()),
             ("h0A2", stun.clone()),
             ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h0A8", stun.clone()),
             ("h0AC", "B02X:Bloodlust { attack_speed: 5.0 }".to_owned()),
             ("h0AD", stun.clone()),
+            ("h0AF", stun.clone()),
             ("h0AH", "B06Y:Armor { delta: -20.0 }".to_owned()),
             ("h0AI", "B06Y:Armor { delta: -20.0 }".to_owned()),
             ("h0AV", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.45, attack_speed: 0.0 }".to_owned()),
@@ -1162,6 +1174,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h0BM", stun.clone()),
             ("h0BW", stun.clone()),
             ("h0C2", "B07I:FrostArmor { armor: 0.0 },B08N:Bloodlust { attack_speed: 2.5 }".to_owned()),
+            ("h0CC", "B078:FrostArmor { armor: 0.0 },Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("h0CD", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("h0CE", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
             ("h0CI", stun.clone()),
@@ -2053,6 +2066,8 @@ fn a_script_dummy_swings_on_the_lane_at_its_weapon_interval() {
         dice: armed.dice,
         sides: armed.sides,
                 bash: None,
+            orb: None,
+            ordered: true,
         });
     let mut combat = RoundCombat::new(&mut state);
     // One tick: the first swing is due at the order's own time.
@@ -2226,6 +2241,8 @@ fn a_bash_proc_stuns_the_row_the_script_dummy_hits() {
         dice: armed.dice,
         sides: armed.sides,
         bash: Some(BashSpec { chance: 50.0, multiplier: 0.0, bonus: 0.0, duration: 0.5, hero_duration: 0.5 }),
+            orb: None,
+            ordered: true,
     });
     let mut combat = RoundCombat::new(&mut state);
     for _ in 0..400 {
@@ -2238,6 +2255,56 @@ fn a_bash_proc_stuns_the_row_the_script_dummy_hits() {
     assert!((buff.until - buff.from - 0.5).abs() < 1e-9, "`adur` 0.5 s");
     // The swing itself is the weapon's, unchanged: no bonus damage, no multiplier.
     assert!(state.line[0].hp < hp);
+}
+
+/// FOUNDATION checkpoint 50: an `AIcb` orb row rides on the swings the script **ordered**
+/// (`RoundCombat::run_script_attackers`): its `Iarp` 40 armour penalty lands on the row it struck as
+/// a `BuffKind::Armor { delta: -40 }` for `adur` 200 s, and its `Idic` 0 adds nothing. The same row
+/// on a channel the engine's own acquisition opened lands nothing - an orb effect only applies to a
+/// swing the unit was told to make (Hive 340840).
+#[test]
+fn an_orb_row_leaves_its_armour_penalty_only_on_an_ordered_swing() {
+    use crate::spell::Body;
+    let map = MapData::global().expect("map");
+    let armed = map.armed.get(&crate::spell::type_id("h0CD")).expect("h0CD is an armed dummy").clone();
+    assert!(armed.auto_acquire, "an `AIcb` row says nothing about acquisition");
+    let orb = map.orbs.get(&crate::spell::type_id("A0ZM")).expect("the map's `AIcb` row").to_owned();
+    assert_eq!((orb.armor, orb.damage, orb.duration), (40.0, 0.0, 200.0));
+    for (ordered, lands) in [(true, true), (false, false)] {
+        let mut state = aura_state("h013");
+        state.army.units.clear();
+        lane_at(&mut state, 100.0);
+        let key = crate::spell::lane_key(0, state.line[0].sid);
+        let t0 = state.game_time;
+        state.script_attackers.push(ScriptAttacker {
+            unit: 0,
+            type_id: crate::spell::type_id("h0CD"),
+            x: crate::episode::pos_at(100.0).0,
+            y: crate::episode::pos_at(100.0).1,
+            target: Body::Lane(0),
+            target_sid: 0,
+            next: t0,
+            until: t0 + 10.0,
+            interval: armed.interval(),
+            range: armed.range,
+            dmg: armed.dmg,
+            dice: armed.dice,
+            sides: armed.sides,
+            bash: None,
+            orb: Some(orb),
+            ordered,
+        });
+        let mut combat = RoundCombat::new(&mut state);
+        combat.tick(&mut state);
+        let buffs = state.spell_buffs.get(&key).cloned().unwrap_or_default();
+        if lands {
+            let buff = buffs.values().find(|b| matches!(b.kind, crate::spell::BuffKind::Armor { .. })).expect("the armour penalty");
+            assert_eq!(buff.kind, crate::spell::BuffKind::Armor { delta: -40.0 });
+            assert!((buff.until - buff.from - 200.0).abs() < 1e-9, "`adur` 200 s");
+        } else {
+            assert!(buffs.is_empty(), "an acquired swing carries no orb effect");
+        }
+    }
 }
 
 /// FOUNDATION checkpoint 47: the **ethereal** state an `Abanish` row lands (`BuffKind::Ethereal`)
