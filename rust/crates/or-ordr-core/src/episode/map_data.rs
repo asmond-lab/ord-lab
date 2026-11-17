@@ -318,6 +318,9 @@ impl MapData {
                     roll_once: row.roll_once,
                     damage_type: row.damage_type.map(str::to_owned),
                     secondary_type: row.secondary_type.map(str::to_owned),
+                    attack: row.attack.map(str::to_owned),
+                    secondary_attack: row.secondary_attack.map(str::to_owned),
+                    flat_attack: row.flat_attack.map(str::to_owned),
                     boss_pct: row.boss_pct,
                 },
             );

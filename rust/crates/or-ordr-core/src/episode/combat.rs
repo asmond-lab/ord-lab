@@ -1052,7 +1052,7 @@ impl RoundCombat {
         let trait_track =
             parse_trait_track(&state.config.trait_effect_track).unwrap_or(TraitTrack::Verified);
         while !self.spawns.is_empty() && self.next_spawn <= t {
-            let (_raw, hp, armor, speed) = self.spawns.remove(0);
+            let (raw, hp, armor, speed) = self.spawns.remove(0);
             let boss = if self.spawn_i == 0 {
                 self.boss_raw.clone()
             } else {
@@ -1077,6 +1077,13 @@ impl RoundCombat {
                 a04m: 0,
                 a11y: Default::default(),
                 max_hp: hp,
+                // Checkpoint 59: the row's own `uhpr`/`uhrt`, charged below. The spawn is at full
+                // `hp`, so a rate that is only credited on the next tick caps at `max_hp`.
+                regen: if state.config.profile == "autonomous" {
+                    map.spell_life(&raw).map(|(_, regen)| regen).unwrap_or(0.0)
+                } else {
+                    0.0
+                },
                 sid: {
                     state.lane_sid += 1;
                     state.lane_sid
@@ -1084,6 +1091,22 @@ impl RoundCombat {
             });
             self.spawn_i += 1;
             self.next_spawn += SPAWN_TICK;
+        }
+
+        // Checkpoint 59: a lane row regenerates. The lane model had no such term at all - a row's
+        // `hp` only ever fell - so the four boss rows above healed nothing here while the engine
+        // credits their `uhpr` every frame. Charged once per tick at the row's own rate, capped at
+        // its spawn `hp`; the engine's own frame clock is the `<= dt` granularity this port records
+        // elsewhere rather than invents. `compat` leaves every rate at 0, so the frozen golden
+        // replay is bit-identical.
+        if state.config.profile == "autonomous" {
+            for row in &mut state.line {
+                if row.regen <= 0.0 {
+                    continue;
+                }
+                let cap = if row.max_hp > 0.0 { row.max_hp } else { row.hp };
+                row.hp = (row.hp + row.regen * dt).min(cap);
+            }
         }
 
         if !self.checked && t >= self.check_t {
@@ -1650,14 +1673,17 @@ impl RoundCombat {
                             }
                             // The rider's own call site is `CPF` `:8190`:
                             // `aVo(caster, GetEnumUnit(), LoadReal(...), 1., 1.,
-                            // ATTACK_TYPE_NORMAL, DAMAGE_TYPE_UNIVERSAL)` - a NORMAL attack typed
-                            // UNIVERSAL, so the attack x defence row applies and armour does not.
+                            // ATTACK_TYPE_NORMAL, DAMAGE_TYPE_UNIVERSAL)` - typed UNIVERSAL, so
+                            // the attack x defence row applies and armour does not. Checkpoint 59:
+                            // the JASS constant is the object editor's `spells` column
+                            // (`AttackKind::from_jass`, `engine-external:ability-damage-type`),
+                            // not the melee `normal` row this site used to take.
                             let raw = row
                                 .boss_raw
                                 .clone()
                                 .unwrap_or_else(|| map.round_unit(self.r).unwrap_or_default());
                             let typed = map.type_multiplier_kind(
-                                Some(crate::misc::AttackKind::Normal),
+                                crate::misc::AttackKind::from_jass("ATTACK_TYPE_NORMAL"),
                                 &raw,
                             );
                             *hits.entry(index).or_insert(0.0) += proc_amount_typed(
@@ -1709,6 +1735,30 @@ impl RoundCombat {
                     if state.rng.random() < skill.chance {
                         state.procs += 1;
                         let count = state.line.len();
+                        // Checkpoint 59: the attack-type x defence-type factor of every body this
+                        // proc can land on, read once per proc (the indices are stable until the
+                        // hits loop below removes a dead row). `compat` leaves every factor at
+                        // 1.0, so its arithmetic is the frozen one bit for bit.
+                        let factors = |kind: Option<&str>| -> Vec<f64> {
+                            (0..count)
+                                .map(|index| {
+                                    if !armed {
+                                        return 1.0;
+                                    }
+                                    let raw = match &state.line[index].boss_raw {
+                                        Some(boss) => boss.clone(),
+                                        None => map.round_unit(r).unwrap_or_default(),
+                                    };
+                                    map.type_multiplier_kind(
+                                        kind.and_then(crate::misc::AttackKind::from_jass),
+                                        &raw,
+                                    )
+                                })
+                                .collect()
+                        };
+                        let primaries = factors(skill.attack.as_deref());
+                        let secondaries = factors(skill.secondary_attack.as_deref());
+                        let flats = factors(skill.flat_attack.as_deref());
                         if skill.radius != 0.0 && skill.roll_once {
                             let point = pos_at(state.line[target].position);
                             let inside: Vec<usize> = (0..count)
@@ -1722,12 +1772,34 @@ impl RoundCombat {
                                 .collect();
                             let factor = rolled_factor(skill.lo, skill.hi, &mut state.shared);
                             for (index, armor) in inside.iter().zip(armors) {
-                                *hits.entry(*index).or_insert(0.0) += proc_amount_with(
-                                    skill.damage * factor + skill.flat,
-                                    armor,
-                                    skill.damage_type.as_deref(),
-                                    proc_k,
-                                );
+                                // `h05C`'s unscaled 250,000 point hit is its own call site
+                                // (`:76935`, ATTACK_TYPE_NORMAL) beside the 850,000 CHAOS hit, so
+                                // it takes its own factor. `compat` keeps the oracle's single sum,
+                                // which is the same number when every factor is 1.0.
+                                let amount = if armed && skill.flat != 0.0 {
+                                    proc_amount_typed(
+                                        skill.damage * factor,
+                                        armor,
+                                        skill.damage_type.as_deref(),
+                                        proc_k,
+                                        primaries[*index],
+                                    ) + proc_amount_typed(
+                                        skill.flat,
+                                        armor,
+                                        skill.damage_type.as_deref(),
+                                        proc_k,
+                                        flats[*index],
+                                    )
+                                } else {
+                                    proc_amount_typed(
+                                        skill.damage * factor + skill.flat,
+                                        armor,
+                                        skill.damage_type.as_deref(),
+                                        proc_k,
+                                        primaries[*index],
+                                    )
+                                };
+                                *hits.entry(*index).or_insert(0.0) += amount;
                             }
                         } else if skill.radius != 0.0 {
                             let point = pos_at(state.line[target].position);
@@ -1736,43 +1808,56 @@ impl RoundCombat {
                                     continue;
                                 }
                                 if skill.secondary == 0.0 {
-                                    *hits.entry(index).or_insert(0.0) +=
-                                        proc_combat_damage(&skill, row.armor, &mut state.shared, proc_k);
+                                    *hits.entry(index).or_insert(0.0) += proc_combat_damage_typed(
+                                        &skill,
+                                        row.armor,
+                                        &mut state.shared,
+                                        proc_k,
+                                        primaries[index],
+                                    );
                                 } else if index == target {
-                                    *hits.entry(index).or_insert(0.0) +=
-                                        proc_combat_damage(&skill, row.armor, &mut state.shared, proc_k)
-                                            + proc_amount_with(
-                                                skill.secondary,
-                                                row.armor,
-                                                skill.secondary_type.as_deref(),
-                                                proc_k,
-                                            );
-                                } else {
-                                    *hits.entry(index).or_insert(0.0) += proc_amount_with(
+                                    *hits.entry(index).or_insert(0.0) += proc_combat_damage_typed(
+                                        &skill,
+                                        row.armor,
+                                        &mut state.shared,
+                                        proc_k,
+                                        primaries[index],
+                                    ) + proc_amount_typed(
                                         skill.secondary,
                                         row.armor,
                                         skill.secondary_type.as_deref(),
                                         proc_k,
+                                        secondaries[index],
+                                    );
+                                } else {
+                                    *hits.entry(index).or_insert(0.0) += proc_amount_typed(
+                                        skill.secondary,
+                                        row.armor,
+                                        skill.secondary_type.as_deref(),
+                                        proc_k,
+                                        secondaries[index],
                                     );
                                 }
                             }
                         } else {
-                            *hits.entry(target).or_insert(0.0) += proc_combat_damage(
+                            *hits.entry(target).or_insert(0.0) += proc_combat_damage_typed(
                                 &skill,
                                 state.line[target].armor,
                                 &mut state.shared,
                                 proc_k,
+                                primaries[target],
                             );
                         }
                         // `Vqt` `:31653` pays `UNIT_STATE_LIFE * .01 * 2.5` when the target carries one
                         // of the boss-tier abilities. Read the boss row's current health here, before
-                        // this round's damage lands, and add the fraction as UNIVERSAL damage.
+                        // this round's damage lands, and add the fraction as UNIVERSAL damage. Its own
+                        // call site is `:31656`, ATTACK_TYPE_CHAOS, so it takes that factor.
                         if skill.boss_pct > 0.0 {
                             if let Some(boss) = boss_index {
                                 let current = state.line[boss].hp;
                                 if current > 0.0 {
                                     *hits.entry(boss).or_insert(0.0) +=
-                                        current * skill.boss_pct;
+                                        current * skill.boss_pct * flats[boss];
                                 }
                             }
                         }
@@ -2125,6 +2210,7 @@ pub(crate) fn boss_reward(boss: &str) -> Option<(i64, i64, Option<&'static str>)
     }
 }
 
+#[cfg(test)]
 pub(crate) fn proc_amount(amount: f64, armor: f64, damage_type: Option<&str>) -> f64 {
     proc_amount_with(
         amount,
@@ -2141,6 +2227,10 @@ pub(crate) fn proc_amount(amount: f64, armor: f64, damage_type: Option<&str>) ->
 /// it too (FOUNDATION 2026-11-17): the engine's armour reduction is one rule whatever deals the
 /// damage, so the stock 0.06 here was the port's own reading, not the map's. `compat` keeps the
 /// stock constant to stay bit-identical to the frozen oracle.
+/// The 1.0-factor form, kept for the tests that pin the armour switch on its own; the lane's own
+/// procs now go through [`proc_amount_typed`] with their row's attack-type factor, which is 1.0
+/// under `compat` and so the same number here.
+#[cfg(test)]
 pub(crate) fn proc_amount_with(
     amount: f64,
     armor: f64,
@@ -2183,12 +2273,29 @@ pub(crate) fn proc_combat_damage(
     shared: &mut SharedOi,
     k: f64,
 ) -> f64 {
+    proc_combat_damage_typed(skill, armor, shared, k, 1.0)
+}
+
+/// [`proc_combat_damage`] with the target body's attack-type x defence-type factor.
+///
+/// Checkpoint 59: a proc row's own call site names its `ATTACK_TYPE_*` (`SKILL_ROWS`), and the
+/// engine multiplies by that attack type's row against the target's defence type before deciding
+/// whether armour reduces. The factor belongs to the **body** the hit lands on, so the lane's AoE
+/// procs read it per row; `1.0` is the compat reading (no type, no table).
+pub(crate) fn proc_combat_damage_typed(
+    skill: &ProcSkill,
+    armor: f64,
+    shared: &mut SharedOi,
+    k: f64,
+    type_factor: f64,
+) -> f64 {
     let factor = rolled_factor(skill.lo, skill.hi, shared);
-    proc_amount_with(
+    proc_amount_typed(
         skill.damage * factor,
         armor,
         skill.damage_type.as_deref(),
         k,
+        type_factor,
     )
 }
 

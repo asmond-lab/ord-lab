@@ -32,6 +32,7 @@ fn seed_lane(env: &mut EpisodeEnv, count: usize, hp: f64) {
             a04m: 0,
             a11y: Default::default(),
             max_hp: 0.0,
+            regen: 0.0,
             sid: 0,
         });
     }
@@ -153,6 +154,7 @@ fn rows_outside_the_radius_survive() {
             a04m: 0,
             a11y: Default::default(),
             max_hp: 0.0,
+            regen: 0.0,
             sid: 0,
         });
     }

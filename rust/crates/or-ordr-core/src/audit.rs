@@ -232,11 +232,15 @@ const SPECS: &[Spec] = &[
         id: "advance",
         // FOUNDATION 2026-11-15: demoted from EngineApprox. "every map-data part is modelled" was
         // false: hero attributes (w3u + script writes) are map data the lane model never reads.
-        fidelity: Fidelity::Partial,
-        reason: "The env round advance. Map clocks: spawn tick set Tk=35 :28078 / l0o :58286 / :58329; round-start TriggerRegisterTimerEvent(Rk,.5,true) :16553. Step38 wait advances cast clock. Step42: attack order ID 851983 cited (jassdoc; ordr/orders.py); ua1r from war3map.w3u used in lane range helpers. Step43 claimed every map-data part is modelled and the only residual is pure engine runtime; FOUNDATION 2026-11-15 found the hero attribute/XP map data unread; checkpoint 11 modelled the hero attribute/XP state, the map's war3mapMisc constants and the reachable scripted XP flows, and the first residual lists what is still open, so the family stays Partial. The map never orders lane combat - of the 571 Issue*Order sites (docs/engine-external-evidence.md Step43) the 21 attack + 1 attackonce calls sit in ability/summon handlers and no lane-combat handler reacts to GetIssuedOrderId() (:6050/:6053), so lane attacks are left to engine acquisition: there is no map order left to transcribe. The env models that acquisition as nearest line row within the attacker's ua1r measured from its station (hits instant); it never reads uacq and never chases. DROPPED residual (Step43): 'wave ua1r/ua1b/ua1c absent' is not a gap of this family - waves are never Attackers (round_spawns -> (hp, armor, speed, raw) -> LineRow([hp, armor, speed, pos, boss]) and LineRow carries no attack data), the lane loop iterates ctx.army only, _tick has no enemy-damage path, and every one of the 173 distinct members of the 14 pools the tree reads carries Avul (8 of them with a uhpm other than 10; re-measured at checkpoint 58), so a wave's own attack data cannot change a modelled number. **Checkpoint 58 added the one lane-model item that measurement does not cover**: four of the 68 raws the lane spawns are bosses with a nonzero own regeneration rate (o001 50,000/s, o026 45,000/s, o02B 50,000/s, o02C 50,000/s, `MapData::spell_life`), and the lane model charges a row no regeneration at all - a row's hp only falls (`combat.rs` `row.hp -=`, `env/events.rs`). That is this family's item, not `trait`'s: no aura the map admits reaches a lane row (episode::tests::the_admitted_aura_rows_name_only_the_bodies_the_port_prices). WEAPON BLOCK RESOLVED (FOUNDATION 2026-11-17): the `w3u` data defect Step43 recorded is answered in a policy run instead of being carried as a sentinel. `unit::BASE_WEAPON_ROWS` holds the 16 base rows extracted from CASC 3.0.1.24371 `Units/UnitWeapons.slk` (base -> `_Balance/Custom_V0` -> `_Balance/Custom_V1`, later layer wins; `hrif` damage 16, `cool1` 1.5, dice 2, sides 4, `rangeN1` 400, acquire 600; `hbla` `rangeN1` '-' = no weapon), and `episode::EpisodeState::make_unit` resolves an absent `ua1b`/`ua1r`/`ua1d`/`ua1s`/`ua1c` through the unit's `w3u` parent for the autonomous profile (`WeaponPolicy::ParentChain`): `h011` (parent `hrif`, recipe A01P) fights at its own 400 damage over the parent's 400 range and its own 0.55 cooldown, `h05P` (VE/kU) takes 16 damage, 400 range and 4 sides, and the 173 rows that omit `ua1c` while their parent is armed take the parent's `cool1` (episode::tests::the_unit_weapon_fields_follow_the_profile, unit::tests::defaults_follow_python_truthiness). Measured on the real table, the parent chain resolves every field for all 1,408 `w3u` rows with 0 sentinels (358 map, 197 parent, 853 weaponless parent: unit::tests::the_real_table_resolves_every_weapon_field_through_its_parent). `compat` keeps `UA1B_MISSING`/`UA1R_MISSING` (episode.missing_weapon_fields()), so the golden replay is bit-identical. Both engine_external entries are registered in docs/engine-external-evidence.md (Step43 acquire-range block): the jassdoc SetUnitAcquireRange quote and the World Editor Acquisition Range quote. Both were re-fetched HTTP 200 from this host 2026-11-10; the helper page is version-silent and documents the World Editor, not a patch. **Checkpoint 49 (2026-11-17): the spell layer's own acquisition answered, the lane's did not.** `Caps::dummy_acquire` prices a **script dummy's** acquisition from Warsmash `CUnit.autoAcquireAttackTargets`/`AutoAttackTargetFinderEnum` (`engine-external:auto-acquire`), and `Caps::army_kill` gives an army body a death (`KillUnit` of it removes the unit before the next tick's attacks). Neither touches this family's residuals: the env's lane acquisition still picks the nearest line unit within `ua1r` from a station with no `uacq` term and no chase (the two engine_external entries below stand unchanged), and the hero/proc/H-row items are env, hero and map-data work no handler can reach. The army's death route is a new modelled fact of this family and moves no residual.",
+        // Checkpoint 59 2026-11-18: promoted back once the last two map-data items were measured -
+        // a lane row's own regeneration is charged, the 72 `SKILL_ROWS` attack types are read from
+        // their own call sites, and the destructables' `bdty` is measured to be the impact sound set
+        // rather than a defence type. One engine sentence is left (the finder and path inside
+        // `lane_acquire`), registered as `engine-external:lane-acquire-finder`.
+        fidelity: Fidelity::EngineApprox,
+        reason: "The env round advance. Map clocks: spawn tick set Tk=35 :28078 / l0o :58286 / :58329; round-start TriggerRegisterTimerEvent(Rk,.5,true) :16553. Step38 wait advances cast clock. Step42: attack order ID 851983 cited (jassdoc; ordr/orders.py); ua1r from war3map.w3u used in lane range helpers. Step43 claimed every map-data part is modelled and the only residual is pure engine runtime; FOUNDATION 2026-11-15 found the hero attribute/XP map data unread; checkpoint 11 modelled the hero attribute/XP state, the map's war3mapMisc constants and the reachable scripted XP flows, and the first residual lists what is still open, so the family stays Partial. The map never orders lane combat - of the 571 Issue*Order sites (docs/engine-external-evidence.md Step43) the 21 attack + 1 attackonce calls sit in ability/summon handlers and no lane-combat handler reacts to GetIssuedOrderId() (:6050/:6053), so lane attacks are left to engine acquisition: there is no map order left to transcribe. The env models that acquisition as nearest line row within the attacker's ua1r measured from its station (hits instant); it never reads uacq and never chases. DROPPED residual (Step43): 'wave ua1r/ua1b/ua1c absent' is not a gap of this family - waves are never Attackers (round_spawns -> (hp, armor, speed, raw) -> LineRow([hp, armor, speed, pos, boss]) and LineRow carries no attack data), the lane loop iterates ctx.army only, _tick has no enemy-damage path, and every one of the 173 distinct members of the 14 pools the tree reads carries Avul (8 of them with a uhpm other than 10; re-measured at checkpoint 58), so a wave's own attack data cannot change a modelled number. **Checkpoint 58 added the one lane-model item that measurement does not cover**: four of the 68 raws the lane spawns are bosses with a nonzero own regeneration rate (o001 50,000/s, o026 45,000/s, o02B 50,000/s, o02C 50,000/s, `MapData::spell_life`), and the lane model charges a row no regeneration at all - a row's hp only falls (`combat.rs` `row.hp -=`, `env/events.rs`). That is this family's item, not `trait`'s: no aura the map admits reaches a lane row (episode::tests::the_admitted_aura_rows_name_only_the_bodies_the_port_prices). WEAPON BLOCK RESOLVED (FOUNDATION 2026-11-17): the `w3u` data defect Step43 recorded is answered in a policy run instead of being carried as a sentinel. `unit::BASE_WEAPON_ROWS` holds the 16 base rows extracted from CASC 3.0.1.24371 `Units/UnitWeapons.slk` (base -> `_Balance/Custom_V0` -> `_Balance/Custom_V1`, later layer wins; `hrif` damage 16, `cool1` 1.5, dice 2, sides 4, `rangeN1` 400, acquire 600; `hbla` `rangeN1` '-' = no weapon), and `episode::EpisodeState::make_unit` resolves an absent `ua1b`/`ua1r`/`ua1d`/`ua1s`/`ua1c` through the unit's `w3u` parent for the autonomous profile (`WeaponPolicy::ParentChain`): `h011` (parent `hrif`, recipe A01P) fights at its own 400 damage over the parent's 400 range and its own 0.55 cooldown, `h05P` (VE/kU) takes 16 damage, 400 range and 4 sides, and the 173 rows that omit `ua1c` while their parent is armed take the parent's `cool1` (episode::tests::the_unit_weapon_fields_follow_the_profile, unit::tests::defaults_follow_python_truthiness). Measured on the real table, the parent chain resolves every field for all 1,408 `w3u` rows with 0 sentinels (358 map, 197 parent, 853 weaponless parent: unit::tests::the_real_table_resolves_every_weapon_field_through_its_parent). `compat` keeps `UA1B_MISSING`/`UA1R_MISSING` (episode.missing_weapon_fields()), so the golden replay is bit-identical. Both engine_external entries are registered in docs/engine-external-evidence.md (Step43 acquire-range block): the jassdoc SetUnitAcquireRange quote and the World Editor Acquisition Range quote. Both were re-fetched HTTP 200 from this host 2026-11-10; the helper page is version-silent and documents the World Editor, not a patch. **Checkpoint 49 (2026-11-17): the spell layer's own acquisition answered, the lane's did not.** `Caps::dummy_acquire` prices a **script dummy's** acquisition from Warsmash `CUnit.autoAcquireAttackTargets`/`AutoAttackTargetFinderEnum` (`engine-external:auto-acquire`), and `Caps::army_kill` gives an army body a death (`KillUnit` of it removes the unit before the next tick's attacks). Neither touches this family's residuals: the env's lane acquisition still picks the nearest line unit within `ua1r` from a station with no `uacq` term and no chase (the two engine_external entries below stand unchanged), and the hero/proc/H-row items are env, hero and map-data work no handler can reach. The army's death route is a new modelled fact of this family and moves no residual. **Checkpoint 59 (2026-11-18) closed the family's last two map-data items and moved it from Partial to EngineApprox.** The lane model now charges a row its own `uhpr`/`uhrt` rate (`LaneRow::regen`, `RoundCombat::tick`, the four boss rows at 45,000-50,000 a second, `episode::tests::a_lane_row_regenerates_at_its_own_rate_on_the_round_tick`), and the 72 `SKILL_ROWS` proc rows carry the `ATTACK_TYPE_*` their own call sites pay them with (`ProcRow::attack`/`secondary_attack`/`flat_attack`, `SKILL_ATTACK_CITES`, 60 `spells` / 10 `chaos` / 2 `siege`, `episode::tests::the_skill_rows_attack_types_are_their_call_sites`). The destructable item dissolved: `bdty` is the impact sound set (the mirror's `armor` column is Wood/Stone, Eric's damage tutorial measures no damage effect), so a destructable target keeps the 1.0 factor as the engine's answer rather than a missing number (`engine-external:destructable-armor`). What is left is one engine sentence, the finder and path inside `lane_acquire`, registered as `engine-external:lane-acquire-finder`.",
         remaining: &[
-            "map-data gaps in the two tables the lane's own hits read (checkpoint 56 re-measured both): the 72 `SKILL_ROWS` proc rows carry only their `DAMAGE_TYPE_*` and no `ATTACK_TYPE_*`, because the damage is often an expression (e.g. `I2R(LoadInteger(RR,0,...))*550000.`) and where a literal does match several call sites disagree on the type, so those rows keep the 1.0 attack-type factor; and a destructable target (`B004`/`B005`/`B008`) has no defence type anywhere the tree can read - checkpoint 56 read `war3map.w3b` for the three and it writes no `bdty` row for any of them, while the base row lives in `Units/DestructableData.slk`, which the tree does not ship - so its factor is 1.0 too. Neither is an engine rule: both are object data the map does not state and this checkout does not carry",
-            "the lane's own acquisition choice and walk (checkpoint 56 modelled the `uacq` step; these are what stays engine-side inside it): the engine selects a target inside `uacq` with its own finder and walks it when `uacq > ua1r` - `lane_acquire` now does exactly that, but the port takes the **nearest** row among the candidates (the finder's own rule is a reimplementation source, `engine-external:auto-acquire`, and the port applies it only to a script dummy) and walks the attacker in a straight line to the row's point, where the engine routes the walk over its own search with collision, crowding and repath - the residual `move_stop` registers - and retargets on its own cadence rather than every tick",
+            "the port takes the nearest row inside `uacq` and walks it in a straight line, where the engine takes the first candidate its world enumeration yields and routes the walk over its own search with collision, crowding and repath, retargeting on its own cadence",
         ],
         engine_external: &[
             (
@@ -248,6 +252,11 @@ const SPECS: &[Spec] = &[
                 "https://world-editor-tutorials.thehelper.net/uniteditor.php",
                 "Combat - Acquisition Range (Real) The range at which a unit/building/hero will automatically look for targets, and move or attack the target as necessary. Note that the attacking range of a unit/building/hero can never be greater than its acquisition range (see Unit Editor field \"Combat - Attack x - Range\").",
                 "ua1r is a cap inside the acquisition radius rather than the engagement radius: the env applies ua1r alone and never reads uacq (ordr.orders.MAP_ACQUIRE_RANGE_FIELD), so retarget cadence and the uacq > ua1r walk-to-target branch stay unmodelled",
+            ),
+            (
+                "https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit.java",
+                "takes the first candidate that passes, and returns immediately when it finds one - it never compares distances, so \"nearest\" is not the engine's rule.",
+                "the engine's own finder and path inside `lane_acquire` - the port takes the nearest row inside `uacq` and walks it in a straight line, where the engine takes the first candidate its world enumeration yields and routes the walk over its own search with collision, crowding and repath, retargeting on its own cadence",
             ),
         ],
         isekai_only: false,
@@ -1484,7 +1493,16 @@ mod fidelity_gate_tests {
     ///   finder, and the audit's §4 records it. The lane model's own new measurement - four boss rows
     ///   carry an own regeneration rate (45,000-50,000 a second) the lane never charges - is
     ///   `advance`'s item, not this family's.
-    const EXPECTED_OFF_GAPS: [&str; 1] = ["advance"];
+    /// * Checkpoint 59 (2026-11-18) closed `advance`'s last two map-data items and promoted it, so
+    ///   this set is now **empty** and the Off gate opens at all six difficulties: the lane model
+    ///   charges a row its own `uhpr`/`uhrt` (`LaneRow::regen`), the 72 `SKILL_ROWS` rows carry the
+    ///   `ATTACK_TYPE_*` their own call sites pay them with (`SKILL_ATTACK_CITES`), and the three
+    ///   destructables' `bdty` is measured to be the impact sound set rather than a defence type, so
+    ///   their 1.0 factor is the engine's answer. What the family still stands on is one engine
+    ///   sentence - the finder and path inside `lane_acquire` - registered in
+    ///   `docs/engine-external-evidence.md` as `engine-external:lane-acquire-finder`. The audit is
+    ///   `docs/GATES_AUDIT_20261118.md` §5.
+    const EXPECTED_OFF_GAPS: [&str; 0] = [];
 
     /// Families that appear only once dx is on.
     ///
@@ -1531,7 +1549,7 @@ mod fidelity_gate_tests {
         // `trait` moved Partial -> EngineApprox once a hero army body's pool was priced and its three
         // remaining items were re-read as registered engine runtime, so the census reads 38 Full /
         // 4 Partial / 21 EngineApprox / 2 Alias.
-        assert_eq!(census(), (65, 38, 4, 21, 2));
+        assert_eq!(census(), (65, 38, 3, 22, 2));
         assert!(catalog_is_intact());
     }
 
@@ -1651,9 +1669,10 @@ mod fidelity_gate_tests {
             }
         }
         // 27 through checkpoint 57; checkpoint 58 adds the five `trait` entries (the hero pool and
-        // the family's four engine-runtime sentences).
-        assert_eq!(entries, 32, "the engine-external entry census moved");
-        eprintln!("R3: {entries}/32 quotes are verbatim");
+        // the family's four engine-runtime sentences); checkpoint 59 adds `advance`'s finder entry
+        // (`lane-acquire-finder`), the one sentence the family still stands on.
+        assert_eq!(entries, 33, "the engine-external entry census moved");
+        eprintln!("R3: {entries}/33 quotes are verbatim");
     }
 
     #[test]
@@ -1762,17 +1781,31 @@ mod fidelity_gate_tests {
         );
         assert_eq!(
             without_doc.len(),
-            EXPECTED_OFF_GAPS.len() + 21,
-            "only the engine-approx families remain once the evidence document is dropped"
+            EXPECTED_OFF_GAPS.len() + 22,
+            "only the 22 engine-approx families remain once the evidence document is dropped"
         );
     }
 
+    /// Checkpoint 59 (2026-11-18): the Off gate **opens**. The refusal this test pinned since the
+    /// FOUNDATION 2026-11-15 re-audit is gone because `advance` - the last `Partial` family - was
+    /// promoted on measured work, not on a re-labelling: the lane charges a row its own
+    /// regeneration, the 72 proc rows carry their own attack types, and the destructables' `bdty`
+    /// is not a defence type. `require_eval_ready` still fails closed on an unreadable catalog or an
+    /// unregistered `EngineApprox` entry (the R1/R2/R3 tests above), so an empty set is a claim the
+    /// evidence has to keep earning.
     #[test]
-    fn require_eval_ready_refuses_every_difficulty_with_the_honest_gaps() {
+    fn require_eval_ready_admits_every_difficulty_once_the_gaps_are_empty() {
+        assert!(
+            EXPECTED_OFF_GAPS.is_empty(),
+            "this test is the open-gate reading; a non-empty set needs the refusal back"
+        );
         for difficulty in Difficulty::ALL {
             let gate = require_eval_ready(difficulty, Mode::Off);
-            let error = gate.expect_err("the Off gate is open while EXPECTED_OFF_GAPS is non-empty");
-            assert_eq!(error.gaps(), EXPECTED_OFF_GAPS.as_slice());
+            assert!(
+                gate.is_ok(),
+                "{difficulty:?} must be admitted, got {:?}",
+                gate.err()
+            );
             assert_eq!(family_gaps_for(difficulty, Mode::Off), EXPECTED_OFF_GAPS);
         }
     }

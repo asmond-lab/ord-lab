@@ -3361,3 +3361,117 @@ The gate record is `docs/GATES_AUDIT_20261118.md` §3.4; the notes are `rust/not
   and `Hab1` `ABILITY_RLF_MANA_REGENERATION_INCREASE`, while the map's own tooltip reads `Uau2` 2.0 as
   a flat +2 - the two readings differ and no registered source states the formula the engine applies,
   so the port follows the field name, which is the only registered statement of the shape".
+
+## Checkpoint 59 (2026-11-18): the `advance` family's three residuals - a lane row's own regeneration, 72 attack types, and a destructable's armour
+
+This checkpoint closes the last gate family. The three residuals ended in three different piles:
+the lane model's missing regeneration was a real **A** and is implemented, the 72 `SKILL_ROWS`
+attack types were an **A** whose data was there all along (they are now read per row and
+implemented), and the destructables' `bdty` turns out not to be a defence type at all (**C**, with
+a premise that was wrong). What is left is the engine's own finder inside `lane_acquire`, registered
+below. The gate record is `docs/GATES_AUDIT_20261118.md` §5; the notes are
+`rust/notes/GATE_59_20261118.md`.
+
+### engine-external:lane-row-regen - a lane row's own rate, and the condition it names
+
+* Source: the World Editor reference this tree already registers for acquisition range,
+  `https://world-editor-tutorials.thehelper.net/tutorials/uniteditor/` (fetched 2026-11-18 KST,
+  HTTP 200 after the bare `uniteditor.php` path's 301), verbatim: "Stats - Hit Points Regeneration
+  Rate (Real) Defines the number of hit points the unit/building/hero will regenerate per second.
+  Stats - Hit Points Regeneration Type (Regeneration Type) Defines under what conditions the
+  unit/building/hero will regenerate hit points."
+* Map half: `war3map.w3u` `uhpr`/`uhrt` through `MapData::spell_life` (the same read FOUNDATION
+  checkpoint 16 built against CASC `Units/UnitBalance.slk` `regenHP`/`regenType`). Of the 68 raws the
+  lane spawns, exactly four carry a nonzero rate and all four are bosses: `o001` 50,000 a second on
+  12,297,000, `o026` 45,000 on 13,582,115, `o02B` 50,000 on 13,595,000, `o02C` 50,000 on 12,750,000
+  (`tests/diagnostic/diag_lane_row_terms.rs`). The map's line upgrades add a hit-point percentage
+  (`rhpo`), which scales the pool and not the rate.
+* What the port does: `LaneRow::regen` carries the rate from the spawn (`MapData::spell_life`, and
+  `buy_mission` reads the same row for a 미션 boss), `RoundCombat::tick` credits `regen * dt` once per
+  tick capped at the spawn pool, and the `autonomous` profile is the only one that fills it - `compat`
+  keeps 0 on every row, so the frozen golden replay is bit-identical. Pinned by
+  `episode::tests::a_lane_row_regenerates_at_its_own_rate_on_the_round_tick` (the four rows, the
+  per-tick credit, the cap) and `episode::tests::the_compat_profile_charges_no_lane_regeneration`.
+* Residual it documents: none. The rate is map data and the rule is the field's own sentence; what
+  the port records rather than invents is the tick granularity it charges on (`<= dt`, the same
+  reading the `A11Y` blast and a wave's clock already carry).
+
+### engine-external:skill-attack-types - the 72 proc rows read their own `ATTACK_TYPE_*`
+
+* Sources, both registered before this batch and neither re-fetched for it:
+  - Blizzard's common.j, `ATTACK_TYPE_NORMAL` is `ConvertAttackType(0)` and the object editor calls
+    that column **Spells**: the `engine-external:ability-damage-type` block above quotes
+    "Spell-damage is `ATTACK_TYPE_NORMAL`." and Hive thread 279673's "JASS value
+    `ATTACK_TYPE_NORMAL`" for the Spells row, and the same block records that
+    `ATTACK_TYPE_MELEE` is the object editor's `normal`.
+  - The map's own script, `war3map-recovered.j`: `aVo(unit, target, amount, lo, hi, attack, damage)`
+    at :4479 and `IHo(unit, delay, radius, loc, amount, lo, hi, attack, damage)` at :5325, whose
+    bodies forward the attack type to `UnitDamageTarget`/`UnitDamagePointLoc` unchanged.
+* What the audit found, one row at a time: the extractor that built `SKILL_ROWS`
+  (`ordr/skills_extract.py`, git 7900ee7) read the **damage** argument and never the attack-type
+  argument, so the gate carried "the 72 rows carry no `ATTACK_TYPE_*`" for three checkpoints. The two
+  arguments sit side by side at every site, and a row whose amount is an expression still names its
+  attack type as a literal beside it. Measured across all 72 rows: **60 pay `ATTACK_TYPE_NORMAL`**
+  (the Spells column), **10 pay `ATTACK_TYPE_CHAOS`** (`H09D`, `H0BL`, `H0BO`, `h028`, `h031`,
+  `h03M`, `h04A`, `h05C`, `h05W`, `h06X`), **2 pay `ATTACK_TYPE_SIEGE`** (`h02K`'s primary and
+  `h01Q`'s AoE action damage). Where several sites pay the same amount they agree on the type; the
+  eight rows whose number is the map author's tooltip rather than a script literal (`H090`, `H096`,
+  `H09H`, `H0B4`, `h04A`, `h04G`, `h04Q`, `h0CJ`) are cited at the site that pays the same effect,
+  tied by the row's own amount, radius and chance. `h01Y`'s primary is the stored roll
+  `I2R(LoadInteger(RR,0,as*$1f4+2))` at `qZo` :66042, which is why no literal of its amount exists;
+  `h0CK` pays 177777 `ATTACK_TYPE_NORMAL` at `Vqt` :31648 with its 2.5 %-of-life boss extra in
+  `ATTACK_TYPE_CHAOS` at :31656.
+* What the port does: `ProcRow::attack` / `secondary_attack` / `flat_attack` carry each row's
+  constant, `MapData::type_multiplier_kind` turns it into the map's attack x defence column per body
+  the proc lands on, and `proc_amount_typed`/`proc_combat_damage_typed` apply it - `autonomous`
+  only, so `compat` keeps the 1.0 factor and the frozen replay. The constant is a **JASS** attack
+  type, so `ATTACK_TYPE_NORMAL` is the `spells` column: the A0II rider's site (`CPF` :8190, also
+  `ATTACK_TYPE_NORMAL`) now reads `AttackKind::Spells` where it used to take the melee `normal` row,
+  which is the same correction this audit applied to all 72 rows. Pinned by
+  `episode::tests::the_skill_rows_attack_types_are_their_call_sites` (every row states a constant the
+  engine knows, and every cited line in `war3map-recovered.j` really carries it: 72 primary cites, 23
+  secondary cites, `h05C`'s flat hit and `h0CK`'s boss extra) and
+  `episode::tests::a_proc_rows_attack_type_multiplies_the_lane_defence_row`.
+* Residual it documents: none. Each row is a field the map states.
+
+### engine-external:destructable-armor - `bdty` is the impact sound set, not a defence type
+
+* Sources:
+  - The same CASC mirror this tree already registers for `AbilityData.slk`/`UnitWeapons.slk`,
+    `https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87bab4d41829198f1e3bd0488c272e8c54/tools/widgetizer/Input/DestructableData.slk`
+    (fetched 2026-11-18 KST, HTTP 200, 209,563 bytes), column `armor`: its 247 rows carry exactly two
+    values, **Wood 97 / Stone 150** - not the eight `DEFENSE_TYPE_*` words the damage table is keyed
+    by.
+  - Eric's Warcraft III damage tutorial (2004, `clashpanda.com`'s copy of the classic wc3c-era
+    measurement), verbatim: "This parameter can be set to one of five settings - Ethereal; Flesh;
+    Metal; Stone; or Wood. It does not appear, however, that this setting has any affect whatsoever
+    on the amount of damage suffered during an attack. The only difference appears to be the sound
+    set used when the unit is attacked. ... Be careful not to confuse Combat - Armor Type with
+    Combat - Defense Type".
+* Map half: `war3map.w3b` writes no `bdty` for `B004`/`B005`/`B008` (measured by this port's own
+  container parser), and all three are custom rows over the same base, `ZTsg`, whose mirror row reads
+  `armor` Stone, `targType` debris, `HP` 00.
+* What the port does: keeps the 1.0 factor for a destructable target. A destructable has no
+  `DEFENSE_TYPE_*` column, the field the item named is the impact sound set, and no registered source
+  states a damage table for one; 1.0 is therefore the engine's answer rather than a missing number.
+  The hidden air raid's `type_multiplier(&unit.raw, target_raw)` reads it as before.
+* Residual it documents: none. The item's premise ("the base row lives in `Units/DestructableData.slk`
+  and states the defence type") is measured wrong: the file states `Wood`/`Stone`.
+
+### engine-external:lane-acquire-finder - what stays engine-side inside the `uacq` step
+
+* Source: Warsmash `CUnit.java` (the `engine-external:auto-acquire` block above),
+  `https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit.java`
+  (fetched 2026-11-17 KST, HTTP 200), verbatim: "takes
+  the first candidate that passes, and returns immediately when it finds one - it never compares
+  distances, so "nearest" is not the engine's rule." Its enumeration is the world's own unit list
+  (`game.getWorldCollision().enumUnitsInRect(...)`), and its walk is the unit's own behavior with
+  collision, crowding and repath - the residual `move_stop` already registers as
+  `engine-external:w3x-format-wpm`.
+* What the port does: `episode::combat::lane_acquire` reads `uacq`, walks a candidate at `umvs` a
+  tick and swings when it arrives; among candidates it takes the **nearest** row and walks it in a
+  straight line to the row's point, and it retargets every tick.
+* Residual it documents (verbatim, the sentence the Rust catalog carries): "the engine's own finder
+  and path inside `lane_acquire` - the port takes the nearest row inside `uacq` and walks it in a
+  straight line, where the engine takes the first candidate its world enumeration yields and routes
+  the walk over its own search with collision, crowding and repath, retargeting on its own cadence".

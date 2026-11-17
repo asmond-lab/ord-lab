@@ -194,6 +194,7 @@ fn the_round_65_snapshot_writes_qp_and_easy_never_takes_it() {
         a04m: 0,
         a11y: Default::default(),
         max_hp: 0.0,
+        regen: 0.0,
         sid: 0,
     };
 

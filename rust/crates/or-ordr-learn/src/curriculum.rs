@@ -845,8 +845,12 @@ mod tests {
     /// added `advance` (no hero attribute/XP model in lane combat). Checkpoint 57 (2026-11-18)
     /// removed `story_portal`, which is `EngineApprox` now that the army's own casts are modelled, and
     /// checkpoint 58 (2026-11-18) removed `trait`, which is `EngineApprox` now that a hero army body's
-    /// pool is priced and its three remaining items are registered engine runtime.
-    const HONEST_OFF_GAPS: [&str; 1] = ["advance"];
+    /// pool is priced and its three remaining items are registered engine runtime. Checkpoint 59
+    /// (2026-11-18) removed `advance` - the last `Partial` family - on measured work: a lane row now
+    /// charges its own `uhpr`/`uhrt`, the 72 `SKILL_ROWS` proc rows carry the `ATTACK_TYPE_*` their own
+    /// call sites pay them with, and a destructable's `bdty` is the impact sound set rather than a
+    /// defence type. The set is empty, so the Off gate opens at every difficulty.
+    const HONEST_OFF_GAPS: [&str; 0] = [];
 
     #[test]
     fn gaps_come_from_the_audit_catalog() {
@@ -857,8 +861,12 @@ mod tests {
         assert_eq!(gaps.len(), expected.len());
         assert_eq!(expected, HONEST_OFF_GAPS.to_vec(), "the Easy Off gate is the honest set");
         assert!(
-            !can_promote(Difficulty::Easy, 1.0, &gaps, THRESHOLD),
-            "an open family must refuse promotion even at a perfect rate"
+            gaps.is_empty(),
+            "checkpoint 59 closed the last Partial family, so nothing blocks Easy"
+        );
+        assert!(
+            can_promote(Difficulty::Easy, THRESHOLD, &gaps, THRESHOLD),
+            "with the catalog closed a run at the threshold promotes"
         );
     }
 
@@ -876,12 +884,15 @@ mod tests {
         }
     }
 
+    /// Checkpoint 59 (2026-11-18): the real catalog is closed, so the preflight admits Easy. The
+    /// refusal this test used to pin needed a `Partial` family, and none is left; what still refuses
+    /// is a preflight whose evidence does not hold (`every_engine_approx_family_is_evidenced`).
     #[test]
-    fn audit_preflight_refuses_easy_while_families_are_open() {
+    fn audit_preflight_admits_easy_once_the_catalog_is_closed() {
         let preflight = default_preflight();
         assert!(
-            require_stage_ready(&preflight, Difficulty::Easy).is_err(),
-            "the real catalog has open Off families, so Easy must be refused"
+            require_stage_ready(&preflight, Difficulty::Easy).is_ok(),
+            "the real catalog has no open Off family"
         );
     }
 
@@ -912,10 +923,11 @@ mod tests {
         for difficulty in Difficulty::ALL {
             require_stage_ready_with_gaps(&preflight, difficulty, |_| Vec::new())
                 .unwrap_or_else(|error| panic!("{difficulty:?} must be admitted, got {error}"));
-            assert!(
-                require_stage_ready(&preflight, difficulty).is_err(),
-                "{difficulty:?}: the real catalog still has open families"
-            );
+            // Checkpoint 59 closed the catalog, so the real gap set admits the same difficulties the
+            // empty fixture does; the refusal below proves the preflight is still consulted.
+            require_stage_ready(&preflight, difficulty).unwrap_or_else(|error| {
+                panic!("{difficulty:?}: the real catalog must be admitted, got {error}")
+            });
         }
         for difficulty in Difficulty::ALL {
             let error =

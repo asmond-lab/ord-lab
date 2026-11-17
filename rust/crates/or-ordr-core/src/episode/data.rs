@@ -200,6 +200,17 @@ pub struct ProcRow {
     pub roll_once: bool,
     pub damage_type: Option<&'static str>,
     pub secondary_type: Option<&'static str>,
+    /// `ATTACK_TYPE_*` the row's own call site pays the primary hit with, as the constant its
+    /// script line names ([`SKILL_ATTACK_CITES`]). `None` is the pre-checkpoint-59 reading (no
+    /// attack-type factor). The constant is a *JASS* attack type, so `ATTACK_TYPE_NORMAL` is the
+    /// object editor's `spells` column (`ATTACK_TYPE_MELEE` is the object editor's `normal`) -
+    /// `AttackKind::from_jass` and the `engine-external:ability-damage-type` entry.
+    pub attack: Option<&'static str>,
+    /// Same, for the AoE action damage [`Self::secondary`] pays (`hft`'s callback).
+    pub secondary_attack: Option<&'static str>,
+    /// Same, for the unscaled point hit [`Self::flat`] adds (`h05C`'s 250,000) and for `h0CK`'s
+    /// `Vqt` boss extra, which is priced through [`Self::boss_pct`].
+    pub flat_attack: Option<&'static str>,
     /// Fraction of the target's CURRENT health paid as extra UNIVERSAL damage when the target is a
     /// boss-tier unit. `h0CK`'s `Vqt` `:31653` does exactly this (`GetUnitState(wqt,UNIT_STATE_LIFE)
     /// *.01*2.5`), and the wiki entry (unit-151) spells it out as `보스, 광폭화 유닛에게는 현재체력
@@ -228,6 +239,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: None,
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -245,6 +259,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: None,
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -262,6 +279,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -279,6 +299,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: Some("DAMAGE_TYPE_NORMAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: Some("ATTACK_TYPE_CHAOS"),
+            flat_attack: None,
         },
     ),
     (
@@ -296,6 +319,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: None,
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -313,6 +339,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -330,6 +359,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: None,
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -347,6 +379,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: Some("DAMAGE_TYPE_NORMAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: Some("ATTACK_TYPE_CHAOS"),
+            flat_attack: None,
         },
     ),
     (
@@ -364,6 +399,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: Some("DAMAGE_TYPE_NORMAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: Some("ATTACK_TYPE_CHAOS"),
+            flat_attack: None,
         },
     ),
     (
@@ -381,6 +419,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -398,6 +439,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -415,6 +459,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -432,6 +479,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -449,6 +499,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -466,6 +519,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -483,6 +539,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -500,6 +559,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: Some("DAMAGE_TYPE_NORMAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_SIEGE"),
+            flat_attack: None,
         },
     ),
     (
@@ -517,6 +579,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -534,6 +599,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -551,6 +619,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -568,6 +639,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -585,6 +659,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -602,6 +679,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -619,6 +699,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -636,6 +719,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -653,6 +739,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -670,6 +759,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -687,6 +779,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -704,6 +799,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -721,6 +819,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -738,6 +839,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -755,6 +859,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -772,6 +879,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_SIEGE"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -789,6 +899,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -806,6 +919,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -823,6 +939,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -840,6 +959,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -857,6 +979,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -874,6 +999,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -891,6 +1019,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -908,6 +1039,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -925,6 +1059,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -942,6 +1079,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -959,6 +1099,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_NORMAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: Some("ATTACK_TYPE_CHAOS"),
+            flat_attack: None,
         },
     ),
     (
@@ -976,6 +1119,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -993,6 +1139,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1010,6 +1159,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1027,6 +1179,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1044,6 +1199,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1061,6 +1219,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: None,
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1078,6 +1239,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1095,6 +1259,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: None,
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1112,6 +1279,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1129,6 +1299,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: None,
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1146,6 +1319,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1163,6 +1339,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: Some("ATTACK_TYPE_NORMAL"),
         },
     ),
     (
@@ -1180,6 +1359,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1197,6 +1379,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1214,6 +1399,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1231,6 +1419,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_NORMAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_CHAOS"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1248,6 +1439,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1265,6 +1459,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1282,6 +1479,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1299,6 +1499,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1316,6 +1519,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1333,6 +1539,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1350,6 +1559,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1367,6 +1579,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: None,
         },
     ),
     (
@@ -1384,6 +1599,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1401,6 +1619,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     (
@@ -1418,6 +1639,9 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: None,
             secondary_type: None,
             boss_pct: 0.0,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: None,
+            flat_attack: None,
         },
     ),
     // `Vqt` `:31644-31668` is `h0CK`'s attack handler (피셔 타이거 - 히든조합, wiki `unit-151`):
@@ -1442,6 +1666,130 @@ pub(crate) const SKILL_ROWS: &[(&str, ProcRow)] = &[
             damage_type: Some("DAMAGE_TYPE_UNIVERSAL"),
             secondary_type: None,
             boss_pct: 0.025,
+            attack: Some("ATTACK_TYPE_NORMAL"),
+            secondary_attack: Some("ATTACK_TYPE_NORMAL"),
+            flat_attack: Some("ATTACK_TYPE_CHAOS"),
         },
     ),
 ];
+
+/// The script line that pays each [`SKILL_ROWS`] row's number, and the `ATTACK_TYPE_*` it pays it
+/// with.
+///
+/// Checkpoint 59 read every one of the 72 rows' own call sites out of `war3map-recovered.j` rather
+/// than carrying the "no `ATTACK_TYPE_*`" sentence forward. The extractor that built the table
+/// recorded the damage argument but never the attack-type argument, so the two were never read
+/// together: a row whose amount is an *expression* (`175000.+GetUnitState(...)*(.01*.4)`) still
+/// names its attack type as a literal beside it, and where several sites pay the same amount they
+/// agree on the type. The four rows whose number is the map author's tooltip rather than a script
+/// literal (`H090`, `H096`, `H09H`, `H0B4`) and the four that are (or sit beside) the trait table's
+/// tooltip rows (`h04A`, `h04G`, `h04Q`, `h0CJ`) are cited at the site that pays the same effect -
+/// the row's own amount, radius and chance are what tie them. `h01Y`'s primary is the stored roll
+/// `I2R(LoadInteger(RR,0,as*$1f4+2))` at `qZo` :66042, which is why no literal of its amount
+/// exists anywhere in the file.
+///
+/// `kind` is `primary` for the row's own hit, `secondary` for the AoE action damage the `hft`
+/// callback pays, `flat` for `h05C`'s unscaled 250,000 point hit and `boss` for `h0CK`'s
+/// `Vqt` boss extra. The pin is `episode::tests::the_skill_rows_attack_types_are_their_call_sites`:
+/// it reads the file and asserts that every cited line carries the constant the row records.
+#[cfg(test)]
+pub(crate) const SKILL_ATTACK_CITES: &[(&str, u32, &str, &str)] = &[
+    ("H090", 62068, "ATTACK_TYPE_NORMAL", "primary"),
+    ("H096", 38903, "ATTACK_TYPE_NORMAL", "primary"),
+    ("H097", 13847, "ATTACK_TYPE_NORMAL", "primary"),
+    ("H09D", 37142, "ATTACK_TYPE_CHAOS", "primary"),
+    ("H09H", 74459, "ATTACK_TYPE_NORMAL", "primary"),
+    ("H0B1", 13847, "ATTACK_TYPE_NORMAL", "primary"),
+    ("H0B4", 20855, "ATTACK_TYPE_NORMAL", "primary"),
+    ("H0BL", 51435, "ATTACK_TYPE_CHAOS", "primary"),
+    ("H0BO", 51435, "ATTACK_TYPE_CHAOS", "primary"),
+    ("h00P", 22952, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h00W", 13807, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h012", 25018, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h013", 27164, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01L", 12223, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01M", 58570, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01P", 72139, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01Q", 24840, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01S", 50902, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01T", 6377, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01V", 37902, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01W", 6879, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h01Y", 66042, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h021", 33920, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h026", 32958, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h028", 58464, "ATTACK_TYPE_CHAOS", "primary"),
+    ("h02A", 32108, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02B", 18336, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02C", 12131, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02E", 50885, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02H", 25902, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02I", 24899, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02J", 68429, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02K", 78408, "ATTACK_TYPE_SIEGE", "primary"),
+    ("h02L", 64591, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02M", 21409, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02R", 24153, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02W", 70651, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h02Z", 58654, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h030", 26464, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h031", 56733, "ATTACK_TYPE_CHAOS", "primary"),
+    ("h035", 64995, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h03I", 38241, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h03K", 23295, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h03M", 16661, "ATTACK_TYPE_CHAOS", "primary"),
+    ("h03O", 75111, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h03R", 22490, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h03U", 61056, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h03Y", 52177, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h041", 35807, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h04A", 18173, "ATTACK_TYPE_CHAOS", "primary"),
+    ("h04D", 78278, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h04G", 52033, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h04H", 77347, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h04Q", 56604, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h055", 28537, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h05C", 76936, "ATTACK_TYPE_CHAOS", "primary"),
+    ("h05V", 8259, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h05W", 18612, "ATTACK_TYPE_CHAOS", "primary"),
+    ("h06T", 27732, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h06X", 55425, "ATTACK_TYPE_CHAOS", "primary"),
+    ("h072", 20729, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h076", 52177, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h087", 10256, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h09K", 71844, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h09L", 37272, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h0A6", 32370, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h0A7", 28537, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h0B7", 10256, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h0BF", 27879, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h0BJ", 31926, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h0CJ", 77855, "ATTACK_TYPE_NORMAL", "primary"),
+    ("h0CK", 31648, "ATTACK_TYPE_NORMAL", "primary"),
+    ("H09D", 37142, "ATTACK_TYPE_CHAOS", "secondary"),
+    ("H0BL", 51435, "ATTACK_TYPE_CHAOS", "secondary"),
+    ("H0BO", 51435, "ATTACK_TYPE_CHAOS", "secondary"),
+    ("h00W", 13807, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h012", 25018, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h01L", 12223, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h01Q", 61235, "ATTACK_TYPE_SIEGE", "secondary"),
+    ("h01Y", 63454, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h02L", 64591, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h02M", 64226, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h02R", 24154, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h02Z", 58654, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h031", 8520, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h03M", 16654, "ATTACK_TYPE_CHAOS", "secondary"),
+    ("h03R", 61679, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h03U", 61056, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h055", 28531, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h05C", 76935, "ATTACK_TYPE_NORMAL", "flat"),
+    ("h05V", 8259, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h072", 20729, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h087", 10248, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h09L", 37271, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h0A7", 28531, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h0B7", 10248, "ATTACK_TYPE_NORMAL", "secondary"),
+    ("h0CK", 31656, "ATTACK_TYPE_CHAOS", "boss"),
+];
+
