@@ -175,6 +175,52 @@ pub fn estimated_round(time_ms: u32) -> u32 {
     ROUND_CAP
 }
 
+/// How a round's orders are ordered when the bucket is asked for a preference.
+///
+/// The corpus counts *clicks*, and a clear's early rounds are click spam on one cheap shop row
+/// (`h06F`: 3,089 orders, 10-41 per replay per round, while the map can sell about four a round), so
+/// frequency ranks the spam first. These are the three honest ways to rank the same recorded orders;
+/// none of them invents an order the corpus did not issue.
+///
+/// Measured on the committed corpus they change nothing end to end (all three label the same decisions
+/// and reach the same rounds; `rust/notes/REPLAY_BC_20261115.md` §9): the label is the
+/// highest-ranked order whose action is legal *right now*, so the ranking can only decide in a state
+/// where two of the round's orders are legal at once, and in the rounds the clone survives the spam
+/// row leads every one of the three rankings anyway. `Count` is therefore still the default; the
+/// modes exist so the question can be re-tested when the simulator's shop timing changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BucketRanking {
+    /// Total issues across the corpus. The original ranking: frequency, spam included.
+    #[default]
+    Count,
+    /// Replays that issued the order in that round, at most one each: breadth, not volume.
+    Replay,
+    /// The order in which the round's orders first appeared: the round's priority sequence.
+    Sequence,
+}
+
+impl BucketRanking {
+    /// The spelling the CLI accepts, and the one reports print.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Replay => "replay",
+            Self::Sequence => "sequence",
+        }
+    }
+
+    /// Parse the CLI spelling; unknown names are refused rather than defaulted.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "count" => Some(Self::Count),
+            "replay" => Some(Self::Replay),
+            "sequence" => Some(Self::Sequence),
+            _ => None,
+        }
+    }
+}
+
 /// One round's order distribution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RoundBucket {
@@ -183,6 +229,10 @@ pub struct RoundBucket {
     pub total: usize,
     /// Distinct orders, most issued first. Ties break on the rawcode so a run is reproducible.
     pub ranked: Vec<(String, usize)>,
+    /// The same orders, most *replays* that issued them first: one replay counts once per round, so
+    /// a replay that clicked one row forty times does not outrank fourteen replays that bought it
+    /// once. Ties break on first appearance in the round's sequence.
+    pub breadth: Vec<(String, usize)>,
     /// The same orders in the order the corpus first issued them: the round's priority sequence.
     pub sequence: Vec<String>,
 }
@@ -220,17 +270,24 @@ pub enum BucketSource {
 #[derive(Debug, Clone, Default)]
 struct BucketAccumulator {
     counts: BTreeMap<String, usize>,
+    /// Replays that issued the order at least once, and the last replay counted for it, so one
+    /// replay's repeated clicks in a round add one to the breadth no matter how many they were.
+    replays: BTreeMap<String, usize>,
+    last_replay: BTreeMap<String, usize>,
     sequence: Vec<String>,
     total: usize,
 }
 
 impl BucketAccumulator {
-    fn add(&mut self, order: &str) {
+    fn add(&mut self, order: &str, replay: usize) {
         let entry = self.counts.entry(order.to_owned()).or_insert(0);
         if *entry == 0 {
             self.sequence.push(order.to_owned());
         }
         *entry += 1;
+        if self.last_replay.insert(order.to_owned(), replay) != Some(replay) {
+            *self.replays.entry(order.to_owned()).or_insert(0) += 1;
+        }
         self.total += 1;
     }
 
@@ -241,10 +298,31 @@ impl BucketAccumulator {
             .map(|(order, count)| (order.clone(), *count))
             .collect();
         ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let first_seen: BTreeMap<&str, usize> = self
+            .sequence
+            .iter()
+            .enumerate()
+            .map(|(index, order)| (order.as_str(), index))
+            .collect();
+        let mut breadth: Vec<(String, usize)> = self
+            .replays
+            .iter()
+            .map(|(order, count)| (order.clone(), *count))
+            .collect();
+        breadth.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| {
+                    first_seen
+                        .get(a.0.as_str())
+                        .cmp(&first_seen.get(b.0.as_str()))
+                })
+                .then_with(|| a.0.cmp(&b.0))
+        });
         RoundBucket {
             round,
             total: self.total,
             ranked,
+            breadth,
             sequence: self.sequence.clone(),
         }
     }
@@ -275,7 +353,7 @@ impl TimelineBuckets {
         let mut global = BucketAccumulator::default();
         let mut players: BTreeMap<u8, usize> = BTreeMap::new();
         let mut orders = 0usize;
-        for timeline in timelines {
+        for (replay, timeline) in timelines.iter().enumerate() {
             let channel = player.or_else(|| timeline.dominant_player());
             for order in &timeline.orders {
                 *players.entry(order.player_id).or_insert(0) += 1;
@@ -287,8 +365,8 @@ impl TimelineBuckets {
                 per_round
                     .entry(estimated_round(order.time_ms))
                     .or_default()
-                    .add(&order.order);
-                global.add(&order.order);
+                    .add(&order.order, replay);
+                global.add(&order.order, replay);
                 orders += 1;
             }
         }
@@ -570,6 +648,8 @@ pub struct BcConfig {
     pub weight_decay: f64,
     /// One replay slot per timeline; `None` uses each timeline's dominant slot.
     pub player: Option<u8>,
+    /// How a round's orders are ranked into the label preference ([`BucketRanking`]).
+    pub bucket_ranking: BucketRanking,
     pub order_map: OrderMap,
 }
 
@@ -584,6 +664,7 @@ impl Default for BcConfig {
             bucket_window: DEFAULT_BUCKET_WINDOW,
             weight_decay: 0.0,
             player: None,
+            bucket_ranking: BucketRanking::default(),
             order_map: OrderMap::simulator(),
         }
     }
@@ -734,6 +815,7 @@ fn count_drop(
     map: &OrderMap,
     legal: &[ActionId],
     round: u32,
+    ranking: BucketRanking,
 ) {
     *drops.unlabelled_by_round.entry(round).or_insert(0) += 1;
     let Some((bucket, source)) = resolved else {
@@ -765,7 +847,8 @@ fn count_drop(
             *refused.entry(order.clone()).or_insert(0) += 1;
         }
     }
-    if source != BucketSource::Corpus && label_index(&dataset.global, map, legal).is_some() {
+    if source != BucketSource::Corpus && label_index(&dataset.global, map, legal, ranking).is_some()
+    {
         drops.corpus_bucket_would_have_labelled += 1;
     }
 }
@@ -957,8 +1040,9 @@ fn roll_episode<S: Sim>(
             Some((_, BucketSource::Corpus)) => roll.drops.bucket_corpus += 1,
             None => {}
         }
-        let label = resolved
-            .and_then(|(bucket, _source)| label_index(bucket, &config.order_map, &legal));
+        let label = resolved.and_then(|(bucket, _source)| {
+            label_index(bucket, &config.order_map, &legal, config.bucket_ranking)
+        });
         if label.is_none() {
             count_drop(
                 &mut roll.drops,
@@ -967,6 +1051,7 @@ fn roll_episode<S: Sim>(
                 &config.order_map,
                 &legal,
                 round,
+                config.bucket_ranking,
             );
         }
 
@@ -1169,19 +1254,33 @@ where
 }
 
 /// The legal action the bucket prefers: the highest-ranked order whose action is legal right now.
-fn label_index(bucket: &RoundBucket, map: &OrderMap, legal: &[ActionId]) -> Option<usize> {
-    for (order, _count) in &bucket.ranked {
-        let Some(token) = map.lookup(order) else {
-            continue;
-        };
-        if let Some(index) = legal
+///
+/// `ranking` decides what "highest" means (see [`BucketRanking`]); the choice only reorders the
+/// rawcodes the round actually issued, so a mode can change *which* legal purchase is imitated but
+/// never invents an order the corpus did not issue.
+fn label_index(
+    bucket: &RoundBucket,
+    map: &OrderMap,
+    legal: &[ActionId],
+    ranking: BucketRanking,
+) -> Option<usize> {
+    let first = |order: &str| {
+        let token = map.lookup(order)?;
+        legal
             .iter()
             .position(|action| action.as_str() == token.as_str())
-        {
-            return Some(index);
-        }
+    };
+    match ranking {
+        BucketRanking::Count => bucket
+            .ranked
+            .iter()
+            .find_map(|(order, _count)| first(order)),
+        BucketRanking::Replay => bucket
+            .breadth
+            .iter()
+            .find_map(|(order, _count)| first(order)),
+        BucketRanking::Sequence => bucket.sequence.iter().find_map(|order| first(order)),
     }
-    None
 }
 
 fn argmax(scores: &[f64]) -> usize {
@@ -1366,6 +1465,7 @@ mod tests {
             bucket_window: 2,
             weight_decay: 0.0,
             player: None,
+            bucket_ranking: BucketRanking::Count,
             order_map: OrderMap::simulator(),
         }
     }
@@ -1393,6 +1493,7 @@ mod tests {
             bucket_window: 2,
             weight_decay: 0.0,
             player: None,
+            bucket_ranking: BucketRanking::Count,
             order_map: OrderMap::simulator(),
         };
         let mut policy = LinearSoftmaxPolicy::new();
@@ -1552,6 +1653,11 @@ mod tests {
                 ("H0AZ".to_owned(), 1),
                 ("A0IW".to_owned(), 1),
             ],
+            breadth: vec![
+                ("H0AZ".to_owned(), 1),
+                ("h06F".to_owned(), 1),
+                ("A0IW".to_owned(), 1),
+            ],
             sequence: vec!["h06F".to_owned(), "H0AZ".to_owned(), "A0IW".to_owned()],
         };
         let map = OrderMap::simulator();
@@ -1561,9 +1667,94 @@ mod tests {
             ActionId::from("advance"),
         ];
         // `h06F` is not legal right now, `H0AZ` is, `A0IW` has no action.
-        assert_eq!(label_index(&bucket, &map, &legal), Some(1));
+        assert_eq!(
+            label_index(&bucket, &map, &legal, BucketRanking::Count),
+            Some(1)
+        );
         let nothing_legal = vec![ActionId::from("noop"), ActionId::from("advance")];
-        assert_eq!(label_index(&bucket, &map, &nothing_legal), None);
+        assert_eq!(
+            label_index(&bucket, &map, &nothing_legal, BucketRanking::Count),
+            None
+        );
+    }
+
+    #[test]
+    fn the_ranking_mode_decides_which_recorded_order_is_preferred() {
+        // A round where one replay clicked `h06F` twelve times and two replays researched `R00F`
+        // once each: count ranks the spam first, replay-breadth ranks the research first, and the
+        // sequence keeps the round's first purchase first.
+        let timelines = vec![
+            ReplayTimeline::from_orders(
+                "clicker",
+                (0..12u32)
+                    .map(|step| ReplayOrder {
+                        time_ms: step * 1_000,
+                        player_id: 0,
+                        order: "h06F".to_owned(),
+                    })
+                    .chain(std::iter::once(ReplayOrder {
+                        time_ms: 20_000,
+                        player_id: 0,
+                        order: "R00F".to_owned(),
+                    }))
+                    .collect(),
+            ),
+            ReplayTimeline::from_orders(
+                "researcher",
+                vec![ReplayOrder {
+                    time_ms: 21_000,
+                    player_id: 0,
+                    order: "R00F".to_owned(),
+                }],
+            ),
+        ];
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let bucket = &buckets.buckets[&1];
+        assert_eq!(bucket.ranked[0], ("h06F".to_owned(), 12));
+        assert_eq!(bucket.ranked[1], ("R00F".to_owned(), 2));
+        // Two replays issued `R00F` in this round, one issued `h06F`; the tighter tie breaks on
+        // first appearance (`h06F` came first).
+        assert_eq!(bucket.breadth[0], ("R00F".to_owned(), 2));
+        assert_eq!(bucket.breadth[1], ("h06F".to_owned(), 1));
+        assert_eq!(bucket.sequence, vec!["h06F", "R00F"]);
+
+        let map = OrderMap::simulator();
+        let legal = vec![ActionId::from("buy_h06f"), ActionId::from("research:R00F")];
+        assert_eq!(
+            label_index(bucket, &map, &legal, BucketRanking::Count),
+            Some(0)
+        );
+        assert_eq!(
+            label_index(bucket, &map, &legal, BucketRanking::Replay),
+            Some(1)
+        );
+        assert_eq!(
+            label_index(bucket, &map, &legal, BucketRanking::Sequence),
+            Some(0)
+        );
+        // The mode only reorders what the round issued, so every mode agrees once only one order
+        // is legal.
+        let only_research = vec![ActionId::from("research:R00F")];
+        for ranking in [
+            BucketRanking::Count,
+            BucketRanking::Replay,
+            BucketRanking::Sequence,
+        ] {
+            assert_eq!(label_index(bucket, &map, &only_research, ranking), Some(0));
+        }
+    }
+
+    #[test]
+    fn the_default_ranking_is_the_recorded_count() {
+        assert_eq!(BucketRanking::default(), BucketRanking::Count);
+        assert_eq!(BcConfig::default().bucket_ranking, BucketRanking::Count);
+        assert_eq!(BucketRanking::parse("replay"), Some(BucketRanking::Replay));
+        assert_eq!(
+            BucketRanking::parse("sequence"),
+            Some(BucketRanking::Sequence)
+        );
+        assert_eq!(BucketRanking::parse("fancy"), None);
+        assert_eq!(BucketRanking::Replay.as_str(), "replay");
     }
 
     #[test]
@@ -1792,6 +1983,7 @@ mod tests {
             bucket_window: 2,
             weight_decay: 0.0,
             player: None,
+            bucket_ranking: BucketRanking::Count,
             order_map: OrderMap::simulator(),
         }
     }
@@ -2027,6 +2219,7 @@ mod tests {
             bucket_window: 2,
             weight_decay: 0.0,
             player: None,
+            bucket_ranking: BucketRanking::Count,
             order_map: OrderMap::simulator(),
         };
         let mut policy = LinearSoftmaxPolicy::new();

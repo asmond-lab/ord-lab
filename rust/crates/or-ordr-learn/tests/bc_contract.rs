@@ -13,7 +13,7 @@
 //! 5. the CLI's pure `train` path still starts from zero: no `--init-policy` gained a BC door.
 
 use or_ordr_learn::bc::{
-    train_bc, BcConfig, OrderMap, ReplayOrder, ReplayTimeline, TimelineBuckets,
+    train_bc, BcConfig, BucketRanking, OrderMap, ReplayOrder, ReplayTimeline, TimelineBuckets,
     DEFAULT_BUCKET_WINDOW,
 };
 use or_ordr_learn::{
@@ -113,6 +113,7 @@ fn config() -> BcConfig {
         bucket_window: DEFAULT_BUCKET_WINDOW,
         weight_decay: 0.0,
         player: None,
+        bucket_ranking: BucketRanking::Count,
         order_map: OrderMap::simulator(),
     }
 }

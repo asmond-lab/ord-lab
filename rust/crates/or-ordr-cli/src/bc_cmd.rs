@@ -148,6 +148,7 @@ pub(crate) fn run_replay_timeline(
                     "round": round,
                     "orders": bucket.total,
                     "ranked": bucket.ranked,
+                    "breadth": bucket.breadth,
                     "sequence": bucket.sequence,
                 }))
                 .collect::<Vec<_>>(),
@@ -172,6 +173,8 @@ pub(crate) struct BcRequest<'a> {
     pub(crate) max_decisions: usize,
     pub(crate) bucket_window: u32,
     pub(crate) weight_decay: f64,
+    /// `count`, `replay` or `sequence`: what ranks a round's orders into the label preference.
+    pub(crate) bucket_ranking: &'a str,
     pub(crate) backend: &'a str,
     pub(crate) allow_open_gates: bool,
     pub(crate) out: &'a Path,
@@ -195,6 +198,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         max_decisions,
         bucket_window,
         weight_decay,
+        bucket_ranking,
         backend,
         allow_open_gates,
         out,
@@ -219,6 +223,12 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
     if !(0.0..1.0).contains(&weight_decay) {
         return Err("--weight-decay must be in [0, 1)".into());
     }
+    let Some(bucket_ranking) = or_ordr_learn::bc::BucketRanking::parse(bucket_ranking) else {
+        return Err(format!(
+            "--bucket-ranking {bucket_ranking:?} is not one of count, replay, sequence"
+        )
+        .into());
+    };
     let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
     // The same seed rule `train` carries: a BC rollout drives the simulator, so it may only touch
     // the train split and never a contaminated range.
@@ -277,6 +287,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         bucket_window,
         weight_decay,
         player,
+        bucket_ranking,
         order_map: load_order_map(order_map)?,
     };
     // Zero start: every weight is learned from the replay orders, so no hand-written, encoded or
@@ -343,6 +354,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         epochs,
         out.display()
     );
+    println!("label ranking: {}", bucket_ranking.as_str());
     println!("mapped orders: {:?}", bc_report.mapped_orders);
     if !bc_report.unmapped_orders.is_empty() {
         let mut unmapped: Vec<(&String, &usize)> = bc_report.unmapped_orders.iter().collect();
