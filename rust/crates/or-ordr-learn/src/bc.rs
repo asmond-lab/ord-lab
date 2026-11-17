@@ -86,11 +86,26 @@ pub struct ReplayOrder {
 }
 
 /// One replay's orders, in command order.
+///
+/// Two channels ride here, and only the first is on by default:
+///
+/// * `orders` — the shop/research/item rawcodes the bucket has always read (10,111 on the committed
+///   corpus), and the numeric unit orders under `--unit-orders`;
+/// * `abilities` — the command-card presses, as the ability id that was pressed (`A05D`, `A09G`),
+///   empty unless the caller fills it. §12 of `rust/notes/REPLAY_BC_20261115.md` shows why they are
+///   a separate channel: a press carries no rawcode order of its own, so nothing in `OrderMap` could
+///   ever name one until [`ABILITY_ORDERS`] was written.
+///
+/// Keeping the second channel empty is what keeps every earlier BC number identical: the buckets
+/// fold `orders`, and only a caller that fills `abilities` adds a second set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReplayTimeline {
-    /// Where the orders came from (a file name, usually).
+    /// Where the records came from (a file name, usually).
     pub source: String,
     pub orders: Vec<ReplayOrder>,
+    /// Pressed abilities, in command order: the same shape as `orders`, with the ability id in
+    /// `order`. Empty by default; see [`Self::with_abilities`].
+    pub abilities: Vec<ReplayOrder>,
 }
 
 impl ReplayTimeline {
@@ -98,6 +113,7 @@ impl ReplayTimeline {
         Self {
             source: source.into(),
             orders: Vec::new(),
+            abilities: Vec::new(),
         }
     }
 
@@ -106,13 +122,27 @@ impl ReplayTimeline {
         Self {
             source: source.into(),
             orders,
+            abilities: Vec::new(),
         }
+    }
+
+    /// Attach the command-card presses: `(time_ms, player_id, ability_id)` rows.
+    ///
+    /// Opt-in, because feeding them changes the corpus the buckets see. The committed 10,111-order
+    /// baseline is `from_orders` alone; `--ability-orders` is the caller that fills this in.
+    pub fn with_abilities(mut self, abilities: Vec<ReplayOrder>) -> Self {
+        self.abilities = abilities;
+        self
+    }
+
+    /// Both channels in command order, abilities after orders (the order they were extracted in).
+    pub fn all_orders(&self) -> impl Iterator<Item = &ReplayOrder> {
+        self.orders.iter().chain(self.abilities.iter())
     }
 
     /// Highest command time, i.e. a lower bound on the file's game length.
     pub fn duration_ms(&self) -> u32 {
-        self.orders
-            .iter()
+        self.all_orders()
             .map(|order| order.time_ms)
             .max()
             .unwrap_or(0)
@@ -121,7 +151,7 @@ impl ReplayTimeline {
     /// Orders per player slot.
     pub fn player_counts(&self) -> BTreeMap<u8, usize> {
         let mut counts: BTreeMap<u8, usize> = BTreeMap::new();
-        for order in &self.orders {
+        for order in self.all_orders() {
             *counts.entry(order.player_id).or_insert(0) += 1;
         }
         counts
@@ -142,18 +172,23 @@ impl ReplayTimeline {
 
     /// This timeline restricted to one slot (`None` keeps everything).
     pub fn for_player(&self, player: Option<u8>) -> Self {
-        let orders = match player {
-            None => self.orders.clone(),
-            Some(player) => self
-                .orders
-                .iter()
-                .filter(|order| order.player_id == player)
-                .cloned()
-                .collect(),
-        };
+        fn keep(order: &ReplayOrder, player: Option<u8>) -> bool {
+            player.is_none_or(|player| order.player_id == player)
+        }
         Self {
             source: self.source.clone(),
-            orders,
+            orders: self
+                .orders
+                .iter()
+                .filter(|order| keep(order, player))
+                .cloned()
+                .collect(),
+            abilities: self
+                .abilities
+                .iter()
+                .filter(|order| keep(order, player))
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -338,6 +373,9 @@ pub struct TimelineBuckets {
     pub replays: usize,
     /// Order events used (after the player filter).
     pub orders: usize,
+    /// Of those, the command-card presses (`ReplayTimeline::abilities`). Zero unless the caller
+    /// filled that channel, so a default run reports the same `orders` it always did.
+    pub ability_orders: usize,
     /// Events per slot before the player filter, so a report can show whose log this is.
     pub players: BTreeMap<u8, usize>,
 }
@@ -353,9 +391,15 @@ impl TimelineBuckets {
         let mut global = BucketAccumulator::default();
         let mut players: BTreeMap<u8, usize> = BTreeMap::new();
         let mut orders = 0usize;
+        let mut ability_orders = 0usize;
         for (replay, timeline) in timelines.iter().enumerate() {
             let channel = player.or_else(|| timeline.dominant_player());
-            for order in &timeline.orders {
+            for (order, is_ability) in timeline
+                .orders
+                .iter()
+                .map(|order| (order, false))
+                .chain(timeline.abilities.iter().map(|order| (order, true)))
+            {
                 *players.entry(order.player_id).or_insert(0) += 1;
                 if let Some(channel) = channel {
                     if order.player_id != channel {
@@ -368,6 +412,9 @@ impl TimelineBuckets {
                     .add(&order.order, replay);
                 global.add(&order.order, replay);
                 orders += 1;
+                if is_ability {
+                    ability_orders += 1;
+                }
             }
         }
         let buckets = per_round
@@ -379,6 +426,7 @@ impl TimelineBuckets {
             global: global.finish(0),
             replays: timelines.len(),
             orders,
+            ability_orders,
             players,
         }
     }
@@ -533,6 +581,69 @@ pub const SIMULATOR_ORDERS: [(&str, &str); 19] = [
     ("H0AU", "mission:H0AU"),
 ];
 
+/// The ability buttons whose cast the simulator already implements, as `(ability id, action)`.
+///
+/// §12.4 of `rust/notes/REPLAY_BC_20261115.md` counted 18,763 command-card presses over 231 ability
+/// ids and found **2,813** of them (15.0 %) name one of five action families this port models. This
+/// is that table, and every row is read from the handler `Kdt(12, ...)` binds the id to in
+/// `war3map-recovered.j`, not from the ability's name:
+///
+/// | ability | presses | handler | the body that decides the row | token |
+/// |---|---|---|---|---|
+/// | `A05D` | 1,547 | `Sxt`→`eqo` | `bqt(p, GetSpellTargetLoc(), …, "보물찾기", true)` (:50985-:50992) → `xjF` (:22702), the treasure chest the port's `search` implements | `search` |
+/// | `A09G` | 682 | `cWt`→`G5o` | `ShowUnit`+`KillUnit` the sold unit, `Wo[p]+1` (:13251-:13270): the common sale | `recycle:` |
+/// | `A0BA` | 196 | `LWt`→`V5o` | 판매::특별 — the same body, one random wisp (:31016-:31024) | `sell:special:` |
+/// | `A0B8` | 95 | `PWt`→`s9F` | 판매::안흔함 — one random wisp plus a lumber roll (:69309-:69321) | `sell:uncommon:` |
+/// | `AG01` | 120 | `Xxt`→`jyo` | `Ov[p]-1` stack, `Mto(1,100)<=90` normal/unique draw, `jv`/`hv` counters (:56151-:56185) | `dig` |
+/// | `A0KQ` | 103 | `gWt`→`o9F` | the `h075` bounty chest, the only `A0KQ` carrier (:62547-:62595) | `open_chest` |
+/// | `A082` | 70 | `Oxt`→`dwt` | one `PLAYER_STATE_RESOURCE_FOOD_USED` → one 선택위습 (:49752-:49765) | `kc_cast:A082` |
+///
+/// Three of these need the family form in [`token_matches`], because the port names a sale by the
+/// unit it consumes (`recycle:<uid>`, `sell:special:<uid>`) and a replay cannot say which unit was
+/// pressed (§12.2: a net tag is a handle, not a type). The row therefore names the family prefix and
+/// the matcher accepts any legal token that starts with it.
+///
+/// Two rows correct guesses in §12.4 rather than repeat them, and the handlers are why:
+///
+/// * `AG01` is **not** `unique_dig`. `jyo` (:56151) takes the 1-100 roll and the normal pool first,
+///   which is `env::dig` (`events.rs:525`, citing `:56185`) — the same body. The unique-only button
+///   is `AG20`→`Uyo` (:30898), the family whose zero-stack branch at :30904 is the sentinel.
+/// * `A082` is **not** the `trait:` family either. `dwt` is the KC shop's trait-point→wisp cast, and
+///   the port's name for exactly that cast is `kc_cast:A082` (`mask.rs:374`, gated on 80 mana).
+///   `trait:<spell>@<uid>` is the `Kdt(12)` trait-spell table, a different handler set; the
+///   trait-engineering row at :5721 is the *research* that unlocks this cast, not the cast.
+///
+/// The table is deliberately **not** part of [`OrderMap::simulator`]: the committed corpus carries no
+/// ability order at all (§12.5), so adding rows there would only change `len()` and the
+/// `--order-map` contract while labelling nothing. A run opts in with
+/// [`OrderMap::simulator_with_abilities`] and a timeline that fills `ReplayTimeline::abilities`.
+pub const ABILITY_ORDERS: [(&str, &str); 7] = [
+    ("A05D", "search"),
+    ("A09G", "recycle:"),
+    ("A0BA", "sell:special:"),
+    ("A0B8", "sell:uncommon:"),
+    ("AG01", "dig"),
+    ("A0KQ", "open_chest"),
+    ("A082", "kc_cast:A082"),
+];
+
+/// True when a table value names a legal action token.
+///
+/// An exact token matches itself. A value that ends with `:` is a **family**: it names every token
+/// that starts with it (`recycle:` covers `recycle:12`, `sell:special:` covers `sell:special:7`). No
+/// legal token ends with `:` on its own (`Action::from_token` refuses `recycle:` as a missing
+/// argument), so a family value can never be mistaken for a button.
+pub fn token_matches(mapped: &str, action: &str) -> bool {
+    match mapped.strip_suffix(':') {
+        Some(prefix) => {
+            action
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(':') && rest.len() > 1)
+        }
+        None => mapped == action,
+    }
+}
+
 impl Default for OrderMap {
     fn default() -> Self {
         Self::simulator()
@@ -548,6 +659,16 @@ impl OrderMap {
                 .map(|(order, action)| ((*order).to_owned(), (*action).to_owned()))
                 .collect(),
         }
+    }
+
+    /// The built-in table plus [`ABILITY_ORDERS`]: the opt-in table for a run that feeds the
+    /// command-card presses (`--ability-orders`).
+    pub fn simulator_with_abilities() -> Self {
+        let mut map = Self::simulator();
+        for (ability, action) in ABILITY_ORDERS {
+            map.insert(ability, action);
+        }
+        map
     }
 
     /// An empty table, then [`Self::insert`] each entry. Tests and `--order-map` use this.
@@ -585,7 +706,11 @@ impl OrderMap {
     /// True when some replay order could name this action token: an explicit entry produces it, or
     /// it has the `research:<id>` shape [`Self::lookup`] builds for any research rawcode.
     pub fn action_is_reachable(&self, action: &str) -> bool {
-        if self.entries.values().any(|mapped| mapped == action) {
+        if self
+            .entries
+            .values()
+            .any(|mapped| token_matches(mapped, action))
+        {
             return true;
         }
         let Some(id) = action.strip_prefix("research:") else {
@@ -596,6 +721,13 @@ impl OrderMap {
             && bytes[0] == b'R'
             && bytes[1].is_ascii_digit()
             && bytes[2..].iter().all(|byte| byte.is_ascii_alphanumeric())
+    }
+
+    /// True when `order`'s action names the legal token `action` — an exact token, or a family the
+    /// action falls into ([`token_matches`]).
+    pub fn order_matches(&self, order: &str, action: &str) -> bool {
+        self.lookup(order)
+            .is_some_and(|mapped| token_matches(&mapped, action))
     }
 
     /// The action for one rawcode: an exact entry, then a case-insensitive one, then the research
@@ -840,10 +972,13 @@ fn count_drop(
     // which is comparable across rounds; the corpus frequency is `RoundBucket::ranked`'s job.
     let refused = drops.illegal_orders_by_round.entry(round).or_default();
     for (order, _count) in &bucket.ranked {
-        let Some(token) = map.lookup(order) else {
+        if map.lookup(order).is_none() {
             continue;
-        };
-        if !legal.iter().any(|action| action.as_str() == token.as_str()) {
+        }
+        if !legal
+            .iter()
+            .any(|action| map.order_matches(order, action.as_str()))
+        {
             *refused.entry(order.clone()).or_insert(0) += 1;
         }
     }
@@ -884,6 +1019,8 @@ pub struct BcEpochReport {
 pub struct BcReport {
     pub replays: usize,
     pub orders: usize,
+    /// Of `orders`, the command-card presses. `0` on a run that did not feed them.
+    pub ability_orders: usize,
     pub rounds: usize,
     pub mapped_orders: BTreeMap<String, usize>,
     pub unmapped_orders: BTreeMap<String, usize>,
@@ -1246,6 +1383,7 @@ where
     Ok(BcReport {
         replays: dataset.replays,
         orders: dataset.orders,
+        ability_orders: dataset.ability_orders,
         rounds: dataset.buckets.len(),
         mapped_orders: dataset.mapped_orders(&config.order_map),
         unmapped_orders: dataset.unmapped_orders(&config.order_map),
@@ -1265,10 +1403,9 @@ fn label_index(
     ranking: BucketRanking,
 ) -> Option<usize> {
     let first = |order: &str| {
-        let token = map.lookup(order)?;
         legal
             .iter()
-            .position(|action| action.as_str() == token.as_str())
+            .position(|action| map.order_matches(order, action.as_str()))
     };
     match ranking {
         BucketRanking::Count => bucket
@@ -1639,6 +1776,131 @@ mod tests {
         let error =
             train_bc(&mut policy, &timelines, &config, |_seed| ScriptSim::new()).unwrap_err();
         assert!(matches!(error, LearnError::Replay(_)), "{error:?}");
+    }
+
+    // ---- the ability channel ------------------------------------------------------------------
+
+    #[test]
+    fn the_ability_rows_are_opt_in_and_leave_the_default_table_alone() {
+        let plain = OrderMap::simulator();
+        assert_eq!(plain.len(), SIMULATOR_ORDERS.len());
+        for (ability, _name) in ABILITY_ORDERS {
+            assert_eq!(
+                plain.lookup(ability),
+                None,
+                "{ability} must stay out of the default table"
+            );
+        }
+        let with = OrderMap::simulator_with_abilities();
+        assert_eq!(with.len(), SIMULATOR_ORDERS.len() + ABILITY_ORDERS.len());
+        assert_eq!(with.lookup("A05D").as_deref(), Some("search"));
+        assert_eq!(with.lookup("A09G").as_deref(), Some("recycle:"));
+        assert_eq!(with.lookup("A0BA").as_deref(), Some("sell:special:"));
+        assert_eq!(with.lookup("A0B8").as_deref(), Some("sell:uncommon:"));
+        assert_eq!(with.lookup("AG01").as_deref(), Some("dig"));
+        assert_eq!(with.lookup("A0KQ").as_deref(), Some("open_chest"));
+        assert_eq!(with.lookup("A082").as_deref(), Some("kc_cast:A082"));
+        // Every value names a token the learner accepts: an exact one as itself, a family one once a
+        // uid is appended (the token a family stands for always carries one).
+        for (ability, action) in ABILITY_ORDERS {
+            let probe = if action.ends_with(':') {
+                format!("{action}1")
+            } else {
+                action.to_owned()
+            };
+            assert!(
+                crate::action_supported(&probe),
+                "{ability} -> {action} is not a token the simulator knows"
+            );
+        }
+    }
+
+    #[test]
+    fn a_family_row_names_every_legal_token_of_that_family_and_no_other() {
+        assert!(token_matches("search", "search"));
+        assert!(!token_matches("search", "dig"));
+        assert!(token_matches("recycle:", "recycle:7"));
+        assert!(
+            !token_matches("recycle:", "recycle"),
+            "the bare recycle is the bulk token, not a per-unit sale"
+        );
+        assert!(token_matches("sell:special:", "sell:special:7"));
+        assert!(
+            !token_matches("sell:special:", "sell:rare:7"),
+            "the rarity is part of the family"
+        );
+
+        let map = OrderMap::simulator_with_abilities();
+        assert!(map.order_matches("A0BA", "sell:special:12"));
+        assert!(!map.order_matches("A0BA", "sell:uncommon:12"));
+        assert!(map.order_matches("A09G", "recycle:3"));
+        assert!(!map.order_matches("A05D", "dig"));
+        assert!(
+            map.action_is_reachable("sell:special:12"),
+            "the drop report has to see a family row as reachable"
+        );
+
+        // A family row labels the decision exactly where the uid-bearing token is legal.
+        let bucket = RoundBucket {
+            round: 1,
+            total: 2,
+            ranked: vec![("A0BA".to_owned(), 1), ("A09G".to_owned(), 1)],
+            breadth: vec![("A0BA".to_owned(), 1), ("A09G".to_owned(), 1)],
+            sequence: vec!["A0BA".to_owned(), "A09G".to_owned()],
+        };
+        let legal = vec![
+            ActionId::from("advance"),
+            ActionId::from("recycle:3"),
+            ActionId::from("sell:special:12"),
+        ];
+        assert_eq!(
+            label_index(&bucket, &map, &legal, BucketRanking::Count),
+            Some(2),
+            "A0BA ranks first and its family is legal"
+        );
+        let only_recycle = vec![ActionId::from("advance"), ActionId::from("recycle:3")];
+        assert_eq!(
+            label_index(&bucket, &map, &only_recycle, BucketRanking::Count),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_press_channel_is_empty_until_the_caller_fills_it() {
+        let plain = corpus(&[(0, 0, "h06F")]);
+        let buckets = TimelineBuckets::from_timelines(&plain, None);
+        assert_eq!(buckets.orders, 1);
+        assert_eq!(buckets.ability_orders, 0, "the default corpus is unchanged");
+
+        let pressed = vec![plain[0].clone().with_abilities(vec![ReplayOrder {
+            time_ms: 40_000,
+            player_id: 0,
+            order: "A05D".to_owned(),
+        }])];
+        let buckets = TimelineBuckets::from_timelines(&pressed, None);
+        assert_eq!(buckets.orders, 2);
+        assert_eq!(buckets.ability_orders, 1);
+        assert_eq!(buckets.buckets[&2].ranked, vec![("A05D".to_owned(), 1)]);
+        assert!(buckets
+            .mapped_orders(&OrderMap::simulator_with_abilities())
+            .contains_key("A05D"));
+        assert!(
+            !buckets
+                .mapped_orders(&OrderMap::simulator())
+                .contains_key("A05D"),
+            "without the ability rows the press is the unmapped order it was"
+        );
+        // A slot filter applies to both channels.
+        let other = pressed[0]
+            .clone()
+            .with_abilities(vec![ReplayOrder {
+                time_ms: 50_000,
+                player_id: 1,
+                order: "A09G".to_owned(),
+            }]);
+        assert_eq!(other.for_player(Some(0)).abilities.len(), 0);
+        assert_eq!(other.for_player(Some(1)).abilities.len(), 1);
+        assert_eq!(other.for_player(Some(0)).orders.len(), 1);
     }
 
     // ---- training ----------------------------------------------------------------------------

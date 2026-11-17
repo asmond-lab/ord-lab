@@ -34,6 +34,10 @@ pub(crate) struct ReplayCorpus {
     /// which has no order event of its own (`RawTimeline::presses`).
     presses: usize,
     ability_counts: BTreeMap<String, usize>,
+    /// Presses fed into the bucket timeline as their own orders (`--ability-orders`), and presses
+    /// held back because their click is already in `events` as a rawcode order.
+    ability_orders_fed: usize,
+    ability_presses_with_rawcode_order: usize,
     /// What the selection stream did across the corpus (`replay_probe::selection`), and how much of
     /// the order log it attributes to a unit. §12 of `rust/notes/REPLAY_BC_20261115.md`.
     selection: replay_probe::selection::SelectionSummary,
@@ -70,6 +74,7 @@ fn army_order_points() -> [(&'static str, f64, f64); 4] {
 pub(crate) fn load_replay_corpus(
     path: &Path,
     unit_orders: bool,
+    ability_map: Option<&or_ordr_learn::bc::OrderMap>,
 ) -> Result<ReplayCorpus, Box<dyn Error>> {
     let files = replay_probe::timeline::replay_files(path)
         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -91,6 +96,8 @@ pub(crate) fn load_replay_corpus(
     let mut numeric_order_attributed = 0usize;
     let mut press_attributed = 0usize;
     let mut press_source_inside = 0usize;
+    let mut ability_orders_fed = 0usize;
+    let mut ability_presses_with_rawcode_order = 0usize;
     let points = army_order_points();
     for file in files {
         match replay_probe::timeline::parse_file(&file) {
@@ -119,6 +126,9 @@ pub(crate) fn load_replay_corpus(
                     presses += 1;
                     if let Some(ability) = &press.ability_id {
                         *ability_counts.entry(ability.clone()).or_insert(0) += 1;
+                        if press.order.is_some() {
+                            ability_presses_with_rawcode_order += 1;
+                        }
                     }
                 }
                 // The selection stream: what it did, and what it attributes. Reported on every run
@@ -143,10 +153,31 @@ pub(crate) fn load_replay_corpus(
                         order: event.order.clone(),
                     })
                     .collect();
-                timelines.push(or_ordr_learn::bc::ReplayTimeline::from_orders(
-                    file.display().to_string(),
-                    orders,
-                ));
+                // The command-card presses, as their own channel: only the ones an `OrderMap` row
+                // names, and only the ones whose click is not already an order record (§12.4). A
+                // press the table cannot name could only add an `unmapped_orders` row, so it stays
+                // out of the buckets and in the reported press counts above.
+                let abilities: Vec<or_ordr_learn::bc::ReplayOrder> = match ability_map {
+                    None => Vec::new(),
+                    Some(map) => raw
+                        .ability_orders()
+                        .into_iter()
+                        .filter(|(_, _, ability)| map.lookup(ability).is_some())
+                        .map(|(time_ms, player_id, ability)| or_ordr_learn::bc::ReplayOrder {
+                            time_ms,
+                            player_id,
+                            order: ability,
+                        })
+                        .collect(),
+                };
+                ability_orders_fed += abilities.len();
+                timelines.push(
+                    or_ordr_learn::bc::ReplayTimeline::from_orders(
+                        file.display().to_string(),
+                        orders,
+                    )
+                    .with_abilities(abilities),
+                );
             }
             Err(error) => failures.push((file.display().to_string(), error)),
         }
@@ -160,6 +191,8 @@ pub(crate) fn load_replay_corpus(
         unit_order_total,
         presses,
         ability_counts,
+        ability_orders_fed,
+        ability_presses_with_rawcode_order,
         selection,
         order_records,
         order_attributed,
@@ -171,8 +204,20 @@ pub(crate) fn load_replay_corpus(
 }
 
 /// The built-in order -> action table plus an optional JSON extension.
-pub(crate) fn load_order_map(path: Option<&Path>) -> Result<or_ordr_learn::bc::OrderMap, Box<dyn Error>> {
-    let mut map = or_ordr_learn::bc::OrderMap::simulator();
+///
+/// `with_abilities` starts from [`or_ordr_learn::bc::OrderMap::simulator_with_abilities`] instead of
+/// the plain table: the seven command-card abilities whose cast the simulator already implements
+/// (`or_ordr_learn::bc::ABILITY_ORDERS`). The default table is untouched by that change, so a run
+/// without the flag reads exactly the table it read before.
+pub(crate) fn load_order_map(
+    path: Option<&Path>,
+    with_abilities: bool,
+) -> Result<or_ordr_learn::bc::OrderMap, Box<dyn Error>> {
+    let mut map = if with_abilities {
+        or_ordr_learn::bc::OrderMap::simulator_with_abilities()
+    } else {
+        or_ordr_learn::bc::OrderMap::simulator()
+    };
     let Some(path) = path else {
         return Ok(map);
     };
@@ -184,7 +229,16 @@ pub(crate) fn load_order_map(path: Option<&Path>) -> Result<or_ordr_learn::bc::O
         )
     })?;
     for (order, action) in extra {
-        if !or_ordr_learn::action_supported(&action) {
+        // A value that ends with `:` names a family (`recycle:`, `sell:special:`), which is how the
+        // per-unit sales are spelled (`or_ordr_learn::bc::token_matches`): the token it stands for
+        // carries a uid no replay can supply, so the check is that the family names a real one.
+        let family = action.ends_with(':');
+        let probe = if family {
+            format!("{action}1")
+        } else {
+            action.clone()
+        };
+        if !or_ordr_learn::action_supported(&probe) {
             return Err(format!(
                 "{}: {order} -> {action} is not an action token the simulator knows",
                 path.display()
@@ -201,17 +255,18 @@ pub(crate) fn run_replay_timeline(
     player: Option<u8>,
     bucket_window: u32,
     unit_orders: bool,
+    ability_orders: bool,
     order_map: Option<&Path>,
     out: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
-    let corpus = load_replay_corpus(replays, unit_orders)?;
+    let map = load_order_map(order_map, ability_orders)?;
+    let corpus = load_replay_corpus(replays, unit_orders, ability_orders.then_some(&map))?;
     for (file, error) in &corpus.failures {
         eprintln!("skip {file}: {error}");
     }
     if corpus.timelines.is_empty() {
         return Err("no replay could be parsed".into());
     }
-    let map = load_order_map(order_map)?;
     let buckets = or_ordr_learn::bc::TimelineBuckets::from_timelines(&corpus.timelines, player);
     let mapped = buckets.mapped_orders(&map);
     let unmapped = buckets.unmapped_orders(&map);
@@ -236,6 +291,14 @@ pub(crate) fn run_replay_timeline(
         "unit_orders={} distinct={} fed_to_buckets={unit_orders}",
         corpus.unit_order_total,
         corpus.unit_orders.len()
+    );
+    // The ability channel (`--ability-orders`): the presses that became orders of their own, and the
+    // ones left alone because their click is already a rawcode order in `events` (§12.4).
+    println!(
+        "ability_orders={} fed_to_buckets={ability_orders} in_buckets={} presses_with_a_rawcode_order={}",
+        corpus.ability_orders_fed,
+        buckets.ability_orders,
+        corpus.ability_presses_with_rawcode_order
     );
     let mut unit_ranked: Vec<(&String, &usize)> = corpus.unit_orders.iter().collect();
     unit_ranked.sort_by(|a, b| b.1.cmp(a.1));
@@ -310,6 +373,11 @@ pub(crate) fn run_replay_timeline(
             "unmapped_orders": unmapped,
             "unit_orders": corpus.unit_orders,
             "unit_orders_fed_to_buckets": unit_orders,
+            "ability_orders": {
+                "fed_to_buckets": ability_orders,
+                "in_buckets": buckets.ability_orders,
+                "presses_with_a_rawcode_order": corpus.ability_presses_with_rawcode_order,
+            },
             "unit_order_targets_at_an_army_point": corpus.target_regions,
             "unit_order_target_bearing_records": corpus.target_bearing,
             "selection_stream": {
@@ -364,6 +432,8 @@ pub(crate) struct BcRequest<'a> {
     pub(crate) replays: &'a Path,
     pub(crate) player: Option<u8>,
     pub(crate) order_map: Option<&'a Path>,
+    /// Feed the command-card presses into the buckets and the ability rows into the table.
+    pub(crate) ability_orders: bool,
     pub(crate) difficulty: &'a str,
     pub(crate) mode: &'a str,
     pub(crate) seed_start: u64,
@@ -389,6 +459,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         replays,
         player,
         order_map,
+        ability_orders,
         difficulty,
         mode,
         seed_start,
@@ -460,7 +531,10 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         require_family_gaps(difficulty)?;
         Vec::new()
     };
-    let corpus = load_replay_corpus(replays, false)?;
+    // The table first: `--ability-orders` decides both sides of the opt-in — which presses become
+    // orders and which action each ability names — so they always move together.
+    let order_map_value = load_order_map(order_map, ability_orders)?;
+    let corpus = load_replay_corpus(replays, false, ability_orders.then_some(&order_map_value))?;
     for (file, error) in &corpus.failures {
         eprintln!("skip {file}: {error}");
     }
@@ -489,7 +563,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         weight_decay,
         player,
         bucket_ranking,
-        order_map: load_order_map(order_map)?,
+        order_map: order_map_value,
     };
     // Zero start: every weight is learned from the replay orders, so no hand-written, encoded or
     // designer-chosen starting point enters the pipeline.
@@ -554,6 +628,10 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         seeds.len(),
         epochs,
         out.display()
+    );
+    println!(
+        "ability orders: {} fed={ability_orders} presses_with_a_rawcode_order={}",
+        bc_report.ability_orders, corpus.ability_presses_with_rawcode_order
     );
     println!("label ranking: {}", bucket_ranking.as_str());
     println!("mapped orders: {:?}", bc_report.mapped_orders);
@@ -643,6 +721,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         "epochs": epochs,
         "seeds": seeds.len(),
         "labelled": bc_report.labelled(),
+        "ability_orders": bc_report.ability_orders,
         "diagnostic_only": !open_gaps.is_empty(),
         "open_gates": open_gaps,
         "note": "behaviour cloning is not promotion evidence: score the checkpoint on the holdout",

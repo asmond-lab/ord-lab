@@ -327,6 +327,31 @@ impl RawTimeline {
         ranked
     }
 
+    /// The pressed abilities as order rows of their own: `(time_ms, player_id, ability_id)`.
+    ///
+    /// This is the channel a behaviour-cloning timeline needs to carry a cast at all. §12.4 of
+    /// `rust/notes/REPLAY_BC_20261115.md` turns the 18,763 presses into 2,813 that name a simulator
+    /// action once the handler table is consulted; the probe cannot consult it (it holds no action
+    /// vocabulary), so this returns **every** press with an ability id and leaves the selection to the
+    /// caller.
+    ///
+    /// A press whose own `order` is a rawcode is **not** returned: that click already appears in
+    /// [`Self::events`] as the shop/research order it issued (`Asel`→`h06F`, `Aque`→`R008`), so
+    /// emitting it again would count one click twice. Only the presses whose order slot is numeric or
+    /// zero — the ability casts — have no event of their own.
+    pub fn ability_orders(&self) -> Vec<(u32, u8, String)> {
+        self.presses
+            .iter()
+            .filter(|press| press.order.is_none())
+            .filter_map(|press| {
+                press
+                    .ability_id
+                    .as_ref()
+                    .map(|ability| (press.time_ms, press.player_id, ability.clone()))
+            })
+            .collect()
+    }
+
     /// How many of this file's numeric (unit and ability) order records carry the issuing player's
     /// selection: `(records, attributed, sole_unit)`.
     ///
@@ -928,6 +953,56 @@ mod tests {
             timeline.ability_counts(),
             vec![("Aque".to_owned(), 1)],
             "a press with no ability id is not counted"
+        );
+    }
+
+    #[test]
+    fn the_ability_orders_are_the_presses_no_order_record_already_carries() {
+        let purchase = press_from_action(
+            &Action::CommandCardSource {
+                source_unit_tag: [1, 2],
+                // `Asel` bought `h06F`, so the click is already an `events` rawcode.
+                ability_id: [b'e', b's', b'l', b'A'],
+                order_id: [b'F', b'6', b'0', b'h'],
+                raw_opcode: 0x7B,
+                normalized_opcode: 0x7B,
+            },
+            10_000,
+            1,
+        )
+        .expect("press");
+        let cast = press_from_action(
+            &Action::CommandCardSource {
+                source_unit_tag: [3, 4],
+                // `A05D`'s order id is the numeric `item_detect_aoe`, so it has no record.
+                ability_id: [b'D', b'5', b'0', b'A'],
+                order_id: numeric_slot(0x000D_012E),
+                raw_opcode: 0x7B,
+                normalized_opcode: 0x7B,
+            },
+            40_000,
+            2,
+        )
+        .expect("press");
+        assert_eq!(purchase.order.as_deref(), Some("h06F"));
+        assert_eq!(cast.order, None);
+
+        let timeline = RawTimeline {
+            source: "fixture".to_owned(),
+            events: Vec::new(),
+            presses: vec![purchase, cast],
+            selection: SelectionSummary::default(),
+            duration_ms: 40_000,
+        };
+        assert_eq!(
+            timeline.ability_orders(),
+            vec![(40_000, 2, "A05D".to_owned())],
+            "only the press with no order record of its own is an ability order"
+        );
+        assert_eq!(
+            timeline.ability_counts(),
+            vec![("A05D".to_owned(), 1), ("Alse".to_owned(), 1)],
+            "the press census is unchanged: it still counts both"
         );
     }
 }
