@@ -192,11 +192,11 @@ impl WorldHost<'_> {
     ///   `war3map.w3u` row writes `uamn` (the field's map name; 0 occurrences). It is therefore
     ///   stated rather than skipped: every distance is at least 0;
     /// * *targetable by the attack* - `unit.canBeTargetedBy(..., attack.getTargetsAllowed())`. The
-    ///   port's weapon rows do not carry the `UnitWeapons.slk` `targs1` column, so this one test is
-    ///   **not** applied: a body the weapon's own target list would exclude can be taken here. That
-    ///   is the batch's named residual for this answer, and it is a widening of what the port admits
-    ///   rather than a missing hit (the swing still has to pass the `ua1r` range test in
-    ///   `run_script_attackers`, and every body of the map's own lane is ground);
+    ///   target list is the base weapon row's `targs1` ([`crate::unit::BASE_WEAPON_TARGETS`],
+    ///   checkpoint 56), read through the type's parent and applied with the same
+    ///   [`targets_allow`] the script's casts use ([`Self::weapon_allows`]); a type whose parent is
+    ///   outside the sixteen base rows has no stated list and is not admitted as an armed dummy at
+    ///   all, so no dummy acquires by a list the port does not hold;
     /// * *not ethereal against a non-magic attack, not magic immune against a magic one* - no armed
     ///   dummy's weapon is magic or spells, and the port keeps an ethereal body's own state, so the
     ///   two exclusions collapse into the one check below.
@@ -204,6 +204,21 @@ impl WorldHost<'_> {
     /// The target set is then the swing channel checkpoint 44 built ([`Effect::ScriptAttack`]): the
     /// swings land on the combat clock while the target is inside `ua1r` of the dummy's own point,
     /// and the dummy does not chase - the same no-chase residual that answer already carries.
+    /// Checkpoint 56: the weapon's `targs1` test of the engine's acquisition
+    /// (`unit.canBeTargetedBy(..., attack.getTargetsAllowed())`), which the port did not apply: a
+    /// body the weapon's own target list excludes is not a candidate.
+    ///
+    /// [`targets_allow`] is the same predicate the script's casts use, so one body answers the
+    /// same question whether a cast or a swing asks it. An empty list is the `_` row (no
+    /// restriction). A body whose targeted-as words the port cannot resolve refuses rather than
+    /// being admitted, and a word outside the table does the same - the fail-closed reading every
+    /// other `targets_allow` caller takes.
+    fn weapon_allows(&self, st: &VmState, owner: i32, w: &WorldUnit, armed: &ArmedDummy) -> bool {
+        let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+        let ally = st.is_ally(owner, w.owner);
+        matches!(targets_allow(&armed.targets, owner, w, ally, life > 0.405), Ok(true))
+    }
+
     fn acquire_unordered_dummies(&mut self, st: &VmState) -> Result<(), VmError> {
         let mut i = st.units.len();
         while i > 0 {
@@ -250,7 +265,10 @@ impl WorldHost<'_> {
                 if let Some(goal) = unit.order_target {
                     if let Some(w) = self.units.iter().find(|w| w.key == goal) {
                         let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
-                        if !st.is_ally(owner, w.owner) && life > 0.405 {
+                        // Checkpoint 56: the weapon's own `targs1` filters the explicit target too -
+                        // the engine keeps the `goalentity` "while legal", and a body the weapon's
+                        // target list excludes is not legal.
+                        if !st.is_ally(owner, w.owner) && life > 0.405 && self.weapon_allows(st, owner, w, &armed) {
                             chosen = Some(w.body);
                             x = unit.x;
                             y = unit.y;
@@ -270,6 +288,9 @@ impl WorldHost<'_> {
                     continue;
                 }
                 if (w.x - x).powi(2) + (w.y - y).powi(2) > armed.acquire * armed.acquire {
+                    continue;
+                }
+                if !self.weapon_allows(st, owner, w, &armed) {
                     continue;
                 }
                 chosen = Some(w.body);
@@ -2097,6 +2118,13 @@ impl WorldHost<'_> {
 
     pub(crate) fn damage(&mut self, target: Body, amount: f32, attack: i32, damage: i32) {
         match target {
+            // Checkpoint 56: a non-hero army body's pool is map data (`uhpm`), so a script hit on it
+            // lands as `Effect::Damage` and the episode reduces the pool (and drops the unit at 0).
+            // A body whose pool the presentation does not know (a hero) keeps the counted residual
+            // instead of being hit for zero.
+            Body::Army(_) if self.units.iter().any(|u| u.body == target && u.life_known) => {
+                self.effects.push(Effect::Damage { target, amount, attack, damage })
+            }
             Body::Army(_) => self.dropped_army_hits += 1,
             _ => self.effects.push(Effect::Damage { target, amount, attack, damage }),
         }

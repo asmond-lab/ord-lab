@@ -1435,6 +1435,7 @@ pub(crate) fn spell_armed_dummies(
     morphs: &BTreeMap<i32, crate::spell::MorphSpec>,
     weapon_of: &mut dyn FnMut(&str) -> Option<(i64, i64, i64, f64, f64)>,
     acquire_of: &dyn Fn(&str) -> Option<f32>,
+    targets_of: &dyn Fn(&str) -> Option<Vec<String>>,
 ) -> BTreeMap<i32, crate::spell::ArmedDummy> {
     use crate::spell::type_id;
     let mut out = BTreeMap::new();
@@ -1449,6 +1450,9 @@ pub(crate) fn spell_armed_dummies(
             continue;
         }
         let acquire = acquire_of(raw).unwrap_or(range as f32);
+        // Checkpoint 56: the weapon's own `targs1`. A type whose parent is outside the sixteen base
+        // rows has no stated target list, so it keeps refusing instead of acquiring everything.
+        let Some(targets) = targets_of(raw) else { continue };
         let mut kit = Vec::new();
         let mut attack_speed = 0.0f64;
         let mut auto_acquire = true;
@@ -1493,6 +1497,7 @@ pub(crate) fn spell_armed_dummies(
                     attack_speed: 1.0 + attack_speed,
                     auto_acquire,
                     abilities: kit,
+                    targets,
                 },
             );
         }

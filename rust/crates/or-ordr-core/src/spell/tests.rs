@@ -6941,8 +6941,8 @@ fn a_kill_unit_of_an_army_body_is_the_units_death() {
 /// Warsmash's `CUnit.autoAcquireAttackTargets` over `AutoAttackTargetFinderEnum` walks the world's
 /// unit list and attacks the **first** body that is not allied, not dead, not invulnerable, not
 /// sleeping and inside `uacq` - it never compares distances. The port takes the same
-/// first-in-presentation-order candidate and charges the first wall of the four it can state; the
-/// `targs1` column its weapon rows do not carry is the answer's named residual.
+/// first-in-presentation-order candidate and charges the tests it can state; checkpoint 56 closed the
+/// last of them, the weapon's `targs1` list.
 #[test]
 fn an_unordered_armed_dummy_acquires_the_first_candidate_inside_its_acquire_range() {
     let layer = layer_for_tests();
@@ -6987,6 +6987,57 @@ fn an_unordered_armed_dummy_acquires_the_first_candidate_inside_its_acquire_rang
         Err(VmError::Unsupported(name)) => assert_eq!(name, "armed dummy h05D never ordered to attack"),
         other => panic!("the unordered dummy under the checkpoint-48 caps: {other:?}"),
     }
+}
+
+/// Checkpoint 56: the engine's own acquisition asks the **weapon** what it may hit
+/// (`unit.canBeTargetedBy(..., attack.getTargetsAllowed())`, Warsmash
+/// `AutoAttackTargetFinderEnum`), and the list is the base row's `targs1`
+/// ([`crate::unit::BASE_WEAPON_TARGETS`]). The port did not apply it, so a body the weapon's own
+/// list excludes could be taken.
+///
+/// The sample's two lane rows are re-classified as the one category no `hrif`-child weapon names
+/// (`wall`: `hrif`, `hfoo`, `ogru`, `nfgo` and `otbk` all leave it out and only `Hvwd` carries it) and
+/// as plain `ground`. The first body in presentation order is therefore inadmissible and the dummy
+/// takes the second; without the list it would take the first, which is the reading the checkpint-49
+/// test still pins for a ground row.
+#[test]
+fn an_armed_dummy_acquires_only_the_bodies_its_weapon_lists() {
+    let layer = layer_for_tests();
+    let map = MapData::global().expect("map");
+    let h05d = map.armed.get(&type_id("h05D")).cloned().expect("an armed hrif child");
+    assert!(h05d.targets.iter().any(|word| word == "ground"), "hrif names ground");
+    assert!(h05d.targets.iter().any(|word| word == "air"), "hrif names air");
+    assert!(!h05d.targets.iter().any(|word| word == "wall"), "hrif does not name wall");
+
+    let mut units = sample_world(layer, "h013", false);
+    for body in units.iter_mut() {
+        match body.body {
+            Body::Lane(0) => body.classes = BTreeSet::from(["targ:wall".to_owned()]),
+            Body::Lane(1) => body.classes = BTreeSet::from(["targ:ground".to_owned()]),
+            _ => {}
+        }
+    }
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(4);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let mut ex = Exec { prog: &layer.prog };
+    host.native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h05D")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("an armed dummy is placed");
+    let state = vm.clone();
+    host.check_armed(&state).expect("the acquisition is not a rollback");
+    let targets: Vec<Body> = host
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::ScriptAttack { target, .. } => Some(*target),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets, [Body::Lane(1)], "the wall body is not a target this weapon names: {:?}", host.effects);
 }
 
 /// FOUNDATION checkpoint 50: the two **visibility** bases a script dummy's kit carries - `Agho`

@@ -114,6 +114,73 @@ pub(crate) fn spell_damage(map: &MapData, amount: f32, attack: i32, damage: i32,
     f64::from(amount) * bonus * reduce
 }
 
+/// One tick of the engine's own attack target step for a lane attacker (checkpoint 56).
+///
+/// The engine picks a target inside the unit's **acquisition** range (`uacq`) and attacks it from
+/// inside its **attack** range (`ua1r`); when the acquisition range is the wider of the two it walks
+/// the unit towards the target until the attack range covers it
+/// (`engine-external:jassdoc-acquire-range`: "When acquisition range is greater than attack range,
+/// the unit will attempt to move towards acquired targets, and then attack";
+/// `engine-external:helper-uniteditor` names the same rule).
+///
+/// The port's lane model had only the second number: it took the nearest row and required it inside
+/// `ua1r`, so a body whose `uacq` is wider never engaged a row between the two, and a body whose
+/// `uacq` is narrower engaged rows the engine never gives it. This function is that whole step:
+/// nearest row, the acquisition test, the walk `speed * dt` when the row is between the two, and the
+/// attack on the tick the walk arrives.
+///
+/// `LaneStep.position` is the attacker's own point after the walk, which the round keeps per unit
+/// ([`RoundCombat::bpos`]): the row's own point is the target, and the attacker stops `ua1r` short of
+/// it, which is exactly the `canReach` boundary the engine's chase ends on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LaneStep {
+    /// The row to attack this tick, `None` when the walk has not arrived.
+    pub target: Option<usize>,
+    /// The attacker's point after this tick's walk, `None` when it stood still.
+    pub position: Option<(f64, f64)>,
+}
+
+pub(crate) fn lane_acquire(
+    me: (f64, f64),
+    rows: &[(f64, f64)],
+    attack_range: f64,
+    acquire_range: f64,
+    speed: f64,
+    dt: f64,
+) -> LaneStep {
+    // A body with no attack range has no engagement radius: the lane model reads `rng` as the
+    // distance a swing needs, and a zero there is what the pre-checkpoint reading skipped on. It
+    // must not turn into a walk to contact, or a story attacker (whose fixture sets `rng` 0 to keep
+    // it out of the lane) would march down the lane instead of sailing for the stage.
+    if attack_range <= 0.0 {
+        return LaneStep { target: None, position: None };
+    }
+    let mut best: Option<(usize, f64)> = None;
+    for (index, point) in rows.iter().enumerate() {
+        let d = dist(me, *point);
+        if best.is_none_or(|(_, best_d)| d < best_d) {
+            best = Some((index, d));
+        }
+    }
+    let Some((index, d)) = best else {
+        return LaneStep { target: None, position: None };
+    };
+    if d > acquire_range {
+        return LaneStep { target: None, position: None };
+    }
+    if d <= attack_range || d <= 0.0 {
+        return LaneStep { target: Some(index), position: None };
+    }
+    let step = (speed * dt).min(d - attack_range);
+    let point = rows[index];
+    let moved = (me.0 + (point.0 - me.0) * step / d, me.1 + (point.1 - me.1) * step / d);
+    let arrived = d - step <= attack_range + 1e-6;
+    LaneStep {
+        target: Some(index).filter(|_| arrived),
+        position: Some(moved).filter(|_| step > 0.0),
+    }
+}
+
 /// `episode.pos_at`.
 pub fn pos_at(distance: f64) -> (f64, f64) {
     let segments = loop_segments();
@@ -1170,11 +1237,10 @@ impl RoundCombat {
                 self.aura_dirty = false;
             }
             let chase = self.boss_raw.is_some();
-            let mut chase_positions: Vec<(f64, f64)> = if chase {
-                state.line.iter().map(|row| pos_at(row.position)).collect()
-            } else {
-                Vec::new()
-            };
+            // Checkpoint 56: every row's point once per tick, for the chase step and for each
+            // attacker's own acquisition step (the rows do not move inside one tick; a death lands
+            // through `lane` at the end of it).
+            let mut row_positions: Vec<(f64, f64)> = state.line.iter().map(|row| pos_at(row.position)).collect();
             let mut boss_index: Option<usize> = if chase {
                 state
                     .line
@@ -1221,17 +1287,17 @@ impl RoundCombat {
                     let index = boss_index.unwrap_or_else(|| {
                         (0..state.line.len())
                             .min_by(|&a, &b| {
-                                dist(chase_positions[a], me)
-                                    .partial_cmp(&dist(chase_positions[b], me))
+                                dist(row_positions[a], me)
+                                    .partial_cmp(&dist(row_positions[b], me))
                                     .unwrap_or(std::cmp::Ordering::Equal)
                             })
                             .unwrap_or(0)
                     });
-                    let d = dist(me, chase_positions[index]);
+                    let d = dist(me, row_positions[index]);
                     if d > state.army.units[army_index].rng {
                         let speed = map.real_or(&raw, "umvs", 0.0);
                         let step = (speed * dt).min(d - state.army.units[army_index].rng);
-                        let target_xy = chase_positions[index];
+                        let target_xy = row_positions[index];
                         self.bpos.insert(
                             uid,
                             (
@@ -1251,17 +1317,45 @@ impl RoundCombat {
                     if state.army.units[army_index].ready > t {
                         continue;
                     }
-                    let index = (0..ds.len())
-                        .min_by(|&a, &b| {
-                            ds[a]
-                                .partial_cmp(&ds[b])
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                        .unwrap_or(0);
-                    if ds[index] > state.army.units[army_index].rng {
-                        continue;
+                    // Checkpoint 56: the autonomous profile runs the engine's own acquisition step;
+                    // `compat` keeps the oracle's reading verbatim (`uacq` is not read, the attacker
+                    // stands at `LC`, and the nearest row must be inside `ua1r`), so the golden
+                    // replay is bit-identical by construction rather than by argument.
+                    if state.config.profile != "autonomous" {
+                        let index = (0..ds.len())
+                            .min_by(|&a, &b| {
+                                ds[a]
+                                    .partial_cmp(&ds[b])
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                            .unwrap_or(0);
+                        if ds[index] > state.army.units[army_index].rng {
+                            continue;
+                        }
+                        index
+                    } else {
+                        let attack_range = state.army.units[army_index].rng;
+                        let me = self.bpos.get(&uid).copied().unwrap_or(LC);
+                        let acquire_range = map
+                            .spell_acquire_range(&raw)
+                            .map(f64::from)
+                            .unwrap_or(attack_range);
+                        let step = lane_acquire(
+                            me,
+                            &row_positions,
+                            attack_range,
+                            acquire_range,
+                            map.real_or(&raw, "umvs", 0.0),
+                            dt,
+                        );
+                        if let Some(position) = step.position {
+                            self.bpos.insert(uid, position);
+                        }
+                        match step.target {
+                            Some(index) => index,
+                            None => continue,
+                        }
                     }
-                    index
                 };
 
                 let bonus = *self
@@ -1665,8 +1759,8 @@ impl RoundCombat {
                     if state.line[index].hp <= 0.0 {
                         let dead = state.line.remove(index);
                         ds.remove(index);
+                        row_positions.remove(index);
                         if chase {
-                            chase_positions.remove(index);
                             boss_index = state
                                 .line
                                 .iter()
