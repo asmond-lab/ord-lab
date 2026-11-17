@@ -580,6 +580,33 @@ pub struct WorldHost<'w> {
 /// by a unit of `caster_owner` (never `t` itself: a dummy is never a world unit). `ally` is the
 /// caster owner's alliance toward `t`'s owner. Err when a flag or a class of `t` is unknown.
 pub fn targets_allow(flags: &[String], caster_owner: i32, t: &WorldUnit, ally: bool, alive: bool) -> Result<bool, String> {
+    let targ: BTreeSet<&str> = t.classes.iter().filter_map(|c| c.strip_prefix("targ:")).collect();
+    if targ.is_empty() {
+        return Err("target's targeted-as is unknown".into());
+    }
+    let relation = if t.owner == caster_owner {
+        "player"
+    } else if ally {
+        "allied"
+    } else if (12..=15).contains(&t.owner) {
+        "neutral"
+    } else {
+        "enemy"
+    };
+    targets_allow_parts(flags, &targ, &t.classes, relation, alive)
+}
+
+/// FOUNDATION checkpoint 51: [`targets_allow`] over the three things the check actually reads - the
+/// target's `utar` words, its classification set ([`MapData::spell_classes`]), and its relation to the
+/// caster - so a caller that holds a body as object data (a lane row or the stage) can ask the same
+/// question the script's casts ask, without building a [`WorldUnit`].
+pub fn targets_allow_parts(
+    flags: &[String],
+    targ: &BTreeSet<&str>,
+    classes: &BTreeSet<String>,
+    relation: &str,
+    alive: bool,
+) -> Result<bool, String> {
     let mut set: BTreeSet<&str> = BTreeSet::new();
     for f in flags {
         let f = f.trim();
@@ -607,20 +634,10 @@ pub fn targets_allow(flags: &[String], caster_owner: i32, t: &WorldUnit, ally: b
         let chosen = if chosen.is_empty() { default.to_vec() } else { chosen };
         chosen.into_iter().any(have)
     };
-    let targ: BTreeSet<&str> = t.classes.iter().filter_map(|c| c.strip_prefix("targ:")).collect();
     if targ.is_empty() {
         return Err("target's targeted-as is unknown".into());
     }
-    let relation = if t.owner == caster_owner {
-        "player"
-    } else if ally {
-        "allied"
-    } else if (12..=15).contains(&t.owner) {
-        "neutral"
-    } else {
-        "enemy"
-    };
-    let class = |c: &str| t.classes.contains(c);
+    let class = |c: &str| classes.contains(c);
     Ok(category(&["air", "ground", "structure", "ward", "item", "tree", "wall", "debris", "decoration", "bridge"], &["ground", "air", "structure"], &|w| targ.contains(w))
         && category(&["self", "player", "allied", "neutral", "enemy"], &["self", "player", "allied", "neutral", "enemy"], &|w| w == relation)
         && category(&["vulnerable", "invulnerable"], &["vulnerable"], &|w| (w == "invulnerable") == class("invulnerable"))

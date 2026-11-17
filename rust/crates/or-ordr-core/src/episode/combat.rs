@@ -82,6 +82,23 @@ pub(crate) fn spell_incoming(attack: i32) -> crate::story::IncomingAttack {
     }
 }
 
+/// FOUNDATION checkpoint 51: whether an army body's own ability hit can land on a body of `target_raw`.
+///
+/// The question is the script's own `atar` check ([`crate::spell::targets_allow_parts`]) asked over
+/// object data instead of a [`crate::spell::WorldUnit`]: the target's `utar` words and `utyp` classes
+/// ([`MapData::spell_classes`]) and its relation to the army. Both bodies an army body can strike -
+/// the `Player(6)` lane line and the `Player(5)` stage - are enemies of `Player(0)` and alive; a word a
+/// row writes that the categorised check does not know is refused (`false`), not guessed.
+pub(crate) fn army_ability_allows(map: &MapData, hit: &ArmyAbilityHit, target_raw: &str) -> bool {
+    let classes = map.spell_classes(target_raw);
+    let targ: BTreeSet<&str> = classes
+        .iter()
+        .filter_map(|class| class.strip_prefix("targ:"))
+        .collect();
+    crate::spell::targets_allow_parts(&hit.targets, &targ, &classes, "enemy", true)
+        .unwrap_or(false)
+}
+
 /// Triggered damage before the target's own damage-taken modifiers: the attack type against the
 /// defence type (`DamageBonus*`), then armour when the damage type is `DAMAGE_TYPE_NORMAL`.
 pub(crate) fn spell_damage(map: &MapData, amount: f32, attack: i32, damage: i32, target_raw: &str, armor: f64) -> f64 {
@@ -728,6 +745,13 @@ impl RoundCombat {
                             alive = false;
                             break;
                         }
+                        // FOUNDATION checkpoint 51: a channel is addressed by the body it was started
+                        // on, and each stage spawn is its own body ([`crate::spell::stage_body_key`])
+                        // - so a tick whose stage has since died does not land on the next one.
+                        if crate::spell::stage_body_key(state.story_stage as usize) != dot.key {
+                            alive = false;
+                            break;
+                        }
                         let raw = crate::story::STAGES[state.story_stage as usize].unit;
                         let ethereal = state.spell_ethereal_taken(map, dot.key, now, crate::episode::spell_attack_kind(dot.attack), dot.damage);
                         state.note_hit(dot.key);
@@ -1371,6 +1395,34 @@ impl RoundCombat {
                     }
                 }
 
+                // FOUNDATION checkpoint 51: the body's own engine damage abilities (`Aliq` liquid
+                // fire, `Aspo` slow poison). Each one is the ability's **own** damage - the attack
+                // type `ATTACK_TYPE_NORMAL` with the base's damage type, which Hive 316271's tested
+                // table puts outside `DAMAGE_TYPE_NORMAL` (armour-bypassing) - so it goes through
+                // `spell_apply`, the one function a scripted cast's damage takes, and a per-second
+                // shape becomes a channel on the struck body's key. `armed` is the same profile gate
+                // every post-parity term in this loop carries.
+                if armed {
+                    let target_raw = state.line[target]
+                        .boss_raw
+                        .clone()
+                        .unwrap_or_else(|| map.round_unit(r).unwrap_or_default());
+                    for ability in map.army_abilities.get(&raw).into_iter().flatten() {
+                        if !army_ability_allows(map, ability, &target_raw) {
+                            continue;
+                        }
+                        // Both priced bases are per-second channels (`ARMY_ABILITY_ROWS`); an
+                        // instantaneous one would be a `spell_apply` of its own here.
+                        let key = crate::spell::lane_key(target, state.line[target].sid);
+                        state.army_ability_channel(
+                            key,
+                            crate::spell::Body::Lane(target),
+                            ability,
+                            self.round_game_t0 + t,
+                        );
+                    }
+                }
+
                 // FOUNDATION checkpoint 15: a ported map handler replaces the fixed proc row.
                 let spelled = self.spell_on_attack(
                     state,
@@ -1664,6 +1716,23 @@ impl RoundCombat {
                     // this port's armour and type multipliers.
                     self.spell_stage_damaged(state, Some(army_index), base, now);
                     let killed = state.damage_story_at(hit, attack, now);
+                    // FOUNDATION checkpoint 51: the body's own engine damage abilities are armed
+                    // with the swing it just landed, on the body that swing struck. Their damage is
+                    // ability damage (`ATTACK_TYPE_NORMAL`, the base's own damage type,
+                    // armour-bypassing), so every tick reaches `damage_story_at` as the magic/spells
+                    // column and is the first **map-data** source `A04Q`'s `Def5` ever scales at the
+                    // stage. The channel itself is `run_spell_dots`' (`RoundCombat::tick`), one tick
+                    // per second from one second after this hit.
+                    if state.config.profile == "autonomous" && state.story_stage < 14 {
+                        let stage_raw = STAGES[state.story_stage as usize].unit;
+                        for ability in map.army_abilities.get(&raw).into_iter().flatten() {
+                            if !army_ability_allows(map, ability, stage_raw) {
+                                continue;
+                            }
+                            let key = crate::spell::stage_body_key(state.story_stage as usize);
+                            state.army_ability_channel(key, crate::spell::Body::Stage, ability, now);
+                        }
+                    }
                     // `ordr/episode.py:2343`: the cooldown is spent before the proc roll, and it is
                     // the same `a.ready` the lane loop charged.
                     // The aura deltas are radius-scoped against the lane body's distance

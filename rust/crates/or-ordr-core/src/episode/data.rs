@@ -82,6 +82,106 @@ pub struct DataAuraExtent {
     pub damage_taken: f64,
 }
 
+/// One **engine damage ability** an army body carries in its own `w3u` `uabi` list: the row, the
+/// number the engine itself deals each second, and the damage type the engine gives it (FOUNDATION
+/// checkpoint 51).
+///
+/// These are the abilities no handler owns - the engine fires them off the carrier's own swing - so
+/// the spell layer never sees them and the episode has to price them, the way it already prices
+/// `ua1t`/`DATA_SKILLS`. The three questions per base are the three every ability damage site answers:
+///
+/// * **what fires it** - no order: each base below has `Cast1` 0, `Cool1` 0 and `Cost1` 0 in the
+///   `AbilityData.slk` row (`engine-external:ability-data-rows`), the shape of an on-attack passive,
+///   and the map's own tooltips read "기본 공격시" / "공격시";
+/// * **which field is the number, and over what clock** - Blizzard's `common.j` `ABILITY_RLF_*` names
+///   (`ABILITY_RLF_DAMAGE_PER_SECOND_SPO1` :8661 spells `Spo1` out; `liq1` is the liquid fire's
+///   number, `liq2`/`liq3` its two slows, `ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_LIQ2` :9211) - and
+///   both bases are **per-second** channels: the map's `A0EG` tooltip says "공격시 매초마다 150
+///   마법데미지, 지속시간 3초" for `liq1` 150, and its `A0FF` tooltip "4초간 초당 2500 마법데미지"
+///   for `Spo1` 2,500 with `adur` 4;
+/// * **what damage type it carries** - Hive thread 316271's tested per-base table
+///   (`engine-external:ability-damage-type`): `Liquid Fire` is *Fire*, `Slow Poison` its own
+///   *Slow Poison* row, both "bypasses Armor". So the port lands them as ability damage: the attack
+///   type `ATTACK_TYPE_NORMAL` ([`crate::spell::ATTACK_TYPE_SPELLS`], "Spell-damage is
+///   `ATTACK_TYPE_NORMAL`", common.j :27294) with the base's own damage type, which
+///   [`crate::episode::spell_damage`] prices with the attack-vs-defence table and no armour, and
+///   which [`crate::episode::spell_incoming`] reads as the magic/spells column - `Def5` at the stage.
+///
+/// What is deliberately **not** in this table: every base whose damage needs an order the episode
+/// never issues (`AEfk`, `AHtb`, `AHtc`, `AOws`, `AOeq`, `ANcs`, `Afod`, `ACbz`, `ACfb`), the bases
+/// whose payload the port already charges on the swing (`AHbh`'s bash, `Aroc`'s multi-target), and the
+/// ones whose damage needs a geometry or a channel the episode does not hold (`Apxf`'s volley from
+/// the carrier's own point, `Atdg`'s periodic area, `AIfb`'s splash).
+/// `rust/notes/GATE_RESEARCH_20261117.md` §15 carries that census row by row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmyAbilityHit {
+    /// The `war3map.w3a` row the body's `uabi` names, e.g. `A0EG`.
+    pub ability: String,
+    /// The base the row sits on (`war3map.w3a` original rawcode), e.g. `Aliq`.
+    pub base: &'static str,
+    /// One tick's damage: the row's own number at level 1.
+    pub amount: f64,
+    /// `DAMAGE_TYPE_*` the engine gives this base ([`crate::spell::DAMAGE_TYPE_FIRE`],
+    /// [`crate::spell::DAMAGE_TYPE_SLOW_POISON`]).
+    pub damage: i32,
+    /// Seconds between ticks (both bases are 1 s channels).
+    pub interval: f64,
+    /// How long the channel runs: the row's `adur@1`, else the base row's `Dur1` (Aliq 3, Aspo 5).
+    pub duration: f64,
+    /// The row's `atar@1` words: what the engine lets the hit land on.
+    pub targets: Vec<String>,
+}
+
+impl ArmyAbilityHit {
+    /// `true` when the port can price this shape: a positive number, an armour-bypassing damage type,
+    /// and a positive interval and duration. A row that fails this is not carried at all
+    /// ([`crate::episode::build_army_abilities`] drops it), so nothing here guesses.
+    pub fn is_priced(&self) -> bool {
+        self.amount > 0.0
+            && self.damage != crate::episode::SPELL_DAMAGE_TYPE_NORMAL
+            && self.interval > 0.0
+            && self.duration > 0.0
+    }
+}
+
+/// One base the episode prices on an army body's own ability list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmyAbilityRow {
+    /// `war3map.w3a` base rawcode.
+    pub base: &'static str,
+    /// The field carrying the per-second damage at level 1.
+    pub amount_field: &'static str,
+    /// `DAMAGE_TYPE_*` the engine gives the base (Hive 316271).
+    pub damage: i32,
+    /// Seconds between ticks.
+    pub interval: f64,
+    /// The base row's own `Dur1`, for a map row that leaves `adur` to its base: CASC 3.0.1.24371
+    /// `Units/AbilityData.slk` (the registered mirror `engine-external:ability-data-rows`) `Aliq`
+    /// `Dur1` 3 and `Aspo` `Dur1` 5. The map's rows that write no `adur` agree with those numbers:
+    /// `A0EG`'s tooltip reads "지속시간 3초" for its `liq1` 150, and `A15I`'s reads "5초 동안" for
+    /// its `Spo1` 850,000. A `war3map.w3a` entry stores only its modifications, so a row that leaves
+    /// the duration alone inherits the base's - the same base-then-row reading [`crate::episode::spell_bashes`]
+    /// and [`crate::episode::spell_orbs`] already take.
+    pub base_duration: f64,
+}
+
+/// The two bases the army's own `uabi` list carries that fire **without an order** and whose damage is
+/// a number the map writes.
+///
+/// * `Aliq` (Liquid Fire): `liq1` a second for `adur`/the base's 3 s. Hive 316271's row "Liquid Fire
+///   ... Fire ... Same as Magic" fixes the damage type.
+/// * `Aspo` (Slow Poison): `Spo1` a second for `adur`/the base's 5 s, `Spo2`/`Spo3` its two slows
+///   (`ABILITY_RLF_MOVEMENT_SPEED_FACTOR_SPO2` :8666, `..._ATTACK_SPEED_FACTOR_SPO3` :8671). Hive
+///   316271 has a `Slow Poison` damage-type row of its own, "Same as Enhanced" - armour-bypassing,
+///   which is `DAMAGE_TYPE_SLOW_POISON` ([`crate::spell::DAMAGE_TYPE_SLOW_POISON`], common.j :2353).
+///
+/// Both land on the body the carrier struck, so neither needs a distance the lane or story model does
+/// not hold.
+pub const ARMY_ABILITY_ROWS: &[ArmyAbilityRow] = &[
+    ArmyAbilityRow { base: "Aliq", amount_field: "liq1", damage: crate::spell::DAMAGE_TYPE_FIRE, interval: 1.0, base_duration: 3.0 },
+    ArmyAbilityRow { base: "Aspo", amount_field: "Spo1", damage: crate::spell::DAMAGE_TYPE_SLOW_POISON, interval: 1.0, base_duration: 5.0 },
+];
+
 /// The composed `ordr.skills.skills()` table entry.
 ///
 /// The table is map data extracted by the oracle's call-graph walker. It is embedded rather than

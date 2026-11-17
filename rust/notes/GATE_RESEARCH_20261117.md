@@ -892,3 +892,158 @@ Two existing tests were re-based on the new truth rather than worked around:
 comparable now that typing and the armour constant differ too;
 `env::handler_tests::story_attack_deals_one_step_of_damage_not_one_round` computes its expected step
 with `unit_dps_with(..., weapon_policy())`, the same reading the action now uses.
+
+## 15. Checkpoint 51 (2026-11-17): the army body's own engine damage abilities
+
+This is the `episode` half §12.5 named for `story_portal`: "the army's own engine damage abilities (bases
+`Apxf`, `Aroc`, `AHbh`, `Aspo`, `Aliq`, `AIfb`, `Atdg`, `ACbz`, `ACfb`, `AEfk`, `AHtc`, `AHtb`, `AOws`,
+`AOeq`, `ANcs`, `Afod`) are the missing half" of the `Def5` residual. The batch asked for all sixteen to be
+walked and for every one the map data and the registered engine evidence price **honestly** to be put on
+the episode's swing path.
+
+### 15.1 The sixteen, one by one
+
+Counts are from `war3map.w3a` (1,683 rows) and `war3map.w3u` (1,408 types). **Carriers** is the number of
+unit rows whose own `uabi` names a row of that base; **army** is the same count restricted to the map's
+army shape (a `hrif` child, the base every player body is built on).
+
+| base | AbilityData name | rows | carriers | army | what fires it | decision |
+|---|---|---:|---:|---:|---|---|
+| `Aliq` | Liquid Fire | 4 | 3 | 3 | on attack, no order (no `acdn`/`amcs`/`acas` on any row) | **priced** (channel) |
+| `Aspo` | Slow Poison | 5 | 6 | 6 | on attack, no order | **priced** (channel) |
+| `AHbh` | Bash | 132 | 140 | 139 | on attack (`Hbh1` % chance), a pre-damage listener | already on the swing (`map.hits`, `DATA_SKILLS`) |
+| `Aroc` | Rocket Attack | 12 | 12 | 12 | on attack: the map's rows write `Efk1`/`Efk2`/`Efk3`, i.e. the multi-target fields | already on the swing (`map.multis`, `data_multi`) |
+| `Apxf` | Phoenix Fire | 6 | 4 | 2 | self-fired volley every `acdn` inside `aare` | refused: a **point** channel, see 15.4 |
+| `AIfb` | Orb of Fire | 1 | 1 | 1 | on attack (orb) | refused: flat attack bonus + splash, see 15.4 |
+| `Atdg` | Tornado Damage | 2 | 2 | 2 | periodic area damage | refused: no per-body area tick for an army carrier |
+| `ACbz` | Blizzard | 1 | 1 | 0 | an order (`acdn`/`amcs`/`acas` written) | refused: an order the episode never issues |
+| `ACfb` | Fire Bolt | 5 | 3 | 3 | an order | refused: same |
+| `AEfk` | Fan of Knives | 8 | 5 | 4 | an order | refused: same |
+| `AHtc` | Thunder Clap | 6 | 5 | 4 | an order | refused: same |
+| `AHtb` | Thunder Bolt | 17 | 11 | 3 | an order | refused: same |
+| `AOws` | War Stomp | 4 | 3 | 3 | an order | refused: same |
+| `AOeq` | Earthquake | 1 | 1 | 0 | an order | refused: same |
+| `ANcs` | Cluster Rockets | 5 | 2 | 0 | an order | refused: same |
+| `Afod` | Finger of Death | 2 | 1 | 1 | an order | refused: same |
+
+The split is a property of the rows, not a judgement call: the nine actives are exactly the bases whose
+map rows write `acdn` **and** `amcs` (`ANcs` writes the mana cost on all five), i.e. abilities with a
+cooldown and a mana price, which the engine only runs from an order. The seven that write neither fire
+themselves. `Apxf` is the one that writes `acdn` without `amcs`: a self-fired volley with its own cadence,
+which §11/CP47 already models for a **script dummy** carrier (`Caps::phoenix_fire`).
+
+### 15.2 What the two priced bases are, number by number
+
+Both are **per-second channels on the body the carrier struck**, and both numbers are named twice over:
+
+| base | number | common.j | the map's own row | the base row (`engine-external:ability-data-rows` mirror) |
+|---|---|---|---|---|
+| `Aliq` | `liq1` | `ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_LIQ2` (:9211) / `..._ATTACK_SPEED_REDUCTION_LIQ3` (:9216) name the *slows*, so `liq1` is the damage | `A0EG` `liq1` 150 - tooltip "공격시 매초마다 150 마법데미지 / 지속시간 3초" | `Aliq` DataA1 8, **Dur1 3**, Cast1 0, Cool1 0, Cost1 0, BuffID1 `Bliq` |
+| `Aspo` | `Spo1` | `ABILITY_RLF_DAMAGE_PER_SECOND_SPO1` (:8661) spells it out; `SPO2`/`SPO3` are the two slows | `A0FF` `Spo1` 2,500 with `adur` 4 - tooltip "4초간 초당 2500 마법데미지" | `Aspo` DataA1 4, **Dur1 5**, Cast1 0, Cool1 0, Cost1 0, BuffID1 `Bspo,Bssd` |
+
+The damage **type** is Hive 316271's tested table (`engine-external:ability-damage-type`): `Liquid Fire` is
+*Fire* and `Slow Poison` has a damage-type row of its own, both "Same as … bypasses Armor". So the port lands
+each tick as ability damage - `ATTACK_TYPE_NORMAL` (`spell::ATTACK_TYPE_SPELLS`, "Spell-damage is
+`ATTACK_TYPE_NORMAL`", common.j :27294) with `DAMAGE_TYPE_FIRE` (8) or `DAMAGE_TYPE_SLOW_POISON` (23,
+common.j :2353) - and `episode::spell_damage` prices it with the attack x defence table and **no** armour,
+exactly the way every scripted cast's damage is priced.
+
+The map writes no `adur` on any of its four `Aliq` rows and on two of its five `Aspo` rows (`A0GI`,
+`A15I`), so those take the base row's `Dur1` (3 s and 5 s) - the base-then-row reading
+`spell_bashes`/`spell_orbs` already take. The map's own tooltips agree on both: `A0EG`'s "지속시간 3초" and
+`A15I`'s "5초 동안 … 초당 85만 마법데미지". Nothing else is filled in: a row that does not write its damage
+field is dropped, not given the base's 8/s or 4/s.
+
+### 15.3 Where it lands
+
+| what | how |
+|---|---|
+| the table | `episode::build_army_abilities` (`MapData::army_abilities`), the sibling of `build_data_skills`: per unit row, the `uabi` rows on a priced base, at level 1, with `atar` split for the targeting check |
+| the firing | `RoundCombat::tick`, right after the swing: the **army** body's own `uabi` list fires each priced row on the body that swing struck (the lane row, or the stage) |
+| the targeting | `episode::army_ability_allows` -> `spell::targets_allow_parts`, the categorised `atar` check a scripted cast uses, over the target's object data (`MapData::spell_classes`) |
+| the pricing | `RoundCombat::spell_apply` - the same function every dispatch's `Effect::Damage` goes through - so `A04Q`/`A04R`, the berserk buff and the ethereal table are the ones every ability hit takes |
+| the channel | `SpellDot` (CP45's acid channel machinery) via `EpisodeState::army_ability_channel`: one tick per second from one second after the hit, until `adur`/the base duration; a second hit **refreshes** the channel (one `abuf` per body) instead of stacking |
+| the stage's `Def5` | `spell_apply`'s stage arm calls `damage_story_at(dealt, IncomingAttack::Magic)`, and `IncomingAttack::Magic` is `A04Q`'s `Def5` column |
+
+`story_portal`'s `Def5` item is therefore **closed as a map-data gap**: the stage now takes spell-typed
+damage from the map's own ability rows (`episode::tests::
+liquid_fire_is_a_map_data_spell_source_at_the_stage_and_def5_scales_it`,
+`..._slow_poison_ticks_once_a_second_and_a_second_hit_refreshes_it`,
+`..._liquid_fire_lands_on_the_lane_row_with_no_armour_term`). The profile gate is the customary one: the
+whole term is `autonomous` only, so the compat golden replay does not move.
+
+One residual inside this batch moved with it: CP45's stage channel ignored its own `key`, so a DoT started
+on one stage body would have ticked on the next one after a completion. It now ends when the live stage is
+not the body it was started on (`run_spell_dots`, `stage_body_key`).
+
+### 15.4 The fourteen that are not priced, and why (fail-closed)
+
+* **Nine actives** (`ACbz`, `ACfb`, `AEfk`, `AHtc`, `AHtb`, `AOws`, `AOeq`, `ANcs`, `Afod`): the engine runs
+  them from an order. The episode's action set has no cast, and the map's own cast sites order its
+  script-created dummies and helpers, not the player's bodies. So an active on an army body deals nothing
+  **in this episode** - a property of what the episode does, not of the engine, and recorded as such rather
+  than modelled as damage nobody orders.
+* **`Apxf`** (2 army carriers: `h017` `A0EA` 150 at 0.2 s, `h043` `A0GZ`/`A0H0` 132,500 at 2.13 s in 755,
+  `e03G` `A0H2` 53,000 at 0.33 s): the volley is fired from the **carrier's own point** at every body
+  inside `aare`. The port has that shape for a script dummy (`Caps::phoenix_fire`, CP47) because the dummy
+  has a point; an army body's own point is `Attacker::position` (fed by `advance_positions` under a player
+  order), and the volley's radius would have to be measured against the lane line and - for the stage -
+  against a body the story model holds no distance to. Recorded, not guessed.
+* **`AIfb`** (1 carrier, `h02D` `A03T`: `Idam` 2,500, `Iob5` 1, `aare` 225): an orb's flat bonus rides the
+  carrier's own attack (transparent to the swing), and Hive 316271 puts only the **splash** outside
+  `DAMAGE_TYPE_NORMAL` ("Orb of Fire (splash only) … Universal"). The splash needs the neighbours of the
+  struck body in 225 - the lane line has them, the stage has none - so it is recorded rather than priced
+  on half the paths.
+* **`Atdg`** (2 carriers, `h03P` `A0BQ` 20,000 and `h04J` `A0WJ` 100,000, both `Tdg1` at `aare` 900/750):
+  a periodic area tick. The episode has no per-army-body area tick (the army's own position is one anchor,
+  `EpisodeState::army_xy`), so the channel has nothing to count bodies in. Recorded.
+* **`AHbh`** and **`Aroc`** are the two bases that already ride the swing, and they stay there: bash's
+  `Hbh1`/`Hbh2`/`Hbh3` are `map.hits` (chance, multiplier, bonus - `DATA_SKILLS`), Aroc's `Efk3`/`aare` are
+  `map.multis`. **A note on the bash bonus and the damage-type table**: Hive 316271 puts `Bash` in its
+  *Force* row ("Same as Magic", armour-bypassing), while `engine-external:bash`'s Warsmash listener adds
+  `Hbh3` to the swing's own damage. The two registered sources disagree about that number's type, so the
+  batch leaves the bonus where it has been since the first `DATA_SKILLS` port - on the swing, at the
+  carrier's own attack type - and records the disagreement instead of choosing a side. It is an open item
+  for whichever batch takes the army's swing typing next; nothing in this checkpoint depends on it.
+
+### 15.5 Verification (this batch)
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 426 passed, 0 failed, 31 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 305 passed, 0 failed |
+| `cargo check --workspace --locked` | finished (one pre-existing `proc_amount` dead-code warning) |
+
+New pins: `episode::tests::the_army_engine_damage_abilities_are_the_rows_the_map_gives_them`,
+`an_army_ability_lands_only_where_its_targets_allowed_says`,
+`liquid_fire_is_a_map_data_spell_source_at_the_stage_and_def5_scales_it`,
+`slow_poison_ticks_once_a_second_and_a_second_hit_refreshes_it`,
+`an_army_swing_arms_the_poison_channel_on_the_stage_it_struck`,
+`liquid_fire_lands_on_the_lane_row_with_no_armour_term`.
+
+## 16. The path search, re-read (2026-11-17, checkpoint 51)
+
+§12.5's `story_portal` item (b) was "the engine pathfinding detail of the two walked story legs". The port
+already walks `war3map.wpm` (`story::story_route_walk_on` charges 2,922.3465 units for
+`lc`->`Sc` + `jc`->`Oc`); this batch asked what of the **engine's own search** is still missing there.
+
+**What changed.** The search under `PathGrid` was a breadth-first sweep, which minimises the number of
+*steps* - a staircase of orthogonal steps and a diagonal shortcut cost the same to it. It is now an A*
+search in the grid's own metric: one orthogonal step costs 1, a diagonal `sqrt(2)` (`STEP_COST` /
+`DIAGONAL_COST`, integer millionths so two candidates can never tie on float rounding), with the octile
+distance as the heuristic. That makes the module's own title - "deterministic shortest paths over it" -
+true, and the property is pinned by
+`pathing::the_search_returns_the_walk_with_the_least_distance`, which compares the returned chain's world
+length against a plain Dijkstra over the same neighbour rule on a synthetic 30x30 grid (it fails against
+the old breadth-first search, so it is a real pin and not a restatement).
+
+**What did not change, and that is the finding.** Every measured corridor is bit-identical:
+`lc`->`Sc` 2,491.8305349728957, `jc`->`Oc` 430.5159695063587, `Dc`->start 1,873.472748770498,
+`Dc`->`lc` 2,183.852318837717, and the story total 2,922.3465044792547. The distance these legs charge is
+set by the **straightener**, not by the search rule: with a 64-cell lookahead over the same corridor, the
+chain's staircase never survives into the polyline. So the port's own measurement was already at its
+optimum, and the remaining item is exactly what §12.5 said it was - the **engine's** search, its collision
+radius, its crowding and its repath - none of which any member file encodes. The story's "engine
+pathfinding detail" residual therefore stays, now with its own boundary drawn: the port charges the
+shortest 8-way walk over `war3map.wpm` that a body can actually take (corner-safe diagonals, straightened),
+and the engine's route over the same grid remains unclaimed.
