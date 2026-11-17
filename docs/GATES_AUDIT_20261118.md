@@ -360,7 +360,7 @@ regeneration rate, which the lane model never charged. Each ended in a different
 | check | result |
 |---|---|
 | the raws the lane spawns | 68 distinct, over 65 rounds x 6 difficulties (`tests/diagnostic/diag_lane_row_terms.rs`) |
-| those with a nonzero own rate | **4**, all bosses: `o001` 50,000/s on 12,297,000, `o026` 45,000/s on 13,582,115, `o02B` 50,000/s on 13,595,000, `o02C` 50,000/s on 12,750,000 |
+| those with a nonzero own rate | **4**: the boss rounds' bodies `o001` (`hp[55]`, 50,000/s on 12,297,000), `o02C` (`hp[60]`, 50,000/s on 12,750,000), `o02B` (`hp[65]`, 50,000/s on 13,595,000), and round 61's **wave** body `o026` (`mv[61]` :13418, 45,000/s on 13,582,115, 35 of them a round) |
 | what the code did | nothing: `row.hp` only ever fell (`episode/combat.rs`, `env/events.rs`), and `spell_life`'s rate was read only by the spell layer's aura term |
 
 The field's own sentence is the rule: the World Editor reference says "Defines the number of hit
