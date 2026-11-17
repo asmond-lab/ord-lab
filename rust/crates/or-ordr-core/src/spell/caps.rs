@@ -742,6 +742,33 @@ pub struct Caps {
     /// registered source for that choice, so a dispatch that leaves one such dummy standing is
     /// rolled back ([`WorldHost::check_armed`]) rather than armed with a target it invented.
     pub dummy_attack: bool,
+    /// FOUNDATION checkpoint 46: a [`COMMAND_AURA_BASE`](crate::spell::COMMAND_AURA_BASE) (`ACac`)
+    /// row on a script dummy - the `h0F5` carrier `gJo` (:52700-:52712) builds at the attacker's own
+    /// point, gives `UnitAddAbility(A0QD)` and a 5 s timed life, and then orders its hero to
+    /// `battleroar`. `Cac1` 0.2 at `aare` 825 on `friend`+`self` is the carrier's own side's
+    /// damage-dealt fraction, which is the channel [`BuffKind::Damage`] already carries (checkpoint
+    /// 45), so an admitted row becomes an [`Effect::Aura`] with [`AuraSource::damage`] and the
+    /// episode reads it where it prices an attack on that side (an army body's own attack and a
+    /// script dummy's swing).
+    ///
+    /// Fail-closed: the enemy-side `ACac` shape (`Cac1` negative on `atar` `enemies`) is not admitted,
+    /// because the number it would move is a lane row's own attack damage, which the port computes
+    /// nowhere (the residual checkpoint 45 recorded for a `Damage` buff on a lane row).
+    pub dummy_command_aura: bool,
+    /// FOUNDATION checkpoint 46: `IssueImmediateOrder(dummy,"holdposition")` - the order `fPt`
+    /// (:5222-:5235) gives the `h0F5` dummy `XVt` (:33104-:33146) creates, the same body rule
+    /// checkpoint 26 took for an army body: a held unit stands and still attacks what is in range,
+    /// and the port models no chase to cancel. What differs is only where the order is kept - a
+    /// dummy's is the VM's own field (`VmUnit::order`), so `GetUnitCurrentOrder` answers it and no
+    /// [`Effect`] is emitted (the episode holds no dummy).
+    pub dummy_order_hold: bool,
+    /// FOUNDATION checkpoint 46: `KillUnit` of a **lane row** (common.j :16810, "Kills the unit").
+    /// The engine sets the unit's life to 0 and the death is the unit's own, with no killer and no
+    /// bounty; the port's lane death route is exactly `Effect::Life` 0 ([`crate::spell::Effect::Life`]
+    /// on a `Body::Lane`, which the caller's death handling picks up), so the model adds no number of
+    /// its own. An army body and the stage keep refusing: neither has a death route in the port
+    /// (an army body's life is a presented number, and killing the stage is the story's own path).
+    pub body_kill: bool,
 }
 
 impl Caps {
@@ -802,6 +829,9 @@ impl Caps {
         hero_group: false,
         dummy_attack: false,
         order_payloads: false,
+        dummy_command_aura: false,
+        dummy_order_hold: false,
+        body_kill: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -859,6 +889,9 @@ impl Caps {
         hero_group: false,
         dummy_attack: false,
         order_payloads: false,
+        dummy_command_aura: false,
+        dummy_order_hold: false,
+        body_kill: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -916,6 +949,9 @@ impl Caps {
         hero_group: false,
         dummy_attack: false,
         order_payloads: false,
+        dummy_command_aura: false,
+        dummy_order_hold: false,
+        body_kill: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -975,6 +1011,9 @@ impl Caps {
         hero_group: false,
         dummy_attack: false,
         order_payloads: false,
+        dummy_command_aura: false,
+        dummy_order_hold: false,
+        body_kill: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1132,6 +1171,18 @@ impl Caps {
     pub const CP45: Caps = Caps {
         order_payloads: true,
         ..Caps::CP44
+    };
+    /// FOUNDATION checkpoint 46: the checkpoint-45 answers, plus the three script-unit answers the
+    /// census's remaining walls name - an `ACac` command aura on a dummy
+    /// ([`Caps::dummy_command_aura`]), `holdposition` on a dummy ([`Caps::dummy_order_hold`]) and
+    /// `KillUnit` of a lane row ([`Caps::body_kill`]). No native name is added: all three widen
+    /// natives [`WORLD_NATIVES`] already lists (`UnitAddAbility`, `IssueImmediateOrder`, `KillUnit`),
+    /// the shape checkpoints 26, 27 and 31 used.
+    pub const CP46: Caps = Caps {
+        dummy_command_aura: true,
+        dummy_order_hold: true,
+        body_kill: true,
+        ..Caps::CP45
     };
 }
 
@@ -1420,11 +1471,11 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("ANsi", "silence"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP45`] as of checkpoint 45, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-45 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP46`] as of checkpoint 46, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-46 note in
 /// `rust/notes/GATE_RESEARCH_20261117.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// describes. Reverting to [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP45;
+pub const LAYER_CAPS: Caps = Caps::CP46;

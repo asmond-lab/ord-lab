@@ -1519,6 +1519,23 @@ impl EpisodeState {
             .sum()
     }
 
+    /// The damage-dealt fraction of every script dummy's aura covering `(x, y)` at `now` - an `ACac`
+    /// carrier's `Cac1` (FOUNDATION checkpoint 46). Positive on every admitted row (a buff to the
+    /// carrier's own side), so a body inside one deals `1 + fraction` of its attack. Distinct
+    /// carriers add, the same way the armour deltas above do. Read where the port prices an attack
+    /// on the carrier's own side - an army body's own attack and a script dummy's swing; a lane
+    /// row's own attack is no number the port computes (the checkpoint-45 residual).
+    pub fn spell_aura_damage(&self, x: f64, y: f64, now: f64) -> f64 {
+        if self.spell_auras.is_empty() {
+            return 0.0;
+        }
+        self.spell_auras
+            .values()
+            .filter(|a| a.covers(x, y, now))
+            .map(|a| a.damage)
+            .sum()
+    }
+
     /// The attack speed bonus of army unit `uid`'s active `Ablo` buffs at `now` (distinct buff
     /// ids add; one id holds one cast).
     pub fn spell_attack_speed(&self, uid: u32, now: f64) -> f64 {

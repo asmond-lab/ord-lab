@@ -936,7 +936,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // row - the same presentation gap the two `carrionswarm` entries record.
     let expected: std::collections::BTreeMap<(String, String), u64> = [
         (("h0AD".to_owned(), "IssueTargetOrder innerfire on an ability the port does not model".to_owned()), 45),
-        (("h0CB".to_owned(), "KillUnit of a world unit".to_owned()), 290),
+        (("h0CB".to_owned(), "KillUnit of an army body".to_owned()), 290),
         (("h01J".to_owned(), "carrionswarm out of range".to_owned()), 75),
         (("h023".to_owned(), "carrionswarm out of range".to_owned()), 109),
         (("h01R".to_owned(), "chainlightning out of range".to_owned()), 86),
@@ -1278,7 +1278,7 @@ fn a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode() {
         &mut state,
         vec![Effect::Aura {
             unit: 7,
-            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, armor: 0.0, until: 12.0 },
+            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, armor: 0.0, damage: 0.0, until: 12.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -1314,7 +1314,7 @@ fn an_armor_aura_row_lowers_the_armour_of_the_bodies_inside_it() {
         &mut state,
         vec![Effect::Aura {
             unit: 9,
-            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, until: 12.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, until: 12.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -2014,4 +2014,46 @@ fn an_acid_dot_charges_one_tick_per_interval_on_the_lane() {
     let ticks = (dealt / per_tick).round();
     assert!((ticks - 10.0).abs() < 1e-6, "{ticks} ticks, {} dealt", dealt);
     assert!(state.spell_dots.is_empty(), "the channel ended with its duration");
+}
+
+/// FOUNDATION checkpoint 46: an `ACac` carrier's damage aura reaches the port where it prices an
+/// attack on the carrier's own side. The map's `A0QD` writes `Cac1` 0.2 at `aare` 825, so a body
+/// standing inside it deals 20% more; a body outside the radius, or past the carrier's timed life,
+/// reads the plain 0.
+#[test]
+fn a_command_aura_raises_the_damage_dealt_inside_it() {
+    use crate::spell::{AuraSource, Effect};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let p = crate::episode::pos_at(state.line[0].position);
+    assert_eq!(state.spell_aura_damage(p.0, p.1, 10.0), 0.0, "no carrier yet");
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Aura {
+            unit: 11,
+            source: AuraSource { x: p.0, y: p.1, radius: 825.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: 0.2, until: 15.0 },
+        }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    assert!((state.spell_aura_damage(p.0, p.1, 10.0) - 0.2).abs() < 1e-9, "inside the radius");
+    assert_eq!(state.spell_aura_damage(p.0 + 900.0, p.1, 10.0), 0.0, "outside it");
+    assert_eq!(state.spell_aura_damage(p.0, p.1, 15.5), 0.0, "past the dummy's timed life");
+    // Two carriers add, the way the armour deltas do.
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Aura {
+            unit: 12,
+            source: AuraSource { x: p.0, y: p.1, radius: 200.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: -0.05, until: 15.0 },
+        }],
+        &mut BTreeMap::new(),
+        10.0,
+        "test",
+        None,
+    );
+    assert!((state.spell_aura_damage(p.0, p.1, 10.0) - 0.15).abs() < 1e-9, "a negative carrier subtracts");
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
 }
