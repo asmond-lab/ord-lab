@@ -283,6 +283,34 @@ impl GameplayConstants {
             .unwrap_or_else(|| attack.default_row());
         row[defense.column()]
     }
+
+    /// FOUNDATION checkpoint 47: `EtherealDamageBonus` - the table an **ethereal** body's incoming
+    /// damage is scaled by, as `(magic, spells)`.
+    ///
+    /// The row is the one Warsmash's `CGameplayConstants` reads: a comma list whose index 3 is the
+    /// MAGIC entry and index 5 the SPELLS entry (the `MiscGame.txt` comment spells the columns out
+    /// as `NORMAL, PIERCE, SIEGE, MAGIC, CHAOS, SPELLS, HERO`; Hive thread 149065 quotes the TFT
+    /// file with the same note). The map's own `war3mapMisc.txt` writes the seven `DamageBonus*`
+    /// rows but **not** this one, so the engine's stock row applies:
+    /// `0.00,0.00,0.00,1.66,0.00,1.66,0.00` - 1.66 for magic and for spells, which is the "+66%"
+    /// Banish's tooltip states (Hive 149065 and 186583 both quote the stock line). A map that does
+    /// write the key is read verbatim, and a row too short to name both columns falls back to the
+    /// stock number rather than guessing.
+    pub fn ethereal_bonus(&self) -> (f64, f64) {
+        const STOCK: (f64, f64) = (1.66, 1.66);
+        let Some(row) = self.list("EtherealDamageBonus") else { return STOCK };
+        (
+            row.get(3).copied().unwrap_or(STOCK.0),
+            row.get(5).copied().unwrap_or(STOCK.1),
+        )
+    }
+
+    /// `EtherealDamageBonusAlly`: whether the table's bonus also applies to an **allied** body's
+    /// damage (stock 0 = no). Warsmash `CUnitDefaultEtherealDamageModListener` reads it that way
+    /// (`!allied || (allied && isEtherealDamageBonusAlly())`).
+    pub fn ethereal_bonus_ally(&self) -> bool {
+        self.real("EtherealDamageBonusAlly", 0.0) != 0.0
+    }
 }
 
 /// The engine's stock `DefenseArmor` constant (0.06), the value a `war3mapMisc.txt` that leaves

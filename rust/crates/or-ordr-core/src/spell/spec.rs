@@ -94,6 +94,22 @@ pub enum CastKind {
     /// payload as [`Self::HowlOfTerror`] with a positive `Roa1`. Sources:
     /// `engine-external:roar-family`.
     Roar,
+    /// FOUNDATION checkpoint 47: `AUsl` ("Dreadlord - Sleep"), a **unit-target** cast whose whole
+    /// payload is a stun of `Usl1` seconds (`ABILITY_RLF_STUN_DURATION_USL1`, vendor/common.j :7841)
+    /// that **ends the moment the sleeping unit takes damage**: Warsmash's
+    /// `CUnitDefaultSleepListener` removes every `SLEEPING` state-mod buff from the target on any
+    /// damage it takes, and `CAbilitySleep` gives the state as `getAbilityDuration` (`adur`/`ahdu`).
+    /// The map's two rows write `Usl1` and `adur`/`ahdu` to the same number. Sources:
+    /// `docs/engine-external-evidence.md` `engine-external:sleep`.
+    Sleep,
+    /// FOUNDATION checkpoint 47: `AHbn` ("Blood Mage - Banish"), a **unit-target** cast that puts
+    /// the body into the engine's **ethereal** state for `adur`/`ahdu`: it moves at `1 - Hbn1`
+    /// (`ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_PERCENT_HBN1`, vendor/common.j :9401), cannot attack,
+    /// and takes the `EtherealDamageBonus` table's multiplier from spells and magic (1.66 for both
+    /// on the stock table the map does not override) while normal-damage-type physical hits deal
+    /// nothing to it (Warsmash `CUnitDefaultEtherealDamageModListener`). Sources:
+    /// `engine-external:banish`.
+    Banish,
 }
 
 impl CastKind {
@@ -112,6 +128,8 @@ impl CastKind {
             "Afae" => Some(Self::FaerieFire),
             "Acht" => Some(Self::HowlOfTerror),
             "Aroa" => Some(Self::Roar),
+            "AUsl" => Some(Self::Sleep),
+            "AHbn" => Some(Self::Banish),
             _ => None,
         }
     }
@@ -132,6 +150,8 @@ impl CastKind {
             Self::FaerieFire => "faeriefire",
             Self::HowlOfTerror => "howlofterror",
             Self::Roar => "roar",
+            Self::Sleep => "sleep",
+            Self::Banish => "banish",
         }
     }
 
@@ -170,7 +190,10 @@ impl CastKind {
             Self::FanOfKnives => super::DAMAGE_TYPE_ENHANCED,
             Self::ChainLightning => super::DAMAGE_TYPE_LIGHTNING,
             Self::AcidBomb => super::DAMAGE_TYPE_SHADOW_STRIKE,
-            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno | Self::FaerieFire | Self::HowlOfTerror | Self::Roar => 0,
+            // FOUNDATION checkpoint 47: a sleep and a banish deal no damage at all - the sleep is a
+            // stun and the banish is the ethereal state, both of which carry no number of their
+            // own, so the column stays 0 and no arm reads it.
+            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno | Self::FaerieFire | Self::HowlOfTerror | Self::Roar | Self::Sleep | Self::Banish => 0,
         }
     }
 }
@@ -234,6 +257,14 @@ pub struct CastLevel {
     /// [`CastKind::HowlOfTerror`]/[`CastKind::Roar`] cast adds to the target's own attack damage
     /// while the buff lives (negative on the map's howl rows).
     pub damage_fraction: f32,
+    /// FOUNDATION checkpoint 47: `Usl1` (`ABILITY_RLF_STUN_DURATION_USL1`, vendor/common.j :7841) -
+    /// how long an [`CastKind::Sleep`] keeps its target asleep. 0 on every other base; the map's two
+    /// rows write it and `adur`/`ahdu` to the same number.
+    pub stun_duration: f32,
+    /// FOUNDATION checkpoint 47: `Hbn1` (`ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_PERCENT_HBN1`,
+    /// vendor/common.j :9401) - the fraction a [`CastKind::Banish`] takes off the target's movement
+    /// speed while it is ethereal. 0 on every other base.
+    pub move_speed_slow: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -324,6 +355,69 @@ pub const COMMAND_AURA_BASE: &str = "ACac";
 /// (`:27581`, `A0H9`) and `p6o`'s second branch. `docs/engine-external-evidence.md`
 /// `engine-external:armor-aura` is the decision record.
 pub const ARMOR_AURA_BASE: &str = "AHad";
+
+/// FOUNDATION checkpoint 47: the `war3map.w3a` base of **Bash** - `AHbh` (CASC `AbilityData.slk`
+/// comment "Mountain King - Bash"). Its payload is a roll on the carrier's own swing: with
+/// probability `Hbh1` (`ABILITY_RLF_CHANCE_TO_BASH`, vendor/common.j :8021) the swing lands
+/// `Hbh3` (`ABILITY_RLF_DAMAGE_BONUS_HBH3`, :8031) extra damage, is scaled by `1 + Hbh2`
+/// (`ABILITY_RLF_DAMAGE_MULTIPLIER_HBH2`, :8026) and stuns the target for `adur`/`ahdu`.
+/// Warsmash's `generalPassives.json` entry for `AHbh`/`AOcr`/`ANdb` is the source for the shape:
+/// an attack pre-damage listener that rolls `randomBoundedFloat(100) < DataA`, then
+/// `addDamageDealtMultiplier(DataB)` when it is non-zero, `addBonusDamageDealt(DataC)`, and
+/// `addStunBuff(attacked unit, first buff id, getAbilityDuration(target))`. Sources:
+/// `docs/engine-external-evidence.md` `engine-external:bash`.
+pub const BASH_BASE: &str = "AHbh";
+
+/// One `AHbh` row: the roll's four numbers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BashSpec {
+    /// `Hbh1`: the chance, in **percent** (the engine rolls `0..100` against it).
+    pub chance: f32,
+    /// `Hbh2`: a damage multiplier added to the swing (`1 + Hbh2`), 0 when the row leaves it alone.
+    pub multiplier: f32,
+    /// `Hbh3`: flat damage added to the swing.
+    pub bonus: f32,
+    /// `adur`: the stun's seconds on a non-hero target.
+    pub duration: f32,
+    /// `ahdu`: the stun's seconds on a hero target.
+    pub hero_duration: f32,
+}
+
+impl BashSpec {
+    /// Whether the row is a **pure stun** - no bonus damage and no multiplier. The map's `A0CX` is
+    /// the shape the census's `UnitAddAbility` wall names; a row that also carries damage is priced
+    /// by the same proc (the swing's own attack type and damage type), but only the pure shape is
+    /// admitted as a *write* in this checkpoint, because the bonus number's own damage type is the
+    /// carrier's attack and no map row exercises the other shape through a write.
+    pub fn pure_stun(&self) -> bool {
+        self.bonus == 0.0 && self.multiplier == 0.0
+    }
+}
+
+/// FOUNDATION checkpoint 47: the `war3map.w3a` base of **Phoenix Fire** - `Apxf` (CASC
+/// `AbilityData.slk` comment "Blood Mage - Phoenix Fire"). It is not an order: the carrier fires by
+/// itself. Warsmash's `CAbilityPhoenixFire.onTick` fires every `Cooldown` at **every** unit inside
+/// `Area of Effect` that `targetsAllowed` allows and `canReach` covers, launching the carrier's
+/// first attack at it for `Initial Damage` (`pxf1`); `Damage Per Second` (`pxf2`) is loaded but not
+/// used by that implementation, and the map's row leaves it at 0. Sources:
+/// `docs/engine-external-evidence.md` `engine-external:phoenix-fire`.
+pub const PHOENIX_FIRE_BASE: &str = "Apxf";
+
+/// One `Apxf` row: the self-fired bolt's numbers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhoenixFireSpec {
+    /// `pxf1` (`ABILITY_RLF_INITIAL_DAMAGE_PXF1`, vendor/common.j :9441).
+    pub initial_damage: f32,
+    /// `pxf2` (`ABILITY_RLF_DAMAGE_PER_SECOND_PXF2`, :9446). The engine's own field; Warsmash's
+    /// implementation does not use it, and only a row with 0 is admitted.
+    pub damage_per_second: f32,
+    /// `aare`: how far from the carrier a body may stand to be hit.
+    pub radius: f32,
+    /// `acdn`: seconds between two volleys.
+    pub cooldown: f32,
+    /// `adur`/`ahdu`. The implementation above does not read it; carried so the record is exact.
+    pub duration: f32,
+}
 
 /// One level of an `Absk` row.
 ///
@@ -505,6 +599,17 @@ pub enum BuffKind {
     /// computes an army body's own attack (`crate::episode::combat`); a lane row's attack damage is
     /// not a number the port holds, which is recorded as a residual rather than applied.
     Damage { fraction: f32 },
+    /// FOUNDATION checkpoint 47: an `AUsl` row's **sleep** - a stun for `Usl1` seconds that ends the
+    /// moment the sleeping body takes any damage (Warsmash `CUnitDefaultSleepListener`). It is read
+    /// by every reader [`Self::Stun`] is read by (the lane walk, the army's own attack gate), and
+    /// the wake rule is applied where the port lands damage on the body (`EpisodeState::note_hit`).
+    Sleep,
+    /// FOUNDATION checkpoint 47: an `AHbn` row's **ethereal** state - the movement-speed reduction
+    /// `Hbn1`, no attack, and the `EtherealDamageBonus` table's multiplier on spells and magic
+    /// (Warsmash `CUnitDefaultEtherealDamageModListener`). Read by the lane walk (movement), the
+    /// army's attack gate (the body below cannot attack) and every site that prices a hit on the
+    /// body (`EpisodeState::spell_ethereal_scale`).
+    Ethereal { move_speed: f32 },
 }
 
 impl BuffKind {
@@ -513,7 +618,7 @@ impl BuffKind {
     /// harm on the body it lands on, and the map's own `N3o` (:20994-:21014) does exactly this: it
     /// strips the body's negative buffs and then re-orders `berserk`.
     pub fn negative(self) -> bool {
-        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. } | Self::Armor { .. } | Self::Damage { .. })
+        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. } | Self::Armor { .. } | Self::Damage { .. } | Self::Sleep | Self::Ethereal { .. })
     }
 }
 
@@ -639,6 +744,12 @@ pub struct SpellLayer {
     /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row by ability id
     /// (`MapData::spell_berserks`): the fields a `berserk` cast needs.
     pub berserks: BTreeMap<i32, BerserkSpec>,
+    /// FOUNDATION checkpoint 47: every `war3map.w3a` `AHbh` row by ability id
+    /// (`MapData::spell_bashes`): the four numbers a swing's proc rolls.
+    pub bashes: BTreeMap<i32, BashSpec>,
+    /// FOUNDATION checkpoint 47: every `war3map.w3a` `Apxf` row by ability id
+    /// (`MapData::spell_phoenix_fires`): the self-fired bolt's numbers.
+    pub phoenix_fires: BTreeMap<i32, PhoenixFireSpec>,
     /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
     /// (`MapData::spell_dummy_auras`): an enemy movement slow, by ability id.
     pub auras: BTreeMap<i32, AuraSpec>,

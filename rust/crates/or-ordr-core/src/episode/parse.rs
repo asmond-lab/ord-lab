@@ -273,30 +273,43 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
     //
     // The `armor_cut`/`tick`/`jump` values are the integer/data columns above; a map row that writes
     // the field itself wins, which is every row this map casts.
-    type Extra = (f32, f32, f32, f32, f32, f32, f32, f32);
-    // (armor_cut, tick, tick_interval, max_targets, max_total, jumps, jump_reduction, damage_fraction)
-    const NO_EXTRA: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    const AEFK: Extra = (0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 0.0, 0.0);
-    const AOCL: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.15, 0.0);
-    const ANAB: Extra = (3.0, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    const AFAE: Extra = (4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    const ACHT: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25);
-    const AROA: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    type Extra = (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32);
+    // (armor_cut, tick, tick_interval, max_targets, max_total, jumps, jump_reduction, damage_fraction,
+    // stun_duration, move_speed_slow)
+    const NO_EXTRA: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const AEFK: Extra = (0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const AOCL: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.15, 0.0, 0.0, 0.0);
+    const ANAB: Extra = (3.0, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const AFAE: Extra = (4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const ACHT: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0);
+    const AROA: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const AUSL: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const AHBN: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     const AEFK_ROW: Base = (3, &[75.0], &[0.0], 0.0, 0.0, 100.0, 0.0, "air,ground,enemy,organic", "", 400.0);
     const AOCL_ROW: Base = (3, &[85.0], &[0.0], 0.0, 0.0, 120.0, 700.0, "air,ground,enemy,neutral,organic", "", 500.0);
     const ANAB_ROW: Base = (3, &[5.0], &[0.0], 15.0, 15.0, 75.0, 700.0, "ground,enemy,neutral,organic,air", "BNab", 200.0);
     const AFAE_ROW: Base = (1, &[4.0], &[0.0], 120.0, 60.0, 45.0, 700.0, "air,ground,enemy,neutral", "Bfae", 0.0);
     const ACHT_ROW: Base = (1, &[0.25], &[0.0], 10.0, 10.0, 100.0, 0.0, "air,ground,enemy,neutral", "BNht", 800.0);
     const AROA_ROW: Base = (1, &[0.0], &[0.0], 0.0, 0.0, 50.0, 0.0, "notself", "Broa", 50.0);
+    // FOUNDATION checkpoint 47: the two bases this checkpoint prices carry **no base number the map
+    // does not write**. An `AUsl` row's whole payload is its own `Usl1`/`adur`/`ahdu` and its
+    // `atar`; an `AHbn` row's is its own `Hbn1` and the same three. Both map rows write every one of
+    // them (A0CA/A10X `Usl1` = `adur` = `ahdu`; A0SG `Hbn1` 0.2, `adur`/`ahdu` 3600), so the base
+    // row is zeros and a row that left one of them alone refuses at the cast arm instead of being
+    // filled in from a sheet this repository does not ship.
+    const AUSL_ROW: Base = (1, &[], &[], 0.0, 0.0, 0.0, 0.0, "", "", 0.0);
+    const AHBN_ROW: Base = (1, &[], &[], 0.0, 0.0, 0.0, 0.0, "", "", 0.0);
     // The field ids each kind reads, in the same order as [`Extra`]; `""` is a field the base does
     // not carry (`AbilityMetaData.slk`'s per-base data columns).
-    type Ids = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str);
-    const NO_IDS: Ids = ("", "", "", "", "", "", "", "");
-    const AEFK_IDS: Ids = ("", "", "", "Efk3", "Efk2", "", "", "");
-    const AOCL_IDS: Ids = ("", "", "", "", "", "Ocl2", "Ocl3", "");
-    const ANAB_IDS: Ids = ("Nab3", "Nab5", "Nab6", "", "", "", "", "");
-    const AFAE_IDS: Ids = ("Fae1", "", "", "", "", "", "", "");
-    const ACHT_IDS: Ids = ("", "", "", "", "", "", "", "Roa1");
+    type Ids = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str);
+    const NO_IDS: Ids = ("", "", "", "", "", "", "", "", "", "");
+    const AEFK_IDS: Ids = ("", "", "", "Efk3", "Efk2", "", "", "", "", "");
+    const AOCL_IDS: Ids = ("", "", "", "", "", "Ocl2", "Ocl3", "", "", "");
+    const ANAB_IDS: Ids = ("Nab3", "Nab5", "Nab6", "", "", "", "", "", "", "");
+    const AFAE_IDS: Ids = ("Fae1", "", "", "", "", "", "", "", "", "");
+    const ACHT_IDS: Ids = ("", "", "", "", "", "", "", "Roa1", "", "");
+    const AUSL_IDS: Ids = ("", "", "", "", "", "", "", "", "Usl1", "");
+    const AHBN_IDS: Ids = ("", "", "", "", "", "", "", "", "", "Hbn1");
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         let Some(kind) = CastKind::from_base(original) else { continue };
@@ -314,6 +327,8 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
             CastKind::FaerieFire => (AFAE_ROW, "", "", AFAE, AFAE_IDS),
             CastKind::HowlOfTerror => (ACHT_ROW, "", "", ACHT, ACHT_IDS),
             CastKind::Roar => (AROA_ROW, "", "", AROA, ACHT_IDS),
+            CastKind::Sleep => (AUSL_ROW, "", "", AUSL, AUSL_IDS),
+            CastKind::Banish => (AHBN_ROW, "", "", AHBN, AHBN_IDS),
         };
         let (wave_max, wave_distance, wave_final) = match kind {
             CastKind::CarrionSwarm => AUCS_CHANNEL,
@@ -362,6 +377,8 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
                     tick: x(ids.1, ex.1),
                     tick_interval: x(ids.2, ex.2),
                     damage_fraction: x(ids.7, ex.7),
+                    stun_duration: x(ids.8, ex.8),
+                    move_speed_slow: x(ids.9, ex.9),
                 }
             })
             .collect();
@@ -487,6 +504,67 @@ pub(crate) fn spell_berserks(abilities: &AbilTable) -> BTreeMap<i32, crate::spel
             })
             .collect();
         out.insert(type_id(id), BerserkSpec { order, buff, levels: rows });
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 47: every `war3map.w3a` row on the **Bash** base (`AHbh`) by ability id, as
+/// the layer's [`crate::spell::BashSpec`].
+///
+/// The four fields are the ones Warsmash's `generalPassives.json` entry for `AHbh` reads (`DataA` the
+/// chance, `DataB` the damage multiplier, `DataC` the damage bonus, and the ability's own duration
+/// for the stun), and the RLF names in the map's own `common.j` say the same: `Hbh1`
+/// `CHANCE_TO_BASH` :8021, `Hbh2` `DAMAGE_MULTIPLIER_HBH2` :8026, `Hbh3` `DAMAGE_BONUS_HBH3` :8031.
+/// A row the map leaves alone takes 0 for every number, so a row with no chance never procs and a
+/// row with no duration never stuns - both refused by the write rather than filled in.
+pub(crate) fn spell_bashes(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::BashSpec> {
+    use crate::spell::{type_id, BashSpec, BASH_BASE};
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != BASH_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32| get(f, l).and_then(AbilValue::as_f64).map_or(0.0, |v| v as f32);
+        out.insert(
+            type_id(id),
+            BashSpec {
+                chance: num("Hbh1", 1),
+                multiplier: num("Hbh2", 1),
+                bonus: num("Hbh3", 1),
+                duration: num("adur", 1),
+                hero_duration: num("ahdu", 1),
+            },
+        );
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 47: every `war3map.w3a` row on the **Phoenix Fire** base (`Apxf`) by ability
+/// id, as the layer's [`crate::spell::PhoenixFireSpec`].
+///
+/// The fields are the ones Warsmash's `CAbilityPhoenixFire` reads: `pxf1` initial damage, `pxf2`
+/// damage per second, `aare` the area it fires in, `acdn` the cooldown between volleys and
+/// `adur`/`ahdu` its duration. A row the map leaves alone takes 0.
+pub(crate) fn spell_phoenix_fires(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::PhoenixFireSpec> {
+    use crate::spell::{type_id, PhoenixFireSpec, PHOENIX_FIRE_BASE};
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != PHOENIX_FIRE_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32| get(f, l).and_then(AbilValue::as_f64).map_or(0.0, |v| v as f32);
+        out.insert(
+            type_id(id),
+            PhoenixFireSpec {
+                initial_damage: num("pxf1", 1),
+                damage_per_second: num("pxf2", 1),
+                radius: num("aare", 1),
+                cooldown: num("acdn", 1),
+                duration: num("adur", 1),
+            },
+        );
     }
     out
 }

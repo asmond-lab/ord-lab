@@ -986,14 +986,18 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // :38429, whose fanofknives comes from a timer) and `h0AI` (`pSo` :64254, the acid machine) -
     // for 122 of the 224; `h00T`/`h022`/`h03E`/`h036`/`h06X`/`h0AH`/`h01R` run no timer on this
     // lane, and `h01R` dispatchs but rolls back on its cast's range (the pin above).
+    // FOUNDATION checkpoint 47 adds the two of its three that start a timer here - `h037` (`VNF`
+    // :31071, whose bash dummy `QWF` :25114 builds on a timer) and `h083` (`n7o` :61326, the
+    // helper unit's `A10X` sleep) - for 124 of the 227; `h014` (`XMt` :33030, the `A08O` carrier)
+    // runs no timer on this lane.
     assert_eq!(
         with_timers,
         [
             "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H092", "H094", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AE",
             "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
-            "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
+            "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
             "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
-            "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
+            "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h087", "h08F", "h08I", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
             "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AI", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CB",
             "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
         ]
@@ -1037,6 +1041,8 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // `h036` (a `B06Z` damage-dealt fraction, the map's own `A075` roar row), `h06X` (a `Bfae` -50
     // armour cut), `h08O` (an unnamed stun from its own machine beside the fan of knives), and
     // `h0AH`/`h0AI` (a `B06Y` -20 armour cut from the acid cast) - for 104 of the 224.
+    // FOUNDATION checkpoint 47 adds `h083`, whose `A10X` sleep lands on the body it names, for
+    // 105 of the 227: the row's own `Usl1` is the stun and the port keeps it as its own kind.
     assert_eq!(
         with_buffs,
         [
@@ -1122,6 +1128,9 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h076", stun.clone()),
             ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
             ("h07M", stun.clone()),
+            // FOUNDATION checkpoint 47: `h083` (`n7o` :61326) sleeps the body it names; the buff
+            // is its own `BuffKind::Sleep`, not the unnamed stun.
+            ("h083", "\0\0\0\0:Sleep".to_owned()),
             ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
             ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
             ("h08O", stun.clone()),
@@ -1955,7 +1964,8 @@ fn a_script_dummy_swings_on_the_lane_at_its_weapon_interval() {
         dmg: armed.dmg,
         dice: armed.dice,
         sides: armed.sides,
-    });
+                bash: None,
+        });
     let mut combat = RoundCombat::new(&mut state);
     // One tick: the first swing is due at the order's own time.
     combat.tick(&mut state);
@@ -2056,4 +2066,177 @@ fn a_command_aura_raises_the_damage_dealt_inside_it() {
     );
     assert!((state.spell_aura_damage(p.0, p.1, 10.0) - 0.15).abs() < 1e-9, "a negative carrier subtracts");
     assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// FOUNDATION checkpoint 47: a **sleep** on a lane row stops it exactly as a stun does, and the wake
+/// rule ends it on the first hit the row takes (Warsmash `CUnitDefaultSleepListener`:
+/// `engine-external:sleep`).
+#[test]
+fn a_sleeping_row_stops_and_wakes_on_the_first_hit() {
+    use crate::spell::{Buff, BuffKind, Body, Effect};
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 100.0);
+    state.line[0].speed = 100;
+    let key = crate::spell::lane_key(0, state.line[0].sid);
+    let now = state.game_time;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Buff { target: Body::Lane(0), key, id: 0, buff: Buff { kind: BuffKind::Sleep, level: 1, from: now, until: now + 2.75 } }],
+        &mut BTreeMap::new(),
+        now,
+        "test",
+        None,
+    );
+    assert!(state.spell_stunned(key, now + 0.5), "a sleep is a stun");
+    let before = state.line[0].position;
+    combat.tick(&mut state);
+    assert!((state.line[0].position - before).abs() < 1e-9, "a sleeping row does not walk");
+    // Any hit wakes it: the port drops the sleeping buffs where it lands damage.
+    let hit_at = state.game_time;
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Damage { target: Body::Lane(0), amount: 1.0, attack: crate::spell::ATTACK_TYPE_SPELLS, damage: 0 }],
+        &mut BTreeMap::new(),
+        hit_at,
+        "test",
+        None,
+    );
+    assert!(!state.spell_stunned(key, hit_at + 0.1), "a hit ends the sleep");
+    let before = state.line[0].position;
+    combat.tick(&mut state);
+    assert!(state.line[0].position > before, "awake, the row walks again");
+}
+
+/// FOUNDATION checkpoint 47: an armed dummy's `AHbh` proc rolls on each swing it charges
+/// (`RoundCombat::run_script_attackers`): `Hbh1` 50 % of the swings land a 0.5 s stun on the row the
+/// dummy hit, and the swing itself is unchanged (the map's `A0CX` carries no bonus damage).
+#[test]
+fn a_bash_proc_stuns_the_row_the_script_dummy_hits() {
+    use crate::spell::{BashSpec, Body};
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 100.0);
+    let armed = map.armed.get(&crate::spell::type_id("h06N")).expect("h06N").clone();
+    let hp = state.line[0].hp;
+    let t0 = state.game_time;
+    let key = crate::spell::lane_key(0, state.line[0].sid);
+    state.script_attackers.push(ScriptAttacker {
+        unit: 0,
+        type_id: crate::spell::type_id("h06N"),
+        x: crate::episode::pos_at(100.0).0,
+        y: crate::episode::pos_at(100.0).1,
+        target: Body::Lane(0),
+        target_sid: 0,
+        next: t0,
+        until: t0 + 10.0,
+        interval: armed.interval(),
+        range: armed.range,
+        dmg: armed.dmg,
+        dice: armed.dice,
+        sides: armed.sides,
+        bash: Some(BashSpec { chance: 50.0, multiplier: 0.0, bonus: 0.0, duration: 0.5, hero_duration: 0.5 }),
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    for _ in 0..400 {
+        combat.tick(&mut state);
+    }
+    let buffs = state.spell_buffs.get(&key).expect("the proc's stun landed at least once").clone();
+    assert_eq!(buffs.len(), 1);
+    let buff = buffs.values().next().expect("one stun");
+    assert_eq!(buff.kind, crate::spell::BuffKind::Stun);
+    assert!((buff.until - buff.from - 0.5).abs() < 1e-9, "`adur` 0.5 s");
+    // The swing itself is the weapon's, unchanged: no bonus damage, no multiplier.
+    assert!(state.line[0].hp < hp);
+}
+
+/// FOUNDATION checkpoint 47: the **ethereal** state an `Abanish` row lands (`BuffKind::Ethereal`)
+/// is read by the movement reader and by the engine's damage table: spells and magic take
+/// `EtherealDamageBonus` (1.66 on the stock row the map does not override, so +66 %), and a
+/// normal-damage-type physical hit deals nothing.
+#[test]
+fn an_ethereal_body_moves_slower_and_takes_the_engine_damage_table() {
+    use crate::misc::AttackKind;
+    use crate::spell::{Buff, BuffKind, Body, Effect};
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 100.0);
+    state.line[0].speed = 100;
+    let key = crate::spell::lane_key(0, state.line[0].sid);
+    let now = state.game_time;
+    let mut combat = RoundCombat::new(&mut state);
+    combat.spell_apply(
+        &mut state,
+        vec![Effect::Buff { target: Body::Lane(0), key, id: 0, buff: Buff { kind: BuffKind::Ethereal { move_speed: 0.2 }, level: 1, from: now, until: now + 3600.0 } }],
+        &mut BTreeMap::new(),
+        now,
+        "test",
+        None,
+    );
+    assert!((state.spell_move_slow(key, now + 1.0) - 0.2).abs() < 1e-6, "`Hbn1` 0.2");
+    assert_eq!(
+        state.spell_ethereal_taken(map, key, now + 1.0, Some(AttackKind::Spells), crate::spell::DAMAGE_TYPE_ENHANCED),
+        1.66,
+        "spells take the stock +66 %"
+    );
+    assert_eq!(
+        state.spell_ethereal_taken(map, key, now + 1.0, Some(AttackKind::Magic), 0),
+        1.66,
+        "magic takes the stock +66 %"
+    );
+    assert_eq!(
+        state.spell_ethereal_taken(map, key, now + 1.0, Some(AttackKind::Pierce), crate::episode::SPELL_DAMAGE_TYPE_NORMAL),
+        0.0,
+        "a physical normal-damage hit deals nothing to an ethereal body"
+    );
+    assert_eq!(state.spell_ethereal_taken(map, key, now + 4000.0, Some(AttackKind::Spells), 0), 1.0, "past its duration");
+}
+
+/// FOUNDATION checkpoint 47: the **self-fired volley** an `Apxf` row opens (`EpisodeState::spell_phoenix`,
+/// `RoundCombat::run_phoenix_fires`) lands one hit per `acdn` on every lane row inside `aare`, from
+/// the first interval after the write until the carrier's timed life ends.
+///
+/// The map's `A08O` row is `pxf1` 250 at `aare` 800 with `acdn` 0.2, and `XMt` (:33030) gives the
+/// carrier a 1.2 s timed life: six volleys. The row stands 100 units away with armour 0 and `A11S` 21,
+/// so what is left is the armour factor at the map's `DefenseArmor` and the carrier's attack-type x
+/// defence-type table (`h0F5`'s `ua1t` through `hrif`).
+#[test]
+fn a_phoenix_fire_carrier_fires_a_volley_per_cooldown_at_the_rows_around_it() {
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 100.0);
+    let raw = map.round_unit(1).unwrap_or_default();
+    let (x, y) = crate::episode::pos_at(100.0);
+    let armor = state.line[0].armor + map.a04m_armor(state.line[0].a04m);
+    let volley = 250.0
+        * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
+        * map.type_multiplier("h0F5", &raw);
+    let hp = state.line[0].hp;
+    let t0 = state.game_time;
+    state.spell_phoenix.push(crate::episode::PhoenixFire {
+        unit: 0,
+        type_id: crate::spell::type_id("h0F5"),
+        x,
+        y,
+        radius: 800.0,
+        next: t0 + 0.2,
+        until: t0 + 1.2,
+        interval: 0.2,
+        amount: 250.0,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    assert!((state.line[0].hp - hp).abs() < 1e-9, "no volley before the first interval");
+    for _ in 0..40 {
+        combat.tick(&mut state);
+    }
+    let dealt = hp - state.line[0].hp;
+    let volleys = (dealt / volley).round();
+    // Six volleys: 0.2, 0.4, 0.6, 0.8, 1.0 and 1.2 s, the last one at the timed life's edge.
+    assert!((volleys - 6.0).abs() < 1e-6, "{volleys} volleys, {} dealt", dealt);
+    assert!(state.spell_phoenix.is_empty(), "the channel ended with the carrier's timed life");
 }
