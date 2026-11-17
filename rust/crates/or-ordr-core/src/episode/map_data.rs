@@ -279,6 +279,12 @@ impl MapData {
                     .and_then(|(_, row)| row.acquire)
                     .map(|value| value as f32),
             }
+        }, &|raw: &str| {
+            // Checkpoint 56: the weapon's `targs1`, which only the base row states - a `w3u` row
+            // has no targets-allowed field. A type whose parent is outside the sixteen base rows
+            // has no list the port can state, so the answer is `None` and the type stays out.
+            let parent = entry_index.get(raw).and_then(|index| entries.get(*index)).map(|entry| entry.original.as_str())?;
+            crate::unit::base_weapon_targets(parent)
         });
 
         let mut skills = BTreeMap::new();

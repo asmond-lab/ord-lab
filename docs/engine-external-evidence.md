@@ -3096,3 +3096,50 @@ Residuals this batch records rather than guesses:
 * the script's own `A0ST` cluster rockets and `A086`/`A03O` forked wave are aimed across the
   port's presentation gap in four machines (`H099`/`H0C9` 145 of 600 ticks, `h00Q`/`h024` 28/56), the
   same `carrionswarm`/`chainlightning` out-of-range entries `episode::tests` pins.
+
+## Checkpoint 56 (2026-11-18): the weapon's own targets-allowed column, and the three gate lists re-read
+
+### engine-external:weapon-targets
+
+- URL: https://raw.githubusercontent.com/theQuazz/wc3-devkit/d1d0ba87/tools/widgetizer/Input/UnitWeapons.slk
+  (fetched 2026-11-18 KST from the ORD LAB box, HTTP 200; the page is the Syndicate-of-Sylk text form of
+  `Units/UnitWeapons.slk`, the same mirror `unit::BASE_ATTACK_TYPE_ROWS` is cross-checked against)
+- Verbatim (the header row, as the file writes it): `C;X1;Y1;K"unitWeapID"` ... `C;X17;K"targs1"` ...
+  `C;X22;K"atkType1"` - i.e. `targs1` is a column of the base weapon table, and it sits beside
+  `weapType1`/`rangeN1`/`atkType1`, not among the fields the object editor writes.
+- Cell values for the sixteen rows `unit::BASE_WEAPON_ROWS` carries (transcribed from the same file,
+  column `targs1`):
+  `Hvwd` ground,structure,debris,air,item,ward,wall;
+  `hfoo` / `hpea` / `ogru` ground,structure,debris,item,ward;
+  `hrif` / `nfgo` / `otbk` ground,structure,debris,air,item,ward;
+  `ewsp` / `hbla` / `hhou` / `hvlt` / `ncp2` / `ndog` / `nfro` / `nrac` / `ushd` `_` (with `weapsOn` 0).
+  The same read cross-checks `atkType1` and `weapType1` against `BASE_ATTACK_TYPE_ROWS`.
+- Residual it documents (verbatim, the sentence the Rust catalog carries): "the weapon's own
+  targets-allowed list: the engine asks the attack what it may hit before it acquires, and the list is
+  the base row's `targs1`, which no `war3map.w3u` row overrides; a body the list excludes is not a
+  candidate"
+- What it does NOT establish: nothing about *when* the engine re-runs the test, and nothing about the
+  `_Balance/Custom_V0`/`V1` layers the tree's other weapon columns were read from - the mirror is the
+  stock SLK, so a layer override of `targs1` would not be visible here. No registered source states one.
+- Family: `trait` (a script dummy's own acquisition, `Caps::dummy_acquire`). The table is in
+  `unit::BASE_WEAPON_TARGETS`; the test that reads it is
+  `unit::tests::the_base_weapon_targets_are_the_mirrors_targs1_cells`, and the behavioural pin is
+  `spell::tests::an_armed_dummy_acquires_only_the_bodies_its_weapon_lists`.
+
+### The three gate lists, re-read (no verdict moved)
+
+`advance`, `story_portal` and `trait` were read item by item against this tree; the audit is
+`docs/GATES_AUDIT_20261118.md`. What moved inside them:
+
+* `advance`: the `uacq` step is modelled (`episode::combat::lane_acquire`), so its remaining list is
+  map data (the 72 `SKILL_ROWS` attack types, the destructables' missing `bdty` - measured: `war3map.w3b`
+  writes none for `B004`/`B005`/`B008`) plus the engine's own finder and path. The old "no per-attacker
+  position to walk from" premise had gone stale when `Attacker::position` and the round's `bpos` landed.
+* `story_portal`: one pathfinding item was carried **three times verbatim**, and a `Def5` item labelled
+  CLOSED was still listed as a gap while its own tail (nine army-carried actives, `Apxf`/`AIfb`/`Atdg`)
+  was a real missing hit. Now two items: the engine path (`move_stop`'s registered residual) and the
+  unissued casts.
+* `trait`: the entry had become a checkpoint diary that still named three already-answered walls
+  (`SetUnitX` of a lane row -> `Caps::lane_position`; `KillUnit` of an army body -> `Caps::army_kill`;
+  the inferno walk -> `Caps::inferno_approach`). Four items remain: engine timings, a lane row's missing
+  cadence for the friendly auras, the regeneration rows' shape, and a **hero** army body's pool.

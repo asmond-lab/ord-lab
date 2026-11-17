@@ -31,7 +31,17 @@ impl RoundCombat {
             if unit.hero.is_some() {
                 classes.insert("hero".to_owned());
             }
-            let life = state.spell_life_now(map, unit.uid, &raw, at.0, at.1, now);
+            let life = state.spell_life_now(map, unit.uid, &raw, at.0, at.1, now).or_else(|| {
+                // Checkpoint 56: a non-hero army body's pool is map data - its `uhpm` through
+                // [`MapData::spell_life`] - so a script hit has somewhere to land
+                // (`Effect::Damage` on a `Body::Army`). A hero body's pool is the hero model's
+                // (level's HP plus the map's bonuses), which the port keeps nowhere, so its life
+                // stays unmodelled and a hit on it stays the `dropped_army_hits` count.
+                if unit.hero.is_some() {
+                    return None;
+                }
+                map.spell_life(&raw).map(|(max, _regen)| (max as f32, max as f32))
+            });
             let buffs = state.spell_buffs_now(key, now);
             let mut abilities: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
                 // A form's own `uabi` at level 1: what a unit of that type starts with.
@@ -319,6 +329,29 @@ impl RoundCombat {
                 }
                 Effect::Mana { target: Body::Army(uid), value } => {
                     state.spell_mana.insert(uid, (f64::from(value), now));
+                }
+                // Checkpoint 56: a script hit on a non-hero **army** body. The pool is the map's own
+                // `uhpm` (`MapData::spell_life`, the same row the presentation reads), reduced by the
+                // one damage rule every hit shares (`spell_damage`: the attack-type x defence-type
+                // row, then armour when the damage type is `DAMAGE_TYPE_NORMAL`). An army body's
+                // *armour* is a number the port prices nowhere - no lane row deals it damage - so the
+                // armour term is 0, which leaves the map's `DefenseArmor` multiplier at 1.0; a body
+                // that reaches 0 leaves the army before the next tick's attacks, exactly like the
+                // `KillUnit` route ([`EpisodeState::reap_army_dead`]).
+                Effect::Damage { target: Body::Army(uid), amount, attack, damage } => {
+                    let Some(raw) = state.army.get(uid).map(|unit| unit.raw.clone()) else { continue };
+                    // No `uhpm` row for this type: there is no pool to reduce, and inventing one is
+                    // the one thing this arm must not do. The presentation refuses the same row
+                    // (`life_known` false), so the host counts the hit as dropped instead of
+                    // reaching this arm.
+                    let Some((max, _regen)) = map.spell_life(&raw) else { continue };
+                    let current = state.spell_life.get(&uid).copied().unwrap_or((max, now)).0;
+                    let dealt = spell_damage(map, amount, attack, damage, &raw, 0.0);
+                    let left = (current - dealt).max(0.0);
+                    state.spell_life.insert(uid, (left, now));
+                    if left <= 0.0 {
+                        state.army_dead.insert(uid);
+                    }
                 }
                 // FOUNDATION checkpoint 17: a dummy cast's buff, active from its landing time. A
                 // stun or slow on a lane row is read by the walk (`spell_stunned`/`spell_move_slow`).

@@ -805,6 +805,11 @@ pub struct ArmedDummy {
     /// The rows the type carries that the port models beside the weapon - the aura rows
     /// [`crate::spell::Effect::Aura`] reads and the stat-free/order-only rows no number comes from.
     pub abilities: Vec<i32>,
+    /// Checkpoint 56: the base row's `targs1` ([`crate::unit::BASE_WEAPON_TARGETS`]) - the bodies
+    /// this weapon may be aimed at. The engine's own acquisition asks the weapon what it can hit
+    /// (`unit.canBeTargetedBy(..., attack.getTargetsAllowed())`), so a body the list excludes is
+    /// not a candidate; an empty list is the `_` row (no restriction).
+    pub targets: Vec<String>,
 }
 
 impl ArmedDummy {

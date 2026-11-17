@@ -1093,6 +1093,13 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
         (("H0C9".to_owned(), "clusterrockets out of range".to_owned()), 145),
         (("h00Q".to_owned(), "forkedlightning out of range".to_owned()), 28),
         (("h024".to_owned(), "forkedlightning out of range".to_owned()), 56),
+        // Checkpoint 56: `h0A2`'s machine damages the body it is attached to (`GetAttacker()` is the
+        // sample's army body), and that hit is no longer dropped: the army body's pool is its
+        // `uhpm` now, so the hit kills it, and the machine's own later `SetUnitX` on the removed body
+        // is the one wall left - a killed unit is gone from the presentation (`Effect::Damage` on an
+        // army body -> `EpisodeState::army_dead` -> `reap_army_dead`), and the port does not move a
+        // body it no longer holds.
+        (("h0A2".to_owned(), "timer:SetUnitX on a world unit".to_owned()), 1),
     ]
     .into_iter()
     .collect();
@@ -1150,6 +1157,14 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // swing rather than from its own attack: `h05A` (`put` :65051) leaves an armed dummy swinging at
     // the row, and that swing fires the dummy type's own on-attack handler
     // (`Caps::dummy_on_attack`), whose machine starts a timer - for 135 of the 259.
+    // Checkpoint 56 removes `h05A` from this list, and the reason is the family's own truth moving:
+    // `put` (:65055) builds `h076`s and orders them at the row, and `h076`'s own handler `fvo`
+    // (:52177) blasts `UnitDamagePointLoc(Hvo,0.,500.,qvo,100000.,...)` around the body it struck -
+    // a point damage with no ally filter, so the sample's own army body (176 units from the row)
+    // takes it. With an army pool (`dropped_army_hits` closed) that 100,000 kills the 100-hp body,
+    // the attacker disappears, and the machine has nothing left to swing with inside the run.
+    // Measured, not dropped: the handler still dispatches (`spell_dispatches > 0` above) and the
+    // kill is the map's own friendly fire.
     // FOUNDATION checkpoint 52 adds the nine of its twelve that start a timer here - `H08B`/`H08V`
     // (the zero-damage blizzard), `H090`/`h02U`/`h021` (the lane row's own position write), `H096`/
     // `H0BN` (the purge), `H0CO` (the `h0CP` armed dummy) and `h04B` (the marching dummy) - for 134
@@ -1162,7 +1177,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             "H09G", "H09H", "H09I", "H0A5", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ",
             "H0C0", "H0C1", "H0C9", "H0CO", "h012", "h01Q", "h01T", "h01X", "h01Y", "h021", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02U", "h02X", "h02Y", "h02Z", "h032",
             "h033", "h037", "h03B", "h03G", "h03J", "h03R", "h03S", "h03V", "h040", "h043", "h046", "h048", "h049", "h04A", "h04B", "h04D", "h04E", "h04F", "h04G", "h04P", "h04Q", "h04U",
-            "h057", "h058", "h059", "h05A", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V", "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083",
+            "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V", "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083",
             "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08Q", "h08R", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U", "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3",
             "h0A6", "h0AC", "h0AD", "h0AF", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ",
             "h0CK", "h0CM", "h0CP",
@@ -3352,4 +3367,138 @@ fn script_swing_cp53_report() {
     }
     println!("clean {clean}, no handler {bare}");
     println!("rollback natives: {rolled:?}");
+}
+
+/// Checkpoint 56: the engine's own attack step, one function, on the three shapes the map has.
+///
+/// `lane_acquire` is the exchange the lane model was missing: the target is chosen inside `uacq`,
+/// the swing needs `ua1r`, and a row between the two is walked to at `umvs` until the attack range
+/// covers it. The four cases below are the whole rule - inside the attack range, inside the
+/// acquisition range only (walk, then arrive), outside the acquisition range (never acquired), and
+/// a narrower acquisition than attack range (the row between them is not a target).
+#[test]
+fn the_lane_acquire_step_walks_a_row_between_the_two_ranges() {
+    let me = (0.0, 0.0);
+    let row = |d: f64| vec![(d, 0.0)];
+    // Inside `ua1r`: the swing lands now, and the body does not move.
+    let hit = lane_acquire(me, &row(300.0), 400.0, 600.0, 300.0, 0.1);
+    assert_eq!(hit.target, Some(0));
+    assert_eq!(hit.position, None);
+    // Between `ua1r` and `uacq`: 30 units of walk this tick, no swing yet.
+    let walk = lane_acquire(me, &row(500.0), 400.0, 600.0, 300.0, 0.1);
+    assert_eq!(walk.target, None, "500 is outside the 400 attack range");
+    assert_eq!(walk.position, Some((30.0, 0.0)), "300 units a second for a tenth, toward the row");
+    // The walk converges on `ua1r` and swings on the tick it arrives.
+    let mut at = me;
+    let mut ticks = 0;
+    loop {
+        let step = lane_acquire(at, &row(500.0), 400.0, 600.0, 300.0, 0.1);
+        if let Some(position) = step.position {
+            at = position;
+        }
+        ticks += 1;
+        if step.target.is_some() {
+            break;
+        }
+        assert!(ticks < 10, "the walk never arrived");
+    }
+    assert_eq!(ticks, 4, "100 units of gap at 30 a tick, arriving on the fourth");
+    assert!((at.0 - 100.0).abs() < 1e-9, "it stops 400 short of the row: {at:?}");
+    // Outside `uacq` there is nothing to walk to.
+    let none = lane_acquire(me, &row(700.0), 400.0, 600.0, 300.0, 0.1);
+    assert_eq!(none.target, None);
+    assert_eq!(none.position, None);
+    // `uacq < ua1r`: the acquisition, not the attack range, decides (the row at 350 is inside the
+    // attack range but the engine never selects it).
+    let narrow = lane_acquire(me, &row(350.0), 400.0, 300.0, 300.0, 0.1);
+    assert_eq!(narrow.target, None);
+    // An immobile body cannot close the gap.
+    let still = lane_acquire(me, &row(500.0), 400.0, 600.0, 0.0, 0.1);
+    assert_eq!(still.target, None);
+    assert_eq!(still.position, None);
+    // The nearest row is the target, not the first one in line order.
+    let two = lane_acquire(me, &[(500.0, 0.0), (390.0, 0.0)], 400.0, 600.0, 300.0, 0.1);
+    assert_eq!(two.target, Some(1));
+    // No rows at all.
+    assert_eq!(lane_acquire(me, &[], 400.0, 600.0, 300.0, 0.1).target, None);
+}
+
+/// Checkpoint 56: the residual's own numbers, re-measured from the table in the tree.
+///
+/// The `advance` family carried `uacq` as an unmodelled engine step with the split written into its
+/// text; this pins the split so a later change to either reader is visible. Of the 1,408 `w3u` rows,
+/// 853 carry no weapon at all, 318 have `uacq == ua1r`, 134 acquire farther than they strike (the
+/// walk case) and 103 acquire nearer than they strike.
+#[test]
+fn the_acquire_and_attack_ranges_split_the_unit_table() {
+    let Some(unpack) = super::parse::find_unpack_dir() else {
+        eprintln!("SKIP the_acquire_and_attack_ranges_split_the_unit_table: unpack not found");
+        return;
+    };
+    let bytes = std::fs::read(unpack.join("war3map.w3u")).expect("w3u");
+    let entries = crate::objects::read_unit_entries(&bytes).expect("w3u parses");
+    let map = map();
+    let (mut none, mut equal, mut wider, mut narrower) = (0, 0, 0, 0);
+    for entry in &entries {
+        let raw = &entry.new_id;
+        // The parent-chain reading, which is what the lane model fights with under the autonomous
+        // profile (`EpisodeState::make_unit`); the compat reading keeps the sentinel and would
+        // count every parent-resolved row as weaponless.
+        let Ok(attacker) = map.make_attacker_with(raw, crate::unit::WeaponPolicy::ParentChain) else { continue };
+        if attacker.rng <= 0.0 {
+            none += 1;
+            continue;
+        }
+        // The row's own `uacq`, else the base row's `acquire` - the chain `spell_acquire_range`
+        // reads, which is also what the lane step uses.
+        let Some(acquire) = map.spell_acquire_range(raw) else { continue };
+        let acquire = f64::from(acquire);
+        if (acquire - attacker.rng).abs() < 1e-9 {
+            equal += 1;
+        } else if acquire > attacker.rng {
+            wider += 1;
+        } else {
+            narrower += 1;
+        }
+    }
+    assert_eq!((none, equal, wider, narrower), (853, 318, 134, 103));
+    assert_eq!(none + equal + wider + narrower, entries.len());
+}
+
+/// Checkpoint 56: `dropped_army_hits` closed on the episode side - a script hit on a non-hero army
+/// body lands on that body's own pool (its `w3u` `uhpm`, the row the presentation reads) and a
+/// pool that reaches 0 is a death, the same route `KillUnit` takes.
+///
+/// The hit's own numbers go through [`spell_damage`]: the attack-type x defence-type row for the
+/// target's `udty`, and the armour term for `DAMAGE_TYPE_NORMAL`. An army body's armour is a number
+/// the port prices nowhere (no lane row deals it damage), so the armour term is 0 and the map's
+/// `DefenseArmor` leaves the multiplier at 1.0 - the residual this test records is the armour, not
+/// the landing.
+#[test]
+fn a_script_hit_on_an_army_body_lands_on_its_pool_and_kills_at_zero() {
+    use crate::spell::{Body, Effect};
+    let mut state = aura_state("h013");
+    lane_at(&mut state, 2176.0);
+    let combat = RoundCombat::new(&mut state);
+    let uid = state.army.units[0].uid;
+    let raw = state.army.units[0].raw.clone();
+    let (max, _regen) = map().spell_life(&raw).expect("the map states h013's pool");
+    assert!(max > 0.0);
+    // A hit under the pool: the pool loses exactly the dealt amount and the unit survives.
+    let hit = |amount: f32| vec![Effect::Damage { target: Body::Army(uid), amount, attack: 1, damage: 26 }];
+    let small = (max / 2.0) as f32;
+    combat.spell_apply(&mut state, hit(small), &mut BTreeMap::new(), 10.0, "test", None);
+    let (life, _at) = state.spell_life[&uid];
+    assert_eq!(life, max - f64::from(small), "the map's pool, less the hit");
+    assert!(state.army_dead.is_empty(), "a hit under the pool does not kill the body");
+    // A hit past the pool: 0 life and a death, before the next tick's attacks.
+    combat.spell_apply(&mut state, hit(1.0e9), &mut BTreeMap::new(), 10.0, "test", None);
+    assert_eq!(state.spell_life[&uid].0, 0.0);
+    assert!(state.army_dead.contains(&uid), "the body left the army");
+    state.reap_army_dead();
+    assert!(state.army.units.is_empty());
+    // A body that is no longer in the army is not a damage site at all: the effect is skipped, and
+    // no number is invented for it.
+    combat.spell_apply(&mut state, hit(10.0), &mut BTreeMap::new(), 10.0, "test", None);
+    assert_eq!(state.spell_life[&uid].0, 0.0);
 }

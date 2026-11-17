@@ -392,6 +392,52 @@ pub const BASE_ATTACK_TYPE_ROWS: &[(&str, &str)] = &[
     ("ushd", "normal"),
 ];
 
+/// Base attack 1 **targets allowed** (`targs1`) for every `w3u` parent (checkpoint 56).
+///
+/// `targs1` is a `UnitWeapons.slk` column only: the object editor's unit fields carry no
+/// targets-allowed override, so a `war3map.w3u` row cannot state it and the engine reads the base
+/// row of the unit's parent. Read from the public mirror
+/// `theQuazz/wc3-devkit@d1d0ba87` `tools/widgetizer/Input/UnitWeapons.slk` (column `targs1`), the
+/// same mirror [`BASE_ATTACK_TYPE_ROWS`] was cross-checked against: `hrif`/`nfgo`/`otbk`
+/// "ground,structure,debris,air,item,ward", `Hvwd` the same plus "wall",
+/// `hfoo`/`hpea`/`ogru` "ground,structure,debris,item,ward" (no air), and the nine weaponless
+/// parents (`weapsOn` 0: `ewsp`, `hbla`, `hhou`, `hvlt`, `ncp2`, `ndog`, `nfro`, `nrac`, `ushd`) `_`.
+///
+/// `_` is the engine's "no restriction", which is what [`crate::spell::targets_allow`] reads from an
+/// empty flag list. A weaponless row has no attack to filter, so its `_` is inert.
+///
+/// Limitation, recorded rather than hidden: the mirror is the stock SLK, while
+/// [`BASE_WEAPON_ROWS`]'s numbers were read from CASC 3.0.1.24371 with the
+/// `_Balance/Custom_V0` -> `_Balance/Custom_V1` layers merged over the base. Those layers are not
+/// in the mirror, so a layer override of `targs1` would not be seen here; the six armed parents'
+/// values match the unlayered rows, and no registered source states a layer that moves them.
+pub const BASE_WEAPON_TARGETS: &[(&str, &[&str])] = &[
+    ("Hvwd", &["ground", "structure", "debris", "air", "item", "ward", "wall"]),
+    ("ewsp", &[]),
+    ("hbla", &[]),
+    ("hfoo", &["ground", "structure", "debris", "item", "ward"]),
+    ("hhou", &[]),
+    ("hpea", &["ground", "structure", "debris", "item", "ward"]),
+    ("hrif", &["ground", "structure", "debris", "air", "item", "ward"]),
+    ("hvlt", &[]),
+    ("ncp2", &[]),
+    ("ndog", &[]),
+    ("nfgo", &["ground", "structure", "debris", "air", "item", "ward"]),
+    ("nfro", &[]),
+    ("nrac", &[]),
+    ("ogru", &["ground", "structure", "debris", "item", "ward"]),
+    ("otbk", &["ground", "structure", "debris", "air", "item", "ward"]),
+    ("ushd", &[]),
+];
+
+/// The `targs1` words of a parent row, or `None` when the parent is not one of the sixteen.
+pub fn base_weapon_targets(parent: &str) -> Option<Vec<String>> {
+    BASE_WEAPON_TARGETS
+        .iter()
+        .find(|(base, _)| *base == parent)
+        .map(|(_, words)| words.iter().map(|word| (*word).to_owned()).collect())
+}
+
 /// Base `propWin` for every `w3u` parent, in **degrees** (FOUNDATION checkpoint 28).
 ///
 /// `propWin` is the column `UnitData.slk` keeps the propulsion window in; the object editor's
@@ -1628,5 +1674,33 @@ mod tests {
             units.make("h08A").expect("h08A").weapon.kind,
             WeaponKind::None
         );
+    }
+
+    /// Checkpoint 56: the `targs1` column, row by row, against the mirror's own text.
+    ///
+    /// The six armed parents carry a list and the nine weaponless ones the `_` "no restriction"
+    /// row (an empty list here); the three differ from each other exactly as the mirror's cells do -
+    /// `Hvwd` adds `wall`, the `hrif`/`nfgo`/`otbk` family can hit `air`, and `hfoo`/`hpea`/`ogru`
+    /// cannot. A parent outside the sixteen has no stated list.
+    #[test]
+    fn the_base_weapon_targets_are_the_mirrors_targs1_cells() {
+        let words = |parent: &str| base_weapon_targets(parent).unwrap_or_else(|| panic!("{parent}"));
+        assert_eq!(words("Hvwd"), ["ground", "structure", "debris", "air", "item", "ward", "wall"]);
+        for parent in ["hrif", "nfgo", "otbk"] {
+            assert_eq!(words(parent), ["ground", "structure", "debris", "air", "item", "ward"], "{parent}");
+        }
+        for parent in ["hfoo", "hpea", "ogru"] {
+            assert_eq!(words(parent), ["ground", "structure", "debris", "item", "ward"], "{parent}");
+        }
+        assert!(!words("hfoo").iter().any(|word| word == "air"), "the melee base does not hit air");
+        for parent in ["ewsp", "hbla", "hhou", "hvlt", "ncp2", "ndog", "nfro", "nrac", "ushd"] {
+            assert!(words(parent).is_empty(), "{parent} is weaponless: `_` is no restriction");
+        }
+        assert_eq!(base_weapon_targets("h001"), None, "a type is not a base row");
+        // The table is keyed by the same sixteen parents [`BASE_WEAPON_ROWS`] carries.
+        assert_eq!(BASE_WEAPON_TARGETS.len(), BASE_WEAPON_ROWS.len());
+        for (parent, _) in BASE_WEAPON_ROWS {
+            assert!(base_weapon_targets(parent).is_some(), "{parent} has no row");
+        }
     }
 }
