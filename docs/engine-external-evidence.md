@@ -3382,9 +3382,10 @@ below. The gate record is `docs/GATES_AUDIT_20261118.md` §5; the notes are
   unit/building/hero will regenerate hit points."
 * Map half: `war3map.w3u` `uhpr`/`uhrt` through `MapData::spell_life` (the same read FOUNDATION
   checkpoint 16 built against CASC `Units/UnitBalance.slk` `regenHP`/`regenType`). Of the 68 raws the
-  lane spawns, exactly four carry a nonzero rate and all four are bosses: `o001` 50,000 a second on
-  12,297,000, `o026` 45,000 on 13,582,115, `o02B` 50,000 on 13,595,000, `o02C` 50,000 on 12,750,000
-  (`tests/diagnostic/diag_lane_row_terms.rs`). The map's line upgrades add a hit-point percentage
+  lane spawns, exactly four carry a nonzero rate (`tests/diagnostic/diag_lane_row_terms.rs`): the
+  boss rounds' bodies `o001` (`hp[55]`, 50,000 a second on 12,297,000), `o02C` (`hp[60]`, 50,000 on
+  12,750,000) and `o02B` (`hp[65]`, 50,000 on 13,595,000), plus round 61's **wave** body `o026`
+  (`mv[61]` :13418, 45,000 on 13,582,115) - a rung that spawns 35 of them. The map's line upgrades add a hit-point percentage
   (`rhpo`), which scales the pool and not the rate.
 * What the port does: `LaneRow::regen` carries the rate from the spawn (`MapData::spell_life`, and
   `buy_mission` reads the same row for a 미션 boss), `RoundCombat::tick` credits `regen * dt` once per

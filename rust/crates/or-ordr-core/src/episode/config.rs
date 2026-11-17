@@ -385,9 +385,11 @@ pub struct LaneRow {
     pub max_hp: f64,
     /// FOUNDATION checkpoint 59: the row's **own** life-regeneration rate per second, the type's
     /// `uhpr` through `MapData::spell_life` (only an `always` `uhrt` charges; `night`/`blight` are
-    /// unmodelled and read 0). Four of the 68 raws the lane spawns carry a nonzero rate and they are
-    /// the bosses - `o001` 50,000/s, `o026` 45,000/s, `o02B` 50,000/s, `o02C` 50,000/s
-    /// (`tests/diagnostic/diag_lane_row_terms.rs`). Charged on the round tick in the `autonomous`
+    /// unmodelled and read 0). Four of the 68 raws the lane spawns carry a nonzero rate
+    /// (`tests/diagnostic/diag_lane_row_terms.rs`): `o001` (round 55) 50,000/s, `o02C` (round 60)
+    /// 50,000/s and `o02B` (round 65) 50,000/s are boss-round bodies (`hp[55]`/`hp[60]`/`hp[65]`
+    /// :13428-:13430), and `o026` is round 61's wave body (`mv[61]` :13418) at 45,000/s - the round
+    /// spawns 35 of them. Charged on the round tick in the `autonomous`
     /// profile only; hand-built rows and every `compat` row keep 0.
     #[serde(skip, default)]
     pub regen: f64,
