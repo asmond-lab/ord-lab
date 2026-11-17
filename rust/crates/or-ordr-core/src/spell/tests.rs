@@ -229,6 +229,7 @@ pub(super) fn sample_world(layer: &SpellLayer, attacker: &str, on_stage: bool) -
         // FOUNDATION checkpoint 26: only the attacker of a dispatch claims an order
         // (`WorldUnit::order`); every other body in the sample refuses the read.
         order,
+        order_target: None,
         move_speed: map.spell_move_speed(raw),
         acquire_range: map.spell_acquire_range(raw),
         prop_window: map.spell_prop_window(raw),
@@ -407,6 +408,7 @@ fn targets_allowed_follow_the_categorised_flags() {
         hero: None,
         user_data: 0,
         order: None,
+        order_target: None,
         move_speed: None,
         acquire_range: None,
         prop_window: None,
@@ -523,8 +525,13 @@ fn dummy_cast_specs_come_from_the_map_data() {
     assert_eq!(a04k.levels[0].targets, ["air", "ground", "organic", "enemy", "neutral"]);
     let a148 = &layer.casts[&type_id("A148")];
     assert_eq!((a148.kind, a148.levels.len(), a148.levels[0].data_a, a148.levels[0].data_b), (CastKind::FrostArmor, 1, 3.5, 0.0));
-    // `A069` is `ANst` and `A0GF` `AOae`: not castable bases.
-    assert!(!layer.casts.contains_key(&type_id("A069")) && !layer.casts.contains_key(&type_id("A0GF")));
+    // FOUNDATION checkpoint 55: `A069` is an `ANst` row, which the port casts now - a stampede whose
+    // `Nst3` is 0, i.e. a cast that changes no number - and `A0GF` is an `AOae` row, still not a
+    // castable base.
+    let a069 = &layer.casts[&type_id("A069")];
+    assert_eq!((a069.kind, a069.order.as_str(), a069.levels[0].data_a), (CastKind::Stampede, "stampede", 0.0));
+    assert_eq!(a069.levels[0].targets, ["structure", "air", "debris", "enemies", "neutral", "ground"]);
+    assert!(!layer.casts.contains_key(&type_id("A0GF")));
 }
 
 /// The undo journal restores every write of a rolled-back dispatch: handles, hashtable
@@ -663,7 +670,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     // fields are the friendly attack-speed aura and the two regeneration auras - both read where the
     // port prices a body's swing or its pool, neither of which changes a dispatch's **answer**, so
     // the 400-dispatch sample is unchanged (`SAMPLED_CLEAN` 259, same order).
-    assert_eq!(LAYER_CAPS, Caps::CP54);
+    assert_eq!(LAYER_CAPS, Caps::CP55);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -968,7 +975,7 @@ fn a_body_answers_the_order_the_script_wrote_and_nothing_else() {
             host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[Value::Handle(army), hold.clone()]).expect("holdposition"),
             Value::Bool(true)
         );
-        assert_eq!(host.effects, [Effect::Order { target: Body::Army(1), key: body_key(Body::Army(1)), id: 851_993 }]);
+        assert_eq!(host.effects, [Effect::Order { target: Body::Army(1), key: body_key(Body::Army(1)), id: 851_993, goal: None }]);
         // A lane row walks under the lane model, so an order to it is not claimed.
         for (name, args) in [
             ("GetUnitCurrentOrder", vec![Value::Handle(lane)]),
@@ -3626,9 +3633,13 @@ fn a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused() {
     // `AId1` row. None of them is created by a sampled handler; the list is what the rule admits.
     // FOUNDATION checkpoint 48: `h06P` leaves this table for the cast-kit one - its `A07D` is an
     // `Asds` (Self-Destruct) row the port now prices, so the carrier is a cast dummy.
-    for placed in ["o032", "o031", "o02E", "h089"] {
+    // FOUNDATION checkpoint 55: `h089` leaves this list for the cast-kit table - its `A0BZ` is an
+    // `ANcs` row the port prices now (`cluster_rockets`), so the carrier is a cast dummy.
+    for placed in ["o032", "o031", "o02E"] {
         assert!(kits.contains_key(&type_id(placed)), "{placed} is a mixed kit the rule places");
     }
+    assert!(!kits.contains_key(&type_id("h089")), "h089 is a cast kit now");
+    assert_eq!(map.spell_dummy_kits().get(&type_id("h089")), Some(&vec![type_id("A0BZ")]), "the cluster rockets alone");
     // FOUNDATION checkpoint 52: `e09A`'s `A0I9` is an `AHbz` row the port prices as a (zero-damage)
     // cast, so the type is a cast kit now.
     assert!(!kits.contains_key(&type_id("e09A")), "e09A is a cast kit now");
@@ -3811,8 +3822,15 @@ fn every_admitted_active_row_names_the_order_its_script_write_uses() {
     // The kits the table now places are the `ewsp` children whose whole kit is one of these rows.
     // FOUNDATION checkpoint 52: the three `Aprg` carriers (`e051`, `e05S`, `e05T`) leave this table
     // for the cast-kit one - a purge is a cast the port prices now ([`Caps::purge`]).
-    for placed in ["e03T", "e0FY", "e0MC"] {
+    for placed in ["e03T"] {
         assert!(map.spell_order_only_kits().contains_key(&type_id(placed)), "{placed}");
+    }
+    // FOUNDATION checkpoint 55: `e0FY`'s `A0Q0` (an `ANst` stampede) and `e0MC`'s `A0YU` (an `ANsi`
+    // silence) are casts the port prices now, so both types are cast kits - the creation is the
+    // same, one table over.
+    for moved in ["e0FY", "e0MC"] {
+        assert!(!map.spell_order_only_kits().contains_key(&type_id(moved)), "{moved} is a cast kit now");
+        assert!(map.spell_dummy_kits().contains_key(&type_id(moved)), "{moved} is a cast kit now");
     }
     for moved in ["e051", "e05S", "e05T"] {
         assert!(!map.spell_order_only_kits().contains_key(&type_id(moved)), "{moved} is a cast kit now");
@@ -7095,4 +7113,430 @@ fn a_phoenix_fire_carrier_with_no_timed_life_fires_to_the_horizon() {
         Err(VmError::Unsupported(why)) => assert!(why.contains("no timed life"), "{why}"),
         other => panic!("the checkpoint-49 refusal: {other:?}"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// FOUNDATION checkpoint 55: the last thirteen walls' payloads
+// (`docs/engine-external-evidence.md` `engine-external:stampede`, `:cluster-rockets`,
+// `:silence-flags`, `:blizzard-waves`, `:battle-roar`, `:forked-lightning`, `:multiboard-item`,
+// `:attack-order`).
+// ---------------------------------------------------------------------------
+
+/// FOUNDATION checkpoint 55: `stampede` is a **point** cast whose beasts are presentation. All four
+/// `ANst` rows the map casts write `Nst3` 0, so the cast answers true and changes no number (the
+/// shape the zero-damage blizzard already has) - `e0FY` carries `A0Q0`, and `A069` is the row
+/// `RQF` writes onto a fresh `h0F5` before ordering it at its own point.
+#[test]
+fn a_stampede_cast_answers_true_and_changes_no_number() {
+    use crate::spell::CastKind;
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let point = Value::Handle(vm.alloc(HandleObj::Location(2100.0, 0.0)));
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e0FY")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e0FY carries A0Q0, a stampede kit");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy.clone(), Value::Str(Arc::from("stampede")), point.clone()]).expect("stampede"),
+        Value::Bool(true)
+    );
+    assert!(host.effects.is_empty(), "a zero-damage stampede lands nothing: {:?}", host.effects);
+    // `A069`'s own numbers, read from the map row: `Nst3` 0, `adur` 2.0, `aare` 750.
+    let spec = &layer.casts[&type_id("A069")];
+    assert_eq!((spec.kind, spec.order.as_str()), (CastKind::Stampede, "stampede"));
+    assert_eq!((spec.levels[0].data_a, spec.levels[0].dur, spec.levels[0].area), (0.0, 2.0, 750.0));
+    // Under the checkpoint-54 caps the same order keeps the checkpoint-32 refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP54);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e0FY")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e0FY is placed");
+    match host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy, Value::Str(Arc::from("stampede")), point]) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{why}"),
+        other => panic!("under the checkpoint-54 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 55: `clusterrockets` is a damage **budget per interval** with a first-wave
+/// stun. `A0ST` writes `Ncs1` 0 and `adur` 1.0 (a one-second stun and no damage); `A0TZ` writes
+/// `Ncs1` 10, `Ncs2` 0.06, `Ncs4` 10 and `Ncs6` 1.0 (ten damage per interval, capped at ten, over a
+/// one-second sequence) and `adur` 0, so it stuns nobody. The rocket count `Ncs3` multiplies nothing.
+#[test]
+fn cluster_rockets_lands_its_first_wave_stun_and_the_interval_budget() {
+    use crate::spell::{BuffKind, CastKind};
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let point = Value::Handle(vm.alloc(HandleObj::Location(2100.0, 0.0)));
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("the generic dummy");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0ST"))]).expect("A0ST"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy.clone(), Value::Str(Arc::from("clusterrockets")), point.clone()]).expect("rockets"),
+        Value::Bool(true)
+    );
+    // The sample's two lane rows are **air** (`o00I`'s `utar` is `air` alone), and the source states
+    // that air victims "can take damage when allowed by `targs` but are not stunned" - so the
+    // one-second stun lands on nobody here and `Ncs1` 0 deals nothing.
+    assert!(
+        !host.effects.iter().any(|e| matches!(e, Effect::Buff { .. }) || matches!(e, Effect::Dot { .. })),
+        "an air-only field takes neither the stun nor the damage: {:?}",
+        host.effects
+    );
+    // The same row against the **stage** body (`targ:ground`) lands the stun and still no damage.
+    let stage_units = sample_world(layer, "h013", true);
+    let (sx, sy) = layer.stage_xy;
+    let mut host = world_host(layer, &stage_units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let point = Value::Handle(vm.alloc(HandleObj::Location(sx, sy)));
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(sx), Value::Real(sy), Value::Real(0.0)])
+        .expect("the generic dummy");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0ST"))]).expect("A0ST"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy, Value::Str(Arc::from("clusterrockets")), point.clone()]).expect("rockets"),
+        Value::Bool(true)
+    );
+    let buffs: Vec<_> = host.effects.iter().filter_map(|e| match e { Effect::Buff { buff, .. } => Some(*buff), _ => None }).collect();
+    assert_eq!(buffs.len(), 1, "one stun on the ground body: {:?}", host.effects);
+    assert!(matches!(buffs[0].kind, BuffKind::Stun), "{:?}", buffs[0]);
+    assert!((buffs[0].until - buffs[0].from - 1.0).abs() < 1e-6, "`adur` 1.0 s: {:?}", buffs[0]);
+    assert!(!host.effects.iter().any(|e| matches!(e, Effect::Dot { .. })), "`Ncs1` 0 deals no damage: {:?}", host.effects);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let lane_point = Value::Handle(vm.alloc(HandleObj::Location(2100.0, 0.0)));
+    // `A0TZ`: ten per interval over a one-second window, no stun.
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("the generic dummy");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0TZ"))]).expect("A0TZ"), Value::Bool(true));
+    host.effects.clear();
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy, Value::Str(Arc::from("clusterrockets")), lane_point]).expect("rockets"),
+        Value::Bool(true)
+    );
+    assert!(!host.effects.iter().any(|e| matches!(e, Effect::Buff { .. })), "`adur` 0 stuns nobody: {:?}", host.effects);
+    let dots: Vec<_> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Dot { amount, interval, from, until, damage, .. } => Some((*amount, *interval, *from, *until, *damage)),
+            _ => None,
+        })
+        .collect();
+    assert!(!dots.is_empty(), "ten damage per interval on the bodies in 400: {:?}", host.effects);
+    // A wave's `Ncs1` 10 * n would overspend the `Ncs4` 10 budget as soon as two bodies are inside,
+    // so the engine divides the budget across them ("damage is scaled to this budget"): 10 / n each.
+    let count = dots.len();
+    let split = 10.0 / count as f32;
+    for (amount, interval, from, until, damage) in dots {
+        assert!((amount - split).abs() < 1e-6, "`Ncs1` 10 held to the `Ncs4` 10 budget over {count} bodies: {amount}");
+        assert!((interval - 0.06).abs() < 1e-6, "`Ncs2` 0.06: {interval}");
+        assert!((until - from - 1.0).abs() < 1e-6, "`Ncs6` 1.0: {until} - {from}");
+        // Hive 316271's per-base table puts Cluster Rockets under `Force` (17).
+        assert_eq!(damage, crate::spell::DAMAGE_TYPE_FORCE);
+    }
+    assert_eq!(layer.casts[&type_id("A0TZ")].kind, CastKind::ClusterRockets);
+}
+
+/// FOUNDATION checkpoint 55: `silence`'s `Nsi1` is a **flag set**, and the map's `A0YU` writes 0 -
+/// no channel blocked - with `Nsi3` 0.2 for 3.25 s on the bodies its base `targs1` allows (enemies).
+/// So the cast's whole payload is a fifth more movement speed (`engine-external:silence-flags`).
+#[test]
+fn a_silence_without_flags_gives_its_targets_the_speed_fraction() {
+    use crate::spell::{BuffKind, CastKind};
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let point = Value::Handle(vm.alloc(HandleObj::Location(2100.0, 0.0)));
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    // `e0MC` carries `A0YU` beside `A16W`, `Aloc` and `Avul`.
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e0MC")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e0MC is a silence kit");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderByIdLoc", &[dummy, Value::Int(order_id("silence")), point]).expect("silence"),
+        Value::Bool(true)
+    );
+    let buffs: Vec<_> = host.effects.iter().filter_map(|e| match e { Effect::Buff { buff, .. } => Some(*buff), _ => None }).collect();
+    // Both lane rows stand inside the 600 the row covers, and the base `targs1` names enemies -
+    // the two bodies the map's own filter allows.
+    assert_eq!(buffs.len(), 2, "both lane rows: {:?}", host.effects);
+    match buffs[0].kind {
+        BuffKind::Speed { move_speed, attack_speed } => {
+            assert!((move_speed - 0.2).abs() < 1e-6, "`Nsi3` 0.2: {move_speed}");
+            assert_eq!(attack_speed, 0.0, "`Nsi4` is unwritten on A0YU");
+        }
+        other => panic!("the silence's own kind: {other:?}"),
+    }
+    assert!((buffs[0].until - buffs[0].from - 3.25).abs() < 1e-6, "`adur` 3.25: {:?}", buffs[0]);
+    let spec = &layer.casts[&type_id("A0YU")];
+    assert_eq!((spec.kind, spec.levels[0].data_a, spec.levels[0].move_speed_delta), (CastKind::Silence, 0.0, 0.2));
+}
+
+/// FOUNDATION checkpoint 55: a blizzard whose waves **carry damage** - `A03N` writes `Hbz1` 2 waves
+/// of `Hbz2` 4,000, `acas` 0.1 apart, capped per wave by `Hbz6` 7,000,000 and 0 on a building
+/// (`Hbz4`), over every body in 800 because the base's `targs1` is `_`
+/// (`engine-external:blizzard-waves`).
+#[test]
+fn a_damaging_blizzard_lands_its_waves_at_the_abilitys_cast_time() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let point = Value::Handle(vm.alloc(HandleObj::Location(2100.0, 0.0)));
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("the generic dummy");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A03N"))]).expect("A03N"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy, Value::Str(Arc::from("blizzard")), point]).expect("blizzard"),
+        Value::Bool(true)
+    );
+    let dots: Vec<_> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Dot { target, amount, interval, from, until, damage, .. } => Some((*target, *amount, *interval, *until, *from, *damage)),
+            _ => None,
+        })
+        .collect();
+    assert!(!dots.is_empty(), "two waves of 4,000 on the bodies in 800: {:?}", host.effects);
+    for (target, amount, interval, until, from, damage) in dots {
+        assert!((amount - 4000.0).abs() < 1e-6, "`Hbz2` 4,000: {amount}");
+        assert!((interval - 0.1).abs() < 1e-6, "`acas` 0.1 is the inter-wave interval: {interval}");
+        assert!((until - from - 0.2).abs() < 1e-6, "`Hbz1` 2 waves at 0.1 s: {until} - {from}");
+        assert_eq!(damage, crate::spell::DAMAGE_TYPE_COLD, "Hive 316271 puts Blizzard under `Cold`");
+        assert!(matches!(target, Body::Lane(_)), "the two lane rows are the targets: {target:?}");
+    }
+    // The army body inside 800 is **invulnerable** (`h013`'s `utyp`), and the base row's `targs1` is
+    // `_`, whose `vulnerable` default excludes it - so no army hit is priced and none is dropped.
+    assert_eq!(host.dropped_army_hits, 0, "an invulnerable body is not a target of `_`");
+}
+
+/// FOUNDATION checkpoint 55: `battleroar` is a **flat** damage increase (`Nbr1`), not a fraction:
+/// `A0SL` writes 70,000 for 3.5 s inside 99,999 on the caster's own ground bodies
+/// (`tar` `invulnerable,sapper,ground,player`) - the army body, which is the body whose attack this
+/// port computes (`engine-external:battle-roar`).
+#[test]
+fn a_battle_roar_adds_its_flat_damage_to_the_casters_own_bodies() {
+    use crate::spell::BuffKind;
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("the generic dummy");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0SL"))]).expect("A0SL"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[dummy, Value::Str(Arc::from("battleroar"))]).expect("battleroar"),
+        Value::Bool(true)
+    );
+    // The row's own `atar` is `invulnerable,sapper,ground,player`: the categorised check requires the
+    // **sapper** class (a named word is a required one), and no body the sample presents is a sapper -
+    // so nothing the port simulates is targeted here.
+    assert!(host.effects.is_empty(), "the map's own filter admits no presented body: {:?}", host.effects);
+    // A body the row does name - invulnerable, sapper, ground, the caster's own - takes the flat
+    // 70,000. The body is crafted because no army type of the map is a sapper (`h013`'s classes are
+    // `giant`, `invulnerable` and `targ:ground`).
+    let mut sapper_units = sample_world(layer, "h013", false);
+    let mut sapper = sapper_units[1].clone();
+    sapper.body = Body::Army(7);
+    sapper.key = body_key(Body::Army(7));
+    sapper.owner = 0;
+    sapper.classes = ["sapper".to_owned(), "invulnerable".to_owned(), "targ:ground".to_owned()].into_iter().collect();
+    sapper_units.push(sapper);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &sapper_units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("the generic dummy");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0SL"))]).expect("A0SL"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[dummy, Value::Str(Arc::from("battleroar"))]).expect("battleroar"),
+        Value::Bool(true)
+    );
+    let buffs: Vec<_> = host.effects.iter().filter_map(|e| match e { Effect::Buff { buff, .. } => Some(*buff), _ => None }).collect();
+    assert_eq!(buffs.len(), 1, "the one body the row names: {:?}", host.effects);
+    match buffs[0].kind {
+        BuffKind::FlatDamage { amount } => assert!((amount - 70_000.0).abs() < 1e-3, "`Nbr1` 70,000 flat: {amount}"),
+        other => panic!("the roar's own kind: {other:?}"),
+    }
+    assert!((buffs[0].until - buffs[0].from - 3.5).abs() < 1e-6, "`adur` 3.5: {:?}", buffs[0]);
+}
+
+/// FOUNDATION checkpoint 55: `forkedlightning` is the carrion wave's corridor with a **target
+/// count** where its data-B sits: `A086` writes `Ocl1` 1,500, `Ocl2` 4, `Ucs3` 1,700 and `Ucs4`
+/// 500, so the wave runs 1,700 from the caster toward the ordered body's point and hits at most four
+/// organic bodies once each (`engine-external:forked-lightning`).
+#[test]
+fn a_forked_wave_hits_each_body_in_its_corridor_once() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    let handles = SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("the generic dummy");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A086"))]).expect("A086"), Value::Bool(true));
+    let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy, Value::Str(Arc::from("forkedlightning")), Value::Handle(lane)]).expect("fork"),
+        Value::Bool(true)
+    );
+    let hits: Vec<(Body, f32, i32)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Damage { target, amount, attack, damage } => Some((*target, *amount, i32::from(*damage))),
+            _ => None,
+        })
+        .map(|(b, a, d)| (b, a, d))
+        .collect();
+    // Both lane rows stand in the widening corridor (the near half-width is the base's 125, the far
+    // one `Ucs4` 500 at the 1,700 mark), and `Ocl2` 4 leaves both of them in.
+    assert_eq!(hits.len(), 2, "both lane rows: {:?}", host.effects);
+    assert_eq!(hits[0].0, Body::Lane(0));
+    assert!(hits.len() as f32 <= layer.casts[&type_id("A086")].levels[0].max_targets, "`Ocl2` bounds the count");
+    for (_, amount, damage) in &hits {
+        assert!((*amount - 1500.0).abs() < 1e-6, "`Ocl1` 1,500: {hits:?}");
+        assert_eq!(*damage, crate::spell::DAMAGE_TYPE_LIGHTNING, "Hive 316271's `Lightning` row names Forked Lightning");
+    }
+    // Under the checkpoint-54 caps the same order keeps the checkpoint-32 refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP54);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("the generic dummy");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A086"))]).expect("A086"), Value::Bool(true));
+    match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy, Value::Str(Arc::from("forkedlightning")), Value::Handle(lane)]) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{why}"),
+        other => panic!("under the checkpoint-54 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 55: `MultiboardGetItem` is a **view**, not a number - a new handle per
+/// call over a cell that lives on the board (common.j :23455: \"Acquires and returns a new handle
+/// for the multiboard cell\", \"The handle is different even if you retrieve the same cell\") - and
+/// the family's writes and reads are presentation, so `h040`'s own timer machine runs to its end
+/// (`engine-external:multiboard-item`).
+#[test]
+fn a_multiboard_item_is_a_new_view_handle_per_call() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let board = Value::Handle(vm.alloc(HandleObj::Opaque("multiboard".to_owned())));
+    let first = host.native(&mut ex, &mut vm, "MultiboardGetItem", &[board.clone(), Value::Int(1), Value::Int(2)]).expect("get");
+    let second = host.native(&mut ex, &mut vm, "MultiboardGetItem", &[board.clone(), Value::Int(1), Value::Int(2)]).expect("get");
+    assert!(first.handle().is_some() && second.handle().is_some());
+    assert_ne!(first.handle(), second.handle(), "a new handle per call, even for the same cell");
+    assert_eq!(host.native(&mut ex, &mut vm, "MultiboardSetItemValue", &[first.clone(), Value::Str(Arc::from("x"))]).expect("set"), Value::Null);
+    assert_eq!(host.native(&mut ex, &mut vm, "MultiboardReleaseItem", &[first]).expect("release"), Value::Null);
+    assert!(host.effects.is_empty(), "a view changes no body and no number: {:?}", host.effects);
+    // Under the checkpoint-54 caps the read keeps the bare-name refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP54);
+    match host.native(&mut ex, &mut vm, "MultiboardGetItem", &[board, Value::Int(0), Value::Int(0)]) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("MultiboardGetItem"), "{why}"),
+        other => panic!("under the checkpoint-54 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 55: `IssueTargetOrder(body,"attack",target)` on a **world body** carries the
+/// explicit `goalentity` the engine keeps while it is legal (`engine-external:attack-order`). The
+/// order becomes the body's current order with that target; no number moves, because the port's army
+/// attacks its lane target on its own tick.
+#[test]
+fn an_attack_order_to_a_world_body_keeps_its_target() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", true);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    let handles = SpellLayer::present(&mut vm, &units);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP55);
+    let army = handles[&body_key(Body::Army(1))].clone();
+    let stage = handles[&body_key(Body::Stage)].clone();
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrderById", &[army.clone(), Value::Int(order_id("attack")), stage.clone()]).expect("attack"),
+        Value::Bool(true)
+    );
+    match host.effects.as_slice() {
+        [Effect::Order { target, id, goal, .. }] => {
+            assert_eq!((*target, *id), (Body::Army(1), order_id("attack")));
+            assert_eq!(*goal, Some(Body::Stage), "the explicit goalentity");
+        }
+        other => panic!("one order, its target beside it: {other:?}"),
+    }
+    assert_eq!(vm.unit(&army).and_then(|u| u.order_target), Some(body_key(Body::Stage)));
+    // Under the checkpoint-54 caps the order keeps its refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP54);
+    match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[army, Value::Str(Arc::from("attack")), stage]) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("to a world unit"), "{why}"),
+        other => panic!("under the checkpoint-54 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 55: the two buff readers the new payloads land on - a signed speed fraction
+/// (`ANsi`'s `Nsi3`) and a flat damage amount (`ANbr`'s `Nbr1`). Distinct ids add, and a positive
+/// fraction is a speedup, so it composes with the slows instead of cancelling them.
+#[test]
+fn the_speed_fraction_and_the_flat_damage_are_read_beside_the_slows() {
+    use crate::spell::BuffKind;
+    let layer = layer_for_tests();
+    let mut state = crate::episode::EpisodeState::new(crate::episode::EpisodeConfig::default());
+    let key = crate::spell::body_key(Body::Army(1));
+    let buff = |kind, id: i32| crate::spell::Buff { kind, level: 1, from: 0.0, until: 10.0 };
+    state.spell_buffs.entry(key).or_default().insert(type_id("B05L"), buff(BuffKind::Speed { move_speed: 0.2, attack_speed: 0.0 }, 0));
+    state.spell_buffs.entry(key).or_default().insert(type_id("B062"), buff(BuffKind::FlatDamage { amount: 70_000.0 }, 0));
+    state.spell_buffs.entry(key).or_default().insert(type_id("Bslo"), buff(BuffKind::Slow { move_speed: 0.5, attack_speed: 0.0 }, 0));
+    assert!((state.spell_speed_delta(key, 5.0) - 0.2).abs() < 1e-6);
+    assert!((state.spell_flat_damage(key, 5.0) - 70_000.0).abs() < 1e-3);
+    assert!((state.spell_move_slow(key, 5.0) - 0.5).abs() < 1e-6, "the slow is its own reader");
+    assert_eq!(state.spell_speed_delta(key, 11.0), 0.0, "past the buff's window");
+    assert_eq!(state.spell_flat_damage(key, 11.0), 0.0);
+    let _ = layer;
 }

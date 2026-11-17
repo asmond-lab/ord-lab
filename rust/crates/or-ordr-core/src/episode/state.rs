@@ -342,6 +342,13 @@ pub struct EpisodeState {
     /// answered by `GetUnitCurrentOrder`. A player order clears it ([`EpisodeState::issue_army_order`]).
     #[serde(skip, default)]
     pub spell_body_orders: BTreeMap<u64, i32>,
+    /// FOUNDATION checkpoint 55: the **target** of the order the script last wrote to a world body,
+    /// by world key - `IssueTargetOrder(attacker,"attack",target)`'s explicit `goalentity`
+    /// (`engine-external:attack-order`: "The explicit `goalentity` remains the target while legal").
+    /// Kept beside [`Self::spell_body_orders`], cleared with it by a player order, and presented to
+    /// the next dispatch so the VM's own unit carries the same pair.
+    #[serde(skip, default)]
+    pub spell_body_order_goals: BTreeMap<u64, u64>,
     /// FOUNDATION checkpoint 28: each world body's `SetUnitPropWindow` value, in radians, by world
     /// key. The map writes 64° through `SetUnitPropWindowBJ` while a scripted animation runs and
     /// tests `GetUnitPropWindow*RADTODEG != 64.` before starting one, so the value has to survive
@@ -722,6 +729,7 @@ impl EpisodeState {
             spell_life: BTreeMap::new(),
             spell_user_data: BTreeMap::new(),
             spell_body_orders: BTreeMap::new(),
+            spell_body_order_goals: BTreeMap::new(),
             spell_prop_windows: BTreeMap::new(),
             spell_facings: BTreeMap::new(),
             spell_offsets: BTreeMap::new(),
@@ -1730,6 +1738,42 @@ impl EpisodeState {
             .sum()
     }
 
+    /// FOUNDATION checkpoint 55: the **signed** movement-speed fraction of the buffs active on world
+    /// key `key` at `now`, added to the speed the lane walk already computes (`ANsi`'s `Nsi3`,
+    /// [`crate::spell::BuffKind::Speed`]). Distinct buff ids add, the way the readers above do; a
+    /// positive value is a speedup (the map's `A0YU` is +0.2) and a negative one a slow, so it
+    /// composes with - rather than replaces - the `Slow`/`Ethereal` reduction `spell_move_slow`
+    /// answers.
+    pub fn spell_speed_delta(&self, key: u64, now: f64) -> f64 {
+        if self.spell_buffs.is_empty() {
+            return 0.0;
+        }
+        self.spell_buffs_now(key, now)
+            .values()
+            .map(|b| match b.kind {
+                crate::spell::BuffKind::Speed { move_speed, .. } => f64::from(move_speed),
+                _ => 0.0,
+            })
+            .sum()
+    }
+
+    /// FOUNDATION checkpoint 55: the **flat** attack-damage increase of the buffs active on world key
+    /// `key` at `now` (`ANbr`'s `Nbr1`, [`crate::spell::BuffKind::FlatDamage`]) - the number the
+    /// engine adds to the body's own swing damage, not a fraction of it. Read where the port computes
+    /// an army body's own attack, beside [`Self::spell_damage_dealt`]'s fraction.
+    pub fn spell_flat_damage(&self, key: u64, now: f64) -> f64 {
+        if self.spell_buffs.is_empty() {
+            return 0.0;
+        }
+        self.spell_buffs_now(key, now)
+            .values()
+            .map(|b| match b.kind {
+                crate::spell::BuffKind::FlatDamage { amount } => f64::from(amount),
+                _ => 0.0,
+            })
+            .sum()
+    }
+
     /// The movement-speed delta of every script dummy's aura covering `(x, y)` at `now`
     /// (FOUNDATION checkpoint 31). Auras add, the same way the item aura extents do.
     pub fn spell_aura_move(&self, x: f64, y: f64, now: f64) -> f64 {
@@ -1898,6 +1942,10 @@ impl EpisodeState {
             .values()
             .map(|b| match b.kind {
                 crate::spell::BuffKind::Bloodlust { attack_speed } => f64::from(attack_speed),
+                // FOUNDATION checkpoint 55: an `ANsi` row's `Nsi4` - the signed attack-speed
+                // fraction beside the movement one (`A0YU` writes both 0/0.2, so this term is 0 on
+                // the map's only silence; it is read here so a row that carries one is not dropped).
+                crate::spell::BuffKind::Speed { attack_speed, .. } => f64::from(attack_speed),
                 _ => 0.0,
             })
             .sum()
@@ -2025,6 +2073,7 @@ impl EpisodeState {
         let keys: Vec<u64> = self.army.units.iter().map(|u| crate::spell::body_key(crate::spell::Body::Army(u.uid))).collect();
         for key in keys {
             self.spell_body_orders.remove(&key);
+            self.spell_body_order_goals.remove(&key);
         }
         let points = self
             .map

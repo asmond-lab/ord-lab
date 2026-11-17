@@ -1037,7 +1037,11 @@ impl RoundCombat {
                     // base instead of stopping or reversing the body.
                     let key = crate::spell::lane_key(index, row.sid);
                     let now = self.round_game_t0 + t;
-                    ((1.0 + delta - state.spell_move_slow(key, now)).max(0.1), state.spell_stunned(key, now))
+                    // FOUNDATION checkpoint 55: an `ANsi` speed fraction (`Nsi3`, signed) composes
+                    // with the slows - a positive one is a speedup, so it multiplies the base speed
+                    // instead of cancelling a reduction.
+                    let speed = state.spell_speed_delta(key, now);
+                    (((1.0 + delta - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1), state.spell_stunned(key, now))
                 })
                 .collect();
             let now = self.round_game_t0 + t;
@@ -1058,7 +1062,10 @@ impl RoundCombat {
                     true => (1.0, false),
                     false => {
                         let key = crate::spell::lane_key(i, state.line[i].sid);
-                        ((1.0 - state.spell_move_slow(key, now)).max(0.1), state.spell_stunned(key, now))
+                        // FOUNDATION checkpoint 55: the same `ANsi` fraction in the branch that
+                        // carries no auras.
+                        let speed = state.spell_speed_delta(key, now);
+                        (((1.0 - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1), state.spell_stunned(key, now))
                     }
                 })
                 .collect();
@@ -1279,6 +1286,16 @@ impl RoundCombat {
                 );
                 for _ in 0..dice {
                     base += state.rng.randint(1, sides) as f64;
+                }
+                // FOUNDATION checkpoint 55: an `ANbr` **flat** attack-damage increase (`Nbr1`) on
+                // this body - the engine adds it to the swing's damage, so it joins `base` before
+                // every multiplier (the map's `A0SL` is +70,000 for 3.5 s). Only the autonomous
+                // profile ever lands one, so the compat goldens are unchanged.
+                if state.config.profile == "autonomous" {
+                    base += state.spell_flat_damage(
+                        crate::spell::body_key(crate::spell::Body::Army(uid)),
+                        self.round_game_t0 + t,
+                    );
                 }
                 if let Some(hits) = map.hits.get(&raw) {
                     for hit in hits {

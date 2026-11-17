@@ -69,6 +69,9 @@ impl SpellLayer {
                 // FOUNDATION checkpoint 26: the order the episode can claim for this body
                 // (`WorldUnit::order`); `None` keeps a read unmodelled.
                 order: u.order.unwrap_or(0),
+                // FOUNDATION checkpoint 55: the order's explicit target, as the episode holds it
+                // (`WorldUnit::order_target`); an order that named no body leaves it `None`.
+                order_target: u.order_target,
                 // A body's fly height is the episode's, not the VM's (checkpoint 23 refuses a
                 // `GetUnitFlyHeight` read of one).
                 fly_height: 0.0,

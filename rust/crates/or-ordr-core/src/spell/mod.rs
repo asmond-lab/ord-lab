@@ -76,6 +76,19 @@ pub const ATTACK_TYPE_SPELLS: i32 = 0;
 /// `Awfb` Firebolt fires (Hive 316271's per-base table, row "Fire").
 pub const DAMAGE_TYPE_FIRE: i32 = 8;
 
+/// FOUNDATION checkpoint 55: `DAMAGE_TYPE_COLD` (common.j :2283, `ConvertDamageType(9)`) - the
+/// damage type Hive 316271's per-base table gives `Blizzard` ("Cold"). It is in the
+/// armour-bypassing family ("Same as Magic"), so [`crate::episode::spell_damage`] applies the
+/// defence-type multiplier and no armour.
+pub const DAMAGE_TYPE_COLD: i32 = 9;
+
+/// FOUNDATION checkpoint 55: `DAMAGE_TYPE_FORCE` (common.j :2323, `ConvertDamageType(17)`) - the
+/// damage type Hive 316271's table gives `Cluster Rockets` and `Impale` ("Force"), also in the
+/// armour-bypassing family. Warsmash's `CAbilityClusterRockets` passes `CDamageType.FIRE` instead;
+/// the retail table is the engine's own statement and is the one the port carries (the difference
+/// moves no number here, because the port asks only "is it `DAMAGE_TYPE_NORMAL`").
+pub const DAMAGE_TYPE_FORCE: i32 = 17;
+
 /// FOUNDATION checkpoint 40: `DAMAGE_TYPE_SONIC` (common.j :2313) - the damage type the engine's
 /// `AHtb` Thunder Bolt and `AUcs` Carrion Swarm fire (Hive 316271's per-base table, row "Sonic").
 pub const DAMAGE_TYPE_SONIC: i32 = 15;

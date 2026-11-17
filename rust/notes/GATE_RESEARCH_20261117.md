@@ -1371,3 +1371,78 @@ refuses):
 | `script_armed_cp54_report` | 150 armed types, 64 opened by this checkpoint |
 | `script_swing_cp53_report` (150 armed types, one swing each) | 128 clean, 22 without a handler, 0 rollbacks |
 | `spell_cp54_report` (272 x 400, sliced: 0-30, 29-37, 37-39, 39-80, 80-125, 125-170, 170-215, 215-260, 260-272) | `clean=259`, the same 13 not clean, no handler errors |
+
+## 20. Checkpoint 55 (2026-11-17): the last thirteen walls - `stampede`, `clusterrockets`, `silence`, a damaging `blizzard`, `battleroar`, `forkedlightning`, a multiboard view and an `attack` order
+
+### 20.1 The eight answers
+
+Every one is `docs/engine-external-evidence.md`'s checkpoint-55 section, read from a public source the
+tree did not have before: OpenWarcraft3's per-ability pages (`ANst`, `ANcs`, the travelling wave),
+ScrewTheTrees' retail-tested editor-ability document (blizzard, battle roar, silence/cloud), Tasyen's
+`AbilityMetaData` field test (the `Nst*`/`Ncs*`/`Nsi*`/`Nbr1`/`Ocl*` field ids), Blizzard's own
+`AbilityData.slk` base rows (via the `wc3-devkit` mirror) and the vendored `common.j`.
+
+| field | what the port now answers | wall it closes |
+|---|---|---|
+| `Caps::stampede` | a point cast whose `Nst3` is 0 answers true, no number; `Nst3` non-zero refuses | `H08U`, `H0C1`, `h03G` |
+| `Caps::cluster_rockets` | `Ncs1` per body per `Ncs2` over `Ncs6`, a wave held to `Ncs4 / n`, `Ncs5` on a building, `adur` stun on the ground victims | `H0AM`, `h04P` |
+| `Caps::silence` | `Nsi3`/`Nsi4` as **signed** speed fractions for `adur`/`ahdu`; `Nsi1` non-zero refuses | `h08R` |
+| `Caps::blizzard_damage` | `Hbz1` waves of `Hbz2`, `acas` apart, `Hbz6` per wave, `Hbz4` on a building, every body in `aare` | `h01P` |
+| `Caps::battle_roar` | `Nbr1` as a **flat** attack-damage increase (`BuffKind::FlatDamage`) | `H099`, `H0C9` |
+| `Caps::forked_lightning` | the `AUcs` corridor with `Ocl2` as a **target count** (never a damage cap) | `h00Q`, `h024` |
+| `Caps::multiboard_item` | `MultiboardGetItem` = a new view handle per call; the family's writes are presentation | `h040` |
+| `Caps::body_attack_order` | `IssueTargetOrder(body,"attack",target)` keeps the explicit `goalentity` (`VmUnit::order_target`, read before `Caps::dummy_acquire`) | `h06H` |
+
+Three shapes are new to `CastLevel`: a `interval`/`sequence` pair (the periodic casts), a `waves`
+count and two signed speed fractions; and `CastKind` gains `Stampede`, `ClusterRockets`, `Silence`,
+`BattleRoar`, `ForkedLightning`.
+
+### 20.2 The one shape that needed a ruling
+
+`A0SL`'s `Nbr1` 70,000 was the open question two checkpoints running: Warsmash's `generalPassives`
+reads the same field as `ALLATKPCT` (a fraction, which 70,000 would make absurd) and ScrewTheTrees'
+retail test says the ability "provides a **flat** damage increase" and contrasts it with Roar's
+percent tags. Its stock `DataA1` 10 settles it - a flat +10 beside Roar's `1.10`-shaped row - so the
+port carries a flat amount, `BuffKind::FlatDamage`, added to an army body's own swing before every
+multiplier. The map's `atar` (`invulnerable,sapper,ground,player`) requires the **sapper** class, which
+no army type of this map carries, so the payload lands on no presented body - priced, and recorded as
+a residual rather than a silent nothing.
+
+### 20.3 What it moved
+
+`spell_cp54_report` under `Caps::CP55`: 272 x 400, **`clean=272`**, `order_ok=true`, no drop, the same
+order. The thirteen that moved are the exact list §17.3 named, each 400/400 now. The whole pin was
+re-measured in slices: 0-20, 20-36, 36 (204 s), 37 (209 s), 38-60, 60-100, 100-140, 140-180, 180-220,
+220-272.
+
+### 20.4 Residuals, recorded rather than guessed
+
+* The blizzard's ~0.9 s shard-fall delay and the rockets' scatter/launch frames (a retail observation
+  and a reimplementation's constants, not fields).
+* The integer distribution inside a cluster-rockets wave and which bodies `Ocl2` leaves out when more
+  are inside the corridor (the engine's group order - the port takes world order, the `Efk3` reading).
+* Four machines now reach their own cast's range check on the episode's lane presentation, the same
+  gap `carrionswarm`/`chainlightning` already record: `H099`/`H0C9` 145 of 600 ticks, `h00Q`/`h024`
+  28/56.
+* `silence`'s flag bits beyond 0 and 8 are unobserved; a row writing `Nsi1` refuses.
+* A positive `Nsi3` is applied to the lane walk (the only movement number a lane row has); the engine
+  states the fraction, not which of the port's movement models it lands on.
+
+### 20.5 Verification (this batch)
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 442 passed, 0 failed, 37 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 305 passed, 0 failed (compat untouched: every new read is autonomous-only or has no compat caller) |
+| `cargo check --workspace --locked` | finished (4m 17s) |
+| `cargo test -p or-ordr-core --test citation_parity` | 4 passed, 0 failed |
+| `spell_cp52_pin_slice` (the 272 x 400 pin, sliced over every index) | 272 handlers measured, `clean=272`, `order_ok=true` in every slice, no assertion failure, no dispatch error |
+| `spell_cp54_report`, 272 handlers, `CP54_N=2` | the thirteen above 8/8 each |
+
+The pinned tests that moved with the truth are `spell::SAMPLED_CLEAN` (259 -> 272),
+`spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses` (`LAYER_CAPS == Caps::CP55`),
+`spell::tests::dummy_cast_specs_come_from_the_map_data` (`A069` is a `Stampede` cast now),
+`spell::tests::a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused` (`h089`'s
+`A0BZ`), `spell::tests::every_admitted_active_row_names_the_order_its_script_write_uses` (`e0FY` and
+`e0MC` are cast kits) and `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`
+(eight new timer starters, eight new buff landers and four new out-of-range entries).

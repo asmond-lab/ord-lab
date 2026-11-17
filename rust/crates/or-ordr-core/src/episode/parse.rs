@@ -314,12 +314,51 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
     // cap) and `Hbz5` 0 (no DoT). A map row that leaves `Hbz2` alone therefore inherits 30 damage
     // and refuses; the two rows this map casts write it to 0 themselves.
     const AHBZ_ROW: Base = (1, &[], &[], 0.0, 0.0, 0.0, 0.0, "", "", 0.0);
+    // FOUNDATION checkpoint 55: the five bases the last thirteen walls needed, each its stock
+    // `AbilityData.slk` row (`docs/engine-external-evidence.md` `engine-external:stampede`,
+    // `:cluster-rockets`, `:silence-flags`, `:battle-roar`, `:forked-lightning`).
+    //
+    // * `ANst` ("Beast Master - Stampede"): `Nst1` 2, `Nst2` 55, `Nst3` 60, `Nst4` 275, `Nst5` 0.2,
+    //   `Area` 1000, `Dur` 30, `Cost` 150, buff `BNst`, `targs1`
+    //   "ground,structure,debris,enemy,neutral". The payload field the port reads is `Nst3` (damage
+    //   per beast); the row's `Area` is the **spawn line's length**, not an area of effect, so the
+    //   base's `area` is 0 here - a stampede's `aare` is a number the port does not read either way.
+    // * `ANcs` ("Tinkerer - Cluster Rockets"): `Ncs1` 8.75, `Ncs2` 0.25, `Ncs3` 6, `Ncs4` 105,
+    //   `Ncs5` 1, `Ncs6` 1.01, `Area` 200, `Dur` 1.01, `Cost` 70, buff `BNcs`, `targs1`
+    //   "ground,enemy,neutral,structure". `Ncs5` is the structure **multiplier** whose stock value is
+    //   1, not 0: a row that leaves it alone lets a building take full damage.
+    // * `ANsi` ("Dark Ranger - Silence"): `Nsi1` 8 (the flag word for "spells"), `Nsi2`-`Nsi4` 0,
+    //   `Area` 200, `Dur` 16, `HeroDur` 8, `Cost` 75, buff `BNsi`, `targs1`
+    //   "air,ground,enemy,organic,neutral". A row that leaves `Nsi1` alone therefore inherits 8 and
+    //   keeps refusing (the port models no channel block); only a row writing 0 is admitted.
+    // * `ANbr` ("Battle Roar"): `Nbr1` 10, `Area` 650, `Dur`/`HeroDur` 10, `Cost` 50, buff `BNbr`,
+    //   `targs1` "air,ground,friend,self".
+    // * `ANfl` ("Sea Witch - Forked Lightning"): `Ocl1` 85, `Ocl2` 3, `Ucs3` 900, `Ucs4` 300,
+    //   `Area` 125, `Dur` 0.7, `Cost` 110, no buff, `targs1` "air,ground,enemy,neutral,organic".
+    const ANST_ROW: Base = (1, &[], &[], 30.0, 30.0, 150.0, 0.0, "ground,structure,debris,enemy,neutral", "BNst", 0.0);
+    const ANCS_ROW: Base = (1, &[8.75], &[], 1.01, 1.01, 70.0, 0.0, "ground,enemy,neutral,structure", "BNcs", 200.0);
+    const ANSI_ROW: Base = (1, &[8.0], &[], 16.0, 8.0, 75.0, 0.0, "air,ground,enemy,organic,neutral", "BNsi", 200.0);
+    const ANBR_ROW: Base = (1, &[10.0], &[], 10.0, 10.0, 50.0, 0.0, "air,ground,friend,self", "BNbr", 650.0);
+    const ANFL_ROW: Base = (1, &[85.0], &[], 0.7, 0.7, 110.0, 0.0, "air,ground,enemy,neutral,organic", "", 125.0);
+    // FOUNDATION checkpoint 55: the field ids the five new bases add beyond [`Ids`] - the interval,
+    // the sequence window, the wave count and the two signed speed fractions. A `""` means the base
+    // has no such field, and the value is 0.
+    //
+    // (interval, sequence, waves, move speed, attack speed, interval default, sequence default)
+    type Ticks = (&'static str, &'static str, &'static str, &'static str, &'static str, f32, f32);
+    const NO_TICKS: Ticks = ("", "", "", "", "", 0.0, 0.0);
+    const ANCS_TICKS: Ticks = ("Ncs2", "Ncs6", "", "", "", 0.25, 1.01);
+    const ANSI_TICKS: Ticks = ("", "", "", "Nsi3", "Nsi4", 0.0, 0.0);
+    const AHBZ_TICKS: Ticks = ("acas", "", "Hbz1", "", "", 0.0, 0.0);
     // The field ids each kind reads, in the same order as [`Extra`]; `""` is a field the base does
     // not carry (`AbilityMetaData.slk`'s per-base data columns).
     type Ids = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str);
     const NO_IDS: Ids = ("", "", "", "", "", "", "", "", "", "");
     const AEFK_IDS: Ids = ("", "", "", "Efk3", "Efk2", "", "", "", "", "");
     const AOCL_IDS: Ids = ("", "", "", "", "", "Ocl2", "Ocl3", "", "", "");
+    // FOUNDATION checkpoint 55: `ANfl`'s only [`Ids`] slot is the target count, which sits in
+    // `Ocl2` - the position `AOcl` also uses, with the meaning "number of targets hit".
+    const AOCL_FL_IDS: Ids = ("", "", "", "Ocl2", "", "", "", "", "", "");
     const ANAB_IDS: Ids = ("Nab3", "Nab5", "Nab6", "", "", "", "", "", "", "");
     const AFAE_IDS: Ids = ("Fae1", "", "", "", "", "", "", "", "", "");
     const ACHT_IDS: Ids = ("", "", "", "", "", "", "", "Roa1", "", "");
@@ -352,10 +391,31 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
             // `Hbz2` is the wave damage (`data_a`); `Hbz5`/`Hbz6` are read straight below and
             // `Hbz1` (the wave count) through `max_targets`.
             CastKind::Blizzard => (AHBZ_ROW, "Hbz2", "", NO_EXTRA, NO_IDS),
+            CastKind::Stampede => (ANST_ROW, "Nst3", "", NO_EXTRA, NO_IDS),
+            // `Ncs1` is the per-interval damage (`data_a`); `Ncs2`/`Ncs4`/`Ncs5`/`Ncs6` are read
+            // through [`Ticks`] and the budget/building slots below.
+            CastKind::ClusterRockets => (ANCS_ROW, "Ncs1", "", NO_EXTRA, NO_IDS),
+            // `Nsi1` is the flag word (`data_a`); its two fractions are [`Ticks`] fields.
+            CastKind::Silence => (ANSI_ROW, "Nsi1", "", NO_EXTRA, NO_IDS),
+            CastKind::BattleRoar => (ANBR_ROW, "Nbr1", "", NO_EXTRA, NO_IDS),
+            // `Ocl2` (target count) is `max_targets`, `Ocl1` the damage - and deliberately **no**
+            // data-B cap (`models::AOCL`'s reading is the chain's `Ocl2`; a forked wave must not
+            // read its data-B as a total the way the carrion wave's `Ucs2` is).
+            CastKind::ForkedLightning => (ANFL_ROW, "Ocl1", "", (0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), AOCL_FL_IDS),
         };
         let (wave_max, wave_distance, wave_final) = match kind {
             CastKind::CarrionSwarm => AUCS_CHANNEL,
+            // FOUNDATION checkpoint 55: the forked wave's corridor is the carrion wave's own
+            // geometry (`Ucs3` distance, `Ucs4` final half-width), with **no** damage cap - its
+            // data-B is the target count, which [`AOCL_FL_IDS`] reads into `max_targets`.
+            CastKind::ForkedLightning => (0.0, 900.0, 300.0),
             _ => (0.0, 0.0, 0.0),
+        };
+        let ticks: Ticks = match kind {
+            CastKind::ClusterRockets => ANCS_TICKS,
+            CastKind::Silence => ANSI_TICKS,
+            CastKind::Blizzard => AHBZ_TICKS,
+            _ => NO_TICKS,
         };
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
@@ -412,7 +472,6 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
                     full_radius: num("Dda1", l, 0.0),
                     partial_radius: num("Dda3", l, 0.0),
                     partial_damage: num("Dda4", l, 0.0),
-                    building_factor: num("Sds1", l, 0.0),
                     // FOUNDATION checkpoint 52: the purge's immobilize window (`Prg4`, "Unit Pause
                     // Duration"). No other base carries it, so a row that writes none reads 0.
                     pause: num("Prg4", l, 0.0),
@@ -420,7 +479,31 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
                     // cap. A row that writes none reads 0 (the shape the two cast rows have).
                     wave_damage: num("Hbz2", l, 0.0),
                     wave_dot: num("Hbz5", l, 0.0),
-                    max_wave_damage: num("Hbz6", l, 0.0),
+                    // FOUNDATION checkpoint 55: the per-wave budget `Hbz6` for a blizzard and the
+                    // per-interval budget `Ncs4` for a cluster rockets ("shared damage budget per
+                    // interval ... capped after rounding"); the base's 105 is the `ANcs` row's own.
+                    max_wave_damage: match kind {
+                        CastKind::ClusterRockets => num("Ncs4", l, 105.0),
+                        _ => num("Hbz6", l, 0.0),
+                    },
+                    // FOUNDATION checkpoint 55: the structure factor, one column with two bases - a
+                    // self-destruct's `Sds1` (0 = unstated, which the arm refuses on a building) and a
+                    // blizzard's `Hbz4` / a cluster rockets' `Ncs5` (both **multipliers**: 0 means
+                    // "no damage to a building", the base `ANcs` value is 1).
+                    building_factor: match kind {
+                        CastKind::SelfDestruct => num("Sds1", l, 0.0),
+                        CastKind::ClusterRockets => num("Ncs5", l, 1.0),
+                        _ => num("Hbz4", l, 0.0),
+                    },
+                    // FOUNDATION checkpoint 55: the periodic-cast numbers - the interval (`Ncs2`, or
+                    // the ability's own cast time `acas` for a blizzard), the sequence window
+                    // (`Ncs6`), the wave count (`Hbz1`) and the two signed speed fractions
+                    // (`Nsi3`/`Nsi4`).
+                    interval: if ticks.0.is_empty() { 0.0 } else { num(ticks.0, l, ticks.5) },
+                    sequence: if ticks.1.is_empty() { 0.0 } else { num(ticks.1, l, ticks.6) },
+                    waves: if ticks.2.is_empty() { 0.0 } else { num(ticks.2, l, 0.0) },
+                    move_speed_delta: if ticks.3.is_empty() { 0.0 } else { num(ticks.3, l, 0.0) },
+                    attack_speed_delta: if ticks.4.is_empty() { 0.0 } else { num(ticks.4, l, 0.0) },
                 }
             })
             .collect();

@@ -55,6 +55,12 @@ pub struct WorldUnit {
     /// 851971), or a lane row, whose walk is the lane model rather than an order. A read of such a
     /// body stays unmodelled instead of answering a value the port does not hold.
     pub order: Option<i32>,
+    /// FOUNDATION checkpoint 55: the **target** of that order, when the script named one - a world
+    /// body's key (`body_key`/`lane_key`) from `IssueTargetOrder(body,"attack",target)`. The engine
+    /// keeps the explicit `goalentity` "while legal" (`engine-external:attack-order`); the episode
+    /// holds it per body key (`EpisodeState::spell_body_order_goals`) and presents it here, and an
+    /// order without one (a `holdposition`, a player order) clears it.
+    pub order_target: Option<u64>,
     /// FOUNDATION checkpoint 22: the unit's `SetUnitUserData` slot (common.j :19417: "This value is
     /// not used by any standard mechanisms in Warcraft III nor in the blizzard.j"), as the episode
     /// last saw it. A write during a dispatch comes back as [`Effect::UserData`].
@@ -315,32 +321,38 @@ pub struct WorldUnit {
 /// - but no handler of the 272 creates one of them, so no dispatch in this sample takes a new path.
 /// The measurement was still taken: 272 handlers x 400 dispatches, sliced, `not clean` = the same 13
 /// (`H08U` 384, `H099` 384, `H0AM` 200, `H0C1` 384, `H0C9` 384, `h00Q` 360, `h01P` 360, `h024` 348,
-/// `h03G` 0, `h040` 394, `h04P` 0, `h06H` 200, `h08R` 200).
-pub const SAMPLED_CLEAN: [&str; 259] = [
-    "H05N", "H08B", "H08E", "H08J", "H08V", "H08W", "H08X", "H08Y", "H08Z", "H090", "H091",
-    "H092", "H093", "H094", "H095", "H096", "H097", "H098", "H09A", "H09B", "H09C", "H09D",
-    "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AA", "H0AB", "H0AE", "H0AY", "H0B1",
-    "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT",
-    "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "H0CO", "h00A", "h00M", "h00P", "h00R",
-    "h00T", "h00U", "h00W", "h012", "h013", "h014", "h01J", "h01L", "h01M", "h01Q", "h01R",
-    "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h01Z", "h021", "h022", "h023", "h025",
-    "h026", "h027", "h028", "h029", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H",
-    "h02I", "h02J", "h02K", "h02L", "h02M", "h02N", "h02O", "h02P", "h02Q", "h02R", "h02S",
-    "h02T", "h02U", "h02V", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033",
-    "h034", "h035", "h036", "h037", "h039", "h03A", "h03B", "h03C", "h03E", "h03H", "h03I",
-    "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U", "h03V", "h03W",
-    "h03X", "h03Y", "h03Z", "h041", "h042", "h043", "h044", "h045", "h046", "h047", "h048",
-    "h049", "h04A", "h04B", "h04C", "h04D", "h04E", "h04F", "h04G", "h04H", "h04I", "h04J",
-    "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05A", "h05B", "h05C", "h05D", "h05E",
-    "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h067", "h06A", "h06N",
-    "h06T", "h06U", "h06V", "h06X", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I",
-    "h07J", "h07L", "h07M", "h07N", "h07R", "h07Z", "h081", "h083", "h084", "h085", "h086",
-    "h087", "h088", "h08F", "h08G", "h08H", "h08I", "h08M", "h08O", "h08P", "h08Q", "h09J",
-    "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X",
-    "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A8", "h0A9", "h0AC",
-    "h0AD", "h0AF", "h0AH", "h0AI", "h0AV", "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI",
-    "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CA", "h0CB", "h0CC", "h0CD", "h0CE",
-    "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
+/// `h03G` 0, `h040` 394, `h04P` 0, `h06H` 200, `h08R` 200). FOUNDATION checkpoint 55 answers those
+/// thirteen and the sample is **272 of 272, nothing dropped, the same order**: `H08U`/`H0C1` (a
+/// `stampede` whose `Nst3` is 0), `H099`/`H0C9` (`A0SL`'s `ANbr` write and the `battleroar` it answers),
+/// `H0AM`/`h04P` (`clusterrockets`), `h08R` (`silence`), `h01P` (the damaging `blizzard`), `h00Q`/`h024`
+/// (`A086`/`A03O`'s forked wave), `h040` (`MultiboardGetItem`) and `h06H` (an `attack` order to a world
+/// body). The pin was re-measured in slices over every index of the 272 (0-20, 20-36, 36, 37, 38-60,
+/// 60-100, 100-140, 140-180, 180-220, 220-272): `clean=272`, `order_ok=true` in every slice, no
+/// dispatch error. `docs/engine-external-evidence.md`'s checkpoint-55 section is the source of each.
+pub const SAMPLED_CLEAN: [&str; 272] = [
+    "H05N", "H08B", "H08E", "H08J", "H08U", "H08V", "H08W", "H08X", "H08Y", "H08Z", "H090", "H091",
+    "H092", "H093", "H094", "H095", "H096", "H097", "H098", "H099", "H09A", "H09B", "H09C", "H09D",
+    "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AA", "H0AB", "H0AE", "H0AM", "H0AY", "H0B1",
+    "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV",
+    "H0BX", "H0BY", "H0BZ", "H0C0", "H0C1", "H0C9", "H0CL", "H0CO", "h00A", "h00M", "h00P", "h00Q",
+    "h00R", "h00T", "h00U", "h00W", "h012", "h013", "h014", "h01J", "h01L", "h01M", "h01P", "h01Q",
+    "h01R", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h01Z", "h021", "h022", "h023", "h024",
+    "h025", "h026", "h027", "h028", "h029", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H",
+    "h02I", "h02J", "h02K", "h02L", "h02M", "h02N", "h02O", "h02P", "h02Q", "h02R", "h02S", "h02T",
+    "h02U", "h02V", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
+    "h036", "h037", "h039", "h03A", "h03B", "h03C", "h03E", "h03G", "h03H", "h03I", "h03J", "h03K",
+    "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U", "h03V", "h03W", "h03X", "h03Y", "h03Z",
+    "h040", "h041", "h042", "h043", "h044", "h045", "h046", "h047", "h048", "h049", "h04A", "h04B",
+    "h04C", "h04D", "h04E", "h04F", "h04G", "h04H", "h04I", "h04J", "h04P", "h04Q", "h04U", "h055",
+    "h057", "h058", "h059", "h05A", "h05B", "h05C", "h05D", "h05E", "h05F", "h05G", "h05H", "h05I",
+    "h05J", "h05S", "h05V", "h05W", "h067", "h06A", "h06H", "h06N", "h06T", "h06U", "h06V", "h06X",
+    "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N", "h07R",
+    "h07Z", "h081", "h083", "h084", "h085", "h086", "h087", "h088", "h08F", "h08G", "h08H", "h08I",
+    "h08M", "h08O", "h08P", "h08Q", "h08R", "h09J", "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q",
+    "h09R", "h09U", "h09V", "h09W", "h09X", "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6",
+    "h0A7", "h0A8", "h0A9", "h0AC", "h0AD", "h0AF", "h0AH", "h0AI", "h0AV", "h0B7", "h0BA", "h0BB",
+    "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CA", "h0CB", "h0CC",
+    "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -369,7 +381,7 @@ pub enum Effect {
     /// body that has been held answers `holdposition` to a later `GetUnitCurrentOrder`). It changes
     /// no number the episode simulates: the port models no chase for a body, and a body holding
     /// position still attacks a target in range, which is the lane attack the port already runs.
-    Order { target: Body, key: u64, id: i32 },
+    Order { target: Body, key: u64, id: i32, goal: Option<Body> },
     /// FOUNDATION checkpoint 27: `IssueImmediateOrder(u,"metamorphosis")` on a world body swapped
     /// the body's type to `to` (an `AEme` level's other form) until `until` (`None` = until the
     /// ability is used again). The episode keeps it as [`MorphForm`] and presents that type - its

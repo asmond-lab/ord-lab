@@ -1017,6 +1017,42 @@ pub struct Caps {
     /// of either row is not admitted.
     /// Sources: `docs/engine-external-evidence.md` `engine-external:regen-auras`.
     pub dummy_regen_aura: bool,
+    /// FOUNDATION checkpoint 55: a `stampede` **point** cast ([`CastKind::Stampede`]) - `ANst`,
+    /// whose four map rows all write `Nst3` (damage per beast) 0, so the cast spawns presentation
+    /// beasts and changes no number. Sources: `docs/engine-external-evidence.md`
+    /// `engine-external:stampede`.
+    pub stampede: bool,
+    /// FOUNDATION checkpoint 55: a `clusterrockets` **point** cast ([`CastKind::ClusterRockets`]) -
+    /// the per-interval damage budget (`Ncs1`/`Ncs2`/`Ncs4`), the rocket count as presentation
+    /// (`Ncs3`), the sequence window (`Ncs6`) and the first-wave stun (`BNcs`, the row's `adur`).
+    /// Sources: `engine-external:cluster-rockets`.
+    pub cluster_rockets: bool,
+    /// FOUNDATION checkpoint 55: a `silence` **point** cast ([`CastKind::Silence`]) whose row blocks
+    /// no channel (`Nsi1` 0) and whose payload is the signed speed fraction `Nsi3`/`Nsi4`.
+    /// Sources: `engine-external:silence-flags`.
+    pub silence: bool,
+    /// FOUNDATION checkpoint 55: a `battleroar` **immediate** cast ([`CastKind::BattleRoar`]) -
+    /// `ANbr`'s `Nbr1` as a **flat** attack-damage increase. Sources:
+    /// `engine-external:battle-roar`.
+    pub battle_roar: bool,
+    /// FOUNDATION checkpoint 55: a `forkedlightning` cast ([`CastKind::ForkedLightning`]) - the
+    /// travelling corridor `AUcs` already models with a **target count** (`Ocl2`) instead of a
+    /// damage cap. Sources: `engine-external:forked-lightning`.
+    pub forked_lightning: bool,
+    /// FOUNDATION checkpoint 55: a `blizzard` whose waves **carry damage** (`Hbz2`) - the interval
+    /// being the ability's own cast time (`acas`), the per-wave cap `Hbz6` and the building
+    /// multiplier `Hbz4`. Under an earlier configuration a damaging row keeps the checkpoint-52
+    /// refusal (the zero-damage rows stay admitted by [`Caps::blizzard`]). Sources:
+    /// `engine-external:blizzard-waves`.
+    pub blizzard_damage: bool,
+    /// FOUNDATION checkpoint 55: `MultiboardGetItem`/`MultiboardReleaseItem`/`MultiboardSetItemValue`
+    /// and `MultiboardSetItemIcon` - the cell **view** handle the doc comment describes (a new
+    /// handle per call, no cell data on it). Sources: `engine-external:multiboard-item`.
+    pub multiboard_item: bool,
+    /// FOUNDATION checkpoint 55: `IssueTargetOrder(body,"attack",target)` on a **world body** - the
+    /// explicit `goalentity` the engine keeps as the attack's target while it is legal. Sources:
+    /// `engine-external:attack-order`.
+    pub body_attack_order: bool,
 }
 
 impl Caps {
@@ -1105,6 +1141,14 @@ impl Caps {
         dummy_on_attack: false,
         friendly_attack_aura: false,
         dummy_regen_aura: false,
+        stampede: false,
+        cluster_rockets: false,
+        silence: false,
+        battle_roar: false,
+        forked_lightning: false,
+        blizzard_damage: false,
+        multiboard_item: false,
+        body_attack_order: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -1190,6 +1234,14 @@ impl Caps {
         dummy_on_attack: false,
         friendly_attack_aura: false,
         dummy_regen_aura: false,
+        stampede: false,
+        cluster_rockets: false,
+        silence: false,
+        battle_roar: false,
+        forked_lightning: false,
+        blizzard_damage: false,
+        multiboard_item: false,
+        body_attack_order: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -1275,6 +1327,14 @@ impl Caps {
         dummy_on_attack: false,
         friendly_attack_aura: false,
         dummy_regen_aura: false,
+        stampede: false,
+        cluster_rockets: false,
+        silence: false,
+        battle_roar: false,
+        forked_lightning: false,
+        blizzard_damage: false,
+        multiboard_item: false,
+        body_attack_order: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -1362,6 +1422,14 @@ impl Caps {
         dummy_on_attack: false,
         friendly_attack_aura: false,
         dummy_regen_aura: false,
+        stampede: false,
+        cluster_rockets: false,
+        silence: false,
+        battle_roar: false,
+        forked_lightning: false,
+        blizzard_damage: false,
+        multiboard_item: false,
+        body_attack_order: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1617,6 +1685,22 @@ impl Caps {
         friendly_attack_aura: true,
         dummy_regen_aura: true,
         ..Caps::CP53
+    };
+    /// FOUNDATION checkpoint 55: the last thirteen walls of the 272-handler table, each behind its
+    /// own field so an earlier configuration answers exactly where it answered before. The payloads
+    /// are `docs/engine-external-evidence.md`'s `engine-external:stampede`, `:cluster-rockets`,
+    /// `:silence-flags`, `:blizzard-waves`, `:battle-roar`, `:forked-lightning`, `:multiboard-item`
+    /// and `:attack-order`.
+    pub const CP55: Caps = Caps {
+        stampede: true,
+        cluster_rockets: true,
+        silence: true,
+        battle_roar: true,
+        forked_lightning: true,
+        blizzard_damage: true,
+        multiboard_item: true,
+        body_attack_order: true,
+        ..Caps::CP54
     };
 }
 
@@ -1948,13 +2032,11 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("ANcl", "channel"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP53`] as of checkpoint 53, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-51 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP55`] as of checkpoint 55, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-55 note in
 /// `rust/notes/GATE_RESEARCH_20261117.md`), and the episode's dispatch must be the one the pin
-/// describes. Checkpoint 53's one field only changes what the **episode** does with a script dummy's
-/// swing (`RoundCombat::run_script_attackers`), not what a dispatch answers, so the pinned sample is
-/// unchanged. Reverting to [`Caps::CP52`], [`Caps::CP50`], [`Caps::CP49`], [`Caps::CP48`], [`Caps::CP47`], [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// describes. Reverting to [`Caps::CP54`], [`Caps::CP53`], [`Caps::CP52`], [`Caps::CP50`], [`Caps::CP49`], [`Caps::CP48`], [`Caps::CP47`], [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP54;
+pub const LAYER_CAPS: Caps = Caps::CP55;
