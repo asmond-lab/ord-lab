@@ -234,6 +234,37 @@ pub struct ScriptAttacker {
     pub dmg: i64,
     pub dice: i64,
     pub sides: i64,
+    /// FOUNDATION checkpoint 47: the `AHbh` row the dummy carries, if any. Every swing rolls it
+    /// (`Hbh1` percent) and a proc adds `Hbh3` bonus damage, scales the swing by `1 + Hbh2` and
+    /// lands a `BuffKind::Stun` for `adur`/`ahdu` on the row it hit (`engine-external:bash`).
+    pub bash: Option<crate::spell::BashSpec>,
+}
+
+/// FOUNDATION checkpoint 47: one live **self-fired volley** of an `Apxf` row a script dummy
+/// carries ([`crate::spell::Effect::PhoenixFire`]).
+///
+/// The engine's ability needs no order: every `acdn` it fires at every body inside `aare` that its
+/// `atar` allows (Warsmash `CAbilityPhoenixFire.onTick`). The port keeps the carrier's point, the
+/// cadence and the timed life that bounds it, and lands one hit per volley on each body of the
+/// episode's world inside the radius.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhoenixFire {
+    /// The carrier's VM identity (for the record; nothing reads it back).
+    pub unit: u64,
+    /// The carrier's type: each hit takes its own attack type through the `w3u` parent chain.
+    pub type_id: i32,
+    pub x: f64,
+    pub y: f64,
+    /// `aare`.
+    pub radius: f64,
+    /// Game time of the next volley (the write's time plus one `acdn`).
+    pub next: f64,
+    /// Game time the carrier's timed life ends.
+    pub until: f64,
+    /// `acdn`.
+    pub interval: f64,
+    /// `pxf1`.
+    pub amount: f32,
 }
 
 /// FOUNDATION checkpoint 45: one live **damage-over-time** channel of an ability cast - `ANab`'s

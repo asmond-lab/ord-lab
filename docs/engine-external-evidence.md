@@ -1864,3 +1864,153 @@ priced here:
 | `Hbn1` | `ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_PERCENT_HBN1` :9401 | `Banish`'s ethereal half (spell damage taken, no attack) has no term in the port |
 | `pxf1`/`pxf2` | `INITIAL_DAMAGE_PXF1` :9441 / `DAMAGE_PER_SECOND_PXF2` :9446 | `Phoenix Fire` fires by itself; which body it fires at is the engine's acquisition, unregistered |
 | `Nbr1` | `ABILITY_RLF_DAMAGE_INCREASE` :8606 | `ANbr` ("Battle Roar", `AbilityData.slk` `DataA1` 10, `targs1` `air,ground,friend,self`) - 10 cannot be a fraction for a +damage roar, but no registered source says the engine adds it flat, and the port's only damage-increase channel is a fraction |
+
+## Foundation checkpoint 47 (2026-11-17): sleep, bash, banish, and the phoenix's own volley
+
+The four field names checkpoint 46 found in the map's own `common.j` are now priced, each against a
+public reimplementation of the engine's abilities. Every URL below was fetched 2026-11-17 KST with
+HTTP 200; the classes are Java (Warsmash is an open reimplementation, not Blizzard code), and where
+the arithmetic is Warsmash's own reading rather than a Blizzard document, the text says so.
+
+### engine-external:sleep — `AUsl`, a stun that ends on damage
+
+* URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/combat/attacks/listeners/CUnitDefaultSleepListener.java
+
+  ```java
+  public void onDamage(final CSimulation simulation, CUnit attacker, CUnit target, boolean isAttack,
+          boolean isRanged, CDamageType damageType, float damage, float bonusDamage, float trueDamage) {
+      target.removeAllStateModBuffs(StateModBuffType.SLEEPING);
+      target.computeUnitState(simulation, StateModBuffType.SLEEPING);
+  }
+  ```
+
+  A sleeping unit's state is a `StateModBuffType.SLEEPING`, and **any** damage event clears it - the
+  wake rule the port needed. `vendor/common.j` :7841 names the row's own duration:
+  `constant abilityreallevelfield ABILITY_RLF_STUN_DURATION_USL1 = ConvertAbilityRealLevelField('Usl1')`.
+* `war3map.w3a`: `A0CA` `Usl1@1` 2.75, `adur`/`ahdu` 2.75, `amcs` 0, `aran` 99999, `atar`
+  `air,invulnerable,ground`; `A10X` the same with 3.0. The two rows write `Usl1` and the ability's own
+  duration to the same number, so the port can state the duration without choosing between them.
+* Sites: `A6F` :5296-:5299 (a `h0F5` dummy, `UnitAddAbility(A0CA)`, `UnitApplyTimedLife` 4 s,
+  `IssueTargetOrder(...,"sleep",attacker)`) and `n7o` :61382-:61384 (the per-player helper `h04V`
+  given `A10X`, then `IssueTargetOrderById(...,OrderId("sleep"),attacker)`).
+
+What this establishes: the cast lands a **stun** of `Usl1` seconds on the body it names and the stun
+ends on the first damage that body takes. The port keeps it as its own `BuffKind::Sleep` (read by
+every reader a stun is read by - the lane walk and the army's own attack gate) and wakes it in
+`EpisodeState::note_hit`, which every site that lands damage on a body calls.
+
+### engine-external:bash — `AHbh`, a proc on the carrier's swing
+
+* URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/assets/abilityBehaviors/generalPassives.json
+  (entry 1: `{"ids": [{"id": "AHbh"}, {"id": "AOcr"}, {"id": "ANdb"}], "type": "PASSIVE"}`)
+
+  Its `onAddAbility` creates an attack **pre-damage listener** whose condition is
+  `isUnitValidTarget(getAttackedUnit()) and randomBoundedFloat(100) < getAbilityDataAsFloat("A")`, and
+  whose actions are, in order:
+
+  * `if getAbilityDataAsFloat("B") != 0 then addDamageDealtMultiplier(getAbilityDataAsFloat("B"))`;
+  * `addBonusDamageDealt(getAbilityDataAsFloat("C"))`;
+  * `addStunBuff(getAttackedUnit(), getFirstBuffId(), getAbilityDuration(getAttackedUnit()))`.
+
+  `AbilityFields.DATA_A/B/C` are the row's `DataA`/`DataB`/`DataC`, which for `AHbh` are `Hbh1`/
+  `Hbh2`/`Hbh3` - and the map's own `common.j` names them: `ABILITY_RLF_CHANCE_TO_BASH` :8021,
+  `ABILITY_RLF_DAMAGE_MULTIPLIER_HBH2` :8026, `ABILITY_RLF_DAMAGE_BONUS_HBH3` :8031.
+* `war3map.w3a`: `A0CX` `Hbh1` 50 (percent), `Hbh3` 0, `adur`/`ahdu` 0.5 - a pure stun; `A07E`
+  `Hbh3` 172500 with `adur` 0 - a damage-only bash.
+* Site: `QWF` :25127-:25136 - a `h06N` dummy created 200 units off the attacker, given `A0CX` and a
+  10 s timed life, then `IssueTargetOrder(...,"attack",trigger unit)`.
+
+What this establishes: the roll is `[0,100)` against `Hbh1`, a proc multiplies the swing by
+`1 + Hbh2` and adds `Hbh3`, then stuns the body for `adur`/`ahdu`. The port prices exactly that on
+the channel it already charges for an armed dummy's swing (`run_script_attackers`), and admits the
+write only for the **pure stun** shape (`Hbh2` = `Hbh3` = 0, chance > 0, `adur` > 0) - the map's
+`A0CX`. `A07E`'s shape is not admitted as a write: no handler writes such a row onto a dummy, and the
+bonus number's damage type is the carrier's own attack, which the port would have to carry as a
+second number on the same swing.
+
+### engine-external:banish — `AHbn`, the ethereal state
+
+* URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/combat/attacks/listeners/CUnitDefaultEtherealDamageModListener.java
+
+  ```java
+  if (!allied || (allied && game.getGameplayConstants().isEtherealDamageBonusAlly())) {
+      if (attackType == CAttackType.MAGIC) previousDamage.addDamageMultiplier(getEtherealDamageBonusMagic());
+      if (attackType == CAttackType.SPELLS) previousDamage.addDamageMultiplier(getEtherealDamageBonusSpells());
+  }
+  if (damageType == CDamageType.NORMAL && attackType != CAttackType.MAGIC) {
+      previousDamage.setBaseDamage(0); previousDamage.setBonusDamage(0); previousDamage.setDamageMultiplier(0);
+  }
+  ```
+
+* URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CGameplayConstants.java
+  (:184-:211) - the table is read from the `Misc` field `EtherealDamageBonus`, whose **index 3 is the
+  MAGIC column and index 5 the SPELLS column**, plus `EtherealDamageBonusAlly`.
+* The stock row, for a map that does not write the key: Hive "Changing Gameplay Constants for RoC
+  maps" (thread 149065) quotes the TFT `war3mapMisc.txt` scaffold with
+  `// Combat - Damage Bonus Table - Ethereal [] EtherealDamageBonus=0.00,0.00,0.00,1.66,0.00,1.66,0.00`,
+  the same comment spelling the columns `NORMAL, PIERCE, SIEGE, MAGIC, CHAOS, SPELLS, HERO`; Hive
+  "Individual Interface" (thread 186583) prints the same line, and the widely quoted GVN answer
+  ("Banish ... nhận thêm 66% dmg phép ... vì nó cộng thêm 66% nên tổng là 1.66") says the same number in
+  words. **The map's own `war3mapMisc.txt` writes the seven `DamageBonus*` rows but not this one**, so
+  1.66/1.66 and `EtherealDamageBonusAlly` 0 are the engine's answers here, not the port's.
+* `vendor/common.j` :9401 names the row's own slow:
+  `ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_PERCENT_HBN1`.
+* `war3map.w3a` `A0SG`: `Hbn1` 0.2, `adur`/`ahdu` 3600, `abuf` `B08P`, `atar`
+  `air,invulnerable,ground,vulnerable,player`, `amcs` 0, `aran` 99999. Site: `rLF` :20282-:20288 gives
+  the per-player helper `h04V` the row, and `hLF` :53654 orders it at the player's **own** unit.
+* `CAttackType` (same repository) numbers `SPELLS` 4 and `MAGIC` 6 with `nameForJass` mapping `SPELLS`
+  to `"NORMAL"`, i.e. the JASS `ConvertAttackType(0)` the port calls `AttackKind::Spells` and
+  `ConvertAttackType(4)` its `AttackKind::Magic` - the two columns above.
+
+What this establishes: an ethereal body moves at `1 - Hbn1`, takes `1.66x` from spells and magic, and
+takes **nothing** from a normal-damage-type hit whose attack type is not magic. The port keeps it as
+`BuffKind::Ethereal` (the movement reader and the army's attack gate) and applies the table in
+`EpisodeState::spell_ethereal_taken`, called where it prices a hit on a body.
+
+What it does not claim: the map's only banish site targets the player's **own army body**, whose
+damage the port does not model at all (an army body's hit points are a presented number), so the
+damage-table half has no landing site in this map's own use; and the port's lane hit is one
+accumulated number that also carries procs of other damage types, so the army's own attack on an
+ethereal lane row is not zeroed - a residual, since banish is never aimed at a lane row here.
+
+### engine-external:phoenix-fire — `Apxf`, a volley the carrier fires by itself
+
+* URL: https://raw.githubusercontent.com/Retera/WarsmashModEngine/main/core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/abilities/skills/human/bloodmage/phoenix/CAbilityPhoenixFire.java
+
+  `onTick` fires when `gameTurnTick > lastAttackTurnTick + cooldownTicks`, enumerates the units in the
+  rectangle `(x - area, y - area, 2*area, 2*area)` around the carrier, and for **every** unit with
+  `unit.canReach(enumUnit, areaOfEffect) && enumUnit.canBeTargetedBy(game, unit, targetsAllowed)` it
+  calls `unit.getCurrentAttacks().get(0).launch(game, unit, enumUnit, initialDamage, DO_NOTHING)` -
+  the carrier's own first attack at that unit, for the row's initial damage. `Damage Per Second` is
+  loaded by `CAbilityTypePhoenixFire` and never used by the tick, and the map's row leaves `pxf2` 0
+  anyway.
+* `vendor/common.j` :9441/:9446 name the two numbers: `ABILITY_RLF_INITIAL_DAMAGE_PXF1`,
+  `ABILITY_RLF_DAMAGE_PER_SECOND_PXF2`.
+* `war3map.w3a` `A08O`: `pxf1` 250, `pxf2` 0, `aare` 800, `acdn` 0.2, `adur`/`ahdu` 0.05, `atar`
+  `air,enemies,neutral,ground`. Site: `XMt` :33030-:33040 - a `h0F5` dummy at `GetUnitLoc(attacker)`,
+  `UnitAddAbility(A08O)`, `UnitApplyTimedLife` 1.2 s.
+
+What this establishes: no order is involved; the carrier fires once per `acdn` at **every** body
+inside `aare` that its `atar` allows, for `pxf1`. The port keeps that as a channel on the episode's
+clock (`Effect::PhoenixFire` -> `EpisodeState::spell_phoenix` -> `RoundCombat::run_phoenix_fires`),
+priced as the carrier's own attack (`ua1t` through the `w3u` parent chain, `DAMAGE_TYPE_NORMAL`) from
+one `acdn` after the write until the timed life ends.
+
+What it does not claim: the volley also reaches the **army body** the carrier is placed on (the
+carrier stands at `GetUnitLoc(attacker)` and the hero is an enemy of `Player(4)`), and the episode
+holds no army hit points - the same residual every script damage to an army body has
+(`dropped_army_hits`). A row that carries `pxf2`, and a carrier with no timed life, are refused.
+
+### What checkpoint 47 does not claim
+
+* `h05B` (`CTt` :8386) still stops, now at `armed dummy h06H never ordered to attack` in its timer:
+  the `A0CA` write and the `sleep` order are modelled, and the wall behind them is checkpoint 44's
+  fail-closed acquisition rule for an armed dummy the script never orders.
+* `h0C2` (`nLF` :61694) still stops at `BlzGetUnitArmor` (528 of 600 ticks): the `A0SG` write is now
+  admitted, and a world body's armour is still the lane model's sum rather than a value the
+  presentation carries.
+* `A0SL` (`ANbr`, `Nbr1` 70000): unchanged from checkpoint 46 - the field cannot be a fraction for a
+  +damage roar, and no registered source says the engine adds it flat.
+* `A03O`/`A086` (`ACfl`: rows that write `Ocl1`/`Ocl2` on a base that does not carry them),
+  `purge`, `blizzard`, `stampede`, `clusterrockets`, `silence`, `selfdestruct`: unchanged, each for
+  the reason checkpoint 45 recorded.

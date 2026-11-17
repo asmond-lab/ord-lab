@@ -92,6 +92,12 @@ pub struct MapData {
     /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row by id (`spell_berserks`): the
     /// fields a body's `berserk` cast needs.
     pub berserks: BTreeMap<i32, crate::spell::BerserkSpec>,
+    /// FOUNDATION checkpoint 47: every `war3map.w3a` `AHbh` row by id (`spell_bashes`): the four
+    /// numbers a carrier's own swing rolls.
+    pub bashes: BTreeMap<i32, crate::spell::BashSpec>,
+    /// FOUNDATION checkpoint 47: every `war3map.w3a` `Apxf` row by id (`spell_phoenix_fires`): the
+    /// self-fired bolt's numbers.
+    pub phoenix_fires: BTreeMap<i32, crate::spell::PhoenixFireSpec>,
     /// FOUNDATION checkpoint 31: the `AOae` rows that may sit on a script dummy as an aura
     /// (`spell_dummy_auras`): an enemy movement slow, by id.
     pub dummy_auras: BTreeMap<i32, crate::spell::AuraSpec>,
@@ -219,6 +225,9 @@ impl MapData {
         let morphs = spell_morphs(&abilities);
         let forms = spell_morph_forms(&units, &morphs);
         let berserks = spell_berserks(&abilities);
+        // FOUNDATION checkpoint 47: the two passive bases the census's remaining walls name.
+        let bashes = spell_bashes(&abilities);
+        let phoenix_fires = spell_phoenix_fires(&abilities);
         let dummy_auras = spell_dummy_auras(&abilities);
         // FOUNDATION checkpoint 32: the order-only kit table needs the parent of each type, which
         // is the w3u entry's original rawcode (the same lookup `MapData::parent` does).
@@ -364,6 +373,8 @@ impl MapData {
             morphs,
             forms,
             berserks,
+            bashes,
+            phoenix_fires,
             dummy_auras,
             order_only_kits,
             noop_kits,
@@ -560,6 +571,8 @@ impl MapData {
                 forms: self.forms.clone(),
                 body_ability_levels: self.body_ability_levels.clone(),
                 berserks: self.berserks.clone(),
+                bashes: self.bashes.clone(),
+                phoenix_fires: self.phoenix_fires.clone(),
                 auras: self.dummy_auras.clone(),
                 collisions: self.spell_collisions(),
                 speeds: self.spell_speeds(),

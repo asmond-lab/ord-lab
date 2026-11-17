@@ -769,6 +769,37 @@ pub struct Caps {
     /// its own. An army body and the stage keep refusing: neither has a death route in the port
     /// (an army body's life is a presented number, and killing the stage is the story's own path).
     pub body_kill: bool,
+    /// FOUNDATION checkpoint 47: an `AUsl` row a script dummy carries and the `sleep` order it
+    /// answers ([`CastKind::Sleep`]). The payload is a stun of `Usl1` seconds that **ends the
+    /// moment the body takes damage** - Warsmash `CUnitDefaultSleepListener` removes every
+    /// `SLEEPING` state-mod buff on any damage, and `CAbilitySleep` takes the duration from
+    /// `getAbilityDuration` (`adur`/`ahdu`); the map's two rows write `Usl1` and `adur`/`ahdu` to the
+    /// same number. The port lands it as [`BuffKind::Sleep`], read by everything [`BuffKind::Stun`]
+    /// is read by, and wakes it where it lands damage on the body
+    /// (`EpisodeState::note_hit`). The two sites are `A6F` :5299 (`h05B`) and `n7o` :61384
+    /// (`h083`), and both order it at the **attacker** - the army body the on-attack event presents,
+    /// which is the body the map's own boss mechanic puts to sleep and then rewrites to 150 life.
+    /// Sources: `docs/engine-external-evidence.md` `engine-external:sleep`.
+    pub sleep: bool,
+    /// FOUNDATION checkpoint 47: the `AHbh` row a script dummy carries and the proc it rolls on its
+    /// own swings ([`BashSpec`]). Only a **pure stun** row is admitted as a write (no `Hbh2`
+    /// multiplier, no `Hbh3` bonus, a positive `Hbh1` chance and a positive `adur`), which is the
+    /// map's `A0CX`; a swing rolls `Hbh1`% and lands a [`BuffKind::Stun`] for `adur`/`ahdu` on the
+    /// row it hit. Sources: `engine-external:bash`.
+    pub bash: bool,
+    /// FOUNDATION checkpoint 47: an `AHbn` row a script dummy carries and the `banish` order it
+    /// answers ([`CastKind::Banish`]). The payload is the engine's **ethereal** state for
+    /// `adur`/`ahdu`: movement at `1 - Hbn1`, no attack, and the `EtherealDamageBonus` table's
+    /// multiplier on spells and magic (1.66 on the stock table the map's `war3mapMisc.txt` does not
+    /// override) with normal-damage-type physical hits dealing nothing (Warsmash
+    /// `CUnitDefaultEtherealDamageModListener`). Sources: `engine-external:banish`.
+    pub banish: bool,
+    /// FOUNDATION checkpoint 47: an `Apxf` row a script dummy carries - the self-fired volley
+    /// [`WorldHost::collect_phoenix_fires`] keeps on the episode's clock. Warsmash's
+    /// `CAbilityPhoenixFire.onTick` fires once per `acdn` at **every** body inside `aare` its `atar`
+    /// allows, for `pxf1`; a row that carries `pxf2`, or a carrier with no timed life, is refused.
+    /// Sources: `engine-external:phoenix-fire`.
+    pub phoenix_fire: bool,
 }
 
 impl Caps {
@@ -832,6 +863,10 @@ impl Caps {
         dummy_command_aura: false,
         dummy_order_hold: false,
         body_kill: false,
+        sleep: false,
+        bash: false,
+        banish: false,
+        phoenix_fire: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -892,6 +927,10 @@ impl Caps {
         dummy_command_aura: false,
         dummy_order_hold: false,
         body_kill: false,
+        sleep: false,
+        bash: false,
+        banish: false,
+        phoenix_fire: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -952,6 +991,10 @@ impl Caps {
         dummy_command_aura: false,
         dummy_order_hold: false,
         body_kill: false,
+        sleep: false,
+        bash: false,
+        banish: false,
+        phoenix_fire: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -1014,6 +1057,10 @@ impl Caps {
         dummy_command_aura: false,
         dummy_order_hold: false,
         body_kill: false,
+        sleep: false,
+        bash: false,
+        banish: false,
+        phoenix_fire: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1183,6 +1230,18 @@ impl Caps {
         dummy_order_hold: true,
         body_kill: true,
         ..Caps::CP45
+    };
+    /// FOUNDATION checkpoint 47: the checkpoint-46 answers, plus the four ability shapes the
+    /// census's remaining walls name - `sleep` (`AUsl`), `bash` (`AHbh`), `banish` (`AHbn`) and
+    /// `phoenix fire` (`Apxf`). None of the four adds a native name: each one is a row a script
+    /// dummy carries or an order it is given, so the set is the one checkpoints 26, 27, 31 and 45
+    /// already cover.
+    pub const CP47: Caps = Caps {
+        sleep: true,
+        bash: true,
+        banish: true,
+        phoenix_fire: true,
+        ..Caps::CP46
     };
 }
 
@@ -1471,11 +1530,11 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("ANsi", "silence"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP46`] as of checkpoint 46, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-46 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP47`] as of checkpoint 47, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-47 note in
 /// `rust/notes/GATE_RESEARCH_20261117.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// describes. Reverting to [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP46;
+pub const LAYER_CAPS: Caps = Caps::CP47;

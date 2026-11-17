@@ -254,7 +254,11 @@ impl RoundCombat {
                         // FOUNDATION checkpoint 31: a body's own `berserk` buff raises what it
                         // takes, the way the A11Y machine's `A11Z` mark does for the same base.
                         let scale = 1.0 + state.spell_damage_increase(key, now);
-                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, &raw, armor) * scale * taken;
+                        // FOUNDATION checkpoint 47: an ethereal body's damage-taken table, and the
+                        // sleep wake rule (a body that is hit is no longer asleep).
+                        let ethereal = state.spell_ethereal_taken(map, key, now, spell_attack_kind(attack), damage);
+                        state.note_hit(key);
+                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, &raw, armor) * scale * taken * ethereal;
                     }
                 }
                 Effect::Damage { target: Body::Stage, amount, attack, damage } => {
@@ -262,7 +266,9 @@ impl RoundCombat {
                         let raw = crate::story::STAGES[state.story_stage as usize].unit;
                         let key = crate::spell::stage_body_key(state.story_stage as usize);
                         let scale = 1.0 + state.spell_damage_increase(key, now);
-                        let dealt = spell_damage(map, amount, attack, damage, raw, state.story_armor) * scale;
+                        let ethereal = state.spell_ethereal_taken(map, key, now, spell_attack_kind(attack), damage);
+                        state.note_hit(key);
+                        let dealt = spell_damage(map, amount, attack, damage, raw, state.story_armor) * scale * ethereal;
                         // `ATTACK_TYPE_NORMAL` is the spell type and `ATTACK_TYPE_MAGIC` magic:
                         // both take `Def5`; `ATTACK_TYPE_PIERCE` takes `Def1`.
                         let incoming = match spell_attack_kind(attack) {
@@ -298,7 +304,7 @@ impl RoundCombat {
                 // kept on the episode's clock (`run_script_attackers`), and the first swing is due
                 // at the order's own time - it lands on the next combat tick (<= dt later), the
                 // granularity checkpoint 31 recorded for a blast's HP change.
-                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range } => {
+                Effect::ScriptAttack { unit, type_id, x, y, target, until, dmg, dice, sides, interval, range, bash } => {
                     let target_sid = match target {
                         Body::Lane(index) => state.line.get(index).map(|row| row.sid).unwrap_or(0),
                         _ => 0,
@@ -317,7 +323,26 @@ impl RoundCombat {
                         dmg,
                         dice,
                         sides,
+                        bash,
                     });
+                }
+                // FOUNDATION checkpoint 47: an `Apxf` row a script dummy carries - the self-fired
+                // volley, charged on the episode's clock from one `acdn` after the write until the
+                // carrier's timed life ends (`run_phoenix_fires`).
+                Effect::PhoenixFire { unit, type_id, x, y, radius, from, until, interval, amount } => {
+                    if amount > 0.0 && interval > 0.0 && radius > 0.0 && until > from {
+                        state.spell_phoenix.push(PhoenixFire {
+                            unit,
+                            type_id,
+                            x: f64::from(x),
+                            y: f64::from(y),
+                            radius: f64::from(radius),
+                            next: from + interval,
+                            until,
+                            interval,
+                            amount,
+                        });
+                    }
                 }
                 // FOUNDATION checkpoint 31: a script dummy's aura. The dummy is not a body, so what
                 // the episode keeps is the area (`spell_auras`, keyed by the dummy's identity) and

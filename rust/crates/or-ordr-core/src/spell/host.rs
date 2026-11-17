@@ -51,6 +51,18 @@ impl WorldHost<'_> {
             u.order = order_id(order);
         }
         self.armed_ordered.insert(index);
+        // FOUNDATION checkpoint 47: a bash row the dummy carries rides on the swing - the engine's
+        // pre-damage listener (`engine-external:bash`). A type that carries more than one bash row
+        // is refused rather than picking one.
+        let bash = {
+            let rows: Vec<i32> = caster.abilities.keys().copied().filter(|id| self.bashes.contains_key(id)).collect();
+            match rows.as_slice() {
+                [] => None,
+                [id] if self.caps.bash => Some(*self.bashes.get(id).expect("a bash row")),
+                [id] => return Err(VmError::Unsupported(format!("bash {} on an armed dummy", rawcode(*id)))),
+                _ => return Err(VmError::Unsupported("two bash rows on an armed dummy".to_owned())),
+            }
+        };
         self.effects.push(Effect::ScriptAttack {
             unit: u64::from(index),
             type_id: caster.type_id,
@@ -63,6 +75,7 @@ impl WorldHost<'_> {
             sides: armed.sides,
             interval: armed.interval(),
             range: armed.range,
+            bash,
         });
         Ok(Value::Bool(true))
     }
@@ -447,6 +460,74 @@ impl WorldHost<'_> {
         Ok(())
     }
 
+    /// FOUNDATION checkpoint 47: the self-fired bolt of an `Apxf` row a script dummy carries
+    /// ([`Caps::phoenix_fire`]). The carrier `XMt` (:33030) builds is a `h0F5` dummy at the
+    /// attacker's own point, given `A08O` and a 1.2 s timed life, and the engine's ability fires by
+    /// itself from then on - no order is involved.
+    ///
+    /// What is claimed, and on what evidence (`engine-external:phoenix-fire`): Warsmash's
+    /// `CAbilityPhoenixFire.onTick` fires once per `acdn` at **every** unit inside `aare` that its
+    /// `atar` allows and `canReach` covers, launching the carrier's first attack at it for `pxf1`.
+    /// The port keeps the volley as a channel on the episode's own clock
+    /// ([`crate::spell::Effect::PhoenixFire`]) from one `acdn` after the ability is written until
+    /// the carrier's timed life ends, and prices each hit as the carrier's own attack (its `ua1t`
+    /// through the parent chain, `DAMAGE_TYPE_NORMAL`).
+    ///
+    /// Fail-closed on three shapes: a row that carries `pxf2` (the damage-per-second column the
+    /// implementation above does not use, so the port cannot say how it would apply), a row with no
+    /// cooldown, radius or initial damage, and a carrier with no timed life (nothing in the engine
+    /// ends its fire, and the episode's horizon would be the port's choice rather than the map's).
+    pub(crate) fn collect_phoenix_fires(&mut self, st: &VmState) -> Result<(), VmError> {
+        if !self.caps.phoenix_fire {
+            return Ok(());
+        }
+        let mut i = st.units.len();
+        while i > 0 {
+            i -= 1;
+            let unit = &st.units[i];
+            if unit.born != st.now {
+                break;
+            }
+            if unit.host_key.is_some() || unit.removed || unit.dead {
+                continue;
+            }
+            let rows: Vec<i32> = unit
+                .abilities
+                .iter()
+                .filter(|(id, level)| **level >= 1 && self.phoenix_fires.contains_key(id))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in rows {
+                let spec = *self.phoenix_fires.get(&id).expect("a phoenix row");
+                if spec.damage_per_second != 0.0 {
+                    return Err(VmError::Unsupported(format!("phoenix fire {} damage per second", rawcode(id))));
+                }
+                if spec.initial_damage <= 0.0 || spec.radius <= 0.0 || spec.cooldown <= 0.0 {
+                    return Err(VmError::Unsupported(format!("phoenix fire {} with no volley", rawcode(id))));
+                }
+                let Some(life) = unit.timed_life else {
+                    return Err(VmError::Unsupported(format!("phoenix fire {} on a dummy with no timed life", rawcode(id))));
+                };
+                let until = st.now + f64::from(life);
+                if until <= st.now {
+                    continue;
+                }
+                self.effects.push(Effect::PhoenixFire {
+                    unit: i as u64,
+                    type_id: unit.type_id,
+                    x: unit.x,
+                    y: unit.y,
+                    radius: spec.radius,
+                    from: st.now,
+                    until,
+                    interval: f64::from(spec.cooldown),
+                    amount: spec.initial_damage,
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// FOUNDATION checkpoint 17: an order to a dummy. The engine looks the order string up among
     /// the unit's abilities; a unit-target cast is validated against the level's targets allowed
     /// (Hive "Targets Allowed - Categorized", thread 370653: AND across categories, OR within one,
@@ -528,6 +609,12 @@ impl WorldHost<'_> {
         // [`Caps`] field. Under an earlier configuration they keep the checkpoint-32 refusal (the
         // same string, so the census key a measurement reads does not move).
         if spec.kind.order_payload() && !self.caps.order_payloads {
+            return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
+        }
+        // FOUNDATION checkpoint 47: the two cast bases this checkpoint prices. Under an earlier
+        // configuration they keep the same refusal string, so a measurement's census key does not
+        // move.
+        if (spec.kind == CastKind::Sleep && !self.caps.sleep) || (spec.kind == CastKind::Banish && !self.caps.banish) {
             return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
         }
         // FOUNDATION checkpoint 45: an **immediate** cast names no target: the payload is the area
@@ -641,6 +728,23 @@ impl WorldHost<'_> {
             // immediate cast before the target lookup, a unit-target one after the shared checks.
             CastKind::FanOfKnives | CastKind::ChainLightning | CastKind::AcidBomb | CastKind::FaerieFire | CastKind::HowlOfTerror | CastKind::Roar => {
                 return Err(VmError::Unsupported(format!("{order} needs its own payload")));
+            }
+            // FOUNDATION checkpoint 47: a sleep is a stun whose duration is the row's own `Usl1`
+            // (else the ability's `adur`/`ahdu`); a banish is the ethereal state for `adur`/`ahdu`.
+            // Neither deals damage, so neither needs the bolt typing above.
+            CastKind::Sleep => {
+                let dur = if lv.stun_duration > 0.0 {
+                    lv.stun_duration
+                } else if hero {
+                    lv.hero_dur
+                } else {
+                    lv.dur
+                };
+                (lv.buff, BuffKind::Sleep, dur)
+            }
+            CastKind::Banish => {
+                let dur = if hero { lv.hero_dur } else { lv.dur };
+                (lv.buff, BuffKind::Ethereal { move_speed: lv.move_speed_slow }, dur)
             }
             // FOUNDATION checkpoint 35: `AHtb`'s stun, the `Awfb` shape. A row that carries no
             // damage is the whole payload; checkpoint 40 lands a row's `Htb1` damage as the
@@ -1229,7 +1333,15 @@ impl Host for WorldHost<'_> {
                 // FOUNDATION checkpoint 17: a dummy may hold the castable bases (`CastKind`); any
                 // other ability on a dummy, and any non-`A04M` ability on a world unit, is not
                 // modelled.
-                let castable = !host && self.casts.contains_key(&ability);
+                // FOUNDATION checkpoint 47: the two cast bases this checkpoint prices are admitted
+                // only under their own field, so the older configuration keeps refusing the write
+                // exactly where it refused it before.
+                let castable = !host
+                    && self.casts.get(&ability).is_some_and(|spec| match spec.kind {
+                        CastKind::Sleep => self.caps.sleep,
+                        CastKind::Banish => self.caps.banish,
+                        _ => true,
+                    });
                 // FOUNDATION checkpoint 24: the two abilities a stage body carries, written by the
                 // script's own spawn function (`Z7F` :34051-:34052) on the stage body it just
                 // created. The body is presented with them already (`spell_world`: `A904` 1,
@@ -1276,7 +1388,23 @@ impl Host for WorldHost<'_> {
                 // adds nothing the port would have to simulate; refusing it only left the creating
                 // handler one row short of the ones the port already places.
                 let order_only_add = !host && self.caps.dummy_order_add && self.order_only_rows.contains_key(&ability);
-                if ability != A04M && !castable && !dummy_aura && !stage_ability && !body_level && !order_only_add {
+                // FOUNDATION checkpoint 47: an `AHbh` row added to a script dummy - the write `QWF`
+                // (:25135) makes on the `h06N` dummy it then orders at the body it was built to
+                // attack. Only the **pure stun** shape is admitted (no `Hbh2` multiplier, no `Hbh3`
+                // bonus, a positive chance and a positive `adur`): that is the whole payload of the
+                // map's `A0CX`, priced by the swing the port already charges.
+                let dummy_bash = !host
+                    && self.caps.bash
+                    && self.bashes.get(&ability).is_some_and(|b| b.pure_stun() && b.chance > 0.0 && b.duration > 0.0);
+                // FOUNDATION checkpoint 47: an `Apxf` row on a script dummy (`XMt` :33038). The
+                // row's own volley is [`Self::collect_phoenix_fires`]'s, so the write is only what
+                // the dummy holds.
+                let dummy_phoenix = !host
+                    && self.caps.phoenix_fire
+                    && self.phoenix_fires.get(&ability).is_some_and(|p| {
+                        p.damage_per_second == 0.0 && p.initial_damage > 0.0 && p.radius > 0.0 && p.cooldown > 0.0
+                    });
+                if ability != A04M && !castable && !dummy_aura && !stage_ability && !body_level && !order_only_add && !dummy_bash && !dummy_phoenix {
                     let on = if host { "a world unit" } else { "a dummy" };
                     return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
                 }

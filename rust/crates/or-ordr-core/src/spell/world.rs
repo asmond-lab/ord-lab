@@ -263,20 +263,29 @@ pub struct WorldUnit {
 /// model's depth effect on the rest: `h05A` 312 -> 348, `h04D` (`XVt` :33104) 364 -> 364 now on
 /// `holdposition` of a dummy rather than on the acquire-range read it was stopped at, and `h027`
 /// (`AWF` :5973) 360 -> 360 now on the `selfdestruct` order the `h06O` kit's row names.
-pub const SAMPLED_CLEAN: [&str; 224] = [
+/// FOUNDATION checkpoint 47 prices the four RLF names checkpoint 46 found (`Usl1`, `Hbh1`/`Hbh3`,
+/// `Hbn1`, `pxf1`/`pxf2`) against public Warsmash sources (`docs/engine-external-evidence.md`
+/// `engine-external:sleep`, `:bash`, `:banish`, `:phoenix-fire`) and re-measured under `Caps::CP47`,
+/// finding **227**: `h083` (`n7o` :61326, 200 -> 400 - the `A10X` sleep write and the order it
+/// answers), `h037` (`VNF` :31071, 0 -> 400 - the `A0CX` bash write and the proc on the `h06N`
+/// dummy's own swing) and `h014` (`XMt` :33030, 348 -> 400 - the `A08O` write and the self-fired
+/// volley). Nothing dropped (whole-table scan at n=25: `dropped=[]`). `h05B` (`CTt` :8386) still
+/// stops, now on its timer's own `h06H` dummy - checkpoint 44's fail-closed acquisition rule - and
+/// `h0C2` (`nLF` :61694) still stops on `BlzGetUnitArmor`.
+pub const SAMPLED_CLEAN: [&str; 227] = [
     "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094", "H095",
     "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AA",
     "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL",
-    "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00T", "h00U", "h00W", "h012", "h013", "h01J", "h01L",
+    "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00T", "h00U", "h00W", "h012", "h013", "h014", "h01J", "h01L",
     "h01M", "h01Q", "h01R", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h022", "h023", "h025", "h026", "h028", "h029", "h02A", "h02B",
     "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02M", "h02O", "h02P", "h02Q", "h02R",
     "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
-    "h036", "h03A", "h03B", "h03E", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U",
+    "h036", "h037", "h03A", "h03B", "h03E", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U",
     "h03V", "h03W", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04C", "h04E",
     "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D",
     "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U",
     "h06V", "h06X", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N",
-    "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08O", "h08P", "h08Q",
+    "h07R", "h07Z", "h081", "h083", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08O", "h08P", "h08Q",
     "h09J", "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X",
     "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0AH", "h0AI", "h0B7",
     "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CA", "h0CB",
@@ -379,6 +388,34 @@ pub enum Effect {
         interval: f64,
         /// `ua1r`.
         range: f64,
+        /// FOUNDATION checkpoint 47: the `AHbh` row the dummy carries, if any - the proc the engine
+        /// rolls on every attack (`engine-external:bash`). `None` for the dummies of checkpoint 44.
+        bash: Option<BashSpec>,
+    },
+    /// FOUNDATION checkpoint 47: an `Apxf` row a script dummy carries - the **self-fired** volley
+    /// [`WorldHost::collect_phoenix_fires`] reads out of the row (`pxf1` initial damage inside
+    /// `aare`, once per `acdn`). No order and no target: the engine's ability fires at every body
+    /// its `atar` allows inside the radius, so what the episode keeps is the carrier's point and the
+    /// cadence, not a chosen target.
+    PhoenixFire {
+        /// The dummy's identity in the VM's append-only unit list (the key [`Effect::Aura`] uses).
+        unit: u64,
+        /// The dummy's type, so each hit can take the carrier's own attack type through the `w3u`
+        /// parent chain (Warsmash launches the carrier's first attack).
+        type_id: i32,
+        /// Where the carrier stands. It does not move (the port has no walk for a script body).
+        x: f32,
+        y: f32,
+        /// `aare`.
+        radius: f32,
+        /// Game time the first volley is due (`acdn` after the write).
+        from: f64,
+        /// Game time the carrier's timed life ends.
+        until: f64,
+        /// `acdn`: seconds between volleys.
+        interval: f64,
+        /// `pxf1`.
+        amount: f32,
     },
     /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write - the player's level in an
     /// upgrade. The VM's store already holds it (`VmState::player_techs`), so a later read in the same
@@ -433,6 +470,12 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 31: the `Absk` rows a body's own abilities can name
     /// (`SpellLayer::berserks`).
     pub berserks: &'w BTreeMap<i32, BerserkSpec>,
+    /// FOUNDATION checkpoint 47: every `war3map.w3a` `AHbh` row the carrier of a swing holds
+    /// (`SpellLayer::bashes`).
+    pub bashes: &'w BTreeMap<i32, BashSpec>,
+    /// FOUNDATION checkpoint 47: every `war3map.w3a` `Apxf` row a script dummy may carry
+    /// (`SpellLayer::phoenix_fires`).
+    pub phoenix_fires: &'w BTreeMap<i32, PhoenixFireSpec>,
     /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
     /// (`SpellLayer::auras`).
     pub auras: &'w BTreeMap<i32, AuraSpec>,

@@ -399,6 +399,9 @@ impl RoundCombat {
         let mut stage: f64 = 0.0;
         let mut stage_type: i32 = 0;
         let mut live: Vec<ScriptAttacker> = Vec::new();
+        // FOUNDATION checkpoint 47: the stuns a bash proc landed, and the bodies that took a hit.
+        let mut stuns: BTreeMap<u64, crate::spell::Buff> = BTreeMap::new();
+        let mut woke: Vec<u64> = Vec::new();
         for mut channel in std::mem::take(&mut state.script_attackers) {
             if now > channel.until + 1e-9 || channel.next > channel.until + 1e-9 {
                 continue;
@@ -436,14 +439,47 @@ impl RoundCombat {
                         for _ in 0..channel.dice {
                             base += state.rng.randint(1, channel.sides) as f64;
                         }
+                        // FOUNDATION checkpoint 47: an ethereal row takes nothing from a swing
+                        // (the attack is `DAMAGE_TYPE_NORMAL` with a non-magic attack type).
+                        let ethereal = state.spell_ethereal_taken(map, crate::spell::lane_key(index, row.sid), now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
                         let amount = base
                             * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
                             * map.type_multiplier(&dummy_raw, &target_raw)
+                            * ethereal
                             * damage_scale(effective_a11s_level(row.a11s))
                             // FOUNDATION checkpoint 46: an `ACac` command aura at the dummy's own
                             // stand buffs its swing the way it buffs an army body's attack.
                             * (1.0 + state.spell_aura_damage(f64::from(channel.x), f64::from(channel.y), now));
                         *lane.entry(index).or_insert(0.0) += amount;
+                        // FOUNDATION checkpoint 47: the `AHbh` row the dummy carries rolls on this
+                        // swing. The engine's pre-damage listener draws `[0,100)` against `Hbh1`
+                        // and, on a proc, scales the swing by `1 + Hbh2`, adds `Hbh3` and stuns the
+                        // body it hit for `adur`/`ahdu` (`engine-external:bash`).
+                        if let Some(proc_) = channel.bash {
+                            if state.rng.random() * 100.0 < f64::from(proc_.chance) {
+                                if proc_.bonus != 0.0 || proc_.multiplier != 0.0 {
+                                    let extra = amount * f64::from(proc_.multiplier) + f64::from(proc_.bonus);
+                                    *lane.entry(index).or_insert(0.0) += extra;
+                                }
+                                // A lane row is never a hero; its own `A04Q` ladder does not
+                                // change that, so the non-hero duration is the row's.
+                                let dur = proc_.duration;
+                                if dur > 0.0 {
+                                    let key = crate::spell::lane_key(index, row.sid);
+                                    stuns.insert(
+                                        key,
+                                        crate::spell::Buff {
+                                            kind: crate::spell::BuffKind::Stun,
+                                            level: 1,
+                                            from: now,
+                                            until: now + f64::from(dur),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        // The row took a hit: a sleep on it ends (`note_hit`).
+                        woke.push(crate::spell::lane_key(index, row.sid));
                     }
                     crate::spell::Body::Stage => {
                         if !(0..14).contains(&state.story_stage) || state.story_pending >= 0 {
@@ -470,6 +506,7 @@ impl RoundCombat {
                             * (1.0 + state.spell_aura_damage(f64::from(channel.x), f64::from(channel.y), now));
                         stage += dealt;
                         stage_type = channel.type_id;
+                        woke.push(crate::spell::stage_body_key(index));
                     }
                     // The port never arms a channel at an army body (its target must be a body the
                     // spell layer presents as an enemy).
@@ -485,6 +522,12 @@ impl RoundCombat {
             }
         }
         state.script_attackers = live;
+        for (key, buff) in stuns {
+            state.spell_buffs.entry(key).or_default().insert(0, buff);
+        }
+        for key in woke {
+            state.note_hit(key);
+        }
         let mut indices: Vec<usize> = lane.keys().copied().collect();
         indices.sort_unstable_by(|a, b| b.cmp(a));
         let mut dead: Vec<usize> = Vec::new();
@@ -503,6 +546,106 @@ impl RoundCombat {
         if stage > 0.0 {
             let incoming = crate::story::incoming_for_attack_type(&map.attack_type(&crate::spell::rawcode(stage_type)));
             state.damage_story_at(stage, incoming, now);
+        }
+    }
+
+    /// FOUNDATION checkpoint 47: charge every **self-fired volley** due on the combat clock
+    /// ([`PhoenixFire`], created by [`crate::spell::Effect::PhoenixFire`] - the `Apxf` row the
+    /// `h0F5` dummy `XMt` (:33030) builds carries).
+    ///
+    /// The engine's ability needs no order: every `acdn` it fires at **every** body inside `aare`
+    /// that its `atar` allows (Warsmash `CAbilityPhoenixFire.onTick`), so the port lands one hit per
+    /// volley on every lane row and on the stage inside the radius, priced as the carrier's own
+    /// attack - its `ua1t` through the `w3u` parent chain against the target's defence type, the
+    /// map's `DefenseArmor` on the armour term and `DAMAGE_TYPE_NORMAL` (the type that takes the
+    /// armour). What it does not land is the hit on an **army body**: the carrier stands on the
+    /// attacker's own point, which is inside its own radius, and the episode holds no army hit
+    /// points (the same residual every script damage to an army body has - `dropped_army_hits`).
+    pub(crate) fn run_phoenix_fires(&mut self, state: &mut EpisodeState, t: f64) {
+        if state.spell_phoenix.is_empty() {
+            return;
+        }
+        let map = self.map;
+        let now = self.round_game_t0 + t;
+        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        let mut live: Vec<PhoenixFire> = Vec::new();
+        let mut lane: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut stage: f64 = 0.0;
+        for mut channel in std::mem::take(&mut state.spell_phoenix) {
+            if channel.next > channel.until + 1e-9 {
+                continue;
+            }
+            let dummy_raw = crate::spell::rawcode(channel.type_id);
+            loop {
+                if channel.next > now + 1e-9 || channel.next > channel.until + 1e-9 {
+                    break;
+                }
+                // The rows are read in an immutable pass; the wake is applied after it.
+                let mut woken: Vec<u64> = Vec::new();
+                for (index, row) in state.line.iter().enumerate() {
+                    let p = pos_at(row.position);
+                    if dist((channel.x, channel.y), p) > channel.radius {
+                        continue;
+                    }
+                    let target_raw = match &row.boss_raw {
+                        Some(boss) => boss.clone(),
+                        None => lane_raw.clone(),
+                    };
+                    let key = crate::spell::lane_key(index, row.sid);
+                    let armor = row.armor
+                        + map.a04m_armor(row.a04m)
+                        + state.spell_aura_armor(p.0, p.1, now)
+                        + state.spell_buff_armor(key, now);
+                    let ethereal = state.spell_ethereal_taken(map, key, now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
+                    let amount = f64::from(channel.amount)
+                        * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
+                        * map.type_multiplier(&dummy_raw, &target_raw)
+                        * ethereal;
+                    *lane.entry(index).or_insert(0.0) += amount;
+                    woken.push(key);
+                }
+                for key in woken {
+                    state.note_hit(key);
+                }
+                if (0..14).contains(&state.story_stage) && state.story_pending < 0 {
+                    let Ok(layer) = map.spell_layer() else { break };
+                    let (sx, sy) = (f64::from(layer.stage_xy.0), f64::from(layer.stage_xy.1));
+                    if dist((channel.x, channel.y), (sx, sy)) <= channel.radius {
+                        let index = state.story_stage as usize;
+                        let raw = crate::story::STAGES[index].unit;
+                        let key = crate::spell::stage_body_key(index);
+                        let ethereal = state.spell_ethereal_taken(map, key, now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
+                        stage += f64::from(channel.amount)
+                            * crate::misc::armor_multiplier_with(state.story_armor, map.misc.defense_armor())
+                            * map.type_multiplier(&dummy_raw, raw)
+                            * ethereal;
+                        state.note_hit(key);
+                    }
+                }
+                channel.next += channel.interval;
+            }
+            if channel.next.is_finite() {
+                live.push(channel);
+            }
+        }
+        state.spell_phoenix = live;
+        let mut indices: Vec<usize> = lane.keys().copied().collect();
+        indices.sort_unstable_by(|a, b| b.cmp(a));
+        let mut dead: Vec<usize> = Vec::new();
+        for index in indices {
+            let amount = lane[&index] * state.line[index].a11y.damage_taken(now);
+            state.combat_log.push(crate::lane::CombatHit { attacker: 0, target: index as u32, damage: amount as f32 });
+            state.line[index].hp -= amount;
+            if state.line[index].hp <= 0.0 {
+                dead.push(index);
+            }
+        }
+        for index in dead {
+            let row = state.line.remove(index);
+            self.lane_row_died(state, &row, t);
+        }
+        if stage > 0.0 {
+            state.damage_story_at(stage, crate::story::IncomingAttack::Other, now);
         }
     }
 
@@ -535,8 +678,12 @@ impl RoundCombat {
                         let row = &state.line[index];
                         let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
                         let armor = row.armor + map.ladder_armor(crate::spell::A04M, row.a04m);
+                        // FOUNDATION checkpoint 47: the ethereal table and the sleep wake rule.
+                        let ethereal = state.spell_ethereal_taken(map, dot.key, now, crate::episode::spell_attack_kind(dot.attack), dot.damage);
+                        state.note_hit(dot.key);
                         let dealt = crate::episode::spell_damage(map, dot.amount, dot.attack, dot.damage, &raw, armor)
-                            * state.line[index].a11y.damage_taken(now);
+                            * state.line[index].a11y.damage_taken(now)
+                            * ethereal;
                         state.line[index].hp -= dealt;
                         if state.line[index].hp <= 0.0 {
                             let row = state.line.remove(index);
@@ -549,7 +696,9 @@ impl RoundCombat {
                             break;
                         }
                         let raw = crate::story::STAGES[state.story_stage as usize].unit;
-                        let dealt = crate::episode::spell_damage(map, dot.amount, dot.attack, dot.damage, raw, state.story_armor);
+                        let ethereal = state.spell_ethereal_taken(map, dot.key, now, crate::episode::spell_attack_kind(dot.attack), dot.damage);
+                        state.note_hit(dot.key);
+                        let dealt = crate::episode::spell_damage(map, dot.amount, dot.attack, dot.damage, raw, state.story_armor) * ethereal;
                         let incoming = spell_incoming(dot.attack);
                         state.damage_story_at(dealt, incoming, now);
                     }
@@ -855,6 +1004,11 @@ impl RoundCombat {
         if state.config.profile == "autonomous" && !state.spell_dots.is_empty() {
             self.run_spell_dots(state, t);
         }
+        // FOUNDATION checkpoint 47: the self-fired volleys of the `Apxf` rows a script dummy
+        // carries (`XMt` :33030), on the same clock.
+        if state.config.profile == "autonomous" && !state.spell_phoenix.is_empty() {
+            self.run_phoenix_fires(state, t);
+        }
         if !state.line.is_empty() {
             let ds_common: Vec<f64> = state
                 .line
@@ -953,8 +1107,21 @@ impl RoundCombat {
                 // A stun's only observable effect in this port: the unit does not act this tick.
                 // The map's War Stomp (`A0JW`, base `AOws`) suspends the target's actions for the
                 // stun duration; nothing else about the unit changes here.
+                //
+                // FOUNDATION checkpoint 47: a dummy cast's stun or **sleep** on the body reads the
+                // same way (`AUsl`'s sleep is the state a stun is), and an **ethereal** body cannot
+                // attack at all (Warsmash `CUnitDefaultEtherealDamageModListener`'s state: a
+                // banished unit "cannot attack"). Both are the buffs the dispatch landed under the
+                // body's own world key.
                 if state.army.units[army_index].stun.is_stunned(t) {
                     continue;
+                }
+                if !state.spell_buffs.is_empty() {
+                    let key = crate::spell::body_key(crate::spell::Body::Army(uid));
+                    let now = self.round_game_t0 + t;
+                    if state.spell_stunned(key, now) || state.spell_ethereal(key, now).is_some() {
+                        continue;
+                    }
                 }
                 let target = if chase {
                     let me = self.bpos.get(&uid).copied().unwrap_or(LC);

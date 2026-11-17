@@ -618,6 +618,8 @@ fn world_host<'a>(
         stage_index: None,
         order_names: &layer.order_names,
         berserks: &layer.berserks,
+        bashes: &layer.bashes,
+        phoenix_fires: &layer.phoenix_fires,
         auras: &layer.auras,
         collisions: &layer.collisions,
         speeds: &layer.speeds,
@@ -638,7 +640,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP46);
+    assert_eq!(LAYER_CAPS, Caps::CP47);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -5655,4 +5657,296 @@ fn spell_cp46_pin_slice() {
         }
     }
     println!("SPELLCP46PIN from={from} to={to} measured={measured} clean={} order_ok={}", clean.len(), clean.windows(2).all(|w| SAMPLED_CLEAN.iter().position(|u| *u == w[0]) < SAMPLED_CLEAN.iter().position(|u| *u == w[1])));
+}
+
+/// FOUNDATION checkpoint 47 report: the 400-dispatch sample under [`Caps::CP47`] next to
+/// [`Caps::CP46`], with the rollbacks that remain and the JASS line each remaining handler stops at.
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib spell_cp47_report -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp47_report() {
+    let layer = layer_for_tests();
+    let max_level = layer.body_ability_levels.clone();
+    let mut seed = 0x2545_f491u64;
+    let mut rng = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP47_FROM", 0), env_num("CP47_TO", usize::MAX));
+    let n = env_num("CP47_N", 100) as u32;
+    let short_only = std::env::var("CP47_SHORT_ONLY").is_ok();
+    let whole = from == 0 && to == usize::MAX && !short_only;
+    let mut clean_prev: Vec<&str> = Vec::new();
+    let mut clean_now: Vec<&str> = Vec::new();
+    let mut added: Vec<&str> = Vec::new();
+    let mut census: BTreeMap<String, u32> = BTreeMap::new();
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let cp_prev = sample_handler_with(layer, Caps::CP46, &h.unit, n).0;
+        let (cp_now, rolled, errors) = sample_handler_with(layer, Caps::CP47, &h.unit, n);
+        if cp_prev == 4 * n {
+            clean_prev.push(h.unit.as_str());
+        }
+        if cp_now == 4 * n {
+            clean_now.push(h.unit.as_str());
+            if cp_prev != 4 * n {
+                added.push(h.unit.as_str());
+                println!("SPELLCP47ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp_prev, cp_now);
+            }
+            continue;
+        }
+        for key in rolled.keys() {
+            *census.entry(key.clone()).or_insert(0) += 1;
+        }
+        let units = sample_world(layer, &h.unit, false);
+        let mut vm = (*layer.init).clone();
+        let mut oi = 1;
+        let d = layer.on_attack_with(Caps::CP47, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+        let (mut where_, mut line) = ("attack", vm.line);
+        if d.unsupported.is_none() && d.error.is_none() {
+            let mut tt = 0.0;
+            while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                tt += 0.1;
+                let td = layer.run_timers_with(Caps::CP47, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                if td.rolled_back.first().is_some() {
+                    where_ = "timer";
+                    line = vm.line;
+                    break;
+                }
+            }
+        }
+        let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        println!("SPELLCP47\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp_prev, cp_now, where_, line, errors.first(), rolled.join(";"));
+    }
+    if whole {
+        let dropped: Vec<&str> = clean_prev.iter().copied().filter(|u| !clean_now.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP47ALL clean_prev={} clean_now={} added={added:?} dropped={dropped:?} census={}",
+            clean_prev.len(),
+            clean_now.len(),
+            census.join(" | ")
+        );
+    } else {
+        println!("SPELLCP47SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
+    }
+}
+
+/// FOUNDATION checkpoint 47: an `AUsl` row a script dummy carries answers the `sleep` order with a
+/// stun of the row's own `Usl1` seconds. The map's `A0CA` writes `Usl1` 2.75 (and `adur`/`ahdu` the
+/// same number), so the buff that lands lasts 2.75 s on a non-hero body; the wake rule - the buff
+/// ends on the first damage the body takes - is the episode's (`EpisodeState::note_hit`), because it
+/// is the engine's `CUnitDefaultSleepListener` (`engine-external:sleep`).
+#[test]
+fn a_sleep_row_casts_a_stun_whose_duration_is_its_own_usl1() {
+    use crate::spell::{BuffKind, CastKind};
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    let handles = SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP47);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0CA"))]).expect("the sleep row"),
+        Value::Bool(true)
+    );
+    // The map's `A6F` :5299 and `n7o` :61384 both order it at the body the attack event presents.
+    let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from("sleep")), Value::Handle(army)]).expect("sleep"),
+        Value::Bool(true)
+    );
+    let buffs: Vec<crate::spell::Buff> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Buff { buff, .. } => Some(*buff),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(buffs.len(), 1, "one buff, the sleep: {:?}", host.effects);
+    assert!(matches!(buffs[0].kind, BuffKind::Sleep), "the sleep is its own kind: {:?}", buffs[0].kind);
+    assert!((buffs[0].until - buffs[0].from - 2.75).abs() < 1e-6, "`Usl1` 2.75 s: {buffs:?}");
+    assert_eq!(CastKind::Sleep.order(), "sleep");
+    assert_eq!(CastKind::Sleep.ability_damage_type(), 0, "a sleep deals no damage");
+    // Under the checkpoint-46 caps the same row keeps the checkpoint-32 refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP46);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    match host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy, Value::Int(type_id("A0CA"))]) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "UnitAddAbility A0CA on a dummy"),
+        other => panic!("the checkpoint-46 refusal: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 47: an `AHbh` row written onto an armed script dummy rides on that dummy's
+/// own swing. The map's `QWF` (:25135) gives the `h06N` dummy `A0CX` (`Hbh1` 50 %, `Hbh3` 0,
+/// `adur` 0.5) and orders it at the body it was built for, so the order's channel carries the proc's
+/// four numbers (`engine-external:bash`).
+#[test]
+fn a_bash_row_on_an_armed_dummy_rides_on_its_swing() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    let handles = SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP47);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h06N")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h06N is an armed type");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0CX"))]).expect("the bash row"),
+        Value::Bool(true)
+    );
+    let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from("attack")), Value::Handle(lane)]).expect("the attack order"),
+        Value::Bool(true)
+    );
+    let bash = host
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::ScriptAttack { bash, .. } => Some(*bash),
+            _ => None,
+        })
+        .expect("an attack channel")
+        .expect("the proc it carries");
+    assert_eq!((bash.chance, bash.bonus, bash.multiplier, bash.duration), (50.0, 0.0, 0.0, 0.5));
+    assert!(bash.pure_stun(), "`A0CX` is a stun with no damage term");
+    // A row that carries damage is not admitted as a write: no map row of that shape is written by
+    // a handler, and the bonus number's own damage type would be the carrier's attack.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP47);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h06N")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h06N");
+    match host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy, Value::Int(type_id("A07E"))]) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "UnitAddAbility A07E on a dummy"),
+        other => panic!("the damaging bash row: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 47: an `AHbn` row answers `banish` with the engine's **ethereal** state -
+/// `Hbn1` 0.2 off the movement speed for `adur` (3600 s on the map's `A0SG`) - and the state's
+/// damage table is read where the port prices a hit on the body (`engine-external:banish`).
+#[test]
+fn a_banish_row_lands_the_ethereal_state_and_its_damage_table() {
+    use crate::spell::{BuffKind, CastKind};
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    let handles = SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP47);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0SG"))]).expect("the banish row"),
+        Value::Bool(true)
+    );
+    let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from("banish")), Value::Handle(army)]).expect("banish"),
+        Value::Bool(true)
+    );
+    let buff = host
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Buff { buff, .. } => Some(*buff),
+            _ => None,
+        })
+        .expect("the ethereal buff");
+    assert!(matches!(buff.kind, BuffKind::Ethereal { move_speed } if (move_speed - 0.2).abs() < 1e-6), "{:?}", buff.kind);
+    assert!((buff.until - buff.from - 3600.0).abs() < 1e-3, "`adur` 3600 s: {buff:?}");
+    assert_eq!(CastKind::Banish.order(), "banish");
+}
+
+/// FOUNDATION checkpoint 47: an `Apxf` row written onto a script dummy with a timed life becomes a
+/// self-fired channel (`WorldHost::collect_phoenix_fires`) - the shape `XMt` (:33030-:33040) builds:
+/// a `h0F5` dummy at the attacker's point, `A08O`, then a 1.2 s timed life. The row's own numbers
+/// (`pxf1` 250, `aare` 800, `acdn` 0.2) are what the channel carries; without a timed life, or with
+/// a `pxf2` the implementation does not use, the write and the collection keep refusing.
+#[test]
+fn a_phoenix_fire_row_on_a_dummy_becomes_a_self_fired_channel() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP47);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A08O"))]).expect("the phoenix row"),
+        Value::Bool(true)
+    );
+    // A carrier with no timed life is refused rather than given an unbounded fire: nothing in the
+    // engine ends it and the episode's horizon would be the port's choice, not the map's.
+    match host.collect_phoenix_fires(&vm) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "phoenix fire A08O on a dummy with no timed life"),
+        other => panic!("the unbounded carrier: {other:?}"),
+    }
+    assert!(host.effects.iter().all(|e| !matches!(e, Effect::PhoenixFire { .. })), "no life, no channel");
+    // The engine's `UnitApplyTimedLife` is what bounds the fire.
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "UnitApplyTimedLife", &[dummy.clone(), Value::Int(type_id("BTLF")), Value::Real(1.2)]).expect("timed life"),
+        Value::Null
+    );
+    host.collect_phoenix_fires(&vm).expect("the channel");
+    let channel = host
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::PhoenixFire { amount, radius, interval, from, until, .. } => Some((*amount, *radius, *interval, *from, *until)),
+            _ => None,
+        })
+        .expect("one self-fired channel");
+    assert!((channel.0 - 250.0).abs() < 1e-6 && (channel.1 - 800.0).abs() < 1e-6 && (channel.2 - 0.2).abs() < 1e-6, "{channel:?}");
+    assert!((channel.4 - channel.3 - 1.2).abs() < 1e-6, "bounded by the timed life");
+    // Under the checkpoint-46 caps the write keeps the checkpoint-32 refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP46);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    match host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy, Value::Int(type_id("A08O"))]) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "UnitAddAbility A08O on a dummy"),
+        other => panic!("the checkpoint-46 refusal: {other:?}"),
+    }
 }

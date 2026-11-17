@@ -252,6 +252,12 @@ pub struct EpisodeState {
     /// ([`crate::spell::Effect::Dot`]). Runtime-only like the attack channels above.
     #[serde(skip, default)]
     pub spell_dots: Vec<SpellDot>,
+    /// FOUNDATION checkpoint 47: the **self-fired volleys** of an `Apxf` row a script dummy carries
+    /// ([`PhoenixFire`], [`crate::spell::Effect::PhoenixFire`]). The engine's ability needs no order,
+    /// so the episode keeps the carrier's point and cadence and charges a volley per `acdn` on its
+    /// own clock. Runtime-only like the channels above.
+    #[serde(skip, default)]
+    pub spell_phoenix: Vec<PhoenixFire>,
     /// FOUNDATION checkpoint 15: the map's interpreter state (`crate::spell`), cloned from the
     /// post-`main` snapshot on the first on-attack dispatch. Autonomous only, runtime-only.
     #[serde(skip, default)]
@@ -650,6 +656,7 @@ impl EpisodeState {
             a11y_casters: Vec::new(),
             script_attackers: Vec::new(),
             spell_dots: Vec::new(),
+            spell_phoenix: Vec::new(),
             spell_vm: None,
             spell_dispatches: 0,
             spell_errors: Vec::new(),
@@ -864,6 +871,7 @@ impl EpisodeState {
         // was cast in, so it does not outlive one (`script_attackers` and the per-body buff stores
         // keep checkpoint 44's reading and are left alone here).
         self.spell_dots.clear();
+        self.spell_phoenix.clear();
         self.treasure_searches = 0;
         self.treasures = crate::hidden::TreasureList::new();
         self.ponegryph_unlocked = false;
@@ -1418,9 +1426,74 @@ impl EpisodeState {
         self.spell_buffs.get(&key).map(|m| m.iter().filter(|(_, b)| b.active(now)).map(|(id, b)| (*id, *b)).collect()).unwrap_or_default()
     }
 
-    /// Whether world key `key` carries an active dummy-cast stun at `now`.
+    /// Whether world key `key` carries an active dummy-cast stun at `now`. A **sleep** is a stun
+    /// (FOUNDATION checkpoint 47): the engine's `CAbilitySleep` applies the same `SLEEPING` state a
+    /// stun is and only its wake rule differs, so every reader of a stun reads a sleep too.
     pub fn spell_stunned(&self, key: u64, now: f64) -> bool {
-        !self.spell_buffs.is_empty() && self.spell_buffs_now(key, now).values().any(|b| b.kind == crate::spell::BuffKind::Stun)
+        !self.spell_buffs.is_empty()
+            && self
+                .spell_buffs_now(key, now)
+                .values()
+                .any(|b| matches!(b.kind, crate::spell::BuffKind::Stun | crate::spell::BuffKind::Sleep))
+    }
+
+    /// FOUNDATION checkpoint 47: world key `key` took a hit. The engine's sleep ends the moment its
+    /// target is damaged (Warsmash `CUnitDefaultSleepListener` removes every `SLEEPING` state-mod
+    /// buff on any damage), so this drops the body's sleeping buffs. Called wherever the port lands
+    /// damage on a body it damages.
+    pub fn note_hit(&mut self, key: u64) {
+        if self.spell_buffs.is_empty() {
+            return;
+        }
+        if let Some(buffs) = self.spell_buffs.get_mut(&key) {
+            buffs.retain(|_, b| !matches!(b.kind, crate::spell::BuffKind::Sleep));
+        }
+    }
+
+    /// FOUNDATION checkpoint 47: whether world key `key` carries the **ethereal** state at `now`
+    /// (an `AHbn` banish), and if so the movement-speed fraction the row takes off it.
+    pub fn spell_ethereal(&self, key: u64, now: f64) -> Option<f32> {
+        if self.spell_buffs.is_empty() {
+            return None;
+        }
+        self.spell_buffs_now(key, now).values().find_map(|b| match b.kind {
+            crate::spell::BuffKind::Ethereal { move_speed } => Some(move_speed),
+            _ => None,
+        })
+    }
+
+    /// FOUNDATION checkpoint 47: the factor an **ethereal** body's incoming hit is scaled by - the
+    /// engine's `EtherealDamageBonus` table (Warsmash `CUnitDefaultEtherealDamageModListener`):
+    ///
+    /// * a hit whose damage type is `DAMAGE_TYPE_NORMAL` deals **nothing** unless its attack type is
+    ///   Magic (`setBaseDamage(0)`, `setBonusDamage(0)`, `setDamageMultiplier(0)`);
+    /// * a Magic attack takes the table's `MAGIC` column, a Spells one its `SPELLS` column (1.66
+    ///   each on the stock row the map does not override -
+    ///   [`crate::misc::GameplayConstants::ethereal_bonus`]);
+    /// * every other hit is unchanged.
+    ///
+    /// A body that is not ethereal answers 1.0, so the call sites can multiply unconditionally.
+    pub fn spell_ethereal_taken(
+        &self,
+        map: &crate::episode::MapData,
+        key: u64,
+        now: f64,
+        attack: Option<crate::misc::AttackKind>,
+        damage: i32,
+    ) -> f64 {
+        use crate::misc::AttackKind;
+        if self.spell_ethereal(key, now).is_none() {
+            return 1.0;
+        }
+        if damage == crate::episode::SPELL_DAMAGE_TYPE_NORMAL && attack != Some(AttackKind::Magic) {
+            return 0.0;
+        }
+        let (magic, spells) = map.misc.ethereal_bonus();
+        match attack {
+            Some(AttackKind::Magic) => magic,
+            Some(AttackKind::Spells) => spells,
+            _ => 1.0,
+        }
     }
 
     /// The movement-speed reduction of the active `Aslo` buffs on world key `key` at `now`
@@ -1432,7 +1505,10 @@ impl EpisodeState {
         self.spell_buffs_now(key, now)
             .values()
             .map(|b| match b.kind {
+                // FOUNDATION checkpoint 47: an ethereal body moves at `1 - Hbn1` - the same
+                // fraction channel the `Aslo` slow uses, so one reader covers both.
                 crate::spell::BuffKind::Slow { move_speed, .. } => f64::from(move_speed),
+                crate::spell::BuffKind::Ethereal { move_speed } => f64::from(move_speed),
                 _ => 0.0,
             })
             .sum()

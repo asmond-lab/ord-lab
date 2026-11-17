@@ -413,3 +413,77 @@ armour is the lane model's sum, not a value the presentation carries).
 | `spell_cp46_report`, all 272 handlers, `CP46_N=25` | `clean_prev=225 clean_now=225 added=[] dropped=[]` |
 | `spell_cp46_report`, the 48, `CP46_N=100`, `CP46_SHORT_ONLY=1` | 48 measured, 0 finished (the table above) |
 | `sampled_dispatch_is_clean_for_exactly_these_handlers` (272 x 400) | run **in slices** on the authoring box (`spell_cp46_pin_slice`, the same `sample_handler(.., 100)` the pin calls, 30 slices covering indices 0-272): every handler's 400-dispatch outcome matched its `SAMPLED_CLEAN` membership exactly, and no dispatch raised an error - so `SAMPLED_CLEAN` is unchanged at 224. The single-process run does not finish inside the box's 5-minute process limit (two handlers in the `h0-` block alone need ~2 minutes each), and on this pass GitHub Actions could not start the job at all (the account's Actions billing state: "The job was not started because recent account payments have failed or your spending limit needs to be increased"), so the sliced local run is the evidence the merge rests on |
+
+## 10. Checkpoint 47 (2026-11-17): sleep, bash, banish, and the phoenix's own volley
+
+`Caps::CP47` prices the four RLF names checkpoint 46 found in the map's own `common.j` (§9.4). Each
+one is read from a public reimplementation of the engine's abilities and recorded, field by field, in
+`docs/engine-external-evidence.md` (`engine-external:sleep`, `:bash`, `:banish`, `:phoenix-fire`).
+**Three handlers finish**: 224 -> 227.
+
+### 10.1 The four answers
+
+| answer | what it is | evidence |
+|---|---|---|
+| `Caps::sleep` | an `AUsl` row on a script dummy, and the `sleep` order it answers: a **stun** of `Usl1` seconds (`ABILITY_RLF_STUN_DURATION_USL1`, vendor/common.j :7841) that **ends on the first damage the body takes**. The port keeps it as its own `BuffKind::Sleep`, read by every reader a stun is read by, and wakes it in `EpisodeState::note_hit` - the site every damage landing calls. | Warsmash `CUnitDefaultSleepListener` (`removeAllStateModBuffs(SLEEPING)` on any damage); the map's `A0CA`/`A10X` write `Usl1` and `adur`/`ahdu` to the same number |
+| `Caps::bash` | an `AHbh` row written onto an **armed** script dummy: its swing rolls `Hbh1`% and, on a proc, scales by `1 + Hbh2`, adds `Hbh3` and stuns the body for `adur`/`ahdu`. Only the pure-stun shape (`Hbh2` = `Hbh3` = 0) is admitted as a write - the map's `A0CX` (`Hbh1` 50, `adur` 0.5). | Warsmash `generalPassives.json` entry 1 (`AHbh`/`AOcr`/`ANdb`): `randomBoundedFloat(100) < DataA`, `addDamageDealtMultiplier(DataB)`, `addBonusDamageDealt(DataC)`, `addStunBuff(attacked, firstBuff, getAbilityDuration)` |
+| `Caps::banish` | an `AHbn` row on a script dummy and the `banish` order it answers: the engine's **ethereal** state for `adur`/`ahdu` - movement at `1 - Hbn1`, no attack, `1.66x` from spells and magic (`EtherealDamageBonus` index 3/5, the stock row the map's `war3mapMisc.txt` does not override) and nothing from a normal-damage-type physical hit. | Warsmash `CUnitDefaultEtherealDamageModListener` + `CGameplayConstants`; `Hbn1` = `ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_PERCENT_HBN1` :9401; the map's `A0SG` (`Hbn1` 0.2, `adur` 3600) |
+| `Caps::phoenix_fire` | an `Apxf` row on a script dummy fires **by itself**: once per `acdn`, at every body inside `aare` its `atar` allows, for `pxf1`. No order, so the port keeps the carrier's point and cadence on the episode's clock (`Effect::PhoenixFire` -> `spell_phoenix` -> `run_phoenix_fires`) and prices each hit as the carrier's own attack. | Warsmash `CAbilityPhoenixFire.onTick` (the launch is `getCurrentAttacks().get(0).launch(..., initialDamage, ...)`, and `pxf2` is never used); the map's `A08O` (`pxf1` 250, `aare` 800, `acdn` 0.2, timed life 1.2 s at `XMt` :33030) |
+
+The two `Caps` gates that are not payloads are worth naming: the **write** of an `AUsl`/`AHbn` row is
+admitted only under the row's own field (`castable`), so the checkpoint-46 column still refuses it; the
+**map-data kit table** (`spell_dummy_kits`) is built from `CastKind` alone, so a dummy type whose kit
+carries one of those rows is placed even under an older cap set - recorded rather than papered over.
+
+### 10.2 What it moved (`spell_cp47_report`, n=100, `Caps::CP47` next to `Caps::CP46`)
+
+| handler | body | prev -> now | what finished it |
+|---|---|---|---|
+| `h083` | `n7o` :61326 | 200 -> **400** | the `A10X` write on the per-player helper and the `sleep` order at the body the attack event presents |
+| `h037` | `VNF` :31071 | 0 -> **400** | the `A0CX` write its timer's `QWF` :25135 makes, and the bash proc on the `h06N` dummy's swing |
+| `h014` | `XMt` :33030 | 348 -> **400** | the `A08O` write and the self-fired volley the carrier now carries |
+
+Nothing dropped: the whole-table scan at n=25 is `clean_prev=226 clean_now=228 added=[h014, h037]
+dropped=[]`, and the n=100 measurements above are the three additions (the n=25 column reads the new
+map-data tables, which is why `clean_prev` is 226 there and not 225).
+
+### 10.3 The 48, after this batch (n=100, `CP47_SHORT_ONLY=1`)
+
+The list is the same 45 handlers (the three above left it). What moved is the *first wall* of four of
+them, and every remaining handler's wall is now named:
+
+| handler(s) | wall before | wall now |
+|---|---|---|
+| `h05B` (`CTt` :8386) | `UnitAddAbility A0CA on a dummy` (40) | `timer: armed dummy h06H never ordered to attack` (40) - the `A0CA` write and the `sleep` order are modelled, and the timer's own `h06H` dummy is the fail-closed acquisition case checkpoint 44 recorded |
+| `h0C2` (`nLF` :61694) | `UnitAddAbility A0SG` (36) + `BlzGetUnitArmor` (112 + 364 timer) | `timer: BlzGetUnitArmor` (528) - the write is admitted; a world body's armour is still the lane model's sum, not a value the presentation carries |
+| `h014` (`XMt` :33030) | `UnitAddAbility A08O` (52) | finished |
+| `h037` (`VNF` :31071) | `timer: UnitAddAbility A0CX` (400) | finished |
+| `h083` (`n7o` :61326) | `UnitAddAbility A10X` (200) | finished |
+
+Everything else is unchanged from §9.2: `purge` (5), `blizzard` (3), `stampede` (3),
+`clusterrockets` (2), `silence` (1), `selfdestruct` (1), the eight `UnitAddAbility` rows that remain
+(`A0SL`'s `Nbr1`, `A03O`/`A086`'s `ACfl`, `A0QD` behind its own purge), the armed dummies the script
+never orders, the `KillUnit` of an army body, `SetUnitX` of a lane row, `IssuePointOrderLoc move` to a
+dummy, `dreadlordinferno out of range`, `BlzGetUnitArmor` and `SetUnitAbilityLevel AIsr`.
+
+### 10.4 Verification
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean ...` | 402 passed, 0 failed, 19 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 304 passed, 0 failed |
+| `spell_cp47_report`, all 272 handlers, `CP47_N=25` | `clean_prev=226 clean_now=228 added=["h014", "h037"] dropped=[]` |
+| `spell_cp47_report`, the remaining 45, `CP47_N=100`, `CP47_SHORT_ONLY=1` | 45 measured, 0 finished (the table above) |
+| `sampled_dispatch_is_clean_for_exactly_these_handlers` (272 x 400) | the single-process run does not fit this box's process limit; the measured slices and their ranges are recorded in the merge report |
+
+The pinned tests that moved with the truth are `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`
+(two new timer starters, `h037` and `h083`, and `h083`'s own `Sleep` buff - 124 of 227 timers, 105 of
+227 with a buff) and `spell::SAMPLED_CLEAN` (224 -> 227). Tests added:
+`spell::tests::a_sleep_row_casts_a_stun_whose_duration_is_its_own_usl1`,
+`a_bash_row_on_an_armed_dummy_rides_on_its_swing`,
+`a_banish_row_lands_the_ethereal_state_and_its_damage_table`,
+`a_phoenix_fire_row_on_a_dummy_becomes_a_self_fired_channel`,
+`episode::tests::a_sleeping_row_stops_and_wakes_on_the_first_hit`,
+`a_bash_proc_stuns_the_row_the_script_dummy_hits`,
+`an_ethereal_body_moves_slower_and_takes_the_engine_damage_table` and
+`a_phoenix_fire_carrier_fires_a_volley_per_cooldown_at_the_rows_around_it`.
