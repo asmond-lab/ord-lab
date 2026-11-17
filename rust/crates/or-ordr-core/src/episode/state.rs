@@ -110,6 +110,14 @@ pub struct EpisodeState {
     pub cheap_t: f64,
     pub graduated: bool,
     pub have_r00h: bool,
+    /// FOUNDATION checkpoint 49: the army bodies a dispatch killed (`Caps::army_kill`), waiting for
+    /// the round to drop them. A kill cannot be applied where it lands - the attack loop indexes
+    /// `army.units` by position while it dispatches - so the uid is recorded and
+    /// [`EpisodeState::reap_army_dead`] removes it before the next tick's attacks. The one-tick delay
+    /// is the granularity checkpoint 31 recorded for a blast's HP change. Not serialised: no golden
+    /// snapshot carries it.
+    #[serde(skip)]
+    pub army_dead: BTreeSet<UnitId>,
     #[serde(skip)]
     pub levels: LevelState,
     pub a11s_level: i64,
@@ -573,6 +581,7 @@ impl EpisodeState {
             cheap_t: 0.0,
             graduated: false,
             have_r00h: false,
+            army_dead: BTreeSet::new(),
             levels: LevelState::default(),
             a11s_level: 21,
             counts: BTreeMap::new(),
@@ -769,6 +778,7 @@ impl EpisodeState {
         self.cheap_t = 0.0;
         self.graduated = false;
         self.have_r00h = false;
+        self.army_dead.clear();
         self.levels = LevelState(self.map.upgrades.start_levels.clone());
         self.a11s_level = 21;
         self.counts.clear();
@@ -1725,6 +1735,20 @@ impl EpisodeState {
         self.story_pending = -1;
         self.spell_stage_script = Some(index);
         self.spell_stage_subscribed = false;
+    }
+
+    /// FOUNDATION checkpoint 49: drop the army bodies a dispatch killed. `KillUnit` of an army body
+    /// (`Caps::army_kill`) is a real death in the engine - common.j :16810, and the map's own `rTt`
+    /// kills the attacker that fired it - and the port's army carries no life of its own, so the
+    /// death is the unit leaving the army. The uid is recorded where the kill lands and removed here,
+    /// before the next tick's attacks: the attack loop holds `army.units` positions for the whole
+    /// tick, so it cannot be shortened under itself.
+    pub fn reap_army_dead(&mut self) {
+        if self.army_dead.is_empty() {
+            return;
+        }
+        let dead = std::mem::take(&mut self.army_dead);
+        self.army.units.retain(|unit| !dead.contains(&unit.uid));
     }
 
     /// Slowest positive `umvs` in the army (`env._speed` per unit): the order walk moves the army

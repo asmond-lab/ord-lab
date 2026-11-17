@@ -2152,3 +2152,99 @@ which is the same `dropped_army_hits` residual every script damage to an army bo
 * `KillUnit` of an **army body**, `SetUnitX` of a lane row, `IssuePointOrderLoc move` to a dummy and
   `dreadlordinferno out of range`: unchanged from checkpoint 46/47, each for the reason recorded
   there.
+
+## Foundation checkpoint 49 (2026-11-17): the engine's own acquisition, a cast that walks into range, and the level write that is a no-op
+
+### engine-external:auto-acquire — what a unit with no order attacks
+
+Source: Warsmash `Retera/WarsmashModEngine`, `main` (fetched 2026-11-17, HTTP 200, the same
+reimplementation every `CAbility*` entry above cites):
+`core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit.java`
+
+* `autoAcquireTargets` (:2362-:2370) runs only while the unit has no order - the engine's own main
+  loop calls it when the unit is on its default/stop behavior (:2263-:2264, "check to auto acquire
+  targets").
+* `autoAcquireAttackTargets` (:2406-:2423) builds a rect of `getCollisionRectangle` (or the unit's own
+  point) grown by `acquisitionRange` on each side and enumerates the world's units in it
+  (`game.getWorldCollision().enumUnitsInRect(tempRect, autoAttackTargetFinderEnum.reset(...))`). The
+  range is the unit's `uacq` (`CUnitData` `acquire`).
+* The finder (`AutoAttackTargetFinderEnum`, :3671-:3726) takes the **first** candidate that passes,
+  and returns immediately when it finds one - it never compares distances, so "nearest" is not the
+  engine's rule. Its tests, in order:
+  * `!game.getPlayer(source.getPlayerIndex()).hasAlliance(unit.getPlayerIndex(), CAllianceType.PASSIVE)`
+    - not a passive ally;
+  * `!unit.isDead()`, `!unit.isInvulnerable()`, `!unit.isUnitType(CUnitTypeJass.SLEEPING)`;
+  * `source.canReach(unit, source.acquisitionRange)` - inside the acquisition range;
+  * `unit.canBeTargetedBy(game, source, attack.getTargetsAllowed())` - the weapon's own target list
+    (`UnitWeapons.slk` `targs1`);
+  * `source.distance(unit) >= source.getUnitType().getMinimumAttackRange()` - read from the `minRange`
+    field with a **0** default (`CUnitData.java` :145 `MINIMUM_ATTACK_RANGE = "minRange"`, :555
+    `getFieldAsInteger(MINIMUM_ATTACK_RANGE, 0)`);
+  * not `(ethereal target and a non-MAGIC/non-SPELLS attack)` and not `(magic-immune target and a MAGIC
+    attack with `isMagicImmuneResistsDamage`)`;
+  * then `beginBehavior(attackBehavior.reset(game, OrderIds.attack, attack, unit, disableMove,
+    DO_NOTHING))` - the attack itself.
+* The enumeration order is the world's own unit list. The port's analogue is its presentation order
+  (the same reading its `Efk3` bound and its `A11Y` blast already record for engine group order).
+
+What the port does with it: `Caps::dummy_acquire` - an armed script dummy the handler never ordered
+takes the first body of the presented world that is not an ally, not dead, not `invulnerable` (the
+`Avul` marker `MapData::spell_classes` sets), not carrying a live `BuffKind::Sleep`, and within
+`ArmedDummy::acquire`; it then opens the swing channel checkpoint 44 built. Two terms are stated rather
+than skipped: the minimum-attack-range term is 0 for every type (the retail `Units/UnitData.slk` in this
+tree, `scratch/unitdata.slk`, has no `minRange` column; no `war3map.w3u` row writes `uamn`), and the
+`targs1` filter is **not** applied (the port's `UnitWeapons.slk` extract carries no target list), which
+is the answer's recorded residual.
+
+### engine-external:cast-into-range — an order past the ability's range is a walk, not a refusal
+
+Source: the same Warsmash `main`:
+
+* `core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CAbstractRangedBehavior.java`
+  - `isWithinRange(simulation)` compares `unit.canReach(target, ability.getCastRange())`;
+* `.../behaviors/CBehaviorMoveIntoRangeFor.java` (:37-:70) - the behavior that runs when the target is
+  **not** in range: it moves the unit (`CBehaviorMove`) toward the target and only then issues the
+  ordered ability (`unit.order(simulation, new COrderTargetWidget(partnerAbility.getHandleId(),
+  OrderIds.smart, ...))`), i.e. the engine turns an out-of-range order into a walk followed by the cast
+  - it never rejects the order for range.
+
+What the port does with it: `Caps::inferno_approach` - a `dreadlordinferno` point order whose point is
+outside the row's `aran` charges the walk as a straight line at the caster's own resolved `umvs`
+(`MapData::spell_move_speed_resolved` through `SpellLayer::speeds`) and lands the row's stun at
+`now + (dist - aran) / umvs` (`Buff::from` carries it). A caster whose resolved speed is 0 never
+arrives: the order is accepted and the cast never happens (the engine leaves it standing). Residuals:
+the engine's own path search (the port has no grid walk for a script body), and the blast is priced on
+the bodies' positions at the cast rather than at the arrival.
+
+### engine-external:ability-level-natives (checkpoint 49 extension) — the write that is a no-op
+
+common.j :17788, on the level natives: "cannot be used to add/learn or remove/unlearn an ability". A
+`SetUnitAbilityLevel(unit, abilcode, level)` on a unit that does **not** carry the ability therefore
+changes nothing and answers 0 - the number `GetUnitAbilityLevel` already answers for the same row.
+
+The map's one site is `SetUnitAbilityLevelSwapped($41497372 = AIsr, u, GetUnitAbilityLevelSwapped(...)+3)`
+(:33913, inside `YpF`), and no body of this map carries `AIsr`:
+
+* `war3map.w3a` holds exactly **one** `AIsr` byte sequence, and it is the base id of the map's custom
+  copy `A04R` (`AUin`-style entry `AIsr` -> `A04R`, `isr2` written at 26 levels). `AIsr` itself is not
+  overridden.
+* `war3map.w3u` holds **no** `AIsr` at all (0 occurrences) while `A04R` appears 105 times, so no unit
+  type's `uabi` lists the row.
+* The CASC 3.0.1.24371 `AbilityData.slk` row (`scratch/cp31/AbilityData.slk`) is `alias` `AIsr`,
+  `levels` 1, `comments` "Runed Bracers" - so even the base row would have one level.
+
+What the port does with it: `Caps::level_noop` - the write is admitted, writes nothing and answers 0;
+the refusal it replaces was asking for `AIsr`'s per-level ladder, which the level never reaches because
+the ability is not on the body.
+
+### What checkpoint 49 does not claim
+
+* `SetUnitX`/`SetUnitY` of a **lane row** (3 handlers): a lane row's position is one number on the lane
+  track, and the map's own writes are deliberately off-track (`PolarProjectionBJ` 115-300 units off a
+  body's point), so projecting an (x, y) onto the track loses the term the write exists for.
+* `IssuePointOrderLoc move` to a script dummy: a free march needs a per-dummy tick the port does not
+  have (the one walk this batch priced is the *cast* walk above).
+* `IssueTargetOrder(u,"attack",stage)`: the port's army has no per-unit attack order, and the story
+  path that moves it is `EpisodeState`'s own.
+* `KillUnit` of the **stage** body: the stage's death is the story's completion path, not a unit death.
+* The acquisition's `targs1` filter (above) and the engine's enumeration order.

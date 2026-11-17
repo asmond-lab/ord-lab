@@ -291,6 +291,14 @@ impl RoundCombat {
                 }
                 Effect::Life { target: Body::Army(uid), value } => {
                     state.spell_life.insert(uid, (f64::from(value), now));
+                    // FOUNDATION checkpoint 49: a 0 life here is `KillUnit` of an army body
+                    // (`Caps::army_kill`) - `SetUnitState` refuses a non-positive army life ("a
+                    // kill is not modelled" before this checkpoint), so no other writer can reach
+                    // this arm with 0. The death is the unit leaving the army, applied before the
+                    // next tick's attacks ([`EpisodeState::reap_army_dead`]).
+                    if value <= 0.0 {
+                        state.army_dead.insert(uid);
+                    }
                 }
                 Effect::Mana { target: Body::Army(uid), value } => {
                     state.spell_mana.insert(uid, (f64::from(value), now));

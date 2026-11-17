@@ -92,6 +92,13 @@ impl WorldHost<'_> {
         if !self.caps.dummy_attack {
             return Ok(());
         }
+        // FOUNDATION checkpoint 49: the engine's own acquisition (`Caps::dummy_acquire`). With the
+        // rule registered, a dummy the script never orders is no longer a rollback: it is a body
+        // that acquires the candidate the engine would hand it, or - when no candidate passes -
+        // a body that stands and does nothing, which is also what the engine does.
+        if self.caps.dummy_acquire {
+            return self.acquire_unordered_dummies(st);
+        }
         // Only the bodies this dispatch created: the unit list is append-only and ordered by
         // creation time, so the scan walks back from the end and stops at the first older body -
         // the shape `collect_auras` takes, and what keeps the check O(this dispatch) rather than
@@ -112,6 +119,103 @@ impl WorldHost<'_> {
             if !self.armed_ordered.contains(&(i as u32)) {
                 return Err(VmError::Unsupported(format!("armed dummy {} never ordered to attack", rawcode(unit.type_id))));
             }
+        }
+        Ok(())
+    }
+
+    /// FOUNDATION checkpoint 49: what the engine does with an armed unit that has no order -
+    /// `CUnit.autoAcquireAttackTargets` over `AutoAttackTargetFinderEnum` (Warsmash, the
+    /// reimplementation `engine-external:auto-acquire` registers).
+    ///
+    /// The enum walks the world's own unit list and takes the **first** body that passes every
+    /// test; it does not compare distances, so "nearest" is not the engine's rule. The tests are:
+    ///
+    /// * *not allied* (`hasAlliance(..., PASSIVE)` false) and *not dead* and *not invulnerable* and
+    ///   *not sleeping* - the four the enum names directly;
+    /// * *inside the acquisition range* - `source.canReach(unit, acquisitionRange)`, the `uacq` the
+    ///   armed row already carries ([`ArmedDummy::acquire`]);
+    /// * *at least the type's minimum attack range away* - Warsmash reads that from the `minRange`
+    ///   field with a 0 default, and the retail `Units/UnitData.slk` this tree ships
+    ///   (`scratch/unitdata.slk`) has no `minRange` column, so the term is 0 for every type and no
+    ///   `war3map.w3u` row writes `uamn` (the field's map name; 0 occurrences). It is therefore
+    ///   stated rather than skipped: every distance is at least 0;
+    /// * *targetable by the attack* - `unit.canBeTargetedBy(..., attack.getTargetsAllowed())`. The
+    ///   port's weapon rows do not carry the `UnitWeapons.slk` `targs1` column, so this one test is
+    ///   **not** applied: a body the weapon's own target list would exclude can be taken here. That
+    ///   is the batch's named residual for this answer, and it is a widening of what the port admits
+    ///   rather than a missing hit (the swing still has to pass the `ua1r` range test in
+    ///   `run_script_attackers`, and every body of the map's own lane is ground);
+    /// * *not ethereal against a non-magic attack, not magic immune against a magic one* - no armed
+    ///   dummy's weapon is magic or spells, and the port keeps an ethereal body's own state, so the
+    ///   two exclusions collapse into the one check below.
+    ///
+    /// The target set is then the swing channel checkpoint 44 built ([`Effect::ScriptAttack`]): the
+    /// swings land on the combat clock while the target is inside `ua1r` of the dummy's own point,
+    /// and the dummy does not chase - the same no-chase residual that answer already carries.
+    fn acquire_unordered_dummies(&mut self, st: &VmState) -> Result<(), VmError> {
+        let mut i = st.units.len();
+        while i > 0 {
+            i -= 1;
+            let unit = &st.units[i];
+            if unit.born != st.now {
+                break;
+            }
+            if unit.host_key.is_some() || unit.removed || unit.dead {
+                continue;
+            }
+            let Some(armed) = self.armed.get(&unit.type_id).cloned() else { continue };
+            if self.armed_ordered.contains(&(i as u32)) {
+                continue;
+            }
+            // FOUNDATION checkpoint 47's bash admission, unchanged: the swing carries the row the
+            // dummy holds, and two bash rows or a non-pure-stun shape keep refusing.
+            let bash = {
+                let rows: Vec<i32> = unit.abilities.keys().copied().filter(|id| self.bashes.contains_key(id)).collect();
+                match rows.as_slice() {
+                    [] => None,
+                    [id] if self.caps.bash => Some(*self.bashes.get(id).expect("a bash row")),
+                    [id] => return Err(VmError::Unsupported(format!("bash {} on an armed dummy", rawcode(*id)))),
+                    _ => return Err(VmError::Unsupported("two bash rows on an armed dummy".to_owned())),
+                }
+            };
+            let (x, y, owner) = (unit.x, unit.y, unit.owner);
+            let mut chosen = None;
+            for w in self.units.iter() {
+                if st.is_ally(owner, w.owner) || w.classes.contains("invulnerable") {
+                    continue;
+                }
+                let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+                if life <= 0.405 {
+                    continue;
+                }
+                if w.buffs.values().any(|b| b.active(st.now) && matches!(b.kind, BuffKind::Sleep)) {
+                    continue;
+                }
+                if (w.x - x).powi(2) + (w.y - y).powi(2) > armed.acquire * armed.acquire {
+                    continue;
+                }
+                chosen = Some(w.body);
+                break;
+            }
+            let Some(target) = chosen else { continue };
+            let until = match unit.timed_life {
+                Some(life) => st.now + f64::from(life),
+                None => f64::INFINITY,
+            };
+            self.effects.push(Effect::ScriptAttack {
+                unit: i as u64,
+                type_id: unit.type_id,
+                x,
+                y,
+                target,
+                until,
+                dmg: armed.dmg,
+                dice: armed.dice,
+                sides: armed.sides,
+                interval: armed.interval(),
+                range: armed.range,
+                bash,
+            });
         }
         Ok(())
     }
@@ -853,12 +957,54 @@ impl WorldHost<'_> {
         }
         let Some(caster) = st.unit(caster_v).cloned() else { return Ok(Value::Bool(false)) };
         let dist = ((caster.x - x).powi(2) + (caster.y - y).powi(2)).sqrt();
-        if dist > lv.range {
-            return Err(VmError::Unsupported(format!("{order} out of range")));
-        }
         let now = st.now;
+        // FOUNDATION checkpoint 49: an out-of-range point is not a refused order in the engine.
+        // A unit ordered to a point beyond its ability's cast range walks toward it and casts when
+        // it is inside the range (Warsmash `CAbstractRangedBehavior.isWithinRange` compares
+        // `unit.canReach(target, ability.getCastRange())` and `CBehaviorMoveIntoRangeFor` moves the
+        // caster until that holds - `engine-external:cast-into-range`). The port charges the walk as
+        // a straight line at the caster's own `umvs` and lands the payload at the arrival time; the
+        // engine's own path search stays its residual, the same one every walked leg carries.
+        let mut land = now;
+        if dist > lv.range {
+            if !self.caps.inferno_approach {
+                return Err(VmError::Unsupported(format!("{order} out of range")));
+            }
+            // A row with no cast range at all (`aran` absent and no base row) is a range the port
+            // would have to invent, so it keeps refusing rather than walking to an invented point.
+            if lv.range <= 0.0 {
+                return Err(VmError::Unsupported(format!("{order} out of range without a cast range")));
+            }
+            let Some(speed) = self.speeds.get(&caster.type_id).copied() else {
+                return Err(VmError::Unsupported(format!("{order} out of range without a walk speed")));
+            };
+            // A caster that cannot move never arrives: the engine leaves the order standing and the
+            // cast never happens. The map's own sites are exactly that shape - `h04V` (a `hhou`
+            // child with no `umvs`, so the base building's 0) is the dummy the three handlers create
+            // and the point they order is 10.6 units past the row's 9999 `aran`.
+            if speed <= 0.0 {
+                if let Some(u) = st.unit_mut(caster_v) {
+                    u.order = order_id(order);
+                }
+                return Ok(Value::Bool(true));
+            }
+            let walk = f64::from(dist - lv.range) / f64::from(speed);
+            // The caster's own `UnitApplyTimedLife` bounds the order: a dummy whose timed life ends
+            // before it can arrive never casts, and the engine drops the order with it.
+            if caster.timed_life.is_some_and(|life| walk > f64::from(life)) {
+                if let Some(u) = st.unit_mut(caster_v) {
+                    u.order = order_id(order);
+                }
+                return Ok(Value::Bool(true));
+            }
+            land += walk;
+        }
         // The map's `atar` ("air,enemies,ground" on all 96 rows) goes through the same categorised
-        // check a unit-target cast does: an ally, a structure or a dead body is not hit.
+        // check a unit-target cast does: an ally, a structure or a dead body is not hit. The bodies
+        // are taken at their positions **at the cast**: the engine's blast happens when the caster
+        // finishes walking, and the port does not advance a script dummy's own position, so a body
+        // that would have walked into or out of the radius within the delay is read where the sample
+        // put it (the same presentation gap the carrion wave's flight time records).
         let mut hit: Vec<(Body, u64, f32)> = Vec::new();
         for w in self.units.iter() {
             if (w.x - x).powi(2) + (w.y - y).powi(2) > lv.area * lv.area {
@@ -876,7 +1022,7 @@ impl WorldHost<'_> {
             if secs <= 0.0 {
                 continue;
             }
-            let buff = Buff { kind: BuffKind::Stun, level: level.max(1), from: now, until: now + f64::from(secs) };
+            let buff = Buff { kind: BuffKind::Stun, level: level.max(1), from: land, until: land + f64::from(secs) };
             self.buff_set.entry(key).or_default().insert(0, Some(buff));
             self.effects.push(Effect::Buff { target: body, key, id: 0, buff });
         }
@@ -1476,7 +1622,13 @@ impl Host for WorldHost<'_> {
                     && self.phoenix_fires.get(&ability).is_some_and(|p| {
                         p.damage_per_second == 0.0 && p.initial_damage > 0.0 && p.radius > 0.0 && p.cooldown > 0.0
                     });
-                if ability != A04M && !castable && !dummy_aura && !stage_ability && !body_level && !order_only_add && !dummy_bash && !dummy_phoenix {
+                if ability != A04M && !castable && !dummy_aura && !stage_ability && !body_level && !order_only_add && !dummy_bash && !dummy_phoenix
+                    // FOUNDATION checkpoint 49: a level write to a row the body does not carry is
+                    // the engine's own no-op (`Caps::level_noop`, common.j :17788: the level natives
+                    // "cannot be used to add/learn or remove/unlearn an ability"), so the arm below
+                    // answers 0 without writing - the same answer `GetUnitAbilityLevel` gives.
+                    && !(self.caps.level_noop && name == "SetUnitAbilityLevel" && have == 0)
+                {
                     let on = if host { "a world unit" } else { "a dummy" };
                     return Err(VmError::Unsupported(format!("{name} {} on {on}", rawcode(ability))));
                 }
@@ -2392,9 +2544,17 @@ impl Host for WorldHost<'_> {
                         let Some(w) = self.world(st, &target).map(|w| (w.body, w.key)) else {
                             return Err(VmError::Unsupported(format!("{name} of a world unit")));
                         };
-                        if !matches!(w.0, Body::Lane(_)) {
-                            let what = if matches!(w.0, Body::Army(_)) { "an army body" } else { "the stage body" };
-                            return Err(VmError::Unsupported(format!("{name} of {what}")));
+                        // FOUNDATION checkpoint 49: an **army body** dies too (`Caps::army_kill`).
+                        // common.j :16810 has one meaning for every unit it is handed, and the map's
+                        // own `rTt` (:68517) and `nUF` (:61738) hand it the attacker that fired them
+                        // - a player unit's sacrifice mechanic. The port's army body has no life of
+                        // its own in this model, so the death is the unit leaving the army, which
+                        // the caller's presentation applies (`Effect::Life` 0 on a `Body::Army`).
+                        if matches!(w.0, Body::Army(_)) && !self.caps.army_kill {
+                            return Err(VmError::Unsupported(format!("{name} of an army body")));
+                        }
+                        if !matches!(w.0, Body::Lane(_) | Body::Army(_)) {
+                            return Err(VmError::Unsupported(format!("{name} of the stage body")));
                         }
                         if let Some(u) = st.unit_mut(&target) {
                             u.dead = true;

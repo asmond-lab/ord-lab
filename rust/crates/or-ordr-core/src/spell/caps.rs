@@ -818,6 +818,42 @@ pub struct Caps {
     /// `CAttackType.SPELLS`/`CDamageType.DEMOLITION` (Warsmash `CAbilityKaboom`). Sources:
     /// `docs/engine-external-evidence.md` `engine-external:self-destruct`.
     pub self_destruct: bool,
+    /// FOUNDATION checkpoint 49: `SetUnitAbilityLevel` of a row the body **does not carry**. The
+    /// engine's level natives cannot add an ability - common.j :17788 ("cannot be used to add/learn
+    /// or remove/unlearn") - so a write to a row the unit does not have changes nothing and answers
+    /// 0, which is exactly what `GetUnitAbilityLevel` already answers for the same row. The map's
+    /// one site is `SetUnitAbilityLevelSwapped($41497372 = AIsr, u, level+3)` (:33913): `AIsr`
+    /// (CASC `AbilityData.slk` `levels` 1, "Runed Bracers") is overridden by no `war3map.w3a` row
+    /// (the map's single `AIsr` entry is the base of its copy `A04R`, `alev` 26) and no
+    /// `war3map.w3u` row's `uabi` lists it, so no body of this map carries it and the write is the
+    /// no-op. Sources: `engine-external:ability-level-natives`.
+    pub level_noop: bool,
+    /// FOUNDATION checkpoint 49: an `AUin` (`dreadlordinferno`) point cast whose point lies outside
+    /// the row's `aran`. The engine does not refuse such an order: a unit ordered to a point beyond
+    /// its ability's cast range walks toward the point and casts when it is inside range (Warsmash
+    /// `CAbstractRangedBehavior`/`CBehaviorMoveIntoRangeFor`: `isWithinRange` compares
+    /// `unit.canReach(target, ability.getCastRange())` and the behavior moves the caster until it
+    /// is). The port charges the walk as a straight line at the caster's own `umvs` and lands the
+    /// cast's payload at the arrival time; the pathing residual is the engine's own search.
+    /// Sources: `engine-external:cast-into-range`.
+    pub inferno_approach: bool,
+    /// FOUNDATION checkpoint 49: `KillUnit` of an **army body**. common.j :16810 kills the unit - its
+    /// life becomes 0 - and the engine has no exception for a unit the port presents as an army
+    /// body: the map's own `rTt` (:68517) and `nUF` (:61738) kill the attacker that fired them, a
+    /// player unit's own death mechanic. The port's army has no life of its own (a lane body's death
+    /// is `Effect::Life` 0 on its row), so the kill is the unit leaving the army: the body's
+    /// presented life becomes 0 and the episode drops it, the shape
+    /// [`Caps::body_kill`] gave a lane row.
+    pub army_kill: bool,
+    /// FOUNDATION checkpoint 49: an armed script dummy the handler never orders. Checkpoint 44
+    /// rolled such a dispatch back because the engine's target choice was stated by no registered
+    /// source; Warsmash's `CUnit.autoAcquireAttackTargets` and its `AutoAttackTargetFinderEnum` are
+    /// that source: a unit with no order acquires the **first** candidate the world's own unit
+    /// enumeration hands it that is not allied, not dead, not invulnerable, not sleeping and inside
+    /// its `uacq`, and attacks it. The port takes the same first-in-presentation-order candidate and
+    /// charges the swings on the channel checkpoint 44 built. Sources:
+    /// `engine-external:auto-acquire`.
+    pub dummy_acquire: bool,
 }
 
 impl Caps {
@@ -887,6 +923,10 @@ impl Caps {
         phoenix_fire: false,
         unit_armor: false,
         self_destruct: false,
+        level_noop: false,
+        inferno_approach: false,
+        army_kill: false,
+        dummy_acquire: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -953,6 +993,10 @@ impl Caps {
         phoenix_fire: false,
         unit_armor: false,
         self_destruct: false,
+        level_noop: false,
+        inferno_approach: false,
+        army_kill: false,
+        dummy_acquire: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -1019,6 +1063,10 @@ impl Caps {
         phoenix_fire: false,
         unit_armor: false,
         self_destruct: false,
+        level_noop: false,
+        inferno_approach: false,
+        army_kill: false,
+        dummy_acquire: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -1087,6 +1135,10 @@ impl Caps {
         phoenix_fire: false,
         unit_armor: false,
         self_destruct: false,
+        level_noop: false,
+        inferno_approach: false,
+        army_kill: false,
+        dummy_acquire: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1276,6 +1328,20 @@ impl Caps {
         unit_armor: true,
         self_destruct: true,
         ..Caps::CP47
+    };
+    /// FOUNDATION checkpoint 49: the checkpoint-48 answers, plus the four script-unit walls this
+    /// batch prices - a `SetUnitAbilityLevel` of a row the body does not carry
+    /// ([`Caps::level_noop`]), a `dreadlordinferno` point cast outside `aran`
+    /// ([`Caps::inferno_approach`]), `KillUnit` of an army body ([`Caps::army_kill`]) and an armed
+    /// dummy's own acquisition ([`Caps::dummy_acquire`]). No native name is added: all four widen
+    /// natives [`WORLD_NATIVES`] already lists (`SetUnitAbilityLevel`, `IssuePointOrder`,
+    /// `KillUnit`, `IssueTargetOrder`), the shape checkpoints 26, 27 and 31 used.
+    pub const CP49: Caps = Caps {
+        level_noop: true,
+        inferno_approach: true,
+        army_kill: true,
+        dummy_acquire: true,
+        ..Caps::CP48
     };
 }
 
@@ -1571,4 +1637,4 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP48;
+pub const LAYER_CAPS: Caps = Caps::CP49;
