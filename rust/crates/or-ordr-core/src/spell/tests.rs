@@ -639,7 +639,7 @@ fn world_host<'a>(
         bashes: &layer.bashes,
         orbs: &layer.orbs,
         phoenix_fires: &layer.phoenix_fires,
-        auras: &layer.auras,
+        auras: &layer.auras, self_auras: &layer.self_auras,
         collisions: &layer.collisions,
         speeds: &layer.speeds,
         order_only_kits: &layer.order_only_kits,
@@ -659,7 +659,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP50);
+    assert_eq!(LAYER_CAPS, Caps::CP52);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -3600,15 +3600,24 @@ fn a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused() {
     // the kit is `A097` (an `AHbz` order-only active) plus an inert row. Its `blizzard` order is
     // what refuses, not its creation.
     assert_eq!(kits.get(&type_id("e03T")), Some(&vec![type_id("A0AX"), type_id("A0AV"), type_id("A0AW")]), "the ACpa kit is placed now");
-    assert_eq!(kits.get(&type_id("e051")), Some(&vec![type_id("A0MP")]), "the Aprg kit is placed now");
-    assert_eq!(kits.get(&type_id("e099")), Some(&vec![type_id("A097"), type_id("A0ZQ")]), "the mixed kit is placed now");
+    // FOUNDATION checkpoint 52: `e051`'s `A0MP` is an `Aprg` row the port prices as a cast, and
+    // `e099`'s `A097` an `AHbz` one, so both types are cast kits now - the creation is the same,
+    // one table over, and the kit is what the type carries.
+    assert!(!kits.contains_key(&type_id("e051")), "e051 is a cast kit now");
+    assert_eq!(map.spell_dummy_kits().get(&type_id("e051")), Some(&vec![type_id("A0MP")]), "the purge cast alone");
+    assert!(!kits.contains_key(&type_id("e099")), "e099 is a cast kit now");
+    assert_eq!(map.spell_dummy_kits().get(&type_id("e099")), Some(&vec![type_id("A097"), type_id("A0ZQ")]), "the blizzard cast beside a stat-free row");
     // The same rule places every other type whose kit is an admitted active beside a stat-free
     // `AId1` row. None of them is created by a sampled handler; the list is what the rule admits.
     // FOUNDATION checkpoint 48: `h06P` leaves this table for the cast-kit one - its `A07D` is an
     // `Asds` (Self-Destruct) row the port now prices, so the carrier is a cast dummy.
-    for placed in ["o032", "o031", "o02E", "h089", "e09A"] {
+    for placed in ["o032", "o031", "o02E", "h089"] {
         assert!(kits.contains_key(&type_id(placed)), "{placed} is a mixed kit the rule places");
     }
+    // FOUNDATION checkpoint 52: `e09A`'s `A0I9` is an `AHbz` row the port prices as a (zero-damage)
+    // cast, so the type is a cast kit now.
+    assert!(!kits.contains_key(&type_id("e09A")), "e09A is a cast kit now");
+    assert_eq!(map.spell_dummy_kits().get(&type_id("e09A")), Some(&vec![type_id("A0I9")]), "the blizzard cast alone");
     assert!(!kits.contains_key(&type_id("h06P")), "h06P is a cast kit now");
     assert_eq!(map.spell_dummy_kits().get(&type_id("h06P")), Some(&vec![type_id("A07D")]), "the self-destruct alone");
     // FOUNDATION checkpoint 45: `e08B` leaves this table for the cast-kit one - its only row is
@@ -3785,8 +3794,14 @@ fn every_admitted_active_row_names_the_order_its_script_write_uses() {
         assert!(!map.order_only_rows.contains_key(&type_id(row)), "{row} is a stat row, not an active");
     }
     // The kits the table now places are the `ewsp` children whose whole kit is one of these rows.
-    for placed in ["e03T", "e051", "e05S", "e05T", "e0FY", "e0MC"] {
+    // FOUNDATION checkpoint 52: the three `Aprg` carriers (`e051`, `e05S`, `e05T`) leave this table
+    // for the cast-kit one - a purge is a cast the port prices now ([`Caps::purge`]).
+    for placed in ["e03T", "e0FY", "e0MC"] {
         assert!(map.spell_order_only_kits().contains_key(&type_id(placed)), "{placed}");
+    }
+    for moved in ["e051", "e05S", "e05T"] {
+        assert!(!map.spell_order_only_kits().contains_key(&type_id(moved)), "{moved} is a cast kit now");
+        assert!(map.spell_dummy_kits().contains_key(&type_id(moved)), "{moved} is a cast kit now");
     }
     // FOUNDATION checkpoint 45: the four kits whose whole kit is one of the rows this checkpoint
     // prices leave this table for the cast-kit one (`e05N`'s `A05V`, `e05P`'s `A05X`, `e0LE`'s
@@ -6133,6 +6148,251 @@ fn spell_cp50_report() {
     }
 }
 
+/// FOUNDATION checkpoint 52: an `Aprg` row a script dummy carries answers `purge` with the dispel
+/// loop and - on a **hostile** body only - the row's own slow: `A0MP` writes `Prg1` 6, `Prg3` 0,
+/// `Prg4`/`Prg5` 0.5 and `adur`/`ahdu` 2.25, so the initial reduction is `1 - 1/6` and the buff's
+/// window is 2.25 s (`engine-external:purge`).
+#[test]
+fn a_purge_casts_the_rows_own_slow_on_a_hostile_body() {
+    use crate::spell::{BuffKind, CastKind};
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    let handles = SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP52);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e051")), Value::Real(2010.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e051 is a purge kit");
+    let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from("purge")), Value::Handle(lane)]).expect("purge"),
+        Value::Bool(true)
+    );
+    let buffs: Vec<crate::spell::Buff> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Buff { buff, .. } => Some(*buff),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(buffs.len(), 1, "one buff, the purge slow: {:?}", host.effects);
+    match buffs[0].kind {
+        BuffKind::Purge { initial, pause } => {
+            assert!((initial - (1.0 - 1.0 / 6.0)).abs() < 1e-5, "`Prg1` 6 is a remaining-speed divisor: {initial}");
+            assert!((pause - 0.5).abs() < 1e-6, "`Prg4` 0.5 s: {pause}");
+        }
+        other => panic!("the purge's own kind: {other:?}"),
+    }
+    assert!((buffs[0].until - buffs[0].from - 2.25).abs() < 1e-6, "`adur` 2.25 s: {buffs:?}");
+    // The dispel loop is recorded beside it (both polarities).
+    assert!(
+        host.effects.iter().any(|e| matches!(e, Effect::Unbuff { positive: true, negative: true, .. })),
+        "the strip: {:?}",
+        host.effects
+    );
+    assert_eq!(CastKind::Purge.order(), "purge");
+    // Under the checkpoint-50 caps the same order keeps the checkpoint-32 refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP50);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e051")), Value::Real(2010.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("e051 is placed");
+    let lane = handles[&lane_key(0, 1)].handle().expect("lane handle");
+    match host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy, Value::Str(Arc::from("purge")), Value::Handle(lane)]) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("does not model"), "{why}"),
+        other => panic!("under the checkpoint-50 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 52: `IssuePointOrderLoc(u,"move",loc)` on a script dummy walks it at its
+/// own speed (`Caps::dummy_march`), so a later `GetUnitX` reads the marching position - the map's
+/// `e0J8` wave body (`:7957`) is given `SetUnitMoveSpeed(u,522)` and a 1 s timed life, i.e. 522
+/// units of travel.
+#[test]
+fn a_move_order_walks_a_script_dummy_at_its_own_speed() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP52);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(1000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(host.native(&mut ex, &mut vm, "SetUnitMoveSpeed", &[dummy.clone(), Value::Real(522.0)]).expect("speed"), Value::Null);
+    let at = vm.alloc(HandleObj::Location(1000.0, 2000.0));
+    let read = |vm: &mut VmState, host: &mut crate::spell::WorldHost, name: &str| -> f32 {
+        let mut ex2 = Exec { prog: &layer.prog };
+        host.native(&mut ex2, vm, name, &[dummy.clone()]).map(|v| v.real()).expect(name)
+    };
+    assert!((read(&mut vm, &mut host, "GetUnitX") - 1000.0).abs() < 1e-3, "the dummy starts where it was made");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssuePointOrderLoc", &[dummy.clone(), Value::Str(Arc::from("move")), Value::Handle(at)]).expect("the move order"),
+        Value::Bool(true)
+    );
+    assert_eq!(vm.marches.len(), 1, "one walk recorded");
+    // Half a second later the walk has covered 261 units of the 2,000.
+    vm.advance_marches(0.5);
+    assert!((read(&mut vm, &mut host, "GetUnitX") - 1000.0).abs() < 1e-3, "x does not move on a straight north walk");
+    let y = read(&mut vm, &mut host, "GetUnitY");
+    assert!((y - 261.0).abs() < 1e-3, "522 units/s for 0.5 s: {y}");
+}
+
+/// FOUNDATION checkpoint 52: the 272 x 400 pin, run in slices so a single process does not have to
+/// hold the whole sample. Each handler's measured outcome must agree with its [`SAMPLED_CLEAN`]
+/// membership, no dispatch may raise an error, and the clean handlers must appear in the list's own
+/// order.
+///
+/// ```text
+/// CP52_FROM=0 CP52_TO=20 cargo test -p or-ordr-core --lib spell_cp52_pin_slice -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp52_pin_slice() {
+    let layer = layer_for_tests();
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP52_FROM", 0), env_num("CP52_TO", usize::MAX));
+    let mut index = 0usize;
+    let mut measured = 0usize;
+    let mut clean = Vec::new();
+    for h in layer.handlers.values() {
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        measured += 1;
+        let (ok, _, errors) = sample_handler(layer, &h.unit, 100);
+        assert!(errors.is_empty(), "{} {:?}", h.unit, errors.first());
+        let was = SAMPLED_CLEAN.contains(&h.unit.as_str());
+        assert_eq!(ok == 400, was, "{} measured {ok} of 400, SAMPLED_CLEAN says clean={was}", h.unit);
+        if ok == 400 {
+            clean.push(h.unit.as_str());
+        }
+    }
+    println!("SPELLCP52PIN from={from} to={to} measured={measured} clean={} order_ok={}", clean.len(), clean.windows(2).all(|w| SAMPLED_CLEAN.iter().position(|u| *u == w[0]) < SAMPLED_CLEAN.iter().position(|u| *u == w[1])));
+}
+
+/// FOUNDATION checkpoint 52: the layer's own handler order, printed as one line, so the pinned
+/// [`SAMPLED_CLEAN`] list can be written in exactly the order the pin expects (the pin walks the
+/// layer's order and requires the array's positions to increase).
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib spell_handler_order -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_handler_order() {
+    let layer = layer_for_tests();
+    let names: Vec<&str> = layer.handlers.values().map(|h| h.unit.as_str()).collect();
+    println!("SPELLORDER {}", names.join(","));
+}
+
+/// FOUNDATION checkpoint 52 report: the 400-dispatch sample under [`Caps::CP52`] next to
+/// [`Caps::CP50`]. `CP52_ONLY` limits the run to a comma-separated list of handler keys.
+///
+/// ```text
+/// CP52_SHORT_ONLY=1 CP52_N=100 cargo test -p or-ordr-core --lib spell_cp52_report -- --ignored --nocapture
+/// CP52_ONLY=h040,H090 CP52_N=100 cargo test -p or-ordr-core --lib spell_cp52_report -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp52_report() {
+    let layer = layer_for_tests();
+    let max_level = layer.body_ability_levels.clone();
+    let mut seed = 0x2545_f491u64;
+    let mut rng = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP52_FROM", 0), env_num("CP52_TO", usize::MAX));
+    let n = env_num("CP52_N", 100) as u32;
+    let short_only = std::env::var("CP52_SHORT_ONLY").is_ok();
+    let only: Option<Vec<String>> = std::env::var("CP52_ONLY").ok().map(|v| v.split(',').map(|s| s.trim().to_owned()).collect());
+    let whole = from == 0 && to == usize::MAX && !short_only && only.is_none();
+    let mut clean_prev: Vec<&str> = Vec::new();
+    let mut clean_now: Vec<&str> = Vec::new();
+    let mut added: Vec<&str> = Vec::new();
+    let mut census: BTreeMap<String, u32> = BTreeMap::new();
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if let Some(only) = &only {
+            if !only.iter().any(|u| u == &h.unit) {
+                continue;
+            }
+        }
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let cp_prev = sample_handler_with(layer, Caps::CP50, &h.unit, n).0;
+        let (cp_now, rolled, errors) = sample_handler_with(layer, Caps::CP52, &h.unit, n);
+        if cp_prev == 4 * n {
+            clean_prev.push(h.unit.as_str());
+        }
+        if cp_now == 4 * n {
+            clean_now.push(h.unit.as_str());
+            if cp_prev != 4 * n {
+                added.push(h.unit.as_str());
+                println!("SPELLCP52ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp_prev, cp_now);
+            }
+            continue;
+        }
+        for key in rolled.keys() {
+            *census.entry(key.clone()).or_insert(0) += 1;
+        }
+        let units = sample_world(layer, &h.unit, false);
+        let mut vm = (*layer.init).clone();
+        let mut oi = 1;
+        let d = layer.on_attack_with(Caps::CP52, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+        let (mut where_, mut line) = ("attack", vm.line);
+        if d.unsupported.is_none() && d.error.is_none() {
+            let mut tt = 0.0;
+            while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                tt += 0.1;
+                let td = layer.run_timers_with(Caps::CP52, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                if td.rolled_back.first().is_some() {
+                    where_ = "timer";
+                    line = vm.line;
+                    break;
+                }
+            }
+        }
+        let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        println!("SPELLCP52\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp_prev, cp_now, where_, line, errors.first(), rolled.join(";"));
+    }
+    if whole {
+        let dropped: Vec<&str> = clean_prev.iter().copied().filter(|u| !clean_now.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP52ALL clean_prev={} clean_now={} added={added:?} dropped={dropped:?} census={}",
+            clean_prev.len(),
+            clean_now.len(),
+            census.join(" | ")
+        );
+    } else {
+        println!("SPELLCP52SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
+    }
+}
+
 /// FOUNDATION checkpoint 48: `BlzGetUnitArmor` (common.j :27000) answers the lane model's own total
 /// armour - the number every damage site reduces with ([`EpisodeState::lane_armor`]) - and refuses an
 /// **army** body, whose defence the port prices nowhere. Under the checkpoint-47 caps the native is
@@ -6332,10 +6592,12 @@ fn a_bash_row_on_an_armed_dummy_rides_on_its_swing() {
         .effects
         .iter()
         .find_map(|e| match e {
-            Effect::ScriptAttack { bash, .. } => Some(*bash),
+            Effect::ScriptAttack { bashes, .. } => Some(bashes.clone()),
             _ => None,
         })
         .expect("an attack channel")
+        .into_iter()
+        .next()
         .expect("the proc it carries");
     assert_eq!((bash.chance, bash.bonus, bash.multiplier, bash.duration), (50.0, 0.0, 0.0, 0.5));
     assert!(bash.pure_stun(), "`A0CX` is a stun with no damage term");

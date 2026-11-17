@@ -304,6 +304,16 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
     // `Sds1` 1 with `atar` air,enemies,ground - so the base row is zeros and a row that leaves one
     // of them alone lands 0 there (and refuses at the cast arm, never filled in).
     const ASDS_ROW: Base = (1, &[], &[], 0.0, 0.0, 0.0, 0.0, "", "", 0.0);
+    // FOUNDATION checkpoint 52: `Aprg` ("Purge") from the reference contract registered as
+    // `engine-external:purge`: one level, `DataA` 5 (the movement factor), `DataC` 400 (summoned-unit
+    // damage), `DataD`/`DataE` 0 (unit/hero pause), `Dur` 15 / `HeroDur` 5, buff `Bprg`. The map's
+    // four cast rows write every number they read themselves except `Prg1`, whose base 5 they inherit.
+    const APRG_ROW: Base = (1, &[5.0], &[400.0], 15.0, 5.0, 0.0, 0.0, "air,ground", "Bprg", 0.0);
+    // FOUNDATION checkpoint 52: `AHbz` ("Archmage - Blizzard") from the retail row the Tasyen field
+    // test describes (`engine-external:blizzard`): `Hbz1` 6 waves of `Hbz2` 30 damage, `Hbz6` 0 (no
+    // cap) and `Hbz5` 0 (no DoT). A map row that leaves `Hbz2` alone therefore inherits 30 damage
+    // and refuses; the two rows this map casts write it to 0 themselves.
+    const AHBZ_ROW: Base = (1, &[], &[], 0.0, 0.0, 0.0, 0.0, "", "", 0.0);
     // The field ids each kind reads, in the same order as [`Extra`]; `""` is a field the base does
     // not carry (`AbilityMetaData.slk`'s per-base data columns).
     type Ids = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str);
@@ -335,6 +345,13 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
             CastKind::Sleep => (AUSL_ROW, "", "", AUSL, AUSL_IDS),
             CastKind::Banish => (AHBN_ROW, "", "", AHBN, AHBN_IDS),
             CastKind::SelfDestruct => (ASDS_ROW, "Dda2", "", NO_EXTRA, NO_IDS),
+            // `Prg1` is the movement factor (`data_a`), `Prg3` the summoned damage (`data_b`); the
+            // pause window `Prg4` is read straight below (`Prg5` is the hero window, which no body
+            // this map purges can be).
+            CastKind::Purge => (APRG_ROW, "Prg1", "Prg3", NO_EXTRA, NO_IDS),
+            // `Hbz2` is the wave damage (`data_a`); `Hbz5`/`Hbz6` are read straight below and
+            // `Hbz1` (the wave count) through `max_targets`.
+            CastKind::Blizzard => (AHBZ_ROW, "Hbz2", "", NO_EXTRA, NO_IDS),
         };
         let (wave_max, wave_distance, wave_final) = match kind {
             CastKind::CarrionSwarm => AUCS_CHANNEL,
@@ -396,6 +413,14 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
                     partial_radius: num("Dda3", l, 0.0),
                     partial_damage: num("Dda4", l, 0.0),
                     building_factor: num("Sds1", l, 0.0),
+                    // FOUNDATION checkpoint 52: the purge's immobilize window (`Prg4`, "Unit Pause
+                    // Duration"). No other base carries it, so a row that writes none reads 0.
+                    pause: num("Prg4", l, 0.0),
+                    // FOUNDATION checkpoint 52: a blizzard's other two damage terms and its wave
+                    // cap. A row that writes none reads 0 (the shape the two cast rows have).
+                    wave_damage: num("Hbz2", l, 0.0),
+                    wave_dot: num("Hbz5", l, 0.0),
+                    max_wave_damage: num("Hbz6", l, 0.0),
                 }
             })
             .collect();
@@ -733,6 +758,71 @@ pub(crate) fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::s
             type_id(id),
             AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff, armor, damage },
         );
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 52: every `war3map.w3a` `AOae` row whose only payload is an
+/// **attack-speed gain on the carrier itself**, by ability id, as `Oae2` per level.
+///
+/// `Oae1` (movement) must be 0 and at least one level must write a positive `Oae2`; `atar` must name
+/// `self` and neither `friend` nor `player`/`allied` (the aura reaches nothing but the carrier, so
+/// the port prices it on the carrier's own swing and nowhere else). The map's shape is `A1CU`
+/// (`h0CP`'s row: `Oae1` 0, `Oae2` 0.07 per level over 6 levels, `aare` 1, `atar`
+/// "air,invulnerable,self,ground"). Sources: `engine-external:endurance-aura-self`.
+pub(crate) fn spell_self_auras(abilities: &AbilTable) -> BTreeMap<i32, Vec<f32>> {
+    use crate::spell::{type_id, AURA_BASE};
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != AURA_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        let levels = get("alev", 0).and_then(AbilValue::as_f64).map_or(1, |v| v as i32).max(1);
+        let targets = get("atar", 1).map(AbilValue::as_str).unwrap_or_default();
+        if !targets.contains("self")
+            || targets.contains("friend")
+            || targets.contains("player")
+            || targets.contains("allied")
+        {
+            continue;
+        }
+        let rows: Vec<f32> = (1..=levels)
+            .map(|l| {
+                if num("Oae1", l, 0.1) != 0.0 {
+                    0.0
+                } else {
+                    num("Oae2", l, 0.0)
+                }
+            })
+            .collect();
+        // Every level must be the shape: a movement term on any level is a different aura.
+        if rows.iter().any(|v| *v <= 0.0) {
+            continue;
+        }
+        out.insert(type_id(id), rows);
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 52: every `war3map.w3a` row that is **stat-free** - a base `AId1` row whose
+/// every level writes `Idef` 0 (the stock "Item Defense Bonus" value) and whose remaining fields are
+/// attachment art. Such a row changes no number wherever it sits, which is the reading checkpoint 34
+/// gave a kit made of nothing else and checkpoint 40 gave a row beside an active.
+pub(crate) fn spell_noop_rows(abilities: &AbilTable) -> BTreeSet<i32> {
+    use crate::spell::type_id;
+    let mut out = BTreeSet::new();
+    for (id, (base, fields)) in abilities {
+        if base != "AId1" {
+            continue;
+        }
+        let stat_free = fields
+            .iter()
+            .all(|((field, _), value)| field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0)));
+        if stat_free {
+            out.insert(type_id(id));
+        }
     }
     out
 }
@@ -1176,6 +1266,7 @@ pub(crate) fn spell_armed_dummies(
     units: &UnitFields,
     abilities: &AbilTable,
     auras: &BTreeMap<i32, crate::spell::AuraSpec>,
+    self_auras: &BTreeMap<i32, Vec<f32>>,
     bashes: &BTreeMap<i32, crate::spell::BashSpec>,
     orbs: &BTreeMap<i32, crate::spell::OrbSpec>,
     weapon_of: &mut dyn FnMut(&str) -> Option<(i64, i64, i64, f64, f64)>,
@@ -1202,6 +1293,9 @@ pub(crate) fn spell_armed_dummies(
             match ability {
                 "" | "Aloc" | "Avul" | "Amrf" => {}
                 a if auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                // FOUNDATION checkpoint 52: a self-only attack-speed aura row (the `A1CU` shape)
+                // rides on the carrier's own swing interval and on nothing else.
+                a if self_auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
                 // FOUNDATION checkpoint 50: an `AIcb` orb row rides on the carrier's swing - its
                 // `Idic` bonus damage and the `Iarp` armour penalty it leaves on an **ordered**
                 // swing. Two orb rows on one body would need two independent effects, so a type
@@ -1213,17 +1307,12 @@ pub(crate) fn spell_armed_dummies(
                     kit.push(type_id(a));
                 }
                 // FOUNDATION checkpoint 50: a bash row rides on the carrier's swing.
-                a if bashes.contains_key(&type_id(a)) => {
-                    // Two bash rows on one body would need two independent rolls per swing; the
-                    // port prices one proc per channel ([`crate::spell::Effect::ScriptAttack`]), so
-                    // a type carrying more than one keeps refusing rather than silently dropping
-                    // the second roll. The map's `h0BH` (`A13R` + `A13P`), `h0BI` (`A13Q` +
-                    // `A13O`) and `h07I` (`A0RM` + `A0RQ`) are that shape and stay out.
-                    if kit.iter().any(|id| bashes.contains_key(id)) {
-                        ok = false;
-                    }
-                    kit.push(type_id(a));
-                }
+                // FOUNDATION checkpoint 52: a carrier may hold **more than one** bash row - the
+                // port's channel carries the list and rolls each row independently, so the type is
+                // placed with every row it has (`h0BH`'s `A13R` + `A13P`, `h0BI`'s `A13Q` + `A13O`,
+                // `h07I`'s `A0RM` + `A0RQ`). The cap set decides whether the order is answered
+                // ([`crate::spell::Caps::multi_bash`]); the table states what the type carries.
+                a if bashes.contains_key(&type_id(a)) => kit.push(type_id(a)),
                 // FOUNDATION checkpoint 50: the two visibility bases, and the `Gho1` boolean that
                 // decides whether the engine picks targets for the body. `Agho` is the stock code
                 // itself (no `war3map.w3a` row of this map defines it), so the rawcode is matched

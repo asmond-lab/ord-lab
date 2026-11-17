@@ -354,6 +354,14 @@ pub struct EpisodeState {
     /// a body the script never wrote keeps the facing the episode's geometry gives it.
     #[serde(skip, default)]
     pub spell_facings: BTreeMap<u64, f32>,
+    /// FOUNDATION checkpoint 52: the across-track offset each **lane row** carries, by
+    /// `crate::spell::lane_key`. A lane row's position is one number on the lane track
+    /// (`pos_at`); the map moves a body it holds **off** that track (`WMF` :32054-:32057 steps it
+    /// by a per-tick delta, a knockback/slide), so the port keeps the row's track number and this
+    /// offset and answers every position read from the pair ([`Self::lane_point`]). A row the script
+    /// never moved has no entry and stands exactly where the lane model puts it.
+    #[serde(skip, default)]
+    pub spell_offsets: BTreeMap<u64, (f64, f64)>,
     /// FOUNDATION checkpoint 29: the ability levels a dispatch wrote on a world body, by world key
     /// and ability (`UnitAddAbility`/`SetUnitAbilityLevel` of [`crate::spell::A04P`],
     /// [`crate::spell::A04R`] and [`crate::spell::A11S`]). Each of those rows exists in the script
@@ -716,6 +724,7 @@ impl EpisodeState {
             spell_body_orders: BTreeMap::new(),
             spell_prop_windows: BTreeMap::new(),
             spell_facings: BTreeMap::new(),
+            spell_offsets: BTreeMap::new(),
             spell_ability_levels: BTreeMap::new(),
             spell_morphs: BTreeMap::new(),
             spell_buffs: BTreeMap::new(),
@@ -1644,6 +1653,20 @@ impl EpisodeState {
                 // fraction channel the `Aslo` slow uses, so one reader covers both.
                 crate::spell::BuffKind::Slow { move_speed, .. } => f64::from(move_speed),
                 crate::spell::BuffKind::Ethereal { move_speed } => f64::from(move_speed),
+                // FOUNDATION checkpoint 52: an `Aprg` purge - a full stop for its `pause` window,
+                // then the row's initial reduction lerped back to 0 over the rest of the buff
+                // (`engine-external:purge`).
+                crate::spell::BuffKind::Purge { initial, pause } => {
+                    let elapsed = (now - b.from).max(0.0);
+                    let duration = (b.until - b.from).max(0.0);
+                    let pause = f64::from(pause);
+                    if elapsed <= pause || duration <= pause {
+                        1.0
+                    } else {
+                        let t = ((elapsed - pause) / (duration - pause)).clamp(0.0, 1.0);
+                        f64::from(initial) * (1.0 - t)
+                    }
+                }
                 _ => 0.0,
             })
             .sum()
@@ -1743,6 +1766,22 @@ impl EpisodeState {
     /// different armours - a port defect, not a map number. The sum lives here once, and
     /// [`Self::body_armor`] (`BlzGetUnitArmor`'s answer) reads the same function, which is what the
     /// engine's own getter is: the value the armour reduction uses, not a presentation copy of it.
+    /// FOUNDATION checkpoint 52: the point a lane row is presented at - its track position
+    /// (`pos_at`) plus the across-track offset a script `SetUnitX`/`SetUnitY` left on it
+    /// ([`Self::spell_offsets`]). Every site that measures to the row (a cast's distance, an
+    /// aura's coverage, a swung dummy's range) reads this pair, so the script's own arithmetic on
+    /// `GetUnitX`/`GetUnitY` stays exact.
+    pub fn lane_point(&self, index: usize) -> (f64, f64) {
+        let Some(row) = self.line.get(index) else { return pos_at(0.0) };
+        let p = pos_at(row.position);
+        let (dx, dy) = self
+            .spell_offsets
+            .get(&crate::spell::lane_key(index, row.sid))
+            .copied()
+            .unwrap_or((0.0, 0.0));
+        (p.0 + dx, p.1 + dy)
+    }
+
     pub fn lane_armor(&self, map: &MapData, index: usize, now: f64) -> f64 {
         let Some(row) = self.line.get(index) else { return 0.0 };
         let key = crate::spell::lane_key(index, row.sid);
@@ -1754,7 +1793,7 @@ impl EpisodeState {
                 .unwrap_or(0)
                 .max(0) as u32
         };
-        let p = pos_at(row.position);
+        let p = self.lane_point(index);
         row.armor
             + map.ladder_armor(crate::spell::A04M, row.a04m)
             + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))

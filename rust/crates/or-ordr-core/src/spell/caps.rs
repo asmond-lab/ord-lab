@@ -890,6 +890,82 @@ pub struct Caps {
     /// its own acquisition picked (Hive 340840). Sources:
     /// `docs/engine-external-evidence.md` `engine-external:orb-corruption`.
     pub orb_corruption: bool,
+    /// FOUNDATION checkpoint 52: `CreateUnit(p,0,x,y,f)` - a creation whose **unit type** is the
+    /// empty rawcode. The engine creates nothing and answers a null unit: an id no `war3map.w3u`
+    /// row, no custom object and no stock row names is not a unit type, and `CreateUnit` returns
+    /// null for one (Hive 236196, Spartipilo: "'du00' isn't any valid object, so it returns null";
+    /// the Troll-Brain `IsUnitTypeId` library in `worldedit.free.fr` thread 76329 detects a valid
+    /// rawcode exactly by `CreateUnit(...) != null`, and calls `RemoveUnit` only when it is not
+    /// null). The map's one shape is `iJt` (:36708): `CreateUnit(Player(6),mv[SJt],...)` where the
+    /// index is `R2I(GetUnitDefaultAcquireRange(u))-2` (:36775) - a **negative** index for a body
+    /// whose `uacq` is 0-2, and a JASS array index below 0 reads the array's element 0, which
+    /// `G9o` (:13363) leaves unset. Every statement after the call is a no-op on the null unit, and
+    /// `iJt` returns early for `CJt>=4`, so nothing else reads it. Sources:
+    /// `engine-external:undefined-create`.
+    pub undefined_create: bool,
+    /// FOUNDATION checkpoint 52: `SetUnitX`/`SetUnitY` of a **lane row**. Checkpoints 37-50 refused
+    /// the write because a row's position is one number on the lane track
+    /// (`LaneRow::position` -> `pos_at`) and an arbitrary `(x, y)` cannot be projected onto it. The
+    /// map's writes are not projections: `WMF` (:32054-:32057) steps a body it holds by a per-tick
+    /// delta (`SetUnitX(u,GetUnitX(u)+Hm[i])`, `SetUnitY(u,GetUnitY(u)+Bm[i])`) for `lm[i]` ticks -
+    /// a knockback/slide, deliberately **off** the track. The port carries the row's track number and
+    /// an across-track offset (`EpisodeState::spell_offsets`) and answers every position read - the
+    /// presentation, an area cast's distance, an aura's coverage, the swing's range - from the pair,
+    /// so the script's own arithmetic (`GetUnitX(u)` after its write) stays exact. The walk itself
+    /// stays the lane model's: the row keeps advancing along the track with the offset it was given,
+    /// and the engine's own re-pathing from an off-track point is the batch's named residual.
+    pub lane_position: bool,
+    /// FOUNDATION checkpoint 52: an `AOae` row whose only payload is an **attack-speed** gain on the
+    /// carrier itself - `Oae1` 0, a positive `Oae2`, and an `atar` that names `self` with no
+    /// `friend`/`player`/`allied`. The map's `A1CU` (`h0CP`'s row: `Oae2` 0.07 per level over 6
+    /// levels, `aare` 1, `atar` "air,invulnerable,self,ground") is that shape: an Endurance-Aura
+    /// carrier whose radius reaches nothing but itself. The port prices it where the only body it can
+    /// cover is priced - the carrier's own swing interval
+    /// ([`crate::spell::Effect::ScriptAttack`]'s `interval / (1 + Oae2)`). Sources:
+    /// `engine-external:endurance-aura-self`.
+    pub self_attack_aura: bool,
+    /// FOUNDATION checkpoint 52: an armed dummy that carries **more than one** `AHbh` bash row
+    /// (`h0BH`'s `A13R` + `A13P`, `h0BI`'s `A13Q` + `A13O`, `h07I`'s `A0RM` + `A0RQ`). Checkpoint 50
+    /// refused them ("two bash rows on one body would need two independent rolls per swing"). The
+    /// engine gives each ability its own pre-damage listener, so a swing rolls **each** row's
+    /// `Hbh1` independently and every row that procs adds its own `Hbh3`/multiplier and its own stun
+    /// (Warsmash `generalPassives.json` registers one listener per passive ability instance; Hive
+    /// 350361's bash table lists the rows as separate abilities). The port carries
+    /// `Effect::ScriptAttack`'s `bashes` as the list and rolls them in the row order it presents.
+    pub multi_bash: bool,
+    /// FOUNDATION checkpoint 52: `IssuePointOrder*("move",point)` to a **script dummy** - the flying
+    /// wave bodies the map builds (`:7957` `IssuePointOrderByIdLoc(...,OrderId("move"),...)` on an
+    /// `e0J8` with a 1 s timed life and a 522 speed). The engine's move order walks the unit to the
+    /// point at its own speed, and the port charges that walk as a straight line at the dummy's
+    /// `umvs` (or the `SetUnitMoveSpeed` the handler wrote), tick by tick on the dispatch's own
+    /// clock, so a later `GetUnitX`/`GetUnitY`/`IsUnitInRangeLoc` reads the marching position. A
+    /// dummy whose speed is 0 stands where it was (the engine's own "cannot arrive"). The pathing
+    /// residual is the engine's search, the same one `Caps::inferno_approach` already records.
+    pub dummy_march: bool,
+    /// FOUNDATION checkpoint 52: an `Aprg` row a script dummy carries and the `purge` order it
+    /// answers ([`CastKind::Purge`]). The payload is the engine's dispel loop plus the row's own
+    /// slow: every timed status the target carries goes, a hostile target's movement is held to the
+    /// row's `Prg1` factor for `adur`/`ahdu` (a full stop for `Prg4` seconds first), and `Prg3` is
+    /// damage to a **summoned** body - which the port classifies nowhere, so a row that writes it
+    /// keeps refusing. Sources: `docs/engine-external-evidence.md` `engine-external:purge`.
+    pub purge: bool,
+    /// FOUNDATION checkpoint 52: a **unit-target** cast issued past the row's `aran` to a caster
+    /// that cannot move. Checkpoint 49 priced the same shape for a point cast
+    /// ([`Caps::inferno_approach`]): the engine does not refuse an out-of-range order, it walks the
+    /// caster into range and casts there (Warsmash `CBehaviorMoveIntoRangeFor`), and a caster whose
+    /// speed is 0 never arrives, so the order stands and the cast never happens. The map's purge
+    /// sites are that shape: `h04V` (a `hhou` child, no `umvs`, so the base building's 0) is ordered
+    /// at a body 10.6 units past the row's 9,999 `aran` (:52781). A **moving** caster still refuses
+    /// a unit-target order out of range: the port prices no walk-then-cast for a unit target beyond
+    /// the point one checkpoint 49 already charges.
+    pub cast_range_stand: bool,
+    /// FOUNDATION checkpoint 52: an `AHbz` (`blizzard`) point cast whose rows deal **nothing** -
+    /// `Hbz2` (wave damage) 0, `Hbz5` (DoT) 0 and `Hbz6` (max wave damage) 0. The field set is
+    /// Tasyen's 1.31.1 field test (`engine-external:blizzard`), and the map's two cast rows (`A097`,
+    /// `A0I9` - two waves apiece) are exactly that shape, so the cast answers true and lands
+    /// nothing. A row with any damage keeps refusing: neither the inter-wave interval nor the
+    /// bodies a base `targs1` of `_` allows is stated by a registered source.
+    pub blizzard: bool,
 }
 
 impl Caps {
@@ -967,6 +1043,14 @@ impl Caps {
         bash_damage: false,
         phoenix_no_life: false,
         orb_corruption: false,
+        undefined_create: false,
+        lane_position: false,
+        self_attack_aura: false,
+        multi_bash: false,
+        dummy_march: false,
+        purge: false,
+        cast_range_stand: false,
+        blizzard: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -1041,6 +1125,14 @@ impl Caps {
         bash_damage: false,
         phoenix_no_life: false,
         orb_corruption: false,
+        undefined_create: false,
+        lane_position: false,
+        self_attack_aura: false,
+        multi_bash: false,
+        dummy_march: false,
+        purge: false,
+        cast_range_stand: false,
+        blizzard: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -1115,6 +1207,14 @@ impl Caps {
         bash_damage: false,
         phoenix_no_life: false,
         orb_corruption: false,
+        undefined_create: false,
+        lane_position: false,
+        self_attack_aura: false,
+        multi_bash: false,
+        dummy_march: false,
+        purge: false,
+        cast_range_stand: false,
+        blizzard: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -1191,6 +1291,14 @@ impl Caps {
         bash_damage: false,
         phoenix_no_life: false,
         orb_corruption: false,
+        undefined_create: false,
+        lane_position: false,
+        self_attack_aura: false,
+        multi_bash: false,
+        dummy_march: false,
+        purge: false,
+        cast_range_stand: false,
+        blizzard: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1409,6 +1517,25 @@ impl Caps {
         phoenix_no_life: true,
         orb_corruption: true,
         ..Caps::CP49
+    };
+    /// FOUNDATION checkpoint 52: the checkpoint-50 answers, plus the five walls this batch prices -
+    /// an undefined rawcode's creation ([`Caps::undefined_create`]), a lane row's position write
+    /// ([`Caps::lane_position`]), a self-only attack-speed aura on an armed dummy
+    /// ([`Caps::self_attack_aura`]), two bash rows on one carrier ([`Caps::multi_bash`]) and a
+    /// script dummy's move order ([`Caps::dummy_march`]). No native name is added: all five widen
+    /// natives [`WORLD_NATIVES`] already lists (`CreateUnit`, `SetUnitX`/`SetUnitY`,
+    /// `UnitAddAbility`, `IssueTargetOrder`, `IssuePointOrder*`), the shape checkpoints 26, 27, 31,
+    /// 37 and 44 used.
+    pub const CP52: Caps = Caps {
+        undefined_create: true,
+        lane_position: true,
+        self_attack_aura: true,
+        multi_bash: true,
+        dummy_march: true,
+        purge: true,
+        cast_range_stand: true,
+        blizzard: true,
+        ..Caps::CP50
     };
 }
 
@@ -1710,11 +1837,11 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("AHpx", "summonphoenix"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP50`] as of checkpoint 50, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-50 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP52`] as of checkpoint 52, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-51 note in
 /// `rust/notes/GATE_RESEARCH_20261117.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP49`], [`Caps::CP48`], [`Caps::CP47`], [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// describes. Reverting to [`Caps::CP50`], [`Caps::CP49`], [`Caps::CP48`], [`Caps::CP47`], [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP50;
+pub const LAYER_CAPS: Caps = Caps::CP52;

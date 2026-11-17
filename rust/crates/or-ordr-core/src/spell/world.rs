@@ -299,30 +299,41 @@ pub struct WorldUnit {
 /// (whole-table scan at n=25: `clean_prev=230 clean_now=238 dropped=[]`; the 272 x 400 pin sliced
 /// over every index). The 36 that remain stop on the walls `rust/notes/GATE_RESEARCH_20261117.md`
 /// §12.3 names one per handler.
-pub const SAMPLED_CLEAN: [&str; 247] = [
-    "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094",
-    "H095", "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09F", "H09G", "H09H",
-    "H09I", "H0A5", "H0AA", "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5",
-    "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0",
-    "H0CL", "h00A", "h00M", "h00P", "h00R", "h00T", "h00U", "h00W", "h012", "h013", "h014",
-    "h01J", "h01L", "h01M", "h01Q", "h01R", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y",
-    "h01Z", "h022", "h023", "h025", "h026", "h027", "h028", "h029", "h02A", "h02B", "h02C",
-    "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02M", "h02N", "h02O",
-    "h02P", "h02Q", "h02R", "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031",
-    "h032", "h033", "h034", "h035", "h036", "h037", "h039", "h03A", "h03B", "h03E", "h03H",
-    "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U", "h03V",
-    "h03W", "h03X", "h03Y", "h03Z", "h041", "h042", "h043", "h044", "h045", "h046", "h047",
-    "h048", "h049", "h04A", "h04C", "h04D", "h04E", "h04F", "h04G", "h04H", "h04I", "h04Q",
-    "h04U", "h055", "h057", "h058", "h059", "h05A", "h05B", "h05C", "h05D", "h05E", "h05F",
-    "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h067", "h06A", "h06N", "h06T",
-    "h06U", "h06V", "h06X", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J",
-    "h07L", "h07M", "h07N", "h07R", "h07Z", "h081", "h083", "h084", "h085", "h086", "h087",
-    "h088", "h08F", "h08G", "h08H", "h08I", "h08M", "h08O", "h08P", "h08Q", "h09J", "h09K",
-    "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X", "h09Y",
-    "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A8", "h0A9", "h0AC", "h0AD",
-    "h0AF", "h0AH", "h0AI", "h0AV", "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ",
-    "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CA", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF",
-    "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
+/// FOUNDATION checkpoint 50 re-measured under `Caps::CP50`, finding **247**: the eleven handlers the
+/// five dummy-kit answers finish (`h067`/`h0AF`, `h049`, `h08M`, `h0CC`, `h039`, `h042`/`h0A8`,
+/// `h05A`, `h084`, `h01Z`) and the 25 that remain are §13.2's table. FOUNDATION checkpoint 52
+/// re-measured under `Caps::CP52`, finding **259**: `H090`/`h02U`/`h021` (a lane row's own
+/// `SetUnitX`/`SetUnitY`, carried as an across-track offset), `H0CO` (`h0CP`'s `A1CU` self
+/// attack-speed aura), `h04B` (`h0BH`'s two bash rows and the `e0J8` dummy's `move` order),
+/// `H096`/`H0BN`/`h02V`/`h03C`/`h04J` (the `Aprg` purge) and `H08B`/`H08V` (the zero-damage
+/// blizzard beside a stat-free `AId1` row) are the twelve. Nothing dropped (whole-table scan at
+/// n=25: `clean_prev=248 clean_now=259 dropped=[]`; the 272 x 400 pin sliced over every index). The
+/// 13 that remain are §14.3's table.
+pub const SAMPLED_CLEAN: [&str; 259] = [
+    "H05N", "H08B", "H08E", "H08J", "H08V", "H08W", "H08X", "H08Y", "H08Z", "H090", "H091",
+    "H092", "H093", "H094", "H095", "H096", "H097", "H098", "H09A", "H09B", "H09C", "H09D",
+    "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AA", "H0AB", "H0AE", "H0AY", "H0B1",
+    "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT",
+    "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "H0CO", "h00A", "h00M", "h00P", "h00R",
+    "h00T", "h00U", "h00W", "h012", "h013", "h014", "h01J", "h01L", "h01M", "h01Q", "h01R",
+    "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h01Z", "h021", "h022", "h023", "h025",
+    "h026", "h027", "h028", "h029", "h02A", "h02B", "h02C", "h02E", "h02F", "h02G", "h02H",
+    "h02I", "h02J", "h02K", "h02L", "h02M", "h02N", "h02O", "h02P", "h02Q", "h02R", "h02S",
+    "h02T", "h02U", "h02V", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033",
+    "h034", "h035", "h036", "h037", "h039", "h03A", "h03B", "h03C", "h03E", "h03H", "h03I",
+    "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U", "h03V", "h03W",
+    "h03X", "h03Y", "h03Z", "h041", "h042", "h043", "h044", "h045", "h046", "h047", "h048",
+    "h049", "h04A", "h04B", "h04C", "h04D", "h04E", "h04F", "h04G", "h04H", "h04I", "h04J",
+    "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05A", "h05B", "h05C", "h05D", "h05E",
+    "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h067", "h06A", "h06N",
+    "h06T", "h06U", "h06V", "h06X", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I",
+    "h07J", "h07L", "h07M", "h07N", "h07R", "h07Z", "h081", "h083", "h084", "h085", "h086",
+    "h087", "h088", "h08F", "h08G", "h08H", "h08I", "h08M", "h08O", "h08P", "h08Q", "h09J",
+    "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X",
+    "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A8", "h0A9", "h0AC",
+    "h0AD", "h0AF", "h0AH", "h0AI", "h0AV", "h0B7", "h0BA", "h0BB", "h0BC", "h0BF", "h0BI",
+    "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CA", "h0CB", "h0CC", "h0CD", "h0CE",
+    "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
 ];
 
 /// What a handler did to the simulated world, in call order.
@@ -423,7 +434,11 @@ pub enum Effect {
         range: f64,
         /// FOUNDATION checkpoint 47: the `AHbh` row the dummy carries, if any - the proc the engine
         /// rolls on every attack (`engine-external:bash`). `None` for the dummies of checkpoint 44.
-        bash: Option<BashSpec>,
+        /// FOUNDATION checkpoint 52: a **list** - a carrier may hold more than one bash row
+        /// (`h0BH`'s `A13R` + `A13P`), and the engine registers one pre-damage listener per ability,
+        /// so every row rolls on the same swing and each proc adds its own bonus and stun
+        /// ([`Caps::multi_bash`]).
+        bashes: Vec<BashSpec>,
         /// FOUNDATION checkpoint 50: the `AIcb` orb row the dummy carries, if any - its `Idic` bonus
         /// damage and the `Iarp` armour penalty it leaves (`engine-external:orb-corruption`).
         orb: Option<OrbSpec>,
@@ -522,6 +537,9 @@ pub struct WorldHost<'w> {
     /// FOUNDATION checkpoint 31: the `AOae` rows an admitted dummy aura can be
     /// (`SpellLayer::auras`).
     pub auras: &'w BTreeMap<i32, AuraSpec>,
+    /// FOUNDATION checkpoint 52: the `AOae` rows whose only payload is an attack-speed gain on the
+    /// carrier itself (`SpellLayer::self_auras`): row -> `Oae2` per level.
+    pub self_auras: &'w BTreeMap<i32, Vec<f32>>,
     /// FOUNDATION checkpoint 32: every unit type's collision size in game units
     /// (`SpellLayer::collisions`), the radius `IsUnitInRangeLoc` adds to its distance test.
     pub collisions: &'w BTreeMap<i32, f32>,

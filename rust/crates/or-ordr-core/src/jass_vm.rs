@@ -856,6 +856,10 @@ pub struct VmUnit {
     /// FOUNDATION checkpoint 23: `KillUnit` (:16810) on a script dummy. The only reader is
     /// `IsUnitType(UNIT_TYPE_DEAD)`; a removed dummy (`removed`) keeps its own reason.
     pub dead: bool,
+    /// FOUNDATION checkpoint 52: the movement speed the script wrote with `SetUnitMoveSpeed`, when
+    /// it wrote one. A dummy's own `umvs` is the type's number ([`crate::spell::SpellLayer::speeds`]);
+    /// this is the write that supersedes it, and the speed a `move` order walks at.
+    pub move_speed: Option<f32>,
     /// FOUNDATION checkpoint 31: the game time the unit was created at. A transient dummy aura is
     /// emitted for the dummy a dispatch creates, so a dummy left in the VM by an earlier dispatch
     /// cannot restart its own aura; the creation time is what tells them apart.
@@ -994,6 +998,39 @@ pub struct VmState {
     /// upgrade level, or 0 if the player has not researched the upgrade at all." The episode presents
     /// its own researched levels for `Player(0)` before a dispatch and applies a write back.
     pub player_techs: BTreeMap<(i32, i32), i32>,
+    /// FOUNDATION checkpoint 52: the script dummies walking a `move` order, by their index in
+    /// [`Self::units`] - where the walk started, where it is going, how fast, and when the dummy was
+    /// created (the timed life that bounds it). [`Self::advance_marches`] charges the straight line
+    /// on the game clock, so a later `GetUnitX`/`GetUnitY`/`IsUnitInRangeLoc` reads the marching
+    /// position. The engine's own pathing search is this answer's residual
+    /// ([`crate::spell::Caps::dummy_march`]).
+    pub marches: BTreeMap<u32, March>,
+}
+
+/// FOUNDATION checkpoint 52: one walking script dummy ([`VmState::marches`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct March {
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    /// Game units per second: the unit's `SetUnitMoveSpeed` write, else its type's `umvs`.
+    pub speed: f64,
+    /// The game time the walk started.
+    pub start: f64,
+}
+
+impl March {
+    /// The point the dummy stands at `now`, and whether it has arrived.
+    pub fn at(&self, now: f64) -> ((f32, f32), bool) {
+        let dx = f64::from(self.to.0 - self.from.0);
+        let dy = f64::from(self.to.1 - self.from.1);
+        let distance = dx.hypot(dy);
+        let walked = (now - self.start).max(0.0) * self.speed;
+        if distance <= 1e-9 || walked >= distance {
+            return (self.to, true);
+        }
+        let t = walked / distance;
+        ((self.from.0 + (dx * t) as f32, self.from.1 + (dy * t) as f32), false)
+    }
 }
 
 /// Undo log: a dispatch that reaches an unmodelled native is rolled back, so a handler either
@@ -1004,6 +1041,7 @@ pub struct Journal {
     units_len: usize,
     free: Vec<u32>,
     armed: BTreeSet<u32>,
+    marches: BTreeMap<u32, March>,
     timer_seq: u64,
     delayed: Vec<(f64, u64, Vec<Value>)>,
     undo: Vec<Undo>,
@@ -1073,6 +1111,7 @@ impl VmState {
             player_controllers: BTreeMap::new(),
             player_states: BTreeMap::new(),
             player_techs: BTreeMap::new(),
+            marches: BTreeMap::new(),
         };
         for p in 0..PLAYER_SLOTS {
             st.alloc(HandleObj::Player(p));
@@ -1088,6 +1127,7 @@ impl VmState {
             units_len: self.units.len(),
             free: self.free.clone(),
             armed: self.armed.clone(),
+            marches: self.marches.clone(),
             timer_seq: self.timer_seq,
             delayed: self.delayed.clone(),
             undo: Vec::new(),
@@ -1149,8 +1189,39 @@ impl VmState {
         self.units.truncate(j.units_len);
         self.free = j.free;
         self.armed = j.armed;
+        self.marches = j.marches;
         self.timer_seq = j.timer_seq;
         self.delayed = j.delayed;
+    }
+
+    /// FOUNDATION checkpoint 52: charge every walking script dummy's straight line up to `now` -
+    /// the engine's own move order, minus the pathing search (the answer's residual). A dummy that
+    /// has arrived keeps the destination and stops walking; one whose index no longer names a live
+    /// unit is dropped.
+    pub fn advance_marches(&mut self, now: f64) {
+        if self.marches.is_empty() {
+            return;
+        }
+        let mut done: Vec<u32> = Vec::new();
+        for (index, march) in self.marches.iter_mut() {
+            let Some(unit) = self.units.get_mut(*index as usize) else {
+                done.push(*index);
+                continue;
+            };
+            if unit.removed || unit.dead {
+                done.push(*index);
+                continue;
+            }
+            let (at, arrived) = march.at(now);
+            unit.x = at.0;
+            unit.y = at.1;
+            if arrived {
+                done.push(*index);
+            }
+        }
+        for index in done {
+            self.marches.remove(&index);
+        }
     }
 
     /// `IsPlayerAlly(p, q)`: `p` grants `q` `ALLIANCE_PASSIVE` (`ConvertAllianceType(0)`), the
