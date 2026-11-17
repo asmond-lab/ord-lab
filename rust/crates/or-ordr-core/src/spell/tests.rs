@@ -659,9 +659,11 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    // FOUNDATION checkpoint 53: the layer dispatches under the checkpoint-53 set, whose one new
-    // field only changes what the **episode** does with a script dummy's swing.
-    assert_eq!(LAYER_CAPS, Caps::CP53);
+    // FOUNDATION checkpoint 54: the layer dispatches under the checkpoint-54 set, whose two new
+    // fields are the friendly attack-speed aura and the two regeneration auras - both read where the
+    // port prices a body's swing or its pool, neither of which changes a dispatch's **answer**, so
+    // the 400-dispatch sample is unchanged (`SAMPLED_CLEAN` 259, same order).
+    assert_eq!(LAYER_CAPS, Caps::CP54);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -3252,7 +3254,10 @@ fn a_unit_whose_kit_is_one_aura_row_is_a_dummy_the_port_places() {
     assert_eq!(kits.get(&type_id("e00K")), Some(&vec![type_id("A089")]));
     assert_eq!(kits.get(&type_id("e03U")), Some(&vec![type_id("A0J0")]));
     assert_eq!(kits.get(&type_id("e03D")), Some(&vec![type_id("A157"), type_id("A0GU")]));
-    assert!(!kits.contains_key(&type_id("e0AE")), "e0AE");
+    // FOUNDATION checkpoint 54: `e0AE`'s `A0VM` is a **friendly attack-speed** `AOae` row
+    // (`Oae1` 0, `Oae2` 0.25, `aare` 800, `atar` self+friend), which the aura table now admits, so
+    // the type is a placed carrier and its kit is that one row.
+    assert_eq!(kits.get(&type_id("e0AE")), Some(&vec![type_id("A0VM")]), "e0AE");
     // FOUNDATION checkpoint 45: `e05Q` moves from the order-only table to this one - its `A05X` is an
     // `ANab` (Acid Bomb) cast the port now prices, so the kit is a modelled cast beside the `A05Y`
     // armour aura it is a carrier for.
@@ -3261,7 +3266,15 @@ fn a_unit_whose_kit_is_one_aura_row_is_a_dummy_the_port_places() {
         Some(&vec![type_id("A05Y"), type_id("A05X")]),
         "the armour carrier and the acid cast it also carries"
     );
-    assert!(!map.dummy_auras.contains_key(&type_id("A0VM")), "a friendly buff aura");
+    let friendly = map.dummy_auras[&type_id("A0VM")];
+    assert_eq!(
+        (friendly.move_speed, friendly.attack_speed, friendly.radius),
+        (0.0, 0.25, 800.0),
+        "a friendly attack-speed aura: {friendly:?}"
+    );
+    // A **self-only** row stays out of the area table: `A1CU` is the carrier's own swing.
+    assert!(!map.dummy_auras.contains_key(&type_id("A1CU")), "A1CU reaches only its carrier");
+    assert!(map.self_auras.contains_key(&type_id("A1CU")), "A1CU is the self-aura row");
     assert!(!kits.contains_key(&type_id("h076")), "an `AHad` row on an armed `hrif` child is not a kit");
     // The two payload channels are disjoint: an `AOae` row carries the slow, an `AHad` row armour.
     let slow = map.dummy_auras[&type_id("A0SK")];
@@ -6284,6 +6297,46 @@ fn spell_cp52_pin_slice() {
         }
     }
     println!("SPELLCP52PIN from={from} to={to} measured={measured} clean={} order_ok={}", clean.len(), clean.windows(2).all(|w| SAMPLED_CLEAN.iter().position(|u| *u == w[0]) < SAMPLED_CLEAN.iter().position(|u| *u == w[1])));
+}
+
+/// FOUNDATION checkpoint 54 report: the 400-dispatch sample under the layer's own caps
+/// ([`LAYER_CAPS`], checkpoint 54), one line per handler, in the layer's own order.
+///
+/// The whole table does not fit one process on this machine, so the report is sliced with
+/// `CP54_FROM`/`CP54_TO` (handler indices) and the lines are collected across the slices:
+///
+/// ```text
+/// CP54_FROM=0 CP54_TO=40 CP54_N=100 cargo test -p or-ordr-core --lib spell_cp54_report -- --ignored --nocapture
+/// ```
+///
+/// `CP54H <unit> <ok> <dispatches> <rollbacks>` per handler, where `ok` is the clean count out of
+/// `4 * CP54_N` (two targets x the army's mana at its initial value and at its maximum).
+#[test]
+#[ignore]
+fn spell_cp54_report() {
+    let layer = layer_for_tests();
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let n: u32 = env_num("CP54_N", 100) as u32;
+    let (from, to) = (env_num("CP54_FROM", 0), env_num("CP54_TO", usize::MAX));
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        let at = index;
+        index += 1;
+        let (ok, rb, errors) = sample_handler(layer, &h.unit, n);
+        println!(
+            "CP54H {at} {} {ok}/{} rb={rb:?} errors={:?}",
+            h.unit,
+            n * 4,
+            errors.first()
+        );
+    }
+    println!("CP54SLICE from={from} to={to} n={n}");
 }
 
 /// FOUNDATION checkpoint 52: the layer's own handler order, printed as one line, so the pinned

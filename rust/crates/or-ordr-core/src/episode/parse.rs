@@ -663,7 +663,7 @@ pub(crate) fn spell_orbs(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::O
     out
 }
 
-/// FOUNDATION checkpoint 31: the `AOae` rows a script dummy may carry as an aura, by id.
+/// FOUNDATION checkpoint 31: the aura rows a script dummy may carry, by id.
 ///
 /// The map builds its aura carriers out of `AOae` rows: a `h0F5` dummy at a point, an `AOae` row
 /// written onto it, then a `UnitApplyTimedLife` (`:23556-:23558` `A0SK`, `:25216-:25218` `A0CH`,
@@ -671,77 +671,140 @@ pub(crate) fn spell_orbs(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::O
 /// `:7766-:7768` `A06N`, `:64055-:64058` and `:64069-:64072` `A0GL`, `:23485-:23487` `A141`). What
 /// such a row is, is `AOae` (Endurance Aura): `Oae1` movement speed, `Oae2` attack speed (the
 /// wurstlang object-editing ref this repository already cites for the pair) and `aare` its area.
-/// The map's carriers are all `Oae1`-negative rows targeting enemies (`atar` `air,enemies,ground`),
+/// Most of the map's carriers are `Oae1`-negative rows targeting enemies (`atar` `air,enemies,ground`),
 /// i.e. an area movement slow.
 ///
-/// Admission is therefore narrow, and what it refuses stays refused rather than approximated:
+/// Admission is the base's own payload, one number per row, and what it refuses stays refused rather
+/// than approximated:
 ///
-/// * the base must be `AOae`, `AHad` or (`FOUNDATION checkpoint 46`) `ACac` - the three bases whose
-///   payload is one number this port already reads elsewhere (`Oae1` the `spell_aura_move` slow,
-///   `Had1` the lane's armour sum, `Cac1` the `episode::data` damage fraction);
-/// * `Oae1` must be negative: a *buff* aura (`Oae2` positive, friends) would need the attack-speed
-///   term the lane model does not carry;
-/// * `Oae2` must be 0 (every admitted row writes it): its value is an attack-speed delta the port
-///   cannot apply;
+/// * the base must be `AOae`, `AHad`, `ACac` (checkpoints 31, 38, 46) or, from FOUNDATION checkpoint
+///   54, `AUau`/`AHab` - the five bases whose payload is a number this port already reads elsewhere
+///   (`Oae1` the `spell_aura_move` slow, `Oae2` the attack-speed term of the carrier's swing and the
+///   army's cadence, `Had1` the lane's armour sum, `Cac1` the `episode::data` damage fraction,
+///   `Uau2`/`Hab1` the life and mana regeneration of a pool the port keeps);
+/// * an `AOae` row is either an **enemy** movement slow (`Oae1` negative, `Oae2` 0, `atar` naming
+///   `enemies`) or a **friendly** attack-speed aura (`Oae1` 0, `Oae2` positive, `atar` naming
+///   `friend` or `self`). A row with both terms, or with a friendly *movement* term, needs a channel
+///   the port has not priced and keeps refusing;
 /// * `atar` must name `enemies` for the movement and armour bases (an enemy-side slow / armour cut).
-///   For `ACac` it must name `friend` or `self`: that row's `Cac1` is the **carrier's own side's**
-///   damage fraction, and a negative `Cac1` on `enemies` is a reduction of a side's damage the port
-///   computes nothing for (a lane row's own attack is no number here).
-/// * an `ACac` row must be single-level (no `Cac1@2`, no `Ear*` field) and write a `Cac1` at level 1
-///   that is non-zero: the port prices a dummy's row at the level `UnitAddAbility` gave it, and a
-///   multi-level row would need every level's number carried. The map's admitted rows are the
-///   `Cac1` 0.2-0.5 buffs (`A0QD` 0.2/825 is the one a handler writes, `:52711`); its flat-number
-///   rows (`A0NL` 10000-15000, `A0O6` 5000) are excluded by that shape and its enemy rows
-///   (`A0Q1`, `A13G`) by the target words.
+///   For `ACac`, `AUau` and `AHab` it must name `friend` or `self`: those rows are the **carrier's
+///   own side's**, and a negative `Cac1` on `enemies` is a reduction of a side's damage the port
+///   computes nothing for (a lane row's own attack is no number here), just as an enemy-side
+///   regeneration row is not a pool either side keeps here;
+/// * an `ACac`/`AUau`/`AHab` row must be single-level (no level-2 field) and write a non-zero number
+///   at level 1: the port prices a dummy's row at the level `UnitAddAbility` gave it, and a
+///   multi-level row would need every level's number carried. The map's admitted `Cac1` rows are the
+///   0.2-0.5 buffs (`A0QD` 0.2/825 is the one a handler writes, `:52711`); its flat-number rows
+///   (`A0NL` 10000-15000, `A0O6` 5000) are excluded by that shape and its enemy rows (`A0Q1`,
+///   `A13G`) by the target words;
+/// * an `AUau` row's movement term (`Uau1`, `ABILITY_RLF_MOVEMENT_SPEED_INCREASE_PERCENT_UAU1`) must
+///   be 0, and its `Uau2` (`ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT`) positive: the map's one
+///   admitted row is `A10K` (`Uau1` 0, `Uau2` 2.0, `aare` 800, `atar` `air,invulnerable,organic,self,
+///   ground,vulnerable,friend`). An `AHab` row's payload is `Hab1`
+///   (`ABILITY_RLF_MANA_REGENERATION_INCREASE`), positive on the map's one admitted row `A10M`
+///   (1.75). Both field names are the vendored 1.31 JASS hints (`scratch/cp31/common.lua`).
 ///
 /// The radius is `aare` at level 1, else the base row's `Area1` 900 (four of the map's carrier rows
 /// leave `aare` alone). The buff id is `abuf`, else the base `BOae`.
 ///
 /// FOUNDATION checkpoint 38: the same test admits an `AHad` row - `Had1` non-zero (the map's five
 /// rows are all negative: -10 to -20), `atar` naming `enemies`. The channels are disjoint by base,
-/// so an admitted row carries exactly one of the three numbers.
+/// so an admitted row carries exactly one of the payloads.
 pub(crate) fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::AuraSpec> {
-    use crate::spell::{type_id, ARMOR_AURA_BASE, AuraSpec, AURA_BASE, COMMAND_AURA_BASE};
+    use crate::spell::{
+        type_id, ARMOR_AURA_BASE, AuraSpec, AURA_BASE, COMMAND_AURA_BASE, LIFE_AURA_FIELD,
+        LIFE_AURA_MOVE_FIELD, LIFE_REGEN_AURA_BASE, MANA_AURA_FIELD, MANA_REGEN_AURA_BASE,
+    };
     const BASE_AREA: f32 = 900.0;
     const BASE_MOVE: f32 = 0.1;
     const BASE_BUFF: &str = "BOae";
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
-        if original != AURA_BASE && original != ARMOR_AURA_BASE && original != COMMAND_AURA_BASE {
-            continue;
-        }
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
         let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
-        let (move_speed, attack_speed, armor, damage) = if original == ARMOR_AURA_BASE {
-            // `Had1` is the row's whole payload; a row that writes none has no armour term to land
-            // and is refused instead of being admitted as a no-op aura.
-            let armor: f32 = num("Had1", 1, 0.0);
-            if armor == 0.0 {
-                continue;
+        // The row's payload, and whether the shape is the carrier's own side or its enemies'.
+        let (mut move_speed, mut attack_speed, mut armor, mut damage, mut life_regen, mut mana_regen, mut friendly) =
+            (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, false);
+        match original.as_str() {
+            ARMOR_AURA_BASE => {
+                // `Had1` is the row's whole payload; a row that writes none has no armour term to land
+                // and is refused instead of being admitted as a no-op aura.
+                armor = num("Had1", 1, 0.0);
+                if armor == 0.0 {
+                    continue;
+                }
             }
-            (0.0, 0.0, armor, 0.0)
-        } else if original == COMMAND_AURA_BASE {
-            // FOUNDATION checkpoint 46: `Cac1` is the row's whole payload on the carrier's own side.
-            // A multi-level row (`Cac1@2`, or the `Ear*` fields the map's levelled rows carry) would
-            // need every level's number, so it stays out rather than being priced at level 1.
-            if get("Cac1", 2).is_some() || fields.keys().any(|(f, _)| f.starts_with("Ear")) {
-                continue;
+            COMMAND_AURA_BASE => {
+                // FOUNDATION checkpoint 46: `Cac1` is the row's whole payload on the carrier's own side.
+                // A multi-level row (`Cac1@2`, or the `Ear*` fields the map's levelled rows carry) would
+                // need every level's number, so it stays out rather than being priced at level 1.
+                if get("Cac1", 2).is_some() || fields.keys().any(|(f, _)| f.starts_with("Ear")) {
+                    continue;
+                }
+                damage = num("Cac1", 1, 0.0);
+                if damage == 0.0 {
+                    continue;
+                }
+                friendly = true;
             }
-            let damage: f32 = num("Cac1", 1, 0.0);
-            if damage == 0.0 {
-                continue;
+            LIFE_REGEN_AURA_BASE => {
+                // FOUNDATION checkpoint 54: a friendly life-regeneration aura. A movement term would
+                // need a friendly movement channel the port has not priced, and a second level would
+                // need its own number (the single-level rule the `ACac` arm above records).
+                if num(LIFE_AURA_MOVE_FIELD, 1, 0.0) != 0.0 || get(LIFE_AURA_FIELD, 2).is_some() {
+                    continue;
+                }
+                life_regen = num(LIFE_AURA_FIELD, 1, 0.0);
+                if life_regen <= 0.0 {
+                    continue;
+                }
+                friendly = true;
             }
-            (0.0, 0.0, 0.0, damage)
+            MANA_REGEN_AURA_BASE => {
+                // FOUNDATION checkpoint 54: a friendly mana-regeneration aura, single-level.
+                if get(MANA_AURA_FIELD, 2).is_some() {
+                    continue;
+                }
+                mana_regen = num(MANA_AURA_FIELD, 1, 0.0);
+                if mana_regen <= 0.0 {
+                    continue;
+                }
+                friendly = true;
+            }
+            AURA_BASE => {
+                move_speed = num("Oae1", 1, BASE_MOVE);
+                attack_speed = num("Oae2", 1, 0.0);
+                if move_speed < 0.0 && attack_speed == 0.0 {
+                    // The enemy movement slow checkpoints 31-52 admitted.
+                } else if move_speed == 0.0 && attack_speed > 0.0 {
+                    // FOUNDATION checkpoint 54: a friendly attack-speed aura. A **self-only** row
+                    // (`atar` names `self` and no `friend`) is `spell_self_auras`' business - it
+                    // reaches nothing but the carrier and the carrier's own swing prices it - so it
+                    // stays out of this table rather than being emitted as an area as well.
+                    if !get("atar", 1).map(AbilValue::as_str).unwrap_or_default().contains("friend") {
+                        continue;
+                    }
+                    friendly = true;
+                } else {
+                    continue;
+                }
+            }
+            _ => continue,
+        }
+        // FOUNDATION checkpoint 54: an `AUau`/`AHab` row that writes no `atar` takes its base row's
+        // `targs1` (`air,ground,friend,self,vuln,invu` - the `AbilityData.slk` rows
+        // `engine-external:ability-data-rows` registers), the base-then-row reading the checkpoint-31
+        // `bsk*`/`Oae*` fallbacks already take. The map's `A10M` is exactly that row.
+        const REGEN_BASE_TARGETS: &str = "air,ground,friend,self,vuln,invu";
+        let own_targets = get("atar", 1).map(AbilValue::as_str).unwrap_or_default();
+        let targets = if own_targets.is_empty()
+            && (original == LIFE_REGEN_AURA_BASE || original == MANA_REGEN_AURA_BASE)
+        {
+            REGEN_BASE_TARGETS.to_owned()
         } else {
-            let move_speed = num("Oae1", 1, BASE_MOVE);
-            let attack_speed = num("Oae2", 1, 0.0);
-            if move_speed >= 0.0 || attack_speed != 0.0 {
-                continue;
-            }
-            (move_speed, attack_speed, 0.0, 0.0)
+            own_targets
         };
-        let targets = get("atar", 1).map(AbilValue::as_str).unwrap_or_default();
-        let sided = if original == COMMAND_AURA_BASE {
+        let sided = if friendly {
             targets.contains("friend") || targets.contains("self")
         } else {
             targets.contains("enemies")
@@ -756,7 +819,16 @@ pub(crate) fn spell_dummy_auras(abilities: &AbilTable) -> BTreeMap<i32, crate::s
             .unwrap_or_else(|| type_id(BASE_BUFF));
         out.insert(
             type_id(id),
-            AuraSpec { radius: num("aare", 1, BASE_AREA), move_speed, attack_speed, buff, armor, damage },
+            AuraSpec {
+                radius: num("aare", 1, BASE_AREA),
+                move_speed,
+                attack_speed,
+                buff,
+                armor,
+                damage,
+                life_regen,
+                mana_regen,
+            },
         );
     }
     out
@@ -1228,19 +1300,23 @@ pub(crate) fn data_multi(abilities: &AbilTable, ability: &str) -> Option<(i64, f
 /// abilities` over checkpoints 32-43; what they need is the other half of the model - the engine's
 /// attack loop for a body the script creates.
 ///
-/// A type is admitted only when **every** row it carries has a settled answer:
+/// A type is admitted only when **every** row it carries has a settled answer
+/// ([`armed_row`], which is also the one reader the checkpoint-54 census report walks):
 ///
 /// * `Aloc` (Locust: untargetable), `Avul` (Invulnerable) and `Amrf` (Crow Form) - markers, no
 ///   number (the reading `spell_inert` already takes);
+/// * FOUNDATION checkpoint 54: `AInv` - the stock Inventory marker, whose base row carries no
+///   per-level data at all ([`crate::spell::INVENTORY_ROW`]), and the port models no item state;
 /// * a stat-free `AId1` row, every level's `Idef` 0 - the `spell_noop_kits` class (art only);
 /// * an `AIsx` row with a readable `Isx1@1` - an attack-speed **fraction**, the same field the
 ///   lane's `attack_interval` already reads for `A0IW` (0.25) and `A0VI` (5.0); the dummy's
 ///   interval is `ua1c / (1 + Σ Isx1)`;
-/// * an `AHad`/`AOae` row the port already models as a dummy aura (`dummy_auras`, FOUNDATION
-///   checkpoints 31 and 38) - the carrier stands in it, and [`crate::spell::Effect::Aura`] is the
-///   one reader;
+/// * an `AHad`/`AOae`/`AUau`/`AHab` row the port already models as a dummy aura (`dummy_auras`,
+///   FOUNDATION checkpoints 31, 38, 46 and 54) - the carrier stands in it, and
+///   [`crate::spell::Effect::Aura`] is the one reader;
 /// * a row on an [`crate::spell::ORDER_ONLY_BASES`] base - inert until ordered, and every order
-///   naming one is refused (checkpoint 32's rule, so the creation changes no number);
+///   naming one is refused (checkpoint 32's rule, so the creation changes no number). Checkpoint 54
+///   adds `Arsg`, the map's 71-row **trait button** base;
 /// * FOUNDATION checkpoint 50: an `AHbh` **bash** row ([`crate::spell::BashSpec`]). The row's whole
 ///   payload rides on the carrier's own swing, which `EpisodeState::run_script_attackers` already
 ///   charges and rolls (`engine-external:bash`), so the swing's numbers are exactly the weapon's
@@ -1251,12 +1327,16 @@ pub(crate) fn data_multi(abilities: &AbilTable, ability: &str) -> Option<(i64, f
 ///   row ([`crate::spell::AUTO_ACQUIRE_FIELD`] and the two morph/block booleans). The port models no
 ///   visibility state and no body of the map targets a script dummy, so the row's own numbers are
 ///   all it is; the one field the engine acts on here is `Gho1`, whether the body picks targets on
-///   its own, which becomes [`crate::spell::ArmedDummy::auto_acquire`].
+///   its own, which becomes [`crate::spell::ArmedDummy::auto_acquire`];
+/// * FOUNDATION checkpoint 54: a row in the metamorphosis table (`AEme`, `MapData::morphs`). The
+///   cast is one the port models (checkpoint 27) and refuses on a non-hero body
+///   (`WorldHost::metamorphosis`), which is what every one of these types is; the map's `A14L` pairs
+///   `h067` with `h0AF` and no site orders it on them, so placing the body changes no number.
 ///
-/// Anything else (an `Aimp` impale, an `Asds` self-destruct, an `Apxf` phoenix fire, or a base the
-/// map's `war3map.w3a` does not define) is a payload the port cannot state, so the type keeps
-/// refusing: placing it would drop a damage term, which is the one thing a body admission must
-/// never do.
+/// Anything else (an `Aimp` impale the table does not price, an `Asds` self-destruct, an `Apxf`
+/// phoenix fire, or a base the map's `war3map.w3a` does not define) is a payload the port cannot
+/// state, so the type keeps refusing: placing it would drop a damage term, which is the one thing a
+/// body admission must never do.
 ///
 /// The weapon is resolved through the type's `w3u` parent chain ([`crate::unit::WeaponPolicy::ParentChain`],
 /// the reading the lane bodies take since checkpoint 43), so an absent `ua1b`/`ua1c`/`ua1r` is the
@@ -1269,10 +1349,11 @@ pub(crate) fn spell_armed_dummies(
     self_auras: &BTreeMap<i32, Vec<f32>>,
     bashes: &BTreeMap<i32, crate::spell::BashSpec>,
     orbs: &BTreeMap<i32, crate::spell::OrbSpec>,
+    morphs: &BTreeMap<i32, crate::spell::MorphSpec>,
     weapon_of: &mut dyn FnMut(&str) -> Option<(i64, i64, i64, f64, f64)>,
     acquire_of: &dyn Fn(&str) -> Option<f32>,
 ) -> BTreeMap<i32, crate::spell::ArmedDummy> {
-    use crate::spell::{type_id, AUTO_ACQUIRE_FIELD, GHOST_BASE, PERMANENT_INVIS_BASE, ORDER_ONLY_BASES};
+    use crate::spell::type_id;
     let mut out = BTreeMap::new();
     for (raw, fields) in units {
         let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
@@ -1290,73 +1371,30 @@ pub(crate) fn spell_armed_dummies(
         let mut auto_acquire = true;
         let mut ok = true;
         for ability in uabi.split(',').map(str::trim) {
-            match ability {
-                "" | "Aloc" | "Avul" | "Amrf" => {}
-                a if auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
-                // FOUNDATION checkpoint 52: a self-only attack-speed aura row (the `A1CU` shape)
-                // rides on the carrier's own swing interval and on nothing else.
-                a if self_auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
-                // FOUNDATION checkpoint 50: an `AIcb` orb row rides on the carrier's swing - its
-                // `Idic` bonus damage and the `Iarp` armour penalty it leaves on an **ordered**
-                // swing. Two orb rows on one body would need two independent effects, so a type
-                // carrying more than one keeps refusing.
-                a if orbs.contains_key(&type_id(a)) => {
-                    if kit.iter().any(|id| orbs.contains_key(id)) {
-                        ok = false;
-                    }
-                    kit.push(type_id(a));
-                }
-                // FOUNDATION checkpoint 50: a bash row rides on the carrier's swing.
-                // FOUNDATION checkpoint 52: a carrier may hold **more than one** bash row - the
-                // port's channel carries the list and rolls each row independently, so the type is
-                // placed with every row it has (`h0BH`'s `A13R` + `A13P`, `h0BI`'s `A13Q` + `A13O`,
-                // `h07I`'s `A0RM` + `A0RQ`). The cap set decides whether the order is answered
-                // ([`crate::spell::Caps::multi_bash`]); the table states what the type carries.
-                a if bashes.contains_key(&type_id(a)) => kit.push(type_id(a)),
-                // FOUNDATION checkpoint 50: the two visibility bases, and the `Gho1` boolean that
-                // decides whether the engine picks targets for the body. `Agho` is the stock code
-                // itself (no `war3map.w3a` row of this map defines it), so the rawcode is matched
-                // as well as the base.
-                a if a == GHOST_BASE
-                    || a == PERMANENT_INVIS_BASE
-                    || abilities.get(a).is_some_and(|(base, _)| base == GHOST_BASE || base == PERMANENT_INVIS_BASE) =>
-                {
-                    // The row's own level-1 `Gho1` when it writes one, else the base row's (both
-                    // stock bases carry 1 - CASC `AbilityData.slk` `DataA1` for `Agho`/`Apiv`).
-                    let row = abilities.get(a).map(|(_, levels)| levels);
-                    let own = row.and_then(|levels| levels.get(&(AUTO_ACQUIRE_FIELD.to_owned(), 1)));
-                    let on = match own {
-                        Some(AbilValue::Int(v)) => *v != 0,
-                        Some(AbilValue::Real(v)) => *v != 0.0,
-                        Some(_) => {
-                            ok = false;
-                            continue;
-                        }
-                        None => true,
-                    };
+            if ability.is_empty() {
+                continue;
+            }
+            match armed_row(ability, abilities, auras, self_auras, bashes, orbs, morphs) {
+                Ok(ArmedRow::Nothing) => {}
+                Ok(ArmedRow::AutoAcquire(on)) => {
                     if !on {
                         auto_acquire = false;
                     }
-                    kit.push(type_id(a));
+                    kit.push(type_id(ability));
                 }
-                a => match abilities.get(a) {
-                    Some((base, levels)) if base == "AId1"
-                        && levels.iter().all(|((field, _), value)| field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0))) =>
-                    {
-                        kit.push(type_id(a));
+                Ok(ArmedRow::AttackSpeed(bonus)) => {
+                    attack_speed += bonus;
+                    kit.push(type_id(ability));
+                }
+                Ok(ArmedRow::Modelled) => {
+                    // Two orb rows on one body would need two independent effects, so a type
+                    // carrying more than one keeps refusing (checkpoint 50).
+                    if orbs.contains_key(&type_id(ability)) && kit.iter().any(|id| orbs.contains_key(id)) {
+                        ok = false;
                     }
-                    Some((base, _)) if base == "AIsx" => match abil_value(abilities, a, "Isx1", 1).and_then(AbilValue::as_f64) {
-                        Some(bonus) => {
-                            attack_speed += bonus;
-                            kit.push(type_id(a));
-                        }
-                        None => ok = false,
-                    },
-                    Some((base, _)) if ORDER_ONLY_BASES.iter().any(|pair| pair.0 == base.as_str()) => {
-                        kit.push(type_id(a));
-                    }
-                    _ => ok = false,
-                },
+                    kit.push(type_id(ability));
+                }
+                Err(_) => ok = false,
             }
         }
         if ok {
@@ -1377,4 +1415,84 @@ pub(crate) fn spell_armed_dummies(
         }
     }
     out
+}
+
+/// What one `uabi` row of a script-created body contributes to [`spell_armed_dummies`]'s kit.
+///
+/// The verdict is the function's whole point: a row that is not one of these answers `Err` with the
+/// row and its base, so the checkpoint-54 census (`episode::tests::script_armed_cp54_report`) can
+/// name the exact row that keeps a type out instead of only the type.
+pub(crate) enum ArmedRow {
+    /// A row with no number at all: `Aloc`/`Avul`/`Amrf`, the stock Inventory marker, a stat-free
+    /// `AId1` row, or the engine's own Channel.
+    Nothing,
+    /// A visibility row, with the `Gho1` boolean the engine's own acquisition reads.
+    AutoAcquire(bool),
+    /// An `AIsx` row's `Isx1` attack-speed fraction.
+    AttackSpeed(f64),
+    /// A row the port models beside the swing: an aura, a bash, an orb or a metamorphosis pair.
+    Modelled,
+}
+
+/// [`ArmedRow`] for one `uabi` row, or the reason it is not settled.
+pub(crate) fn armed_row(
+    ability: &str,
+    abilities: &AbilTable,
+    auras: &BTreeMap<i32, crate::spell::AuraSpec>,
+    self_auras: &BTreeMap<i32, Vec<f32>>,
+    bashes: &BTreeMap<i32, crate::spell::BashSpec>,
+    orbs: &BTreeMap<i32, crate::spell::OrbSpec>,
+    morphs: &BTreeMap<i32, crate::spell::MorphSpec>,
+) -> Result<ArmedRow, String> {
+    use crate::spell::{
+        type_id, AUTO_ACQUIRE_FIELD, GHOST_BASE, INVENTORY_ROW, ORDER_ONLY_BASES,
+        PERMANENT_INVIS_BASE,
+    };
+    let id = type_id(ability);
+    let base = abilities.get(ability).map(|(base, _)| base.clone());
+    match ability {
+        "" | "Aloc" | "Avul" | "Amrf" => return Ok(ArmedRow::Nothing),
+        // FOUNDATION checkpoint 54: the stock Inventory marker. `AInv` is not a `war3map.w3a` row
+        // (no row of this map defines it), so it is matched by rawcode like `Agho` below.
+        a if a == INVENTORY_ROW => return Ok(ArmedRow::Nothing),
+        _ => {}
+    }
+    if auras.contains_key(&id) || self_auras.contains_key(&id) || bashes.contains_key(&id) || orbs.contains_key(&id) || morphs.contains_key(&id) {
+        return Ok(ArmedRow::Modelled);
+    }
+    // FOUNDATION checkpoint 50: the two visibility bases. `Agho` is the stock code itself, so the
+    // rawcode is matched as well as the base; the row's own level-1 `Gho1` decides whether the
+    // engine picks targets for the body (else the base row's 1).
+    if ability == GHOST_BASE
+        || ability == PERMANENT_INVIS_BASE
+        || base.as_deref().is_some_and(|base| base == GHOST_BASE || base == PERMANENT_INVIS_BASE)
+    {
+        let own = abilities
+            .get(ability)
+            .and_then(|(_, levels)| levels.get(&(AUTO_ACQUIRE_FIELD.to_owned(), 1)));
+        let on = match own {
+            Some(AbilValue::Int(v)) => *v != 0,
+            Some(AbilValue::Real(v)) => *v != 0.0,
+            Some(_) => return Err(format!("{ability} Gho1 is not a boolean")),
+            None => true,
+        };
+        return Ok(ArmedRow::AutoAcquire(on));
+    }
+    match (&base, abilities.get(ability)) {
+        (Some(base), Some((_, levels)))
+            if base == "AId1"
+                && levels.iter().all(|((field, _), value)| {
+                    field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0))
+                }) =>
+        {
+            Ok(ArmedRow::Nothing)
+        }
+        (Some(base), _) if base == "AIsx" => match abil_value(abilities, ability, "Isx1", 1).and_then(AbilValue::as_f64) {
+            Some(bonus) => Ok(ArmedRow::AttackSpeed(bonus)),
+            None => Err(format!("{ability} ({base}) has no readable Isx1")),
+        },
+        (Some(base), _) if ORDER_ONLY_BASES.iter().any(|pair| pair.0 == base.as_str()) => Ok(ArmedRow::Modelled),
+        (Some(base), _) => Err(format!("{ability} ({base}) is not priced")),
+        (None, _) => Err(format!("{ability} (no w3a row) is not priced")),
+    }
 }

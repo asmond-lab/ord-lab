@@ -1533,8 +1533,13 @@ impl EpisodeState {
     }
 
     /// Current (life, max life) of army unit `uid` at game time `now`.
-    pub fn spell_life_now(&self, map: &MapData, uid: u32, raw: &str, now: f64) -> Option<(f32, f32)> {
+    ///
+    /// FOUNDATION checkpoint 54: a **friendly** life-regeneration aura covering the body scales its
+    /// own rate by `1 + Uau2` ([`Self::spell_aura_life_regen`]); the map's carriers are
+    /// `Uau2` 2.0, i.e. three times a body's own `uhpr` while it stands in the aura.
+    pub fn spell_life_now(&self, map: &MapData, uid: u32, raw: &str, x: f64, y: f64, now: f64) -> Option<(f32, f32)> {
         let (max, regen) = map.spell_life(raw)?;
+        let regen = regen * (1.0 + self.spell_aura_life_regen(x, y, now));
         let (life, at) = *self.spell_life.get(&uid)?;
         Some(((life + regen * (now - at).max(0.0)).min(max) as f32, max as f32))
     }
@@ -1837,6 +1842,55 @@ impl EpisodeState {
             .sum()
     }
 
+    /// FOUNDATION checkpoint 54: the attack-speed fraction of every **friendly** aura covering
+    /// `(x, y)` at `now` - an `AOae` row whose `Oae1` is 0 and whose `Oae2` is positive on an `atar`
+    /// naming `friend`/`self` (the map's `A0J8` 0.45 inside 825, `A10J` 0.3 inside 800 and `A0D1`
+    /// 0.15 inside 1,250). Read where the port prices a body on the carrier's own side: an army
+    /// body's attack cadence (`attack_interval`'s `aura_as`) and the carrier's own swing
+    /// (`WorldHost::attack`, from the rows the type carries). A lane row's own attack is no number
+    /// the port computes, and an enemy-side shape is not admitted.
+    pub fn spell_aura_attack_speed(&self, x: f64, y: f64, now: f64) -> f64 {
+        if self.spell_auras.is_empty() {
+            return 0.0;
+        }
+        self.spell_auras
+            .values()
+            .filter(|a| a.covers(x, y, now))
+            .map(|a| a.attack_speed)
+            .sum()
+    }
+
+    /// FOUNDATION checkpoint 54: the **life-regeneration increase fraction** of every friendly
+    /// `AUau` aura covering `(x, y)` at `now` (`Uau2`, `ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT`).
+    /// A body's own rate is multiplied by `1 + this`, so a carrier of the map's `A10K`
+    /// (`Uau2` 2.0) triples the `uhpr` rate of the bodies it covers. The pool reads
+    /// ([`Self::spell_life_now`] and the script-body presentation in `spell_bridge`) apply it; a
+    /// lane row's pool is its own row's and no number this port keeps.
+    pub fn spell_aura_life_regen(&self, x: f64, y: f64, now: f64) -> f64 {
+        if self.spell_auras.is_empty() {
+            return 0.0;
+        }
+        self.spell_auras
+            .values()
+            .filter(|a| a.covers(x, y, now))
+            .map(|a| a.life_regen)
+            .sum()
+    }
+
+    /// FOUNDATION checkpoint 54: the **mana per second** of every friendly `AHab` aura covering
+    /// `(x, y)` at `now` (`Hab1`, `ABILITY_RLF_MANA_REGENERATION_INCREASE`), added to the body's own
+    /// `umpr`. Distinct carriers add, the same way the delta readers above do.
+    pub fn spell_aura_mana_regen(&self, x: f64, y: f64, now: f64) -> f64 {
+        if self.spell_auras.is_empty() {
+            return 0.0;
+        }
+        self.spell_auras
+            .values()
+            .filter(|a| a.covers(x, y, now))
+            .map(|a| a.mana_regen)
+            .sum()
+    }
+
     /// The attack speed bonus of army unit `uid`'s active `Ablo` buffs at `now` (distinct buff
     /// ids add; one id holds one cast).
     pub fn spell_attack_speed(&self, uid: u32, now: f64) -> f64 {
@@ -1850,12 +1904,17 @@ impl EpisodeState {
     }
 
     /// Current (mana, max mana) of army unit `uid` at game time `now`. `int` is a hero's current
-    /// INT: the engine regenerates `umpr + INT * IntRegenBonus` per second (Warsmash `CUnit`
+    /// INT: the engine regenerates `umpr + IntRegenBonus * INT` per second (Warsmash `CUnit`
     /// :1063, `CAbilityHero` :406; FOUNDATION checkpoint 18). Engine-approx residual: an INT change
     /// since the pool's last write is applied to the whole interval.
-    pub fn spell_mana_now(&self, map: &MapData, uid: u32, raw: &str, now: f64, int: Option<i64>) -> Option<(f32, f32)> {
+    ///
+    /// FOUNDATION checkpoint 54: a **friendly** mana-regeneration aura covering the body adds its
+    /// `Hab1` per second ([`Self::spell_aura_mana_regen`]); the map's carrier is `Hab1` 1.75.
+    pub fn spell_mana_now(&self, map: &MapData, uid: u32, raw: &str, x: f64, y: f64, now: f64, int: Option<i64>) -> Option<(f32, f32)> {
         let (_, max, regen) = map.spell_mana(raw)?;
-        let regen = regen + int.map_or(0.0, |int| int as f64 * map.misc.int_regen_bonus());
+        let regen = regen
+            + int.map_or(0.0, |int| int as f64 * map.misc.int_regen_bonus())
+            + self.spell_aura_mana_regen(x, y, now);
         let (mana, at) = *self.spell_mana.get(&uid)?;
         Some(((mana + regen * (now - at).max(0.0)).min(max) as f32, max as f32))
     }

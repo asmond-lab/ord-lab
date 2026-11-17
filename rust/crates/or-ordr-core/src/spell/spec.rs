@@ -418,6 +418,48 @@ pub const BERSERK_ORDER: &str = "berserk";
 /// row whose comments read `Chieftain - Endurance Aura`). FOUNDATION checkpoint 31.
 pub const AURA_BASE: &str = "AOae";
 
+/// FOUNDATION checkpoint 54: the `war3map.w3a` base of the friendly **life-regeneration** aura a
+/// script dummy carries - `AUau`, the CASC `AbilityData.slk` comment "Death Knight - Unholy Aura"
+/// (`scratch/cp31/AbilityData.slk`, the sheet `engine-external:ability-data-rows` registers; its
+/// `targs1` is `air,ground,friend,self,vuln,invu`).
+///
+/// Its payload is the pair `Uau1`/`Uau2`, named verbatim by the vendored 1.31 JASS hints
+/// (`ABILITY_RLF_MOVEMENT_SPEED_INCREASE_PERCENT_UAU1` = `Uau1`,
+/// `ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT` = `Uau2`, `scratch/cp31/common.lua`), so the
+/// row's life term is an **increase percent** of the body's own regeneration rate - the rate the
+/// port already holds per type (`MapData::spell_life`'s `uhpr` through the parent chain). The map's
+/// `A10K` (`h08M`) writes `Uau1` 0 and `Uau2` 2.0; `docs/engine-external-evidence.md`
+/// `engine-external:regen-auras` is the decision record.
+pub const LIFE_REGEN_AURA_BASE: &str = "AUau";
+
+/// FOUNDATION checkpoint 54: `Uau1` - the movement-speed increase percent of an
+/// [`LIFE_REGEN_AURA_BASE`] row. 0 on every row this map admits, so no friendly movement aura.
+pub const LIFE_AURA_MOVE_FIELD: &str = "Uau1";
+
+/// FOUNDATION checkpoint 54: `Uau2` (`ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT`) - the life
+/// regeneration increase percent of a [`LIFE_REGEN_AURA_BASE`] row, as a fraction (`2.0` = +200 %).
+pub const LIFE_AURA_FIELD: &str = "Uau2";
+
+/// FOUNDATION checkpoint 54: the `war3map.w3a` base of the friendly **mana-regeneration** aura a
+/// script dummy carries - ``AHab``, the CASC `AbilityData.slk` comment "Arch Mage - Brilliance
+/// Aura" (`targs1` `air,ground,friend,self,vuln,invu`). Its payload is `Hab1`,
+/// `ABILITY_RLF_MANA_REGENERATION_INCREASE` in the vendored JASS hints - a **flat** mana per second
+/// added to the bodies the aura covers. The map's `A10M` (`h08M`) writes `Hab1` 1.75.
+pub const MANA_REGEN_AURA_BASE: &str = "AHab";
+
+/// FOUNDATION checkpoint 54: `Hab1` (`ABILITY_RLF_MANA_REGENERATION_INCREASE`) - the mana per second
+/// a [`MANA_REGEN_AURA_BASE`] row adds to its carrier and the bodies it covers.
+pub const MANA_AURA_FIELD: &str = "Hab1";
+
+/// FOUNDATION checkpoint 54: `AInv` - the stock "Inventory" ability (`AbilityData.slk` comment
+/// "Inventory", with no per-level data column at all), which grants a unit the item-carrying slots
+/// the object editor calls its inventory. The port models no item and no inventory state (no
+/// `UnitAddItem` of this map's handlers reaches a script dummy; checkpoint 34's item-charge store is
+/// the map's counters, not an item), so a body carrying the row carries no number with it. The map's
+/// `h067`/`h0AF` carry it beside `Avul`. `docs/engine-external-evidence.md`
+/// `engine-external:inventory-row`.
+pub const INVENTORY_ROW: &str = "AInv";
+
 /// FOUNDATION checkpoint 46: the `war3map.w3a` base of the **third** kind of dummy aura - `ACac`,
 /// the CASC `AbilityData.slk` comment "Command Aura". Its payload is `Cac1` at the row's own level,
 /// the fraction of damage dealt its allies gain inside `aare` (`episode::data`'s `DataAura` reads
@@ -601,13 +643,20 @@ pub struct BerserkSpec {
 /// FOUNDATION checkpoint 46 adds the [`COMMAND_AURA_BASE`] rows: `Cac1` is a **damage-dealt
 /// fraction** the aura's allies receive (`episode::data` reads the same field for the One Piece
 /// grants), so an admitted row's payload is [`AuraSpec::damage`] and the other three are 0.
+///
+/// FOUNDATION checkpoint 54 adds two more shapes: an `AOae` row whose `Oae1` is 0 and whose `Oae2`
+/// is positive with a `friend`/`self` `atar` (a **friendly attack-speed** aura, [`Self::attack_speed`]
+/// non-zero), and the [`LIFE_REGEN_AURA_BASE`]/[`MANA_REGEN_AURA_BASE`] rows, whose payload is
+/// [`Self::life_regen`] and [`Self::mana_regen`] and whose other deltas are 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AuraSpec {
     /// `aare`, else the base row's `Area1` 900.
     pub radius: f32,
-    /// `Oae1` - negative for every admitted row (a movement slow).
+    /// `Oae1` - negative for every enemy-slow row (a movement slow); 0 on a friendly attack-speed
+    /// row and on the two regeneration bases.
     pub move_speed: f32,
-    /// `Oae2` - attack-speed delta, 0 for every admitted row.
+    /// `Oae2` - the attack-speed fraction a friendly row grants its carrier's side (the map's
+    /// `A0J8` 0.45, `A10J` 0.3, `A0D1` 0.15); 0 on an enemy slow and on the regeneration bases.
     pub attack_speed: f32,
     /// `abuf`.
     pub buff: i32,
@@ -619,6 +668,13 @@ pub struct AuraSpec {
     /// `AOae`/`AHad` row. It is the same channel [`crate::spell::BuffKind::Damage`] carries for a
     /// `Acht`/`Aroa` howl, read where the port computes an army body's own attack.
     pub damage: f32,
+    /// FOUNDATION checkpoint 54: `Uau2` of a [`LIFE_REGEN_AURA_BASE`] row - the fraction by which
+    /// the covered body's own regeneration rate is increased (`2.0` = three times the base rate).
+    /// 0 on every other base.
+    pub life_regen: f32,
+    /// FOUNDATION checkpoint 54: `Hab1` of a [`MANA_REGEN_AURA_BASE`] row - the mana per second the
+    /// covered body gains. 0 on every other base.
+    pub mana_regen: f32,
 }
 
 /// FOUNDATION checkpoint 44: a script dummy type whose payload is its **own auto-attack**
@@ -683,6 +739,14 @@ pub struct AuraSource {
     /// for the two other bases. It is read where the port computes an attack on the carrier's own
     /// side (an army body's, or a script dummy's swing).
     pub damage: f64,
+    /// FOUNDATION checkpoint 54: the `Uau2` life-regeneration increase percent of an
+    /// [`LIFE_REGEN_AURA_BASE`] row, as a fraction of the covered body's own regeneration rate
+    /// ([`crate::spell::AuraSpec::life_regen`]). 0 for every other base, and the reader multiplies
+    /// the body's own `uhpr` rate by `1 + it`.
+    pub life_regen: f64,
+    /// FOUNDATION checkpoint 54: the `Hab1` mana per second of a [`MANA_REGEN_AURA_BASE`] row, added
+    /// to the covered body's own `umpr` rate. 0 for every other base.
+    pub mana_regen: f64,
     pub until: f64,
 }
 

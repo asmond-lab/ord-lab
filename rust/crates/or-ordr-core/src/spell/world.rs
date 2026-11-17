@@ -308,7 +308,14 @@ pub struct WorldUnit {
 /// `H096`/`H0BN`/`h02V`/`h03C`/`h04J` (the `Aprg` purge) and `H08B`/`H08V` (the zero-damage
 /// blizzard beside a stat-free `AId1` row) are the twelve. Nothing dropped (whole-table scan at
 /// n=25: `clean_prev=248 clean_now=259 dropped=[]`; the 272 x 400 pin sliced over every index). The
-/// 13 that remain are §14.3's table.
+/// 13 that remain are §14.3's table. FOUNDATION checkpoint 54 re-measured under `Caps::CP54` and found
+/// the sample **unchanged at 259, in the same order**: its seven answers are map-data (a trait
+/// button, the engine's Channel, a metamorphosis pair, the Inventory marker, a friendly
+/// attack-speed aura and the two regeneration auras), and they place 64 more armed types (86 -> 150)
+/// - but no handler of the 272 creates one of them, so no dispatch in this sample takes a new path.
+/// The measurement was still taken: 272 handlers x 400 dispatches, sliced, `not clean` = the same 13
+/// (`H08U` 384, `H099` 384, `H0AM` 200, `H0C1` 384, `H0C9` 384, `h00Q` 360, `h01P` 360, `h024` 348,
+/// `h03G` 0, `h040` 394, `h04P` 0, `h06H` 200, `h08R` 200).
 pub const SAMPLED_CLEAN: [&str; 259] = [
     "H05N", "H08B", "H08E", "H08J", "H08V", "H08W", "H08X", "H08Y", "H08Z", "H090", "H091",
     "H092", "H093", "H094", "H095", "H096", "H097", "H098", "H09A", "H09B", "H09C", "H09D",

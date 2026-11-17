@@ -1382,6 +1382,13 @@ impl RoundCombat {
                             aura_as += extent.attack_speed;
                         }
                     }
+                    // FOUNDATION checkpoint 54: a **friendly** attack-speed aura a script dummy
+                    // carries, measured from the carrier's own point the way the `Cac1` term above
+                    // is - an `AOae` row with `Oae1` 0 and a positive `Oae2` (`A0J8` 0.45, `A10J`
+                    // 0.3, `A0D1` 0.15). The engine applies an aura to whichever bodies its `atar`
+                    // allows, so the term is the army body's own coverage test.
+                    let home = state.army.units[army_index].position;
+                    aura_as += state.spell_aura_attack_speed(home.0, home.1, self.round_game_t0 + t);
                 }
                 let spell_as = state.spell_attack_speed(state.army.units[army_index].uid, self.round_game_t0 + t);
                 let ready = attack_interval(

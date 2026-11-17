@@ -1481,7 +1481,7 @@ fn a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode() {
         &mut state,
         vec![Effect::Aura {
             unit: 7,
-            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, armor: 0.0, damage: 0.0, until: 12.0 },
+            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, armor: 0.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, until: 12.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -1517,7 +1517,7 @@ fn an_armor_aura_row_lowers_the_armour_of_the_bodies_inside_it() {
         &mut state,
         vec![Effect::Aura {
             unit: 9,
-            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, until: 12.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, until: 12.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -1580,7 +1580,7 @@ fn one_armour_sum_is_what_the_spell_hit_and_the_armour_getter_share() {
         &mut state,
         vec![Effect::Aura {
             unit: 9,
-            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, until: 20.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, until: 20.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -2245,7 +2245,7 @@ fn a_script_dummy_swings_on_the_lane_at_its_weapon_interval() {
     // The second swing is one interval later, not on the next tick.
     combat.tick(&mut state);
     assert!((state.line[0].hp - after_one).abs() < 1e-9, "the interval has not elapsed");
-    for _ in 0..40 {
+    for _ in 0..400 {
         combat.tick(&mut state);
     }
     let dealt = hp - state.line[0].hp;
@@ -2288,7 +2288,7 @@ fn an_acid_dot_charges_one_tick_per_interval_on_the_lane() {
     // The first tick is one interval after the cast, so the very first tick deals nothing.
     combat.tick(&mut state);
     assert!((state.line[0].hp - hp).abs() < 1e-9, "no tick before the first interval");
-    for _ in 0..40 {
+    for _ in 0..400 {
         combat.tick(&mut state);
     }
     let dealt = hp - state.line[0].hp;
@@ -2313,7 +2313,7 @@ fn a_command_aura_raises_the_damage_dealt_inside_it() {
         &mut state,
         vec![Effect::Aura {
             unit: 11,
-            source: AuraSource { x: p.0, y: p.1, radius: 825.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: 0.2, until: 15.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 825.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: 0.2, life_regen: 0.0, mana_regen: 0.0, until: 15.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -2328,7 +2328,7 @@ fn a_command_aura_raises_the_damage_dealt_inside_it() {
         &mut state,
         vec![Effect::Aura {
             unit: 12,
-            source: AuraSource { x: p.0, y: p.1, radius: 200.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: -0.05, until: 15.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 200.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: -0.05, life_regen: 0.0, mana_regen: 0.0, until: 15.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -2554,7 +2554,7 @@ fn a_phoenix_fire_carrier_fires_a_volley_per_cooldown_at_the_rows_around_it() {
     let mut combat = RoundCombat::new(&mut state);
     combat.tick(&mut state);
     assert!((state.line[0].hp - hp).abs() < 1e-9, "no volley before the first interval");
-    for _ in 0..40 {
+    for _ in 0..400 {
         combat.tick(&mut state);
     }
     let dealt = hp - state.line[0].hp;
@@ -3027,6 +3027,239 @@ fn a_script_dummies_own_mana_is_the_counter_its_handler_advances() {
     }
     let second = state.spell_mana.get(&present).map(|(v, _)| *v).expect("still tracked");
     assert!(second > first, "the counter advanced: {first} -> {second}");
+}
+
+/// FOUNDATION checkpoint 54: `h049`'s swing reaches the map's five `A04M` stacks.
+///
+/// `cHo` (:37738-:37854) reads the **attacker's** mana as its charge counter: `if
+/// GetUnitState(WHo,UNIT_STATE_MANA)==115.` it resets the counter, creates its effect bodies, orders
+/// the `dreadlordinferno` and then calls `hft(CHo,800.,kHo,Condition(HV),BV)`, whose body `KHo`
+/// (:18111-:18117) is `aVo(...,1250000,NORMAL/UNIVERSAL)`, `aVo(...,2750000,CHAOS/NORMAL)` and
+/// `LEt(GetEnumUnit(),5)` - five `A04M` levels on **every enemy inside 800 of the body it struck**.
+///
+/// The type could not be placed before this checkpoint (`A11O` is an `Arsg` trait button), so the
+/// channel never formed. With the row settled as an order-only active, the body swings, `cHo` runs
+/// on its own mana counter and the stacks land on the lane rows the port presents.
+#[test]
+fn a_swinging_h049_body_lands_the_map_five_a04m_stacks_on_the_lane() {
+    use crate::spell::{lane_key, type_id, A04M, Body};
+    let map = MapData::global().expect("map");
+    assert!(map.armed.get(&type_id("h049")).is_some(), "h049's `A11O` is settled");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 0.0);
+    lane_at(&mut state, 600.0);
+    let armed = map.armed.get(&type_id("h049")).expect("armed").clone();
+    let (x, y) = crate::episode::pos_at(0.0);
+    let t0 = state.game_time;
+    // The counter `cHo` tests: the row's `umpi` is 0 and the machine charges it one per swing.
+    let present = crate::episode::script_body(0);
+    state.spell_mana.insert(present, (115.0, t0));
+    state.script_attackers.push(ScriptAttacker {
+        unit: 0,
+        type_id: type_id("h049"),
+        x,
+        y,
+        target: Body::Lane(0),
+        target_sid: 0,
+        next: t0,
+        until: t0 + 3.0,
+        interval: armed.interval(),
+        range: armed.range,
+        dmg: armed.dmg,
+        dice: armed.dice,
+        sides: armed.sides,
+        bashes: Vec::new(),
+        orb: None,
+        ordered: true,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    assert!(state.spell_dispatches > 0, "the body's own handler ran");
+    assert!(state.spell_rollbacks.is_empty(), "no rollback: {:?}", state.spell_rollbacks);
+    assert_eq!(state.spell_mana.get(&present).map(|(v, _)| *v), Some(0.0), "the counter reset");
+    for index in 0..2 {
+        let key = lane_key(index, state.line[index].sid);
+        let stack = state
+            .spell_ability_levels
+            .get(&key)
+            .and_then(|levels| levels.get(&A04M))
+            .copied();
+        assert_eq!(
+            stack,
+            Some(6),
+            "row {index} took the map's five `A04M` levels on its own level 1: {stack:?}"
+        );
+    }
+}
+
+/// FOUNDATION checkpoint 54: `h08M`'s swing reaches the map's `A04R` stack.
+///
+/// `sct` (:69863-:69890) keeps two counters in the attacker's own pools: at `UNIT_STATE_LIFE == 45.`
+/// (the row's whole life, `uhpm` 45) it resets the body to 1 life and `TriggerExecute(g)`, a
+/// multi-stage attack machine. Its `A04R` branch is the third line, `if Mto(1,16)==1 then
+/// TriggerExecute(Z) endif`: the `Z` trigger's action is `Lct` (:19447), which stores the pair,
+/// schedules a 0.4 s stage (`NdF(as,.4)`) and then walks `hft(Pct,600.,...)` with `xT`=`GsF`
+/// (:14244) - `aVo(...,300000,NORMAL/UNIVERSAL)` and `oUt(GetEnumUnit(),1)`, one `A04R` level on
+/// every enemy inside 600 of the body it struck.
+///
+/// The type carries `A10K`/`A10J`/`A10M`/`A10O` beside its weapon; this checkpoint prices the four
+/// (a friendly life- and mana-regeneration aura, a friendly attack-speed aura and the engine's own
+/// Channel), so the body is placed and its handler runs on its own pools.
+#[test]
+fn a_swinging_h08m_body_lands_the_map_a04r_stack_on_the_lane() {
+    use crate::spell::{lane_key, type_id, A04R, Body};
+    let map = MapData::global().expect("map");
+    assert!(map.armed.get(&type_id("h08M")).is_some(), "h08M's four rows are settled");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 0.0);
+    let armed = map.armed.get(&type_id("h08M")).expect("armed").clone();
+    let (x, y) = crate::episode::pos_at(0.0);
+    let t0 = state.game_time;
+    state.script_attackers.push(ScriptAttacker {
+        unit: 0,
+        type_id: type_id("h08M"),
+        x,
+        y,
+        target: Body::Lane(0),
+        target_sid: 0,
+        next: t0,
+        until: t0 + 300.0,
+        interval: armed.interval(),
+        range: armed.range,
+        dmg: armed.dmg,
+        dice: armed.dice,
+        sides: armed.sides,
+        bashes: Vec::new(),
+        orb: None,
+        ordered: true,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    combat.tick(&mut state);
+    assert!(state.spell_dispatches > 0, "the body's own handler ran");
+    assert!(state.spell_rollbacks.is_empty(), "no rollback: {:?}", state.spell_rollbacks);
+    // `Lct` (`:19447`, the trigger `g` runs) stores the pair and schedules its blast 0.4 s later
+    // (`NdF(as,.4)`), so the `A04R` write lands on the map's own timer rather than inside the swing.
+    let key = lane_key(0, state.line[0].sid);
+    let mut stack = None;
+    for _ in 0..400 {
+        combat.tick(&mut state);
+        stack = state
+            .spell_ability_levels
+            .get(&key)
+            .and_then(|levels| levels.get(&A04R))
+            .copied();
+        if stack.is_some() {
+            break;
+        }
+    }
+    assert_eq!(
+        stack,
+        Some(2),
+        "the row took the map's one `A04R` level on its own level 1: {stack:?}"
+    );
+}
+
+/// FOUNDATION checkpoint 54 report: every unit type the armed table places, and - for every type it
+/// still refuses - the one `uabi` row that keeps it out.
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib script_armed_cp54_report -- --ignored --nocapture
+/// ```
+///
+/// The checkpoint's question is map-data, so the report reads the map's own tables through the same
+/// per-row verdict [`super::parse::armed_row`] gives `spell_armed_dummies`, and names the row rather
+/// than only the type for every refusal.
+#[test]
+#[ignore]
+fn script_armed_cp54_report() {
+    use super::parse::{armed_row, find_unpack_dir, parse_w3a};
+    let map = MapData::global().expect("map");
+    let unpack = find_unpack_dir().expect("unpack");
+    let abilities = parse_w3a(&std::fs::read(unpack.join("war3map.w3a")).expect("w3a")).expect("w3a parse");
+    let mut armed = 0;
+    let mut refused: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    for raw in map.units.keys() {
+        if map.field(raw, "uabi").is_none() {
+            continue;
+        }
+        if matches!(map.field(raw, "uaen"), Some(crate::objects::FieldValue::Int(0))) {
+            continue;
+        }
+        if map.armed.contains_key(&crate::spell::type_id(raw)) {
+            armed += 1;
+            continue;
+        }
+        let mut reason = String::new();
+        for row in map.text(raw, "uabi").split(',').map(str::trim).filter(|row| !row.is_empty()) {
+            if let Err(why) = armed_row(row, &abilities, &map.dummy_auras, &map.self_auras, &map.bashes, &map.orbs, &map.morphs) {
+                reason = why;
+                break;
+            }
+        }
+        if reason.is_empty() {
+            reason = "no weapon".to_owned();
+        }
+        refused.entry(reason).or_default().push(raw.clone());
+    }
+    // What the checkpoint itself opened: a type that is armed now but carries a row of a class this
+    // checkpoint settled (an `Arsg`/`ANcl` order-only row, a metamorphosis pair, the stock Inventory
+    // marker, a friendly attack-speed aura or one of the two regeneration auras).
+    let cp54_class = |row: &str| -> bool {
+        if row == crate::spell::INVENTORY_ROW {
+            return true;
+        }
+        let base = abilities.get(row).map(|(base, _)| base.as_str());
+        matches!(base, Some("Arsg") | Some("ANcl") | Some("AEme") | Some("AUau") | Some("AHab"))
+            || map
+                .dummy_auras
+                .get(&crate::spell::type_id(row))
+                .is_some_and(|spec| spec.attack_speed > 0.0 || spec.life_regen > 0.0 || spec.mana_regen > 0.0)
+    };
+    let mut opened: Vec<String> = Vec::new();
+    for raw in map.units.keys() {
+        if !map.armed.contains_key(&crate::spell::type_id(raw)) || map.field(raw, "uabi").is_none() {
+            continue;
+        }
+        if map.text(raw, "uabi").split(',').map(str::trim).any(cp54_class) {
+            opened.push(raw.clone());
+        }
+    }
+    println!("armed types: {armed} (opened by this checkpoint: {})", opened.len());
+    println!("CP54_OPENED {}", opened.join(","));
+    for raw in ["h049", "h08M", "h067", "h0AF", "h0CC", "h05J", "h056", "h0CG", "h04O", "h05A"] {
+        let id = crate::spell::type_id(raw);
+        match map.armed.get(&id) {
+            Some(d) => println!(
+                "{raw}: armed dmg {} cd {:.3} interval {:.3} range {} x{:.2} acquire {} auto {} rows {:?}",
+                d.dmg,
+                d.cd,
+                d.interval(),
+                d.range,
+                d.attack_speed,
+                d.acquire,
+                d.auto_acquire,
+                d.abilities.iter().map(|id| crate::spell::rawcode(*id)).collect::<Vec<_>>()
+            ),
+            None => {
+                let rows: Vec<String> = map
+                    .text(raw, "uabi")
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|row| !row.is_empty())
+                    .map(|row| match armed_row(row, &abilities, &map.dummy_auras, &map.self_auras, &map.bashes, &map.orbs, &map.morphs) {
+                        Ok(_) => format!("{row} ok"),
+                        Err(why) => format!("{row} REFUSED ({why})"),
+                    })
+                    .collect();
+                println!("{raw}: refused - {rows:?}");
+            }
+        }
+    }
+    for (reason, types) in &refused {
+        println!("{reason}: {} types {:?}", types.len(), types);
+    }
 }
 
 /// FOUNDATION checkpoint 53 report: every armed script dummy type whose swing now dispatches its

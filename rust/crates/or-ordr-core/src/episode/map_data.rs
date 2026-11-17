@@ -265,7 +265,7 @@ impl MapData {
             let attacker = crate::unit::Attacker::from_entry(raw, &entries[index], &base, crate::unit::WeaponPolicy::ParentChain, &mut missing).ok()?;
             Some((attacker.dmg, attacker.dice, attacker.sides, attacker.cd, attacker.rng))
         };
-        let armed = spell_armed_dummies(&units, &abilities, &dummy_auras, &self_auras, &bashes, &orbs, &mut |raw: &str| weapon_of(raw), &|raw: &str| {
+        let armed = spell_armed_dummies(&units, &abilities, &dummy_auras, &self_auras, &bashes, &orbs, &morphs, &mut |raw: &str| weapon_of(raw), &|raw: &str| {
             // The type's own `uacq`, else its parent's weapon row (`hrif` 600), the same chain
             // [`Self::spell_acquire_range`] reads once `self` exists.
             match units.get(raw).and_then(|f| f.get("uacq")) {

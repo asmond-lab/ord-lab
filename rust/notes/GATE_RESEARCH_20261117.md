@@ -1267,3 +1267,107 @@ swinging now runs its own body:
 | `cargo test -p or-ordr-core --test scenarios` | 305 passed, 0 failed (compat untouched: `spell_script_on_attack` returns early unless the profile is `autonomous`) |
 | `cargo check --workspace --locked` | finished |
 | `script_swing_cp53_report` (86 armed types, one swing each) | 71 clean, 15 without a handler, 0 rollbacks |
+
+## 19. Checkpoint 54 (2026-11-17): the three armed types' kits, and the two stacks that reach the lane
+
+`Caps::CP54` settles the six `uabi` rows that kept `h049`, `h08M` and `h067`/`h0AF` out of
+`MapData::spell_armed_dummies`, and **64 more armed types join them (86 -> 150)**. The 272 x 400 pin
+does **not** move (`SAMPLED_CLEAN` 259, same order): the sample's handlers create none of the new
+types, so no dispatch takes a new path. Two natives-shaped rows are new table entries rather than
+cap fields (`Arsg`, `ANcl`), four are kit classes, and two are aura channels the port now reads.
+
+### 19.1 The six rows, one by one
+
+| row | base | what the map says it is | answer |
+|---|---|---|---|
+| `A11O` (`h049`), `A14M` (`h067`/`h0AF`) | `Arsg` | `war3map.wts` TRIGSTR_3467 "T특성강화", TRIGSTR_3474 "특성강화 :: 피안화", TRIGSTR_3475 "- 코스트 : 특성포인트 4 필요"; `Kdt(12,...)` at `:82462`/`:82398` registers the trait handler (`Xtt`/`d9t`). `Arsg` is Rexxar's campaign **Summon Misha** (base class `AOsf`, order `spiritwolf`), an active: nothing happens until ordered, and `grep -c spiritwolf war3map-recovered.j` is 0. | `ORDER_ONLY_BASES` += `("Arsg","spiritwolf")` - checkpoint 32's rule, no number moves |
+| `A10O` (`h08M`) | `ANcl` | "Illidan - Channel": the engine's do-nothing active. `DataF1` `channel` and the `Ncl*` UI/option fields are its whole data (`Ncl1` 0.95, `Ncl3` 1, `Ncl4` 0.95); its payload is the map's own trigger (`:82849` `Kdt(12,$4131304f,ZIt)`, TRIGSTR_3586 "사용시 '선물상자'를 하나 획득합니다"). | `ORDER_ONLY_BASES` += `("ANcl","channel")` (the follow-through pause a cast would also do is unmodelled, so an order is refused) |
+| `A14L` (`h067`/`h0AF`) | `AEme` | a metamorphosis pair: `Eme1` `h067`, `Emeu` `h0AF`, `ahdu` 8, `adur` 0, `amcs` 0 - the two forms of the same trap dummy. No site orders `metamorphosis` on them (the map's 10 sites are hero morphs). | a **morph row is a kit entry**: the port models the cast (checkpoint 27) and refuses it on a non-hero body (`WorldHost::metamorphosis`), so placing the body changes nothing |
+| `AInv` (`h067`/`h0AF`) | `AInv` | the stock "Inventory" ability: its `AbilityData.slk` rows carry **no per-level data column at all**. The port models no item and no inventory state. | a **marker** in `spell_armed_dummies`, like `Avul`/`Aloc` |
+| `A10K` (`h08M`) | `AUau` | "Death Knight - Unholy Aura" on `atar` self+friend, `aare` 800: `Uau1` 0 (movement +0 %) and `Uau2` 2.0 (`ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT`). | **priced**: `Caps::dummy_regen_aura`, the covered body's own `uhpr` rate times `1 + Uau2` |
+| `A10M` (`h08M`) | `AHab` | "Arch Mage - Brilliance Aura", `atar` left to the base row (`air,ground,friend,self,vuln,invu`): `Hab1` 1.75 (`ABILITY_RLF_MANA_REGENERATION_INCREASE`). | **priced**: `Caps::dummy_regen_aura`, a flat mana per second |
+| `A10J` (`h08M`), `A0J8` (`h049`), `A0D1` (`h067`/`h0AF`) | `AOae` | a **friendly** attack-speed aura: `Oae1` 0, `Oae2` 0.3/0.45/0.15, `aare` 800/825/1,250, `atar` `air,invulnerable,self,ground,vulnerable,friend`. Checkpoint 52's `spell_self_auras` admits only the self-only shape, so these three were the same wall. | **priced**: `Caps::friendly_attack_aura` (the carrier's own interval and an army body's cadence inside `aare`) |
+
+The two row families the brief flagged as "0/dummy marker?" are not markers: the tooltip of the
+`h08M` kit (`war3map.wts` TRIGSTR_3600) states the three effects the rows carry - "체력재생 +2 /
+마나재생 +1.75 / 공격속도 +30%" - so the numbers are real and are now read. The two `Arsg` rows and
+the `ANcl` row are the only ones that change no number, and both are **buttons**: the map's trait
+system (`Kdt(12,...)`) fires their bodies, which the port runs through its trait book rather than
+through a cast.
+
+### 19.2 The two channels the checkpoint adds
+
+* **A friendly attack-speed aura** is `AuraSpec::attack_speed` (the field existing since checkpoint
+  31, never non-zero before). It is read in two places where the port prices a body on the carrier's
+  side: the carrier's own swing (`WorldHost::carrier_attack_speed`, `interval / (1 + Σ Oae2)` - the
+  same division checkpoint 52's self-only row does) and an army body's attack cadence inside `aare`
+  (`EpisodeState::spell_aura_attack_speed`, added to `attack_interval`'s `aura_as`). A **self-only**
+  row (`atar` naming `self` and no `friend`, the map's `A1CU`) stays `spell_self_auras`' and is not
+  emitted as an area, so `H0CO`'s `A1CU` refusal under the older caps is unchanged.
+* **The two regeneration auras** are `AuraSpec::life_regen`/`mana_regen` -> `AuraSource` deltas.
+  `Uau2` is a *percent* (the field's own name) applied to the body's own rate, so a body whose `uhpr`
+  is 0 gains nothing from it - `h08M`'s base rail is `hrif`'s `uhpr` 0.25, i.e. 0.75/s under
+  `A10K`; `Hab1` is a flat mana per second. They are read where the port keeps a pool:
+  `EpisodeState::spell_life_now`/`spell_mana_now` for an army body and the script-body presentation
+  in `spell_bridge` for a dummy's own counters - which is the store `sct` reads (`== 45.`).
+
+### 19.3 The connection the `trait` family has been missing
+
+With `h049` and `h08M` placeable, their swings now reach the two remaining writers:
+
+* `episode::tests::a_swinging_h049_body_lands_the_map_five_a04m_stacks_on_the_lane` - the body's mana
+  counter at 115, one swing, and `cHo` (:37738-:37854) resets it, calls `hft(CHo,800.,kHo,...)` and
+  `KHo` (:18111-:18117) writes **five `A04M` levels** on every lane row inside 800 of the body it
+  struck (the row's own level 1 -> 6, pinned for both rows).
+* `episode::tests::a_swinging_h08m_body_lands_the_map_a04r_stack_on_the_lane` - the body's life
+  counter at 45 (its whole pool), and `sct` (:69863-:69890) resets it and fires its third line
+  `if Mto(1,16)==1 then TriggerExecute(Z) endif`. `Z`'s action is `Lct` (:19447): stage 0 stores the
+  pair and schedules 0.4 s, stage 1 walks `hft(Pct,600.,...)` with `xT`=`GsF` (:14244), which writes
+  **one `A04R` level** (`oUt` :8096-:8101, the row's own level 1 -> 2) and deals its 300,000.
+
+### 19.4 What else opened
+
+`script_armed_cp54_report` (the census, one line per unit type, naming the first row that still
+refuses):
+
+* **150 armed types**, 64 of them opened here: `H08B`, `H08U`, `H08V`, `H08X`, `H08Z`, `H090`-`H095`,
+  `H09A`-`H09F`, `H09I`, `H0AB`, `H0AE`, `H0AM`, `H0AY`, `H0B2`, `H0B3`, `H0B6`, `H0BK`, `H0BT`,
+  `H0BV`, `H0BX`, `H0BY`, `H0C1`, `h02Q`, `h037`, `h03G`, `h03V`, `h049`, `h04A`-`h04D`, `h04Q`,
+  `h057`-`h05C`, `h05F`, `h067`, `h06A`, `h07J`, `h07L`, `h07Z`, `h087`, `h08M`, `h08N`, `h08R`,
+  `h09M`, `h09U`, `h0AF`, `h0AV`, `h0B7`, `h0BC`, `h0CE`, `h0CI`.
+* `script_swing_cp53_report` over the same table: **128 clean, 22 without a handler, 0 rollbacks** -
+  every newly placed type that has a handler dispatches it cleanly.
+* The 400-dispatch sample: **unchanged at 259, same order** (272 handlers x 400 dispatches, sliced).
+  The 13 that are not clean are the same 13 §17.3 names.
+
+### 19.5 Residuals, recorded rather than guessed
+
+* **A lane row's own attack cadence and pool** are no numbers this port keeps (a lane body takes
+  every hit and deals none), so the friendly auras are priced on the carrier and on an army body
+  only; a lane body inside one changes nothing here.
+* **The regeneration rows' shapes** follow the field names (`Uau2` percent, `Hab1` flat). The map's
+  own tooltip reads `Uau2` 2.0 as a flat "+2"; the two readings differ for a body whose base rate is
+  not 1, which is every body - but only the field name is a registered statement of the shape.
+* **The map-data tables are not cap-gated**: `ORDER_ONLY_BASES` (two new entries), the aura tables and
+  `spell_armed_dummies` are built from `war3map.w3a`/`w3u` alone, so an older `Caps` still sees the
+  new classes; only the *dispatch* answers are gated (`collect_auras` refuses a friendly/regen aura
+  carrier under `Caps::CP53`). This is the residual checkpoints 47 and 52 already recorded.
+* **A tray of `AOae` rows stays out**: a friendly row with a **movement** term (`Oae1` non-zero), a
+  row with both terms, and an enemy-side attack-speed row (a lane row's own attack is no number
+  here) keep refusing.
+* **A multi-level regeneration row stays out**: `collect_auras` reads one set of numbers per row
+  (the level the carrier holds is what an aura's radius and deltas are), so a row that writes a
+  second level would be mispriced at level 1 - the single-level rule the `ACac` arm already takes.
+  Two of the map's types carry one (`h07I`, `h08O`), and they keep refusing rather than being priced
+  at a level the engine might not be using.
+
+### 19.6 Verification
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 433 passed, 0 failed, 36 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 305 passed, 0 failed (compat untouched: the aura reads are autonomous-only and no episode path creates the new types in a compat run) |
+| `cargo check --workspace --locked` | finished |
+| `script_armed_cp54_report` | 150 armed types, 64 opened by this checkpoint |
+| `script_swing_cp53_report` (150 armed types, one swing each) | 128 clean, 22 without a handler, 0 rollbacks |
+| `spell_cp54_report` (272 x 400, sliced: 0-30, 29-37, 37-39, 39-80, 80-125, 125-170, 170-215, 215-260, 260-272) | `clean=259`, the same 13 not clean, no handler errors |
