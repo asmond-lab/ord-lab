@@ -854,6 +854,42 @@ pub struct Caps {
     /// charges the swings on the channel checkpoint 44 built. Sources:
     /// `engine-external:auto-acquire`.
     pub dummy_acquire: bool,
+    /// FOUNDATION checkpoint 50: the two **visibility** bases a script dummy's kit carries - `Agho`
+    /// ("Ghost") and `Apiv` ("Permanent Invisibility") - and the one field of them the port acts on,
+    /// `Gho1` `ABILITY_BLF_AUTO_ACQUIRE_ATTACK_TARGETS` (vendor/common.j :10340;
+    /// `AbilityMetaData.slk` `data` 1, `type` bool, `useSpecific` exactly `Agho,Apiv`). A body whose
+    /// row writes `Gho1` 0 is not given a target by the engine's own acquisition, so an armed dummy
+    /// that carries one stands and fights only when ordered - the map's `h04O` (`A0DA`, `Apiv`,
+    /// `Gho1` 0, which is also why its 38,000-damage weapon deals nothing on its own). The two
+    /// booleans `Gho2`/`Gho3` (`Agho` only) and the row's duration are visibility presentation the
+    /// port models nowhere and no body of this map reads.
+    /// Sources: `docs/engine-external-evidence.md` `engine-external:ghost-rows`.
+    pub ghost_rows: bool,
+    /// FOUNDATION checkpoint 50: an `AHbh` bash row whose proc **carries damage** - `Hbh2` the swing
+    /// multiplier and `Hbh3` the flat bonus, both already priced by
+    /// `EpisodeState::run_script_attackers` - as a write and as a kit row. Checkpoints 47-49
+    /// admitted only the pure-stun shape (`A0CX`), which left every armed `hrif` child carrying one
+    /// of the map's 18 damage-carrying bash rows (`A0J4`, `A07E`, `A0NM`, `A13R`, `A13P`, ...) out of
+    /// the armed table. The four numbers are resolved base-then-row
+    /// (`crate::episode::spell_bashes`), the same shape checkpoint 47's `bsk*` reading takes.
+    /// Sources: `engine-external:bash`.
+    pub bash_damage: bool,
+    /// FOUNDATION checkpoint 50: an `Apxf` carrier the script gives **no timed life**. Checkpoint 47
+    /// refused it ("a carrier with no timed life is refused"); the reading checkpoint 44's
+    /// `dummy_attack` and checkpoint 39's aura carrier already take for the same shape is that it
+    /// runs to the episode's horizon, and the engine does keep such a body alive until something
+    /// kills or removes it. The map's `e01C` is the shape: `RGo` :25932 creates it, plays its death
+    /// animation and never walks, kills or expires it, so its volley (`aare` 1,000, `acdn` 0.09,
+    /// `pxf1` 1,250) fires for the rest of the game. Sources: `engine-external:phoenix-fire`.
+    pub phoenix_no_life: bool,
+    /// FOUNDATION checkpoint 50: an `AIcb` ("Orb of Corruption") row a script dummy carries and the
+    /// proc its **ordered** swings land: `Idic` ("damage", an int) added to the swing and `Iarp`
+    /// (`ABILITY_ILF_ARMOR_PENALTY_IARP` in wc3-ts-declarations, "Armor" in Tasyen's field test, an
+    /// int whose `useSpecific` is exactly `AIcb`) as a `-Iarp` armour delta for `adur`/`ahdu`. The
+    /// effect does not stack and it lands only on a swing the unit was ordered to make, not on one
+    /// its own acquisition picked (Hive 340840). Sources:
+    /// `docs/engine-external-evidence.md` `engine-external:orb-corruption`.
+    pub orb_corruption: bool,
 }
 
 impl Caps {
@@ -927,6 +963,10 @@ impl Caps {
         inferno_approach: false,
         army_kill: false,
         dummy_acquire: false,
+        ghost_rows: false,
+        bash_damage: false,
+        phoenix_no_life: false,
+        orb_corruption: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -997,6 +1037,10 @@ impl Caps {
         inferno_approach: false,
         army_kill: false,
         dummy_acquire: false,
+        ghost_rows: false,
+        bash_damage: false,
+        phoenix_no_life: false,
+        orb_corruption: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -1067,6 +1111,10 @@ impl Caps {
         inferno_approach: false,
         army_kill: false,
         dummy_acquire: false,
+        ghost_rows: false,
+        bash_damage: false,
+        phoenix_no_life: false,
+        orb_corruption: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -1139,6 +1187,10 @@ impl Caps {
         inferno_approach: false,
         army_kill: false,
         dummy_acquire: false,
+        ghost_rows: false,
+        bash_damage: false,
+        phoenix_no_life: false,
+        orb_corruption: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1342,6 +1394,21 @@ impl Caps {
         army_kill: true,
         dummy_acquire: true,
         ..Caps::CP48
+    };
+    /// FOUNDATION checkpoint 50: the checkpoint-49 answers, plus the three dummy-kit settlements that
+    /// keep the `trait` family's four `A04M` writers refusing - the two visibility bases
+    /// ([`Caps::ghost_rows`]), a damage-carrying bash row ([`Caps::bash_damage`]) and the *order-only*
+    /// `AHpx` row. The first two are [`Caps`] fields because each answers a field the port now reads;
+    /// `AHpx` adds no field: it is a table entry in [`ORDER_ONLY_BASES`], the shape checkpoint 39's
+    /// four actives took. The `Apxf` row a kit carries is admitted as a kit entry in
+    /// `MapData::spell_dummy_kits` off [`Caps::phoenix_fire`]'s own priced channel, and needs no field
+    /// either.
+    pub const CP50: Caps = Caps {
+        ghost_rows: true,
+        bash_damage: true,
+        phoenix_no_life: true,
+        orb_corruption: true,
+        ..Caps::CP49
     };
 }
 
@@ -1628,13 +1695,26 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("Asds", "selfdestruct"),
     ("Aimp", "impale"),
     ("ANsi", "silence"),
+    // FOUNDATION checkpoint 50: `AHpx` ("Blood Mage - Phoenix") - the last order-only base the
+    // remaining dummy kits carry. It is an **instant, no-target hero active** whose whole payload is
+    // its cast (CASC `AbilityData.slk`: `targs1` `_`, `Cast1` 0, `Cool1` 180, `Cost1` 175, `DataA1` 1,
+    // `UnitID1` `hphx`, comment "Blood Mage - Phoenix"), so a unit carrying one does nothing until it
+    // is ordered. The order is `summonphoenix` (852489): the Hive order-id table (thread 350361)
+    // lists `0xD0209 | 852489 | summonphoenix | AHpx | summonphoenix`, and the map's own
+    // `Issue*Order` inventory holds 35 order names over 571 sites, of which **none** is
+    // `summonphoenix` - so no site can cast it and the row changes no number here.
+    //
+    // The two types the census names for it are `h056` (`Avul` + `A080`) and `h0CG` (`A10P` +
+    // `Avul`), both `uaen` 0 `hrif` children: `cHo` :37775/:37804 creates the first as a decoy and
+    // never orders it, and `sct` :69863's machine the second.
+    ("AHpx", "summonphoenix"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP47`] as of checkpoint 47, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-47 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP50`] as of checkpoint 50, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-50 note in
 /// `rust/notes/GATE_RESEARCH_20261117.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// describes. Reverting to [`Caps::CP49`], [`Caps::CP48`], [`Caps::CP47`], [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP49;
+pub const LAYER_CAPS: Caps = Caps::CP50;

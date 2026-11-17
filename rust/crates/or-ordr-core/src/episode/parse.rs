@@ -536,21 +536,35 @@ pub(crate) fn spell_berserks(abilities: &AbilTable) -> BTreeMap<i32, crate::spel
 /// row with no duration never stuns - both refused by the write rather than filled in.
 pub(crate) fn spell_bashes(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::BashSpec> {
     use crate::spell::{type_id, BashSpec, BASH_BASE};
+    // FOUNDATION checkpoint 50: a `war3map.w3a` row stores only what it **modifies** over its base
+    // (`docs/engine-external-evidence.md`, Step43: "A904 has base `AId1` and `Idef` level 1 = 0" -
+    // the map writes modifications, not rows). Over checkpoints 47-49 every unlisted field was read
+    // as 0, which made a row like `A07E` (`Hbh3` 172,500 and no `Hbh1`) a row that never procs and
+    // `A0CX` (`Hbh1` 50, `adur` 0.5) a "pure stun" - while the base row it inherits carries
+    // `DataA1` 20, `DataB1` 0, `DataC1` 25, `Dur1` 2 and `HeroDur1` 1 (CASC `AbilityData.slk`
+    // `AHbh`, the registered mirror `engine-external:ability-data-rows`), i.e. a fifth of the swings
+    // add 25 damage. The four numbers are therefore resolved base-then-row, the way
+    // [`spell_berserks`] already resolves its `bsk*` fields.
+    const BASE_CHANCE: f32 = 20.0;
+    const BASE_MULTIPLIER: f32 = 0.0;
+    const BASE_BONUS: f32 = 25.0;
+    const BASE_DURATION: f32 = 2.0;
+    const BASE_HERO_DURATION: f32 = 1.0;
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         if original != BASH_BASE {
             continue;
         }
         let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
-        let num = |f: &str, l: i32| get(f, l).and_then(AbilValue::as_f64).map_or(0.0, |v| v as f32);
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
         out.insert(
             type_id(id),
             BashSpec {
-                chance: num("Hbh1", 1),
-                multiplier: num("Hbh2", 1),
-                bonus: num("Hbh3", 1),
-                duration: num("adur", 1),
-                hero_duration: num("ahdu", 1),
+                chance: num("Hbh1", 1, BASE_CHANCE),
+                multiplier: num("Hbh2", 1, BASE_MULTIPLIER),
+                bonus: num("Hbh3", 1, BASE_BONUS),
+                duration: num("adur", 1, BASE_DURATION),
+                hero_duration: num("ahdu", 1, BASE_HERO_DURATION),
             },
         );
     }
@@ -580,6 +594,44 @@ pub(crate) fn spell_phoenix_fires(abilities: &AbilTable) -> BTreeMap<i32, crate:
                 radius: num("aare", 1),
                 cooldown: num("acdn", 1),
                 duration: num("adur", 1),
+            },
+        );
+    }
+    out
+}
+
+/// FOUNDATION checkpoint 50: every `war3map.w3a` row on the **orb** base (`AIcb`) by ability id, as
+/// the layer's [`crate::spell::OrbSpec`].
+///
+/// The three numbers are the ones the field test and the JASS name agree on - `Idic` "damage",
+/// `Iarp` `ABILITY_ILF_ARMOR_PENALTY_IARP`, `adur`/`ahdu` the debuff's duration - and, like
+/// [`spell_bashes`], they are resolved base-then-row (the base row's `DataA1` 5, `DataB1` 5,
+/// `Dur1` 5, `HeroDur1` 5), because a `war3map.w3a` entry stores only its modifications. The map's
+/// five rows all write `Idic` 0 and `Iarp` 20/40/60/70 with a 20 or 200 second duration.
+///
+/// `Iob5` (attack index) is read nowhere: it selects which of the unit's attacks carries the orb,
+/// and every carrier here has one attack. A row whose `alev` puts the numbers on more than one
+/// level is still read at level 1, the reading every other per-row table takes.
+pub(crate) fn spell_orbs(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::OrbSpec> {
+    use crate::spell::{type_id, OrbSpec, ORB_BASE};
+    const BASE_DAMAGE: f32 = 5.0;
+    const BASE_ARMOR: f32 = 5.0;
+    const BASE_DURATION: f32 = 5.0;
+    const BASE_HERO_DURATION: f32 = 5.0;
+    let mut out = BTreeMap::new();
+    for (id, (original, fields)) in abilities {
+        if original != ORB_BASE {
+            continue;
+        }
+        let get = |f: &str, l: i32| fields.get(&(f.to_owned(), l));
+        let num = |f: &str, l: i32, d: f32| get(f, l).and_then(AbilValue::as_f64).map_or(d, |v| v as f32);
+        out.insert(
+            type_id(id),
+            OrbSpec {
+                damage: num("Idic", 1, BASE_DAMAGE),
+                armor: num("Iarp", 1, BASE_ARMOR),
+                duration: num("adur", 1, BASE_DURATION),
+                hero_duration: num("ahdu", 1, BASE_HERO_DURATION),
             },
         );
     }
@@ -1032,12 +1084,23 @@ pub(crate) fn data_multi(abilities: &AbilTable, ability: &str) -> Option<(i64, f
 ///   checkpoints 31 and 38) - the carrier stands in it, and [`crate::spell::Effect::Aura`] is the
 ///   one reader;
 /// * a row on an [`crate::spell::ORDER_ONLY_BASES`] base - inert until ordered, and every order
-///   naming one is refused (checkpoint 32's rule, so the creation changes no number).
+///   naming one is refused (checkpoint 32's rule, so the creation changes no number);
+/// * FOUNDATION checkpoint 50: an `AHbh` **bash** row ([`crate::spell::BashSpec`]). The row's whole
+///   payload rides on the carrier's own swing, which `EpisodeState::run_script_attackers` already
+///   charges and rolls (`engine-external:bash`), so the swing's numbers are exactly the weapon's
+///   plus that proc - nothing is left unstated by placing the body. A row with no chance never
+///   procs and a row with no damage and no stun adds nothing, and both are still admitted because
+///   the swing prices the same numbers the row holds;
+/// * FOUNDATION checkpoint 50: an [`crate::spell::GHOST_BASE`]/[`crate::spell::PERMANENT_INVIS_BASE`]
+///   row ([`crate::spell::AUTO_ACQUIRE_FIELD`] and the two morph/block booleans). The port models no
+///   visibility state and no body of the map targets a script dummy, so the row's own numbers are
+///   all it is; the one field the engine acts on here is `Gho1`, whether the body picks targets on
+///   its own, which becomes [`crate::spell::ArmedDummy::auto_acquire`].
 ///
-/// Anything else (an `AHbh` arrow, an `AHpx` phoenix, an `Aimp` impale, an `Asds` self-destruct, an
-/// `Apiv` pillage, an `Apxf` phoenix fire, or a base the map's `war3map.w3a` does not define) is a
-/// payload the port cannot state, so the type keeps refusing: placing it would drop a damage term,
-/// which is the one thing a body admission must never do.
+/// Anything else (an `Aimp` impale, an `Asds` self-destruct, an `Apxf` phoenix fire, or a base the
+/// map's `war3map.w3a` does not define) is a payload the port cannot state, so the type keeps
+/// refusing: placing it would drop a damage term, which is the one thing a body admission must
+/// never do.
 ///
 /// The weapon is resolved through the type's `w3u` parent chain ([`crate::unit::WeaponPolicy::ParentChain`],
 /// the reading the lane bodies take since checkpoint 43), so an absent `ua1b`/`ua1c`/`ua1r` is the
@@ -1047,10 +1110,12 @@ pub(crate) fn spell_armed_dummies(
     units: &UnitFields,
     abilities: &AbilTable,
     auras: &BTreeMap<i32, crate::spell::AuraSpec>,
+    bashes: &BTreeMap<i32, crate::spell::BashSpec>,
+    orbs: &BTreeMap<i32, crate::spell::OrbSpec>,
     weapon_of: &mut dyn FnMut(&str) -> Option<(i64, i64, i64, f64, f64)>,
     acquire_of: &dyn Fn(&str) -> Option<f32>,
 ) -> BTreeMap<i32, crate::spell::ArmedDummy> {
-    use crate::spell::{type_id, ORDER_ONLY_BASES};
+    use crate::spell::{type_id, AUTO_ACQUIRE_FIELD, GHOST_BASE, PERMANENT_INVIS_BASE, ORDER_ONLY_BASES};
     let mut out = BTreeMap::new();
     for (raw, fields) in units {
         let Some(FieldValue::Str(uabi)) = fields.get("uabi") else { continue };
@@ -1065,11 +1130,60 @@ pub(crate) fn spell_armed_dummies(
         let acquire = acquire_of(raw).unwrap_or(range as f32);
         let mut kit = Vec::new();
         let mut attack_speed = 0.0f64;
+        let mut auto_acquire = true;
         let mut ok = true;
         for ability in uabi.split(',').map(str::trim) {
             match ability {
                 "" | "Aloc" | "Avul" | "Amrf" => {}
                 a if auras.contains_key(&type_id(a)) => kit.push(type_id(a)),
+                // FOUNDATION checkpoint 50: an `AIcb` orb row rides on the carrier's swing - its
+                // `Idic` bonus damage and the `Iarp` armour penalty it leaves on an **ordered**
+                // swing. Two orb rows on one body would need two independent effects, so a type
+                // carrying more than one keeps refusing.
+                a if orbs.contains_key(&type_id(a)) => {
+                    if kit.iter().any(|id| orbs.contains_key(id)) {
+                        ok = false;
+                    }
+                    kit.push(type_id(a));
+                }
+                // FOUNDATION checkpoint 50: a bash row rides on the carrier's swing.
+                a if bashes.contains_key(&type_id(a)) => {
+                    // Two bash rows on one body would need two independent rolls per swing; the
+                    // port prices one proc per channel ([`crate::spell::Effect::ScriptAttack`]), so
+                    // a type carrying more than one keeps refusing rather than silently dropping
+                    // the second roll. The map's `h0BH` (`A13R` + `A13P`), `h0BI` (`A13Q` +
+                    // `A13O`) and `h07I` (`A0RM` + `A0RQ`) are that shape and stay out.
+                    if kit.iter().any(|id| bashes.contains_key(id)) {
+                        ok = false;
+                    }
+                    kit.push(type_id(a));
+                }
+                // FOUNDATION checkpoint 50: the two visibility bases, and the `Gho1` boolean that
+                // decides whether the engine picks targets for the body. `Agho` is the stock code
+                // itself (no `war3map.w3a` row of this map defines it), so the rawcode is matched
+                // as well as the base.
+                a if a == GHOST_BASE
+                    || a == PERMANENT_INVIS_BASE
+                    || abilities.get(a).is_some_and(|(base, _)| base == GHOST_BASE || base == PERMANENT_INVIS_BASE) =>
+                {
+                    // The row's own level-1 `Gho1` when it writes one, else the base row's (both
+                    // stock bases carry 1 - CASC `AbilityData.slk` `DataA1` for `Agho`/`Apiv`).
+                    let row = abilities.get(a).map(|(_, levels)| levels);
+                    let own = row.and_then(|levels| levels.get(&(AUTO_ACQUIRE_FIELD.to_owned(), 1)));
+                    let on = match own {
+                        Some(AbilValue::Int(v)) => *v != 0,
+                        Some(AbilValue::Real(v)) => *v != 0.0,
+                        Some(_) => {
+                            ok = false;
+                            continue;
+                        }
+                        None => true,
+                    };
+                    if !on {
+                        auto_acquire = false;
+                    }
+                    kit.push(type_id(a));
+                }
                 a => match abilities.get(a) {
                     Some((base, levels)) if base == "AId1"
                         && levels.iter().all(|((field, _), value)| field != "Idef" || matches!(value, AbilValue::Int(0) | AbilValue::Real(0.0))) =>
@@ -1093,7 +1207,17 @@ pub(crate) fn spell_armed_dummies(
         if ok {
             out.insert(
                 type_id(raw),
-                crate::spell::ArmedDummy { dmg, dice, sides, cd, range, acquire, attack_speed: 1.0 + attack_speed, abilities: kit },
+                crate::spell::ArmedDummy {
+                    dmg,
+                    dice,
+                    sides,
+                    cd,
+                    range,
+                    acquire,
+                    attack_speed: 1.0 + attack_speed,
+                    auto_acquire,
+                    abilities: kit,
+                },
             );
         }
     }

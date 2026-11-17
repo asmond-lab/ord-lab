@@ -401,6 +401,8 @@ impl RoundCombat {
         let mut live: Vec<ScriptAttacker> = Vec::new();
         // FOUNDATION checkpoint 47: the stuns a bash proc landed, and the bodies that took a hit.
         let mut stuns: BTreeMap<u64, crate::spell::Buff> = BTreeMap::new();
+        // FOUNDATION checkpoint 50: the `AIcb` armour penalties an ordered orb swing left.
+        let mut orbs: BTreeMap<u64, crate::spell::Buff> = BTreeMap::new();
         let mut woke: Vec<u64> = Vec::new();
         for mut channel in std::mem::take(&mut state.script_attackers) {
             if now > channel.until + 1e-9 || channel.next > channel.until + 1e-9 {
@@ -438,6 +440,15 @@ impl RoundCombat {
                         for _ in 0..channel.dice {
                             base += state.rng.randint(1, channel.sides) as f64;
                         }
+                        // FOUNDATION checkpoint 50: an `AIcb` orb row adds its `Idic` to the swing
+                        // itself (armour applies to it, the way it applies to the weapon's damage) -
+                        // but only on a swing the script **ordered** (Hive 340840: an orb effect does
+                        // not apply to an auto-acquired target).
+                        if channel.ordered {
+                            if let Some(orb) = channel.orb {
+                                base += f64::from(orb.damage);
+                            }
+                        }
                         // FOUNDATION checkpoint 47: an ethereal row takes nothing from a swing
                         // (the attack is `DAMAGE_TYPE_NORMAL` with a non-magic attack type).
                         let ethereal = state.spell_ethereal_taken(map, crate::spell::lane_key(index, row.sid), now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
@@ -469,6 +480,26 @@ impl RoundCombat {
                                         key,
                                         crate::spell::Buff {
                                             kind: crate::spell::BuffKind::Stun,
+                                            level: 1,
+                                            from: now,
+                                            until: now + f64::from(dur),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        // FOUNDATION checkpoint 50: the same orb row leaves its `Iarp` armour penalty
+                        // on the body it struck, for `adur` (a lane row is never a hero), the way an
+                        // `ANab` cast leaves `Nab3` - one armour delta, refreshed rather than stacked
+                        // (Hive 340840: "can't stack, it only refreshes the duration").
+                        if channel.ordered {
+                            if let Some(orb) = channel.orb.filter(|o| o.armor != 0.0) {
+                                let dur = orb.duration;
+                                if dur > 0.0 {
+                                    orbs.insert(
+                                        crate::spell::lane_key(index, row.sid),
+                                        crate::spell::Buff {
+                                            kind: crate::spell::BuffKind::Armor { delta: -orb.armor },
                                             level: 1,
                                             from: now,
                                             until: now + f64::from(dur),
@@ -522,6 +553,9 @@ impl RoundCombat {
         }
         state.script_attackers = live;
         for (key, buff) in stuns {
+            state.spell_buffs.entry(key).or_default().insert(0, buff);
+        }
+        for (key, buff) in orbs {
             state.spell_buffs.entry(key).or_default().insert(0, buff);
         }
         for key in woke {

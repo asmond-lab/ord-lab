@@ -637,6 +637,7 @@ fn world_host<'a>(
         order_names: &layer.order_names,
         berserks: &layer.berserks,
         bashes: &layer.bashes,
+        orbs: &layer.orbs,
         phoenix_fires: &layer.phoenix_fires,
         auras: &layer.auras,
         collisions: &layer.collisions,
@@ -658,7 +659,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP49);
+    assert_eq!(LAYER_CAPS, Caps::CP50);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -3796,9 +3797,18 @@ fn every_admitted_active_row_names_the_order_its_script_write_uses() {
     }
     // An armed `hrif` child is never a kit: its payload is its own auto-attack, which the port does
     // not model, so placing one would drop it.
-    for armed in ["h077", "h078", "h079", "h0A9", "h056", "h076", "h0CP"] {
+    for armed in ["h077", "h078", "h079", "h0A9", "h076", "h0CP"] {
         assert!(!map.spell_order_only_kits().contains_key(&type_id(armed)), "{armed}");
     }
+    // FOUNDATION checkpoint 50: `h056` and `h0CG` are `uaen` 0 `hrif` children whose kit is one
+    // `AHpx` ("Blood Mage - Phoenix", order `summonphoenix`) plus a marker, so they are order-only
+    // kits now - the first is the decoy `cHo` :37775/:37804 builds and never orders, the second the
+    // one `sct` :69863's machine builds.
+    for placed in ["h056", "h0CG"] {
+        assert!(map.spell_order_only_kits().contains_key(&type_id(placed)), "{placed}");
+    }
+    assert_eq!(map.order_only_rows.get(&type_id("A080")).map(String::as_str), Some("summonphoenix"));
+    assert_eq!(map.order_only_rows.get(&type_id("A10P")).map(String::as_str), Some("summonphoenix"));
 }
 
 /// FOUNDATION checkpoint 33: `GetPlayerState`/`SetPlayerState` own the two money counters of a
@@ -5807,6 +5817,45 @@ fn spell_cp49_pin_slice() {
     println!("SPELLCP49PIN from={from} to={to} measured={measured} clean={} order_ok={}", clean.len(), clean.windows(2).all(|w| SAMPLED_CLEAN.iter().position(|u| *u == w[0]) < SAMPLED_CLEAN.iter().position(|u| *u == w[1])));
 }
 
+/// FOUNDATION checkpoint 50: the 272 x 400 pin, run in slices so a single process does not have to
+/// hold the whole sample. Each handler's measured outcome must agree with its [`SAMPLED_CLEAN`]
+/// membership, no dispatch may raise an error, and the clean handlers must appear in the list's own
+/// order. The full single-process run is
+/// `sampled_dispatch_is_clean_for_exactly_these_handlers`; this is the same measurement in pieces.
+///
+/// ```text
+/// CP50_FROM=0 CP50_TO=25 cargo test -p or-ordr-core --lib spell_cp50_pin_slice -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp50_pin_slice() {
+    let layer = layer_for_tests();
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP50_FROM", 0), env_num("CP50_TO", usize::MAX));
+    let mut index = 0usize;
+    let mut measured = 0usize;
+    let mut clean = Vec::new();
+    for h in layer.handlers.values() {
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        measured += 1;
+        let (ok, _, errors) = sample_handler(layer, &h.unit, 100);
+        assert!(errors.is_empty(), "{} {:?}", h.unit, errors.first());
+        let was = SAMPLED_CLEAN.contains(&h.unit.as_str());
+        assert_eq!(ok == 400, was, "{} measured {ok} of 400, SAMPLED_CLEAN says clean={was}", h.unit);
+        if ok == 400 {
+            clean.push(h.unit.as_str());
+        }
+    }
+    println!("SPELLCP50PIN from={from} to={to} measured={measured} clean={} order_ok={}", clean.len(), clean.windows(2).all(|w| SAMPLED_CLEAN.iter().position(|u| *u == w[0]) < SAMPLED_CLEAN.iter().position(|u| *u == w[1])));
+}
+
+
 /// FOUNDATION checkpoint 48 report: the 400-dispatch sample under [`Caps::CP48`] next to
 /// [`Caps::CP47`], with the rollbacks that remain and the JASS line each remaining handler stops at.
 ///
@@ -5986,6 +6035,101 @@ fn spell_cp49_report() {
         );
     } else {
         println!("SPELLCP49SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
+    }
+}
+
+/// FOUNDATION checkpoint 50 report: the 400-dispatch sample under [`Caps::CP50`] next to
+/// [`Caps::CP49`]. `CP50_ONLY` limits the run to a comma-separated list of handler keys, so a
+/// checkpoint's own walls can be re-measured without the whole 272-handler table.
+///
+/// ```text
+/// CP50_SHORT_ONLY=1 CP50_N=100 cargo test -p or-ordr-core --lib spell_cp50_report -- --ignored --nocapture
+/// CP50_ONLY=h02N,h05A CP50_N=100 cargo test -p or-ordr-core --lib spell_cp50_report -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp50_report() {
+    let layer = layer_for_tests();
+    let max_level = layer.body_ability_levels.clone();
+    let mut seed = 0x2545_f491u64;
+    let mut rng = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP50_FROM", 0), env_num("CP50_TO", usize::MAX));
+    let n = env_num("CP50_N", 100) as u32;
+    let short_only = std::env::var("CP50_SHORT_ONLY").is_ok();
+    let only: Option<Vec<String>> = std::env::var("CP50_ONLY").ok().map(|v| v.split(',').map(|s| s.trim().to_owned()).collect());
+    let whole = from == 0 && to == usize::MAX && !short_only && only.is_none();
+    let mut clean_prev: Vec<&str> = Vec::new();
+    let mut clean_now: Vec<&str> = Vec::new();
+    let mut added: Vec<&str> = Vec::new();
+    let mut census: BTreeMap<String, u32> = BTreeMap::new();
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if let Some(only) = &only {
+            if !only.iter().any(|u| u == &h.unit) {
+                continue;
+            }
+        }
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let cp_prev = sample_handler_with(layer, Caps::CP49, &h.unit, n).0;
+        let (cp_now, rolled, errors) = sample_handler_with(layer, Caps::CP50, &h.unit, n);
+        if cp_prev == 4 * n {
+            clean_prev.push(h.unit.as_str());
+        }
+        if cp_now == 4 * n {
+            clean_now.push(h.unit.as_str());
+            if cp_prev != 4 * n {
+                added.push(h.unit.as_str());
+                println!("SPELLCP50ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp_prev, cp_now);
+            }
+            continue;
+        }
+        for key in rolled.keys() {
+            *census.entry(key.clone()).or_insert(0) += 1;
+        }
+        let units = sample_world(layer, &h.unit, false);
+        let mut vm = (*layer.init).clone();
+        let mut oi = 1;
+        let d = layer.on_attack_with(Caps::CP50, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+        let (mut where_, mut line) = ("attack", vm.line);
+        if d.unsupported.is_none() && d.error.is_none() {
+            let mut tt = 0.0;
+            while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                tt += 0.1;
+                let td = layer.run_timers_with(Caps::CP50, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                if td.rolled_back.first().is_some() {
+                    where_ = "timer";
+                    line = vm.line;
+                    break;
+                }
+            }
+        }
+        let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        println!("SPELLCP50\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp_prev, cp_now, where_, line, errors.first(), rolled.join(";"));
+    }
+    if whole {
+        let dropped: Vec<&str> = clean_prev.iter().copied().filter(|u| !clean_now.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP50ALL clean_prev={} clean_now={} added={added:?} dropped={dropped:?} census={}",
+            clean_prev.len(),
+            clean_now.len(),
+            census.join(" | ")
+        );
+    } else {
+        println!("SPELLCP50SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
     }
 }
 
@@ -6507,5 +6651,131 @@ fn an_unordered_armed_dummy_acquires_the_first_candidate_inside_its_acquire_rang
     match old.check_armed(&vm) {
         Err(VmError::Unsupported(name)) => assert_eq!(name, "armed dummy h05D never ordered to attack"),
         other => panic!("the unordered dummy under the checkpoint-48 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 50: the two **visibility** bases a script dummy's kit carries - `Agho`
+/// ("Ghost") and `Apiv` ("Permanent Invisibility") - are admitted as markers whose only modelled
+/// field is `Gho1` (`ABILITY_BLF_AUTO_ACQUIRE_ATTACK_TARGETS`, vendor/common.j :10340;
+/// `AbilityMetaData.slk` `data` 1, `type` bool, `useSpecific` exactly `Agho,Apiv`).
+///
+/// `h04O` is the map's shape: an armed `hrif` child (38,000 damage at 0.33 s and 1,100 range) whose
+/// `A0DA` is an `Apiv` row writing `Gho1` 0, so the engine never gives it a target of its own -
+/// `h067`/`h0AF` (`vUF` :73878) build it and never order it, and with this reading its 38,000 damage
+/// is exactly zero on that path instead of a rollback. `h05J`'s bare `Agho` (the stock row, which
+/// the map does not override) leaves acquisition on, so its swings are the ones its `attack` order
+/// starts.
+#[test]
+fn the_visibility_rows_read_their_auto_acquire_boolean() {
+    let layer = layer_for_tests();
+    let map = MapData::global().expect("map");
+    let armed = |raw: &str| map.armed.get(&type_id(raw)).cloned().unwrap_or_else(|| panic!("{raw} is an armed dummy"));
+    assert!(!armed("h04O").auto_acquire, "`A0DA` writes `Gho1` 0");
+    assert_eq!(armed("h04O").dmg, 38_000, "the weapon is still the type's own");
+    assert!(armed("h05J").auto_acquire, "a bare `Agho` leaves the base row's `Gho1` 1");
+    assert!(armed("h088").auto_acquire, "a type with no visibility row is unchanged");
+
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    SpellLayer::present(&mut vm, &units);
+    let mut ex = Exec { prog: &layer.prog };
+    let player = vm.player(4);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP50);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h04O")), Value::Real(100.0), Value::Real(50.0), Value::Real(0.0)])
+        .expect("the h04O trap is placed");
+    let _ = dummy;
+    host.check_armed(&vm).expect("an armed dummy whose rows say `Gho1` 0 never acquires");
+    assert!(
+        !host.effects.iter().any(|e| matches!(e, Effect::ScriptAttack { .. })),
+        "no swing channel: {:?}",
+        host.effects
+    );
+}
+
+/// FOUNDATION checkpoint 50: an `AHbh` row's four numbers are resolved **base-then-row** - a
+/// `war3map.w3a` entry stores only its modifications - so `A07E` (`Hbh3` 172,500 and no `Hbh1`)
+/// procs on the base row's 20 % and `A13P` (`Hbh1` 50, `adur` 0.5) carries the base row's 25 bonus
+/// damage. Read from CASC `AbilityData.slk`'s `AHbh` row (`DataA1` 20, `DataB1` 0, `DataC1` 25,
+/// `Dur1` 2, `HeroDur1` 1), the sheet `engine-external:ability-data-rows` registers.
+#[test]
+fn a_bash_rows_numbers_come_from_its_base_row_first() {
+    let map = MapData::global().expect("map");
+    let bash = |raw: &str| map.bashes.get(&type_id(raw)).copied().unwrap_or_else(|| panic!("{raw} is an `AHbh` row"));
+    let a07e = bash("A07E");
+    assert_eq!((a07e.chance, a07e.bonus, a07e.duration), (20.0, 172_500.0, 0.0), "the row writes `Hbh3` and `adur` 0 only");
+    let a0cx = bash("A0CX");
+    assert_eq!((a0cx.chance, a0cx.bonus, a0cx.duration), (50.0, 0.0, 0.5), "the row writes `Hbh1`, `Hbh3` 0 and `adur`");
+    let a13p = bash("A13P");
+    assert_eq!((a13p.chance, a13p.bonus, a13p.duration), (20.0, 30_000.0, 1.5), "no `Hbh1`: the base row's 20 %");
+    let a0j4 = bash("A0J4");
+    assert_eq!((a0j4.chance, a0j4.bonus, a0j4.multiplier, a0j4.duration), (10.0, 102_500.0, 0.0, 0.6));
+    let a0nm = bash("A0NM");
+    assert_eq!((a0nm.chance, a0nm.multiplier, a0nm.bonus, a0nm.duration), (20.0, 1.5, 0.0, 0.0), "a multiplier-only proc");
+
+    // The write gate: `A0CX`'s pure-stun shape is admitted under both checkpoints, a
+    // damage-carrying row only under checkpoint 50's `Caps::bash_damage`.
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    SpellLayer::present(&mut vm, &units);
+    let mut ex = Exec { prog: &layer.prog };
+    let player = vm.player(4);
+    for (caps, ok) in [(Caps::CP47, false), (Caps::CP50, true)] {
+        let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, caps);
+        let dummy = host
+            .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+            .expect("h0F5 is placed");
+        let answer = host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy, Value::Int(type_id("A0J4"))]);
+        assert_eq!(answer.is_ok(), ok, "{caps:?}: {answer:?}");
+    }
+}
+
+/// FOUNDATION checkpoint 50: an `Apxf` row in a **kit** is a payload the port prices (the self-fired
+/// volley), and a carrier the script gives no timed life fires to the episode's horizon - the
+/// reading checkpoint 44's `dummy_attack` and checkpoint 39's aura carrier already take. `e01C` is
+/// the map's shape: `RGo` :25932 creates it, plays its death animation and never walks, kills or
+/// expires it.
+#[test]
+fn a_phoenix_fire_carrier_with_no_timed_life_fires_to_the_horizon() {
+    let layer = layer_for_tests();
+    let map = MapData::global().expect("map");
+    assert_eq!(map.spell_dummy_kits().get(&type_id("e01C")), Some(&vec![type_id("A0FE")]), "the volley is the kit's whole payload");
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    SpellLayer::present(&mut vm, &units);
+    let mut ex = Exec { prog: &layer.prog };
+    let player = vm.player(4);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP50);
+    host.native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("e01C")), Value::Real(100.0), Value::Real(50.0), Value::Real(0.0)])
+        .expect("the carrier is placed");
+    host.collect_phoenix_fires(&vm).expect("a carrier with no timed life fires to the horizon");
+    let fire = host
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::PhoenixFire { until, amount, interval, radius, .. } => Some((*until, *amount, *interval, *radius)),
+            _ => None,
+        })
+        .expect("one volley channel");
+    assert!(fire.0.is_infinite(), "no timed life means the episode's horizon");
+    assert_eq!((fire.1, fire.3), (1250.0, 1000.0), "`pxf1`, `aare`");
+    assert!((fire.2 - 0.09).abs() < 1e-6, "`acdn` 0.09");
+    // The checkpoint-49 caps keep the refusal they measured.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP49);
+    host.native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("e01C")), Value::Real(100.0), Value::Real(50.0), Value::Real(0.0)])
+        .expect("the creation is admitted from checkpoint 50's kit table");
+    match host.collect_phoenix_fires(&vm) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("no timed life"), "{why}"),
+        other => panic!("the checkpoint-49 refusal: {other:?}"),
     }
 }
