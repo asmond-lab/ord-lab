@@ -659,7 +659,9 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP52);
+    // FOUNDATION checkpoint 53: the layer dispatches under the checkpoint-53 set, whose one new
+    // field only changes what the **episode** does with a script dummy's swing.
+    assert_eq!(LAYER_CAPS, Caps::CP53);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();

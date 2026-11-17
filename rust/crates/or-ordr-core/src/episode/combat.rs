@@ -438,7 +438,6 @@ impl RoundCombat {
                             channel.next = f64::INFINITY;
                             break;
                         };
-                        let row = &state.line[index];
                         // FOUNDATION checkpoint 52: the row's presented point (its track number plus
                         // any offset a script position write left on it).
                         let p = state.lane_point(index);
@@ -447,6 +446,30 @@ impl RoundCombat {
                             // Out of range: the swing waits, the dummy does not chase.
                             break;
                         }
+                        // FOUNDATION checkpoint 53: the map's own on-attack handler for the dummy's
+                        // type fires on this swing, exactly as it does for an army body's attack
+                        // ([`Self::spell_script_on_attack`]). What it lands is the body's payload -
+                        // an `A04M`/`A04R` level write on the rows its own blast walks, an `aVo`
+                        // damage on the row it hit, a buff - and it lands before the weapon swing
+                        // below, which the engine charges on top of it. A dispatch that rolls back
+                        // leaves the swing exactly as it was. The handler's damage goes into the
+                        // same lane accumulator the swing does, so the row is hit once per tick.
+                        if crate::spell::LAYER_CAPS.dummy_on_attack {
+                            self.spell_script_on_attack(
+                                state,
+                                &channel,
+                                crate::spell::Body::Lane(index),
+                                &mut lane,
+                                now,
+                            );
+                            // The dispatch may have killed the row it stood on: the lane map holds
+                            // the damage and the death is applied after the loop, so the swing below
+                            // still prices against the row as it stood.
+                        }
+                        let Some(row) = state.line.get(index) else {
+                            channel.next = f64::INFINITY;
+                            break;
+                        };
                         let target_raw = match &row.boss_raw {
                             Some(boss) => boss.clone(),
                             None => map.round_unit(self.r).unwrap_or_default(),

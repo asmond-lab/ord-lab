@@ -1155,3 +1155,115 @@ The pinned tests that moved with the truth are `spell::SAMPLED_CLEAN` (247 -> 25
 `spell::tests::every_admitted_active_row_names_the_order_its_script_write_uses` (the same three) and
 `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` (nine new timer
 starters, for 134 of 259; ten new buff landers, for 126 of 259).
+
+## 18. Checkpoint 53 (2026-11-17): a script dummy's own swing fires its type's on-attack handler
+
+`Caps::CP53` adds one field, and it is the connection the `trait` family was missing: an attack a
+**script dummy** lands raises the map's on-attack trigger for its type, exactly as an army body's
+does. No native name is added; no dispatch answer changes. The field moves what the **episode** does
+with a swing (`RoundCombat::run_script_attackers`), so the 272 x 400 pin is untouched
+(`SAMPLED_CLEAN` stays 259).
+
+### 18.1 What the engine says, and what the port was missing
+
+The map does not register its on-attack bodies per unit: `:86202`/`:86417`/`:86655` make
+`EVENT_UNIT_ATTACKED` answer the **player** event (`EVENT_PLAYER_UNIT_ATTACKED`,
+`ConvertPlayerUnitEvent(18)` - the vendored common.j), the global "any unit was attacked" trigger,
+and each body tests `GetAttacker()`'s type (`tLt` :70779 via `ILt` :85273-:85278). Hive thread 84533
+and 300401 show the same event firing for a right-click and for an auto-acquired attack with
+`GetAttacker()` set, so the attacker is whoever swung, **including a unit the script created**. The
+port's army path has always dispatched that pair (`spell_on_attack`, `episode/spell_bridge.rs`); the
+script path charged the weapon swing and nothing else (`run_script_attackers`, checkpoint 44).
+
+Checkpoint 53 closes that. On every swing, `RoundCombat::spell_script_on_attack` presents the dummy -
+its own type, its own point, its own pools, and the rows a handler has written on it
+(`script_attacker_unit`) - as the attacker of a dispatch whose trigger unit is the body it struck,
+and applies what the handler lands through the same `spell_apply` every other dispatch uses. A
+dispatch that stops on an unmodelled native rolls back as a whole (`spell_rollbacks`) and the swing
+lands as the plain weapon hit it was, so a handler is never half-applied.
+
+Two properties of the presentation are named rather than implied:
+
+* the dummy's identity is [`crate::episode::script_body`] - `0xC000_0000 | unit index` - so its mana
+  (`spell_mana`), life (`spell_life`) and ability levels (`spell_ability_levels` via `body_key`) are
+  stored per dummy and no army body can answer to that id. The map uses exactly that store as a
+  counter: `cHo` fires at 115 mana, `VPF` at 120, `sct` at 75, each `+1` a swing
+  (`episode::tests::a_script_dummies_own_mana_is_the_counter_its_handler_advances`).
+* the pools start where the row starts them: the type's `umpi` (0 on every one of these bodies) and
+  its full life. `Effect::ScriptAttack` seeds both when the order is applied, so a handler that
+  writes `SetUnitState` on itself before ordering the attack is not overwritten.
+
+### 18.2 The four `A04M` writers, read one by one from the script
+
+The `trait` entry has carried these four as "the `A04M` writers" since checkpoint 44. Read against
+`war3map.j` they are not one shape, and only one of them writes `A04M` (`A04M` is `$4130344d`,
+`LEt`'s row; `A04R` is `$41303452`, `oUt`'s row):
+
+| type | handler | what the body actually writes | where the numbers come from |
+|---|---|---|---|
+| `h049` | `cHo` :37738-37854 | **`A04M` +5** on every enemy inside 800 of the struck body (`hft(CHo,800.,kHo,Condition(HV),BV)`, `BV`=`KHo` :18111-:18117), beside `LEt` :5994-:5999 | `KHo`: 1,250,000 NORMAL/UNIVERSAL and 2,750,000 x`yto(1.,1.50)` CHAOS/NORMAL, then `LEt(unit,5)` |
+| `h08M` | `sct` :69863-:69890 | **`A04R` +1** (`oUt` :8096-:8101), not `A04M`: the `Z` trigger (`Lct` :19447) walks `hft(Pct,600.,…)` with `xT`=`GsF` :14244 | `GsF`: 300,000 NORMAL/UNIVERSAL then `oUt(unit,1)` |
+| `h067`/`h0AF` | `vUF` :73878-:73935 | neither: the stack the damage reads is the map's own stored counter (`LoadInteger(RR,0,…)`) | `Wg`=`y0F` :77754 -> `fnt`=`e0F` :49806 `I2R(I3)*550,000`; `Ng`/`sg`/`xg` -> 350,000 x1.5, 750,000 x1.5, 2,500,000 x1.5 |
+| `h0CC` | `VPF` :31097-:31129 | neither: percent-of-life and stored-real damage | `gJ`=`pLF` :64143 -> `BGo` :6859 (`max_life*0.01`) and `oro` :63439 (`state*0.1`); `XJ`=`NLF` :21353 -> `WLF` :32036 (a stored real) |
+
+So of the four, **`h0CC` is the one that can swing in this port today**: it is one of the 86 types
+`MapData::armed` admits (its kit carries only `AId1` stat-free rows, an `AIsx` attack-speed row, an
+`AIcb` orb row and `Aimp` order-only rows), and from checkpoint 53 its `VPF` body runs on every swing
+- its mana counter climbs, its 10 % `XJ` branch lands, and its `ZJ`/`RJ` machines fire. The other
+three are **not admitted as swinging types at all**, so no channel ever forms:
+
+| type | the `uabi` rows that keep `MapData::spell_armed_dummies` refusing it |
+|---|---|
+| `h049` | `A11O` (base `Arsg`) - a damage-taken row the port prices nowhere |
+| `h08M` | `A10K` (`AUau`), `A10M` (`AHab`), `A10O` (`ANcl` - cycle 75 s) |
+| `h067`/`h0AF` | `A14L` (`AEme`, `Eme1` `h067` / `Emeu` `h0AF`), `AInv` |
+
+That is the family's next step, and it is a map-data step, not an engine one: each of those rows has
+to be priced (or shown to change no number the port keeps) before the type can be placed, and only
+then can `cHo`'s five `A04M` stacks reach a lane row from the episode. Nothing in this batch claims
+them.
+
+### 18.3 What it moved
+
+`script_swing_cp53_report` (the 86 armed types, one swing each at a lane row on the dummy's own
+point, `Caps::CP53`):
+
+* **71 dispatch cleanly**, no rollback and no error - every armed type with a handler now runs it;
+* **15 have no handler** and swing their weapon only (unchanged from checkpoint 44);
+* **0 rollbacks** - the armed types' handlers reach no unmodelled native on this path.
+
+Two pinned episode tests moved with the truth, both through the same door - a dummy a handler leaves
+swinging now runs its own body:
+
+* `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`: `h05A` (`put`
+  :65051) joins the timer starters (135 of 259) and its buff string gains the unnamed stun its
+  dummy's `AHbh` bash rolls on the channel;
+* `spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses`: `LAYER_CAPS == Caps::CP53`.
+
+### 18.4 The family's other residuals, re-read on this tree
+
+* **The group order inside `GroupEnumUnitsInRangeOfLoc`** stays exactly where checkpoint 44 put it:
+  no registered source states the enumeration order, so a blast's targets are taken in line order and
+  the entry keeps saying so. Nothing in this batch narrows it.
+* **A blast's HP change lands at the next combat tick** (<= `dt`): `spell_apply` writes the row's hp
+  inside the tick and the death handling runs after the attack loop, so the residual is the tick
+  granularity checkpoint 31 recorded, not a missing hit.
+* **The buff strip**: `N3o`'s `UnitRemoveBuffs(s3o,false,true)` (:21005) is the A11Y phase-1 strip the
+  port runs (`Effect::Unbuff`, `episode::tests::a_negative_buff_strip_lifts_a_lane_stun`). The map's
+  two other strip sites are **not reachable**, and now measured rather than assumed: `lAF` :58496
+  (`UnitRemoveBuffsBJ(bj_REMOVEBUFFS_NEGATIVE,…)`, beside `oUt(…,8)`) and `ppF` :64823
+  (`UnitRemoveBuffs(…,false,true)`) are machines of types outside `MapData::armed` (the report's
+  handler scan finds neither), so no swing in this port reaches them - a host-body wall, not a strip
+  rule.
+* **The `A04M`-scaled damage formulas** beside the writers (:6889, :9266-:9267, :20374-:20378,
+  :63249) run in bodies the port dispatches only when the type that carries them is placed; 18.2
+  lists what each of the four does, and the only one placeable today is `VPF`'s.
+
+### 18.5 Verification
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 431 passed, 0 failed, 35 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 305 passed, 0 failed (compat untouched: `spell_script_on_attack` returns early unless the profile is `autonomous`) |
+| `cargo check --workspace --locked` | finished |
+| `script_swing_cp53_report` (86 armed types, one swing each) | 71 clean, 15 without a handler, 0 rollbacks |

@@ -4,6 +4,18 @@
 
 use super::*;
 
+/// FOUNDATION checkpoint 53: the identity a **script dummy** is presented as when its own swing
+/// dispatches the map's on-attack handler for its type.
+///
+/// The VM's script units are an append-only list, so a unit's index is a stable identity for as long
+/// as the interpreter holds it; the high bit keeps the id out of the range the episode's own army
+/// uids live in (`Attacker::uid` starts at 1 and grows with the army). Nothing else is derived from
+/// the number: it is a store key (`spell_mana`, `spell_life`, `spell_ability_levels` through
+/// [`crate::spell::body_key`]) and no army body of the episode can answer to it.
+pub fn script_body(unit: u64) -> u32 {
+    0xC000_0000 | (unit as u32 & 0x3FFF_FFFF)
+}
+
 // ---------------------------------------------------------------------------
 // Episode types
 // ---------------------------------------------------------------------------

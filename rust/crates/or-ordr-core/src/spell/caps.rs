@@ -966,6 +966,23 @@ pub struct Caps {
     /// nothing. A row with any damage keeps refusing: neither the inter-wave interval nor the
     /// bodies a base `targs1` of `_` allows is stated by a registered source.
     pub blizzard: bool,
+    /// FOUNDATION checkpoint 53: a **script dummy's own swing** fires the map's on-attack handler
+    /// for its type, the way an army body's swing does.
+    ///
+    /// The engine raises `EVENT_UNIT_ATTACKED` on every attack a unit lands, whoever owns the unit;
+    /// the map registers its on-attack triggers per unit (`tLt` :70779 through `ILt`
+    /// :85273-:85278), so a body the script created and ordered to attack (`Effect::ScriptAttack`,
+    /// FOUNDATION checkpoint 44) runs its type's own body exactly as an army attacker does. What kept
+    /// it out was the episode's own presentation, which had no unit to hand a handler as
+    /// `GetAttacker()`. [`crate::episode::RoundCombat`] now presents the swinging dummy as a body of
+    /// its own type at its own point (`RoundCombat::spell_script_world`), so the handler's writes - the
+    /// `A04M` stacks of `LEt` :5994-:5999 and `I3o` :15484-:15489, the `A04R` stacks of `oUt`
+    /// :8096-:8101, and every damage its `aVo` sites deal - reach the lane rows the blast walks.
+    ///
+    /// A dispatch that stops on an unmodelled native still rolls back as a whole
+    /// (`spell_rollbacks`), and the swing then lands as the plain weapon hit it was before this
+    /// checkpoint - a handler's payload is never half-applied.
+    pub dummy_on_attack: bool,
 }
 
 impl Caps {
@@ -1051,6 +1068,7 @@ impl Caps {
         purge: false,
         cast_range_stand: false,
         blizzard: false,
+        dummy_on_attack: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -1133,6 +1151,7 @@ impl Caps {
         purge: false,
         cast_range_stand: false,
         blizzard: false,
+        dummy_on_attack: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -1215,6 +1234,7 @@ impl Caps {
         purge: false,
         cast_range_stand: false,
         blizzard: false,
+        dummy_on_attack: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -1299,6 +1319,7 @@ impl Caps {
         purge: false,
         cast_range_stand: false,
         blizzard: false,
+        dummy_on_attack: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1537,6 +1558,12 @@ impl Caps {
         blizzard: true,
         ..Caps::CP50
     };
+    /// FOUNDATION checkpoint 53: the checkpoint-52 answers, plus the one the `trait` family's
+    /// remaining `A04M` writers need - a script dummy's own swing fires its type's on-attack handler
+    /// ([`Caps::dummy_on_attack`]). No native name is added: the dispatch answers the same natives
+    /// the army attacker's does, and the presentation is the episode's (`spell_world` has always
+    /// handed a handler the bodies it can write to).
+    pub const CP53: Caps = Caps { dummy_on_attack: true, ..Caps::CP52 };
 }
 
 /// FOUNDATION checkpoint 31: no new native name. The two answers this checkpoint adds widen natives
@@ -1837,11 +1864,13 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("AHpx", "summonphoenix"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP52`] as of checkpoint 52, because
+/// The configuration the layer dispatches with. It is [`Caps::CP53`] as of checkpoint 53, because
 /// `SAMPLED_CLEAN` was measured under it (see the checkpoint-51 note in
 /// `rust/notes/GATE_RESEARCH_20261117.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP50`], [`Caps::CP49`], [`Caps::CP48`], [`Caps::CP47`], [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// describes. Checkpoint 53's one field only changes what the **episode** does with a script dummy's
+/// swing (`RoundCombat::run_script_attackers`), not what a dispatch answers, so the pinned sample is
+/// unchanged. Reverting to [`Caps::CP52`], [`Caps::CP50`], [`Caps::CP49`], [`Caps::CP48`], [`Caps::CP47`], [`Caps::CP46`], [`Caps::CP45`], [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP52;
+pub const LAYER_CAPS: Caps = Caps::CP53;
