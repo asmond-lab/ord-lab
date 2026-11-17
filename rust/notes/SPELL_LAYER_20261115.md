@@ -2952,3 +2952,10 @@ of refused, and its `blizzard` order (which the port refuses) is what stops `H08
   `H08B`/`H08V` and their `blizzard` order: `AHbz`'s payload is `Hbz1` waves of `Hbz2` damage over a
   duration (`A097`: 2 × 4000 in `aare` 800, `Hbz6` 7,000,000 total), which needs the same
   scheduling the wave's flight residual names - a batch of its own rather than a number guessed here.
+
+## 6. Where checkpoints 41-45 are written down
+
+This note stops at checkpoint 40 (the ability's own damage and the wave's channel). Checkpoints 41
+and 42 (`GATE_RESEARCH_20261117.md` §1-§3), 43, 44 (§7) and 45 (§8, the order payloads) are recorded
+there instead: they are gate-family work as much as spell-layer work, and the measurement every one
+of them reports (`spell_cp4x_report` next to the previous cap) is in the same place.

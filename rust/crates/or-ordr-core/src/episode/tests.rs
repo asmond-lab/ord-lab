@@ -931,11 +931,15 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // :16795) 75 and `h023` (`mko` :61087) 109 of the 600 ticks. The distance is the port's own
     // presentation: a body stands at its lane station while the row it attacks is drawn at
     // `pos_at(row.position)`, which can be farther apart than the `AUcs` cast's 1700 units.
+    // FOUNDATION checkpoint 45: `h01R` (`IEo` :15868) joins the dispatched set, so its own machine
+    // now runs on this lane and 86 of the 600 ticks find the `AOcl` cast's 1600 units short of the
+    // row - the same presentation gap the two `carrionswarm` entries record.
     let expected: std::collections::BTreeMap<(String, String), u64> = [
         (("h0AD".to_owned(), "IssueTargetOrder innerfire on an ability the port does not model".to_owned()), 45),
         (("h0CB".to_owned(), "KillUnit of a world unit".to_owned()), 290),
         (("h01J".to_owned(), "carrionswarm out of range".to_owned()), 75),
         (("h023".to_owned(), "carrionswarm out of range".to_owned()), 109),
+        (("h01R".to_owned(), "chainlightning out of range".to_owned()), 86),
     ]
     .into_iter()
     .collect();
@@ -978,6 +982,10 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // `h03R` (`OJF` :22481), the bolts whose damage now lands - for 120 of the 213; `h04C` (a
     // firebolt) and the two wave handlers run no timer on this lane, and `h01J`/`h023` dispatch but
     // roll back on the cast's range (see the rollback pin above).
+    // FOUNDATION checkpoint 45 adds the two of its nine that start a timer here - `h08O` (`cro`
+    // :38429, whose fanofknives comes from a timer) and `h0AI` (`pSo` :64254, the acid machine) -
+    // for 122 of the 224; `h00T`/`h022`/`h03E`/`h036`/`h06X`/`h0AH`/`h01R` run no timer on this
+    // lane, and `h01R` dispatchs but rolls back on its cast's range (the pin above).
     assert_eq!(
         with_timers,
         [
@@ -985,8 +993,8 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
             "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
             "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
-            "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
-            "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CB",
+            "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h087", "h08F", "h08I", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
+            "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AI", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CB",
             "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
         ]
     );
@@ -1025,7 +1033,10 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // unnamed stun their `AHtb` bolt lands now that the bolt's damage is modelled, and `h04C` a
     // `B064` bloodlust (0.45) from the machine's own `Ablo` cast - for 97 of the 213. Checkpoint 44
     // adds `H09F` and `H0BT`, each reaching the unnamed stun the `A0VF`/`Y4o` machine lands on the
-    // row once its armed dummy is admitted and ordered - for 99 of the 215.
+    // row once its armed dummy is admitted and ordered - for 99 of the 215. Checkpoint 45 adds five:
+    // `h036` (a `B06Z` damage-dealt fraction, the map's own `A075` roar row), `h06X` (a `Bfae` -50
+    // armour cut), `h08O` (an unnamed stun from its own machine beside the fan of knives), and
+    // `h0AH`/`h0AI` (a `B06Y` -20 armour cut from the acid cast) - for 104 of the 224.
     assert_eq!(
         with_buffs,
         [
@@ -1082,6 +1093,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h031", stun.clone()),
             ("h032", "B01A:Bloodlust { attack_speed: 0.45 }".to_owned()),
             ("h035", stun.clone()),
+            ("h036", "B06Z:Damage { fraction: 0.3 }".to_owned()),
             ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
             ("h03L", stun.clone()),
             ("h03O", stun.clone()),
@@ -1105,12 +1117,14 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h05I", "Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
             ("h06U", "\0\0\0\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
             ("h06V", stun.clone()),
+            ("h06X", "Bfae:Armor { delta: -50.0 }".to_owned()),
             ("h072", "Bslo:Slow { move_speed: 0.7, attack_speed: 0.0 }".to_owned()),
             ("h076", stun.clone()),
             ("h07I", "B05S:Bloodlust { attack_speed: 4.0 }".to_owned()),
             ("h07M", stun.clone()),
             ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
             ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h08O", stun.clone()),
             ("h09M", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
             ("h09U", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
             ("h09W", stun.clone()),
@@ -1120,6 +1134,8 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h0A3", "B07Z:FrostArmor { armor: 0.0 }".to_owned()),
             ("h0AC", "B02X:Bloodlust { attack_speed: 5.0 }".to_owned()),
             ("h0AD", stun.clone()),
+            ("h0AH", "B06Y:Armor { delta: -20.0 }".to_owned()),
+            ("h0AI", "B06Y:Armor { delta: -20.0 }".to_owned()),
             ("h0BB", stun.clone()),
             ("h0BC", stun.clone()),
             ("h0BM", stun.clone()),
@@ -1954,4 +1970,48 @@ fn a_script_dummy_swings_on_the_lane_at_its_weapon_interval() {
     let dealt = hp - state.line[0].hp;
     let swings = (dealt / swing).round();
     assert!((swings - 4.0).abs() < 1e-6, "{swings} swings, {} dealt", dealt);
+}
+
+/// FOUNDATION checkpoint 45: the damage-over-time channel an acid cast opens
+/// (`EpisodeState::spell_dots`, `RoundCombat::run_spell_dots`) lands one tick per interval, from one
+/// interval after the cast until the cast's own duration runs out, and then stops.
+///
+/// The numbers are `A0S7`'s row: `Nab5` 80,000 a tick every `Nab6` 0.27 s for `adur` 2.7 s, typed
+/// `Shadow Strike` (armour-bypassing), so ten ticks - `R2I(2.7 / 0.27)` - are charged on the row.
+#[test]
+fn an_acid_dot_charges_one_tick_per_interval_on_the_lane() {
+    use crate::spell::{Body, DAMAGE_TYPE_SHADOW_STRIKE};
+    use crate::episode::SpellDot;
+    // `ATTACK_TYPE_NORMAL` (common.j :2227) is the engine's "Spells" attack type.
+    const SPELLS: i32 = crate::spell::ATTACK_TYPE_SPELLS;
+    let map = MapData::global().expect("map");
+    let mut state = aura_state("h013");
+    state.army.units.clear();
+    lane_at(&mut state, 100.0);
+    let raw = map.round_unit(1).unwrap_or_default();
+    let row = &state.line[0];
+    let per_tick = crate::episode::spell_damage(map, 80_000.0, SPELLS, DAMAGE_TYPE_SHADOW_STRIKE, &raw, row.armor);
+    let hp = row.hp;
+    let t0 = state.game_time;
+    state.spell_dots.push(SpellDot {
+        target: Body::Lane(0),
+        key: crate::spell::lane_key(0, state.line[0].sid),
+        next: t0 + 0.27,
+        until: t0 + 2.7,
+        interval: 0.27,
+        amount: 80_000.0,
+        attack: SPELLS,
+        damage: DAMAGE_TYPE_SHADOW_STRIKE,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    // The first tick is one interval after the cast, so the very first tick deals nothing.
+    combat.tick(&mut state);
+    assert!((state.line[0].hp - hp).abs() < 1e-9, "no tick before the first interval");
+    for _ in 0..40 {
+        combat.tick(&mut state);
+    }
+    let dealt = hp - state.line[0].hp;
+    let ticks = (dealt / per_tick).round();
+    assert!((ticks - 10.0).abs() < 1e-6, "{ticks} ticks, {} dealt", dealt);
+    assert!(state.spell_dots.is_empty(), "the channel ended with its duration");
 }

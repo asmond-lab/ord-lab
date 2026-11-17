@@ -248,6 +248,10 @@ pub struct EpisodeState {
     /// golden round snapshots are scalars and must not gain a key.
     #[serde(skip, default)]
     pub script_attackers: Vec<ScriptAttacker>,
+    /// FOUNDATION checkpoint 45: the damage-over-time channels an ability cast started
+    /// ([`crate::spell::Effect::Dot`]). Runtime-only like the attack channels above.
+    #[serde(skip, default)]
+    pub spell_dots: Vec<SpellDot>,
     /// FOUNDATION checkpoint 15: the map's interpreter state (`crate::spell`), cloned from the
     /// post-`main` snapshot on the first on-attack dispatch. Autonomous only, runtime-only.
     #[serde(skip, default)]
@@ -645,6 +649,7 @@ impl EpisodeState {
             hero_group: BTreeSet::new(),
             a11y_casters: Vec::new(),
             script_attackers: Vec::new(),
+            spell_dots: Vec::new(),
             spell_vm: None,
             spell_dispatches: 0,
             spell_errors: Vec::new(),
@@ -855,6 +860,10 @@ impl EpisodeState {
         self.pc_hero = None;
         self.hero_group.clear();
         self.a11y_casters.clear();
+        // FOUNDATION checkpoint 45: a damage-over-time channel is a timed effect of the round it
+        // was cast in, so it does not outlive one (`script_attackers` and the per-body buff stores
+        // keep checkpoint 44's reading and are left alone here).
+        self.spell_dots.clear();
         self.treasure_searches = 0;
         self.treasures = crate::hidden::TreasureList::new();
         self.ponegryph_unlocked = false;
@@ -1440,6 +1449,43 @@ impl EpisodeState {
             .values()
             .map(|b| match b.kind {
                 crate::spell::BuffKind::Berserk { damage_taken } => f64::from(damage_taken),
+                _ => 0.0,
+            })
+            .sum()
+    }
+
+    /// FOUNDATION checkpoint 45: the armour a body's own **buff** removes or grants - `ANab`'s `Nab3`
+    /// and `Afae`'s `Fae1`, which the engine applies as a negative armour buff for the ability's
+    /// duration ([`crate::spell::BuffKind::Armor`]). Read wherever the port prices a body's armour,
+    /// beside the row's own ladder and any script dummy's aura covering it.
+    pub fn spell_buff_armor(&self, key: u64, now: f64) -> f64 {
+        if self.spell_buffs.is_empty() {
+            return 0.0;
+        }
+        self.spell_buffs_now(key, now)
+            .values()
+            .map(|b| match b.kind {
+                crate::spell::BuffKind::Armor { delta } => f64::from(delta),
+                _ => 0.0,
+            })
+            .sum()
+    }
+
+    /// FOUNDATION checkpoint 45: the **damage-dealt** fraction of the buffs active on world key
+    /// `key` at `now`, added to `1` where the port computes that body's own attack damage
+    /// (`Acht`/`Aroa`'s `Roa1`, [`crate::spell::BuffKind::Damage`]). Distinct buff ids add, the same
+    /// way the damage-taken reader above does. Only an army body's attack is a number the port
+    /// computes; a lane row's own attack is not modelled (the port's lane bodies take every hit and
+    /// deal none), so a buff this reader would apply to one changes nothing - a residual, recorded
+    /// in the checkpoint-45 note rather than silently dropped.
+    pub fn spell_damage_dealt(&self, key: u64, now: f64) -> f64 {
+        if self.spell_buffs.is_empty() {
+            return 0.0;
+        }
+        self.spell_buffs_now(key, now)
+            .values()
+            .map(|b| match b.kind {
+                crate::spell::BuffKind::Damage { fraction } => f64::from(fraction),
                 _ => 0.0,
             })
             .sum()

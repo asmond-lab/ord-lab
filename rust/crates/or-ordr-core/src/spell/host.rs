@@ -506,6 +506,21 @@ impl WorldHost<'_> {
         {
             return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
         }
+        // FOUNDATION checkpoint 45: the six payloads this checkpoint adds, each behind its own
+        // [`Caps`] field. Under an earlier configuration they keep the checkpoint-32 refusal (the
+        // same string, so the census key a measurement reads does not move).
+        if spec.kind.order_payload() && !self.caps.order_payloads {
+            return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
+        }
+        // FOUNDATION checkpoint 45: an **immediate** cast names no target: the payload is the area
+        // around the caster itself (`fanofknives`, `howlofterror`, `roar`).
+        if spec.kind.is_immediate() {
+            return if matches!(name, "IssueImmediateOrder" | "IssueImmediateOrderById") {
+                self.radial(st, &caster_v, &caster, &order, &spec, level)
+            } else {
+                Ok(Value::Bool(false))
+            };
+        }
         if spec.kind.is_point() {
             let point_order = matches!(name, "IssuePointOrder" | "IssuePointOrderLoc");
             match spec.kind {
@@ -541,6 +556,20 @@ impl WorldHost<'_> {
         }
         let hero = w.classes.contains("hero");
         let now = st.now;
+        // FOUNDATION checkpoint 45: the three unit-target payloads that are not a buff template -
+        // a chain of damage, an acid cast's three numbers, and an armour cut with no damage.
+        match spec.kind {
+            CastKind::ChainLightning => {
+                return self.chain_lightning(st, &caster_v, &caster, &order, &spec, lv, w.clone());
+            }
+            CastKind::AcidBomb => {
+                return self.acid_bomb(st, &caster_v, &order, &spec, lv, &w, hero);
+            }
+            CastKind::FaerieFire => {
+                return self.faerie_fire(st, &caster_v, &caster, &order, lv, &w, hero);
+            }
+            _ => {}
+        }
         // FOUNDATION checkpoint 40: the row's own damage, landed on the target when the cast's
         // payload lands. `engine-external:ability-damage-type` is the source: an ability's damage is
         // `ATTACK_TYPE_NORMAL` ("Spells", common.j :27294) with a damage type of the "masterful"
@@ -589,6 +618,11 @@ impl WorldHost<'_> {
             // A point cast never reaches this path (the `order` arm returns before it).
             CastKind::Inferno | CastKind::CarrionSwarm => {
                 return Err(VmError::Unsupported(format!("{order} needs a point")));
+            }
+            // FOUNDATION checkpoint 45: the six payloads return above, each from its own arm - an
+            // immediate cast before the target lookup, a unit-target one after the shared checks.
+            CastKind::FanOfKnives | CastKind::ChainLightning | CastKind::AcidBomb | CastKind::FaerieFire | CastKind::HowlOfTerror | CastKind::Roar => {
+                return Err(VmError::Unsupported(format!("{order} needs its own payload")));
             }
             // FOUNDATION checkpoint 35: `AHtb`'s stun, the `Awfb` shape. A row that carries no
             // damage is the whole payload; checkpoint 40 lands a row's `Htb1` damage as the
@@ -813,6 +847,215 @@ impl WorldHost<'_> {
                 self.damage(body, amount, ATTACK_TYPE_SPELLS, damage_type);
             }
         }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 45: one **immediate** cast's payload - the area around the caster.
+    ///
+    /// * [`CastKind::FanOfKnives`]: `Efk1` damage to every body the row's `atar` allows inside
+    ///   `aare`, at most `Efk3` of them, with the whole cast bounded by `Efk2`. The engine's
+    ///   `Enhanced` damage type takes the defence-type multiplier and no armour
+    ///   (`engine-external:fan-of-knives`). Which bodies the bound leaves out when more are in range
+    ///   than `Efk3` is the engine's own group order, which no registered source states - the port
+    ///   takes them in the world's order (the army body, then the lane line, then the stage), the
+    ///   same reading the `A11Y` blast records for its targets, and records it as a residual.
+    /// * [`CastKind::HowlOfTerror`]/[`CastKind::Roar`]: `Roa1` as a [`BuffKind::Damage`] fraction on
+    ///   every body `atar` allows inside `aare`, for `adur` (`ahdu` on a hero). No damage of its own.
+    pub(crate) fn radial(&mut self, st: &mut VmState, caster_v: &Value, caster: &VmUnit, order: &str, spec: &CastSpec, level: i32) -> Result<Value, VmError> {
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.cost > 0.0 {
+            return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        let now = st.now;
+        match spec.kind {
+            CastKind::FanOfKnives => {
+                if lv.area <= 0.0 {
+                    // A row with no radius covers nothing: the order is still a cast the engine
+                    // accepts, and no number moves.
+                    if let Some(u) = st.unit_mut(caster_v) {
+                        u.order = order_id(order);
+                    }
+                    return Ok(Value::Bool(true));
+                }
+                if lv.max_targets < 1.0 {
+                    return Err(VmError::Unsupported(format!("{order} without a target bound")));
+                }
+                let mut hit = self.area_bodies(st, caster.owner, caster.x, caster.y, lv.area, &lv.targets)?;
+                if (hit.len() as f32) > lv.max_targets {
+                    hit.truncate(lv.max_targets as usize);
+                }
+                if lv.max_total > 0.0 && lv.data_a * hit.len() as f32 > lv.max_total {
+                    return Err(VmError::Unsupported(format!("{order} over its maximum total damage")));
+                }
+                let damage_type = spec.kind.ability_damage_type();
+                for index in hit {
+                    let body = self.units[index].body;
+                    self.damage(body, lv.data_a, ATTACK_TYPE_SPELLS, damage_type);
+                }
+            }
+            CastKind::HowlOfTerror | CastKind::Roar => {
+                if lv.area <= 0.0 || lv.dur <= 0.0 {
+                    return Err(VmError::Unsupported(format!("{order} without an area or a duration")));
+                }
+                let hit = self.area_bodies(st, caster.owner, caster.x, caster.y, lv.area, &lv.targets)?;
+                let mut land: Vec<(Body, u64, f64)> = Vec::new();
+                for index in hit {
+                    let w = &self.units[index];
+                    let secs = if w.classes.contains("hero") { lv.hero_dur } else { lv.dur };
+                    if secs <= 0.0 {
+                        continue;
+                    }
+                    land.push((w.body, w.key, f64::from(secs)));
+                }
+                for (body, key, secs) in land {
+                    let buff = Buff { kind: BuffKind::Damage { fraction: lv.damage_fraction }, level: level.max(1), from: now, until: now + secs };
+                    self.buff_set.entry(key).or_default().insert(lv.buff, Some(buff));
+                    self.effects.push(Effect::Buff { target: body, key, id: lv.buff, buff });
+                }
+            }
+            _ => return Err(VmError::Unsupported(format!("{order} is not an immediate cast"))),
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 45: the bodies an area cast may hit, in the world's own order (the
+    /// army bodies, then the lane line, then the stage), filtered by the row's `atar`.
+    fn area_bodies(&self, st: &VmState, caster_owner: i32, x: f32, y: f32, radius: f32, targets: &[String]) -> Result<Vec<usize>, VmError> {
+        let mut hit = Vec::new();
+        for (index, w) in self.units.iter().enumerate() {
+            let dx = f64::from(w.x) - f64::from(x);
+            let dy = f64::from(w.y) - f64::from(y);
+            if dx * dx + dy * dy > f64::from(radius) * f64::from(radius) {
+                continue;
+            }
+            let ally = st.is_ally(caster_owner, w.owner);
+            let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+            match targets_allow(targets, caster_owner, w, ally, life > 0.405) {
+                Ok(true) => hit.push(index),
+                Ok(false) => {}
+                Err(e) => return Err(VmError::Unsupported(e)),
+            }
+        }
+        Ok(hit)
+    }
+
+    /// FOUNDATION checkpoint 45: `AOcl`'s chain (`engine-external:chain-lightning`).
+    ///
+    /// The first body takes `Ocl1`; each jump then takes the previous jump's damage times
+    /// `1 - Ocl3`, to a body the row's `atar` allows inside `aare` of the one it last hit and that
+    /// the chain has not hit yet, until `Ocl2` bodies have been hit. The engine picks that body at
+    /// random among the candidates (Warsmash `CAbilityChainLightning`: `possibleJumpTargets.get(
+    /// getSeededRandom().nextInt(possibleJumpTargets.size()))`), so the port draws from the episode's
+    /// own stream.
+    ///
+    /// Residuals: the engine spaces the jumps by a hardcoded 0.25 s (Warsmash's
+    /// `SECONDS_BETWEEN_JUMPS`) and the port lands them with the cast - the same reading the carrion
+    /// wave's flight and the bolt's travel take - and the map's damage is far above every lane body's
+    /// own life, so a body dying between two jumps cannot change which bodies the chain covers.
+    pub(crate) fn chain_lightning(&mut self, st: &mut VmState, caster_v: &Value, caster: &VmUnit, order: &str, spec: &CastSpec, lv: &CastLevel, first: WorldUnit) -> Result<Value, VmError> {
+        if lv.jumps < 1.0 {
+            return Err(VmError::Unsupported(format!("{order} without a target count")));
+        }
+        let damage_type = spec.kind.ability_damage_type();
+        let mut damage = lv.data_a;
+        let mut hit: Vec<u64> = vec![first.key];
+        let mut current = first.clone();
+        self.damage(first.body, damage, ATTACK_TYPE_SPELLS, damage_type);
+        let multiplier = 1.0 - lv.jump_reduction;
+        let mut remaining = lv.jumps as i32 - 1;
+        while remaining > 0 {
+            let mut candidates: Vec<usize> = Vec::new();
+            for (index, w) in self.units.iter().enumerate() {
+                if hit.contains(&w.key) {
+                    continue;
+                }
+                let dx = f64::from(w.x) - f64::from(current.x);
+                let dy = f64::from(w.y) - f64::from(current.y);
+                if dx * dx + dy * dy > f64::from(lv.area) * f64::from(lv.area) {
+                    continue;
+                }
+                let ally = st.is_ally(caster.owner, w.owner);
+                let life = self.life_set.get(&w.key).copied().unwrap_or(w.life);
+                match targets_allow(&lv.targets, caster.owner, w, ally, life > 0.405) {
+                    Ok(true) => candidates.push(index),
+                    Ok(false) => {}
+                    Err(e) => return Err(VmError::Unsupported(e)),
+                }
+            }
+            if candidates.is_empty() {
+                break;
+            }
+            let draw = (self.rng)();
+            let pick = candidates[((draw * candidates.len() as f64) as usize).min(candidates.len() - 1)];
+            let next = self.units[pick].clone();
+            damage *= multiplier;
+            hit.push(next.key);
+            self.damage(next.body, damage, ATTACK_TYPE_SPELLS, damage_type);
+            current = next;
+            remaining -= 1;
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 45: `ANab`'s acid cast (`engine-external:acid-bomb`).
+    ///
+    /// One target, three numbers: `Nab4` at the cast, an armour penalty of `Nab3` for `adur`
+    /// (`ahdu` on a hero), and `Nab5` every `Nab6` seconds for the same `adur`. The tick count is
+    /// `R2I(adur / Nab6)` - the reading [`crate::traits::A0s7Dot::tick_count`] already takes for the
+    /// same ability's `A0S7` row - so a 2.7 s DoT at 0.27 s intervals lands ten ticks.
+    pub(crate) fn acid_bomb(&mut self, st: &mut VmState, caster_v: &Value, order: &str, spec: &CastSpec, lv: &CastLevel, w: &WorldUnit, hero: bool) -> Result<Value, VmError> {
+        let now = st.now;
+        let dur = if hero { lv.hero_dur } else { lv.dur };
+        let damage_type = spec.kind.ability_damage_type();
+        if lv.data_a > 0.0 {
+            self.damage(w.body, lv.data_a, ATTACK_TYPE_SPELLS, damage_type);
+        }
+        if lv.armor_cut > 0.0 && dur > 0.0 {
+            let buff = Buff { kind: BuffKind::Armor { delta: -lv.armor_cut }, level: 1, from: now, until: now + f64::from(dur) };
+            self.buff_set.entry(w.key).or_default().insert(lv.buff, Some(buff));
+            self.effects.push(Effect::Buff { target: w.body, key: w.key, id: lv.buff, buff });
+        }
+        if lv.tick > 0.0 && lv.tick_interval > 0.0 && dur > 0.0 {
+            let ticks = (f64::from(dur) / f64::from(lv.tick_interval)).round() as i64;
+            if ticks > 0 {
+                self.effects.push(Effect::Dot {
+                    target: w.body,
+                    key: w.key,
+                    from: now,
+                    until: now + f64::from(dur),
+                    interval: f64::from(lv.tick_interval),
+                    amount: lv.tick,
+                    attack: ATTACK_TYPE_SPELLS,
+                    damage: damage_type,
+                });
+            }
+        }
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 45: `Afae`'s armour cut (`engine-external:faerie-fire`). The whole
+    /// payload is `Fae1` armour removed for `adur` (`ahdu` on a hero); no damage.
+    pub(crate) fn faerie_fire(&mut self, st: &mut VmState, caster_v: &Value, _caster: &VmUnit, order: &str, lv: &CastLevel, w: &WorldUnit, hero: bool) -> Result<Value, VmError> {
+        let now = st.now;
+        let dur = if hero { lv.hero_dur } else { lv.dur };
+        if lv.armor_cut <= 0.0 || dur <= 0.0 {
+            return Err(VmError::Unsupported(format!("{order} without an armour cut or a duration")));
+        }
+        let buff = Buff { kind: BuffKind::Armor { delta: -lv.armor_cut }, level: 1, from: now, until: now + f64::from(dur) };
+        self.buff_set.entry(w.key).or_default().insert(lv.buff, Some(buff));
+        self.effects.push(Effect::Buff { target: w.body, key: w.key, id: lv.buff, buff });
         if let Some(u) = st.unit_mut(caster_v) {
             u.order = order_id(order);
         }

@@ -79,3 +79,18 @@ pub const DAMAGE_TYPE_FIRE: i32 = 8;
 /// FOUNDATION checkpoint 40: `DAMAGE_TYPE_SONIC` (common.j :2313) - the damage type the engine's
 /// `AHtb` Thunder Bolt and `AUcs` Carrion Swarm fire (Hive 316271's per-base table, row "Sonic").
 pub const DAMAGE_TYPE_SONIC: i32 = 15;
+
+/// FOUNDATION checkpoint 45: `DAMAGE_TYPE_ENHANCED` (common.j :2273, `ConvertDamageType(5)`) - the
+/// damage type the engine's `AEfk` Fan of Knives fires (Hive 316271's row "Enhanced: Cleaving
+/// Attack ..., Fan of Knives, Bladestorm, Burning Oil - Same as Normal, but bypasses Armor").
+pub const DAMAGE_TYPE_ENHANCED: i32 = 5;
+
+/// FOUNDATION checkpoint 45: `DAMAGE_TYPE_LIGHTNING` (common.j :2288, `ConvertDamageType(10)`) - the
+/// damage type the engine's `AOcl` Chain Lightning fires (Hive 316271's row "Lightning: Chain
+/// Lightning, ... - Same as Magic", i.e. armour-bypassing).
+pub const DAMAGE_TYPE_LIGHTNING: i32 = 10;
+
+/// FOUNDATION checkpoint 45: `DAMAGE_TYPE_SHADOW_STRIKE` (common.j :2364, `ConvertDamageType(25)`,
+/// patch 1.17a) - the damage type the engine's `ANab` Acid Bomb fires (Hive 316271's row "Shadow
+/// Strike: Shadow Strike, Acid Bomb - Same as Magic").
+pub const DAMAGE_TYPE_SHADOW_STRIKE: i32 = 25;

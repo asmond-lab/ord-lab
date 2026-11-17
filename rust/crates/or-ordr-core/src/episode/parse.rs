@@ -248,17 +248,72 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
     // final area, all three read below; `data_b` stays 0 because no other base carries a second
     // damage column.
     const AUCS: Base = (1, &[75.0], &[300.0], 0.0, 0.0, 110.0, 700.0, "ground,air,organic", "", 100.0);
+    // FOUNDATION checkpoint 45: the `armor_cut`, `tick`, `tick_interval`, `max_targets`,
+    // `max_total`, `jumps`, `jump_reduction` and `damage_fraction` defaults, read from the same CASC
+    // 3.0.1.24371 sheet (`scratch/cp31/AbilityData.slk`, the sheet `engine-external:ability-data-rows`
+    // registers):
+    //
+    // * `AEfk` ("Warden - Fan of Knives"): 3 levels, `DataA1` 75 (damage per target), `DataB1` 300
+    //   (maximum total damage), `Area1` 400, `Cost1` 100, `targs1` "air,ground,enemy,organic"; the
+    //   "maximum number of targets" column is an integer field this sheet's real columns do not
+    //   carry, and every map row writes `Efk3` itself.
+    // * `AOcl` ("Farseer - Chain Lightning"): 3 levels, `DataA1` 85 damage, `DataB1` 4 targets hit,
+    //   `DataC1` 0.15 reduction per target, `Area1` 500, `Rng1` 700, `Cost1` 120.
+    // * `ANab` ("Alchemist - Acid Bomb"): 3 levels, `DataC1` 3 (`Nab3`, the armour penalty),
+    //   `DataD1` 5 (`Nab4`, the primary damage), `DataE1` 3 (`Nab5`, the secondary damage),
+    //   `DataF1` 1 (`Nab6`, the interval), `Dur1` 15, `Area1` 200, `Rng1` 700, `Cost1` 75, buff `BNab`,
+    //   `targs1` "ground,enemy,neutral,organic,air". `DataA1`/`DataB1` are 0 - the movement and
+    //   attack-speed reduction fields, which the map's rows also leave alone.
+    // * `Afae` ("Faerie Fire"): 1 level, `DataA1` 4 (`Fae1`, the defence reduction), `Dur1` 120,
+    //   `HeroDur1` 60, `Rng1` 700, `Cost1` 45, buff `Bfae`, `targs1` "air,ground,enemy,neutral".
+    // * `Acht` ("Howl of Terror"): 1 level, `DataA1` 0.25 (`Roa1`, the damage-increase percent),
+    //   `Dur1` 10, `Area1` 800, `Cost1` 100, buff `BNht`, `targs1` "air,ground,enemy,neutral".
+    // * `Aroa` ("null roar (summoner)"): 1 level, `DataA1` 0, `Area1` 50, `Cost1` 50, `targs1`
+    //   "notself", buff `Broa`.
+    //
+    // The `armor_cut`/`tick`/`jump` values are the integer/data columns above; a map row that writes
+    // the field itself wins, which is every row this map casts.
+    type Extra = (f32, f32, f32, f32, f32, f32, f32, f32);
+    // (armor_cut, tick, tick_interval, max_targets, max_total, jumps, jump_reduction, damage_fraction)
+    const NO_EXTRA: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const AEFK: Extra = (0.0, 0.0, 0.0, 0.0, 300.0, 0.0, 0.0, 0.0);
+    const AOCL: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.15, 0.0);
+    const ANAB: Extra = (3.0, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const AFAE: Extra = (4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const ACHT: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25);
+    const AROA: Extra = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    const AEFK_ROW: Base = (3, &[75.0], &[0.0], 0.0, 0.0, 100.0, 0.0, "air,ground,enemy,organic", "", 400.0);
+    const AOCL_ROW: Base = (3, &[85.0], &[0.0], 0.0, 0.0, 120.0, 700.0, "air,ground,enemy,neutral,organic", "", 500.0);
+    const ANAB_ROW: Base = (3, &[5.0], &[0.0], 15.0, 15.0, 75.0, 700.0, "ground,enemy,neutral,organic,air", "BNab", 200.0);
+    const AFAE_ROW: Base = (1, &[4.0], &[0.0], 120.0, 60.0, 45.0, 700.0, "air,ground,enemy,neutral", "Bfae", 0.0);
+    const ACHT_ROW: Base = (1, &[0.25], &[0.0], 10.0, 10.0, 100.0, 0.0, "air,ground,enemy,neutral", "BNht", 800.0);
+    const AROA_ROW: Base = (1, &[0.0], &[0.0], 0.0, 0.0, 50.0, 0.0, "notself", "Broa", 50.0);
+    // The field ids each kind reads, in the same order as [`Extra`]; `""` is a field the base does
+    // not carry (`AbilityMetaData.slk`'s per-base data columns).
+    type Ids = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str);
+    const NO_IDS: Ids = ("", "", "", "", "", "", "", "");
+    const AEFK_IDS: Ids = ("", "", "", "Efk3", "Efk2", "", "", "");
+    const AOCL_IDS: Ids = ("", "", "", "", "", "Ocl2", "Ocl3", "");
+    const ANAB_IDS: Ids = ("Nab3", "Nab5", "Nab6", "", "", "", "", "");
+    const AFAE_IDS: Ids = ("Fae1", "", "", "", "", "", "", "");
+    const ACHT_IDS: Ids = ("", "", "", "", "", "", "", "Roa1");
     let mut out = BTreeMap::new();
     for (id, (original, fields)) in abilities {
         let Some(kind) = CastKind::from_base(original) else { continue };
-        let (base, fa, fb) = match kind {
-            CastKind::Firebolt => (AWFB, "Htb1", ""),
-            CastKind::FrostArmor => (AUFA, "Ufa1", "Ufa2"),
-            CastKind::Bloodlust => (ABLO, "Blo1", "Blo2"),
-            CastKind::Slow => (ASLO, "Slo1", "Slo2"),
-            CastKind::Inferno => (AUIN, "Uin1", "Uin2"),
-            CastKind::Thunderbolt => (AHTB, "Htb1", ""),
-            CastKind::CarrionSwarm => (AUCS, "Ucs1", ""),
+        let (base, fa, fb, ex, ids) = match kind {
+            CastKind::Firebolt => (AWFB, "Htb1", "", NO_EXTRA, NO_IDS),
+            CastKind::FrostArmor => (AUFA, "Ufa1", "Ufa2", NO_EXTRA, NO_IDS),
+            CastKind::Bloodlust => (ABLO, "Blo1", "Blo2", NO_EXTRA, NO_IDS),
+            CastKind::Slow => (ASLO, "Slo1", "Slo2", NO_EXTRA, NO_IDS),
+            CastKind::Inferno => (AUIN, "Uin1", "Uin2", NO_EXTRA, NO_IDS),
+            CastKind::Thunderbolt => (AHTB, "Htb1", "", NO_EXTRA, NO_IDS),
+            CastKind::CarrionSwarm => (AUCS, "Ucs1", "", NO_EXTRA, NO_IDS),
+            CastKind::FanOfKnives => (AEFK_ROW, "Efk1", "", AEFK, AEFK_IDS),
+            CastKind::ChainLightning => (AOCL_ROW, "Ocl1", "", AOCL, AOCL_IDS),
+            CastKind::AcidBomb => (ANAB_ROW, "Nab4", "", ANAB, ANAB_IDS),
+            CastKind::FaerieFire => (AFAE_ROW, "", "", AFAE, AFAE_IDS),
+            CastKind::HowlOfTerror => (ACHT_ROW, "", "", ACHT, ACHT_IDS),
+            CastKind::Roar => (AROA_ROW, "", "", AROA, ACHT_IDS),
         };
         let (wave_max, wave_distance, wave_final) = match kind {
             CastKind::CarrionSwarm => AUCS_CHANNEL,
@@ -281,8 +336,11 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
                     .filter(|text| text.len() == 4)
                     .map(|text| type_id(&text))
                     .unwrap_or(0);
+                // FOUNDATION checkpoint 45: a field an ability base does not carry is not read at
+                // all (`""`), and a field the map row leaves alone takes the base row's number.
+                let x = |f: &str, d: f32| if f.is_empty() { 0.0 } else { num(f, l, d) };
                 CastLevel {
-                    data_a: num(fa, l, pick(base.1, l)),
+                    data_a: if fa.is_empty() { 0.0 } else { num(fa, l, pick(base.1, l)) },
                     data_b: if fb.is_empty() { 0.0 } else { num(fb, l, pick(base.2, l)) },
                     dur: num("adur", l, base.3),
                     hero_dur: num("ahdu", l, base.4),
@@ -296,6 +354,14 @@ pub(crate) fn spell_casts(abilities: &AbilTable) -> BTreeMap<i32, crate::spell::
                     max_damage: num("Ucs2", l, wave_max),
                     distance: num("Ucs3", l, wave_distance),
                     final_area: num("Ucs4", l, wave_final),
+                    max_total: x(ids.4, ex.4),
+                    max_targets: x(ids.3, ex.3),
+                    jumps: x(ids.5, ex.5),
+                    jump_reduction: x(ids.6, ex.6),
+                    armor_cut: x(ids.0, ex.0),
+                    tick: x(ids.1, ex.1),
+                    tick_interval: x(ids.2, ex.2),
+                    damage_fraction: x(ids.7, ex.7),
                 }
             })
             .collect();
