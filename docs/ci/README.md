@@ -190,10 +190,11 @@ locally; checkpoints are plain JSON and the schema hash is recorded next to the 
 ### The one-shot warm start (`train-bc-then-mlp`)
 
 The first GPU pre-flights showed what the neural lane was missing: a freshly initialised MLP puts
-almost all of its mass on one token. In the run whose dump is analysed in
-`train-mlp-44173035332/ANALYSIS.md`, the argmax chose `noop` on 23,130 of 23,210 decisions (99.66%),
-`eval-mlp` cleared 0/20 seeds, and 15 PPO updates moved `|theta|` by 0.1 — there was nothing for the
-gradient to follow. What moves a policy off that token is recorded play, and the replay clone
+almost all of its mass on one token. In run
+[#44173035332](https://github.com/asmond-lab/ord-lab/actions/runs/44173035332) (its artifact holds
+`train-mlp-easy-actions.jsonl`), the argmax chose `noop` on 23,130 of 23,210 decisions (99.66%),
+`eval-mlp` cleared 0/20 seeds, and 15 PPO updates moved `|theta|` from 11.594 to 11.693 — there was
+nothing for the gradient to follow. What moves a policy off that token is recorded play, and the replay clone
 produces exactly that. `command: train-bc-then-mlp` produces it and consumes it in one job:
 
 1. `train-bc --replays … --difficulty … --mode … --epochs … --seed-start … --episodes … --out train-bc-<difficulty>.json --report … --dump-mlp-dataset train-bc-<difficulty>-dataset.jsonl`
