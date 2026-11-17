@@ -301,7 +301,14 @@ pub(crate) fn story_attack(state: &mut EpisodeState) {
         .army
         .units
         .iter()
-        .map(|unit| crate::episode::unit_dps(state.map, &unit.raw, &state.levels))
+        .map(|unit| {
+            crate::episode::unit_dps_with(
+                state.map,
+                &unit.raw,
+                &state.levels,
+                state.weapon_policy(),
+            )
+        })
         .sum();
     // One dispatch is one combat step: the expression `RoundCombat::new` uses (`episode.rs:4437`),
     // the same slice the story walk charges per tick (`episode.rs:5073`).

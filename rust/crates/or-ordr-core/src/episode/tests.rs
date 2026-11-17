@@ -179,6 +179,147 @@ fn the_hero_group_is_xwos_a07o_hero_rule_plus_the_recreate_adds() {
     }
 }
 
+/// FOUNDATION checkpoint 50: the `H`-rows split by what the map and the base SLK actually state.
+///
+/// `war3map.w3u` carries 70 upper-case rawcodes, split by parent: 50 `hrif`, 10 `hfoo`, 10 `Hvwd`.
+/// Only the ten `Hvwd` children write `ustr`/`uagi`/`uint`; 48 `hrif` children write the three gains
+/// (`ustp`/`uagp`/`uinp` = one 0.85 and two 0.21) and no start value; 2 `hrif` children and all 10
+/// `hfoo` children write neither. The base rows those 60 inherit carry `-` in all six attribute
+/// columns and `Primary` `_` (CASC 3.0.1.24371 `Units/UnitBalance.slk`), so they start 0/0/0 with
+/// the map's own `upra` as primary and grow by the map's gains - which is what
+/// `unit::BASE_HERO_ROWS` now states row by row instead of leaving to the absent-row fallback.
+#[test]
+fn the_hero_rows_split_into_the_attr_carrying_and_the_parent_zeros() {
+    let map = map();
+    let mut by_parent: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let (mut start_rows, mut gain_rows, mut bare_rows) = (0, 0, 0);
+    let mut heroes = 0;
+    for raw in map.units.keys().filter(|raw| crate::hero::is_hero_id(raw)) {
+        heroes += 1;
+        let parent = map.parent(raw).expect("a w3u parent").to_owned();
+        *by_parent.entry(parent).or_insert(0) += 1;
+        let has_start = ["ustr", "uagi", "uint"]
+            .iter()
+            .any(|field| map.field(raw, field).is_some());
+        let has_gain = ["ustp", "uagp", "uinp"]
+            .iter()
+            .any(|field| map.field(raw, field).is_some());
+        match (has_start, has_gain) {
+            (true, _) => start_rows += 1,
+            (false, true) => gain_rows += 1,
+            (false, false) => bare_rows += 1,
+        }
+    }
+    assert_eq!(heroes, 70, "the map's H-rows");
+    assert_eq!(
+        by_parent,
+        std::collections::BTreeMap::from([
+            ("Hvwd".to_owned(), 10),
+            ("hfoo".to_owned(), 10),
+            ("hrif".to_owned(), 50),
+        ])
+    );
+    assert_eq!((start_rows, gain_rows, bare_rows), (10, 48, 12));
+
+    // The base rows the 60 zero rows inherit: the SLK's `-` is 0, and it is written per parent.
+    assert_eq!(crate::unit::BASE_HERO_ROWS.len(), 16);
+    for (parent, start, gain, primary) in crate::unit::BASE_HERO_ROWS {
+        if *parent == "Hvwd" {
+            assert_eq!((*start, *gain, *primary), ([18.0, 19.0, 15.0], [1.9, 1.5, 2.6], "AGI"));
+        } else {
+            assert_eq!(*start, [0.0; 3], "{parent} carries `-` in STR/AGI/INT");
+            assert_eq!(*gain, [0.0; 3], "{parent} carries `-` in the gains");
+            assert_eq!(*primary, "_", "{parent} carries `_` as primary");
+        }
+    }
+
+    // `H090`: gains only, AGI/INT 0.21 and STR 0.85, primary STR (`upra`), start 0/0/0.
+    let stats = map.hero_stats("H090").expect("H090 is a hero");
+    assert_eq!(
+        [stats.attribute(0), stats.attribute(1), stats.attribute(2)],
+        [0, 0, 0],
+        "a non-hero parent states no start attribute"
+    );
+    for (gain, want) in stats.gain.iter().zip([0.85f64, 0.21, 0.21]) {
+        assert!((gain - want).abs() < 1e-6, "{gain} != {want}");
+    }
+    assert_eq!(stats.primary, Some(crate::hero::Primary::Str));
+
+    // A `Hvwd` child writes its own attributes, which win over the base row's 18/19/15: the base
+    // row is only the fallback for a row that omits them, which is the 60 zero rows above.
+    let hvwd = map
+        .units
+        .keys()
+        .find(|raw| crate::hero::is_hero_id(raw) && map.parent(raw) == Some("Hvwd"))
+        .cloned()
+        .expect("an Hvwd child");
+    let own = [
+        map.real_or(&hvwd, "ustr", 0.0),
+        map.real_or(&hvwd, "uagi", 0.0),
+        map.real_or(&hvwd, "uint", 0.0),
+    ];
+    assert!(own.iter().any(|value| *value > 0.0), "{hvwd} writes its own attributes");
+    let stats = map.hero_stats(&hvwd).expect("hero");
+    assert_eq!(stats.start, own, "the map's own attribute values win over the base row");
+    assert!(stats.primary.is_some(), "{hvwd} names a primary`");
+}
+
+/// FOUNDATION checkpoint 50: a damage site that states its `ATTACK_TYPE_*` applies the map's
+/// attack x defence row before the damage type decides armour. The rider's own call site is `CPF`
+/// (`:8190`, NORMAL/UNIVERSAL) and the royal proc's is `sPo` (`:69689`, CHAOS/UNIVERSAL); the
+/// hidden raid reads the raider's `ua1t` against the target's `udty`. A target whose defence does
+/// not resolve (`B004`, a destructable the map defines in `war3map.w3b` only) keeps 1.0.
+#[test]
+fn a_typed_proc_multiplies_the_attack_defence_row() {
+    let map = map();
+    // `n002` (alabasta) is `udty` `fort`; `o02N` (seaking) is `large`. The columns are common.j's
+    // DEFENSE_TYPE ids (LIGHT 0, MEDIUM 1, LARGE 2, FORTIFIED 3, NORMAL 4, HERO 5, DIVINE 6, NONE 7),
+    // so `DamageBonusNormal=1.00,1.00,1.00,0.75,...` takes 0.75 against `fort` and
+    // `DamageBonusSiege=1.00,1.00,0.75,1.25,...` takes 0.75 against `large`.
+    assert_eq!(
+        map.type_multiplier_kind(Some(crate::misc::AttackKind::Normal), "n002"),
+        0.75,
+        "Normal against alabasta's `fort` defence is DamageBonusNormal's fortified column"
+    );
+    assert_eq!(
+        map.type_multiplier_kind(Some(crate::misc::AttackKind::Siege), "o02N"),
+        0.75,
+        "Siege against the seaking's `large` defence is DamageBonusSiege's large column"
+    );
+    assert_eq!(
+        map.type_multiplier_kind(Some(crate::misc::AttackKind::Chaos), "n002"),
+        1.0,
+        "the chaos row is 1.00 across every defence but the last column"
+    );
+    assert_eq!(
+        map.type_multiplier_kind(Some(crate::misc::AttackKind::Normal), "B004"),
+        1.0,
+        "a destructable has no `udty` and no parent row"
+    );
+    assert_eq!(
+        map.type_multiplier_kind(None, "o02N"),
+        1.0,
+        "no attack type states no factor"
+    );
+    // `DAMAGE_TYPE_UNIVERSAL` bypasses armour, so the typed UNIVERSAL proc is the factor alone.
+    let factor = map.type_multiplier_kind(Some(crate::misc::AttackKind::Normal), "n002");
+    assert_eq!(
+        proc_amount_typed(1000.0, 29.0, Some("DAMAGE_TYPE_UNIVERSAL"), 0.02, factor),
+        750.0
+    );
+    // The NORMAL damage type keeps the armour reduction, now after the type factor.
+    let normal = proc_amount_typed(1000.0, 29.0, Some("DAMAGE_TYPE_NORMAL"), 0.02, factor);
+    assert!(
+        (normal - 750.0 * crate::misc::armor_multiplier_with(29.0, 0.02)).abs() < 1e-9,
+        "{normal}"
+    );
+    // The untyped path is unchanged: the factor is exactly 1.0.
+    assert_eq!(
+        proc_amount_with(1000.0, 29.0, Some("DAMAGE_TYPE_UNIVERSAL"), 0.02),
+        1000.0
+    );
+}
+
 /// FOUNDATION 2026-11-17: a proc reduces with the run's `DefenseArmor` constant, not the engine's
 /// stock 0.06. The map's `war3mapMisc.txt` sets 0.02, and the direct lane and story hits already
 /// reduce with it ([`crate::misc::armor_multiplier_with`]); the proc arithmetic was the port's own

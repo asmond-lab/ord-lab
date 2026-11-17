@@ -95,6 +95,13 @@ pub fn greedy_fuse(state: &mut EpisodeState) -> i64 {
 pub fn fuse_recipe(state: &mut EpisodeState, ability: &str) -> i64 {
     // `env._fuse_recipe` calls `_ensure_ids()` before touching the army.
     state.ensure_ids();
+    // `Teo` captures the 니카 hero at the TOP of its body (`:28750-:28761`), before it runs the
+    // recipe (`:28775` `if not l0t() then`), so the snapshot is taken here and not after the result exists.
+    // Only the autonomous profile runs it: `compat` keeps the frozen oracle, whose fusion produces
+    // a plain unit.
+    if ability == "ET02" && state.config.profile == "autonomous" {
+        state.teo_capture();
+    }
     let applied = fuse_one(state, ability);
     if applied == 1 {
         on_fusion(state, ability);
@@ -147,6 +154,12 @@ pub(crate) fn on_fusion(state: &mut EpisodeState, ability: &str) {
                 created.abilities.insert("A0VQ".to_owned());
             }
         }
+    }
+    // `Teo`'s restore half (`:28832-:28835`): the fusion result `Zeo` takes the captured snapshot's
+    // XP and attributes (`SetHeroXP`, `ModifyHeroStat ... SET`). The capture itself ran before the
+    // recipe ([`fuse_recipe`]).
+    if ability == "ET02" && state.config.profile == "autonomous" {
+        state.teo_restore_into(first_raw.as_str());
     }
 }
 

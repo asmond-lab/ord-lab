@@ -75,7 +75,7 @@ pub const TICKER_SECONDS: f64 = 0.5;
 pub const RESTOCK_SECONDS: f64 = 3_600.0;
 
 /// One `war3map.w3u` mission ticket row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mission {
     /// The sold unit the shop `h07A` sells (`useu`).
     pub ticket: &'static str,
@@ -91,6 +91,10 @@ pub struct Mission {
     pub trait_points: i32,
     /// `DAo(Player(p),1,0)` (`:26926`): one 아이템 발굴 stack.
     pub dig: i32,
+    /// `ForGroup(cO[gv[p]], dl)` (`:20722`) after the pay: `dl` is `ego` (`:79403`), which is
+    /// `AddHeroXP(GetEnumUnit(),$fa,true)` (`:50826`) - 250 XP to every hero of the player's group.
+    /// Only 모리아's body has it; every other ticket's reward condition pays no group XP.
+    pub group_xp: f64,
 }
 
 /// The seven tickets, in `war3map.w3u` `useu` order.
@@ -108,6 +112,7 @@ pub const MISSIONS: [Mission; 7] = [
         },
         trait_points: 0,
         dig: 0,
+        group_xp: 250.0,
     },
     Mission {
         ticket: "H0AU",
@@ -121,6 +126,7 @@ pub const MISSIONS: [Mission; 7] = [
         },
         trait_points: 0,
         dig: 0,
+        group_xp: 0.0,
     },
     Mission {
         ticket: "H0AP",
@@ -133,6 +139,7 @@ pub const MISSIONS: [Mission; 7] = [
         },
         trait_points: 0,
         dig: 1,
+        group_xp: 0.0,
     },
     Mission {
         ticket: "H0AR",
@@ -146,6 +153,7 @@ pub const MISSIONS: [Mission; 7] = [
         },
         trait_points: 1,
         dig: 0,
+        group_xp: 0.0,
     },
     Mission {
         ticket: "H0AT",
@@ -159,6 +167,7 @@ pub const MISSIONS: [Mission; 7] = [
         },
         trait_points: 0,
         dig: 0,
+        group_xp: 0.0,
     },
     Mission {
         ticket: "H0AO",
@@ -173,6 +182,7 @@ pub const MISSIONS: [Mission; 7] = [
         },
         trait_points: 0,
         dig: 0,
+        group_xp: 0.0,
     },
     Mission {
         ticket: "H0AQ",
@@ -186,6 +196,7 @@ pub const MISSIONS: [Mission; 7] = [
         },
         trait_points: 0,
         dig: 0,
+        group_xp: 0.0,
     },
 ];
 

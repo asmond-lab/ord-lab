@@ -556,7 +556,15 @@ impl MapData {
     /// `DamageBonus<attack of attacker>[defence of target]` from the gameplay constants; 1.0 when
     /// either side is unresolved (a unit the map does not define).
     pub fn type_multiplier(&self, attacker: &str, target: &str) -> f64 {
-        match (self.attack_kind(attacker), self.defense_kind(target)) {
+        self.type_multiplier_kind(self.attack_kind(attacker), target)
+    }
+
+    /// [`Self::type_multiplier`] with the attack type named directly, for a damage site whose map
+    /// call site states its `ATTACK_TYPE_*` constant instead of inheriting the attacker's `ua1t`
+    /// (`UnitDamageTarget`/`UnitDamagePointLoc` always name one). A target whose `udty` does not
+    /// resolve, or no attack type at all, keeps the factor 1.0.
+    pub fn type_multiplier_kind(&self, attack: Option<crate::misc::AttackKind>, target: &str) -> f64 {
+        match (attack, self.defense_kind(target)) {
             (Some(attack), Some(defense)) => self.misc.damage_bonus(attack, defense),
             _ => 1.0,
         }
