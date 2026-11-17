@@ -15,6 +15,8 @@
 //! the contracts depend on.
 
 mod diag_a00c_parse;
+mod diag_army_actives;
+mod diag_army_active_carriers;
 mod diag_armor_ability_rows;
 mod diag_armor_carriers;
 mod diag_attacker_resolved;

@@ -1,8 +1,12 @@
 # The three training gates, item by item (2026-11-18)
 
-`audit.rs` refuses training and evaluation while any action family is not `Full`. At the latest
-`main` (`64269bd`, replay-probe #58 on top of the spell layer's CP55 #57) the refusing set is still
-three families - `advance`, `story_portal`, `trait` - and `EXPECTED_OFF_GAPS` pins exactly those.
+`audit.rs` refuses training and evaluation while any action family is not `Full`. When this audit was
+written (at `64269bd`, replay-probe #58 on top of the spell layer's CP55 #57) the refusing set was
+three families - `advance`, `story_portal`, `trait` - and `EXPECTED_OFF_GAPS` pinned exactly those.
+**Checkpoint 57 (2026-11-18) closed `story_portal`'s second item and promoted that family to
+`EngineApprox`, so the set is now two - `advance`, `trait` - and the census is 65 / 38 Full / 5
+Partial / 20 EngineApprox / 2 Alias. §2.4 is the record; §2 as written below is the checkpoint-56
+reading that produced the item.**
 This document reads every item those three entries carry, one by one, and sorts each into one of
 three piles:
 
@@ -11,8 +15,10 @@ three piles:
 * **C - legitimately outside the port**: engine runtime no registered source states, or object data
   the map and this checkout do not carry.
 
-Nothing here is a gate change. The three families stay `Partial` because each keeps at least one
-**A** or **C** item, and the census stays 65 / 38 Full / 6 Partial / 19 EngineApprox / 2 Alias.
+At checkpoint 56 nothing here was a gate change: the three families stayed `Partial` because each
+kept at least one **A** or **C** item, and the census stayed 65 / 38 Full / 6 Partial / 19
+EngineApprox / 2 Alias. Checkpoint 57 then closed `story_portal`'s **A** item and moved that family
+(§2.4).
 
 ## 0. What was measured first
 
@@ -79,16 +85,63 @@ whose own first clause is "CLOSED as a map-data gap by checkpoint 51".
 | 0, 1, 3 | engine pathfinding detail for story travel | **C**, now one item | `story::story_route_walk_on` charges the `war3map.wpm` corridor (2,922.3465 units against the oracle's 2,766.5160 chord), and the search under `crate::pathing` is the metric optimum (checkpoint 51). Engine search/collision/repath is the same registered residual `move_stop` carries |
 | 2 | `Def5` spell damage at the stage | **B** (the label) + **A** (its tail) | closed by checkpoint 51: `Aliq` liquid fire and `Aspo` slow poison are the map's own spell sources at the stage. The tail the item still carried - nine army-carried actives and `Apxf`/`AIfb`/`Atdg` - was never counted as a gap because it sat inside a CLOSED label. It is now its own item |
 
-### 2.1 What `story_portal` still stands on
+### 2.1 What `story_portal` stood on at checkpoint 56
 
 * **C** - the pathfinding residual above (one item instead of three);
 * **A** - the army's unissued casts: nine actives need an order the episode never issues and three
-  more need a geometry or a per-body tick the episode does not hold for an army body. This is a
-  real missing stage hit, not a detail: it is the only reason the family is not `EngineApprox` on
+  more need a geometry or a per-body tick the episode does not hold for an army body. This was a
+  real missing stage hit, not a detail: it was the only reason the family was not `EngineApprox` on
   the pathfinding evidence every other travel family already uses.
 
-The family therefore still blocks, and this document does not claim otherwise. Closing it needs an
-action space for per-unit casts (or a registered statement that these rows are never auto-cast).
+Closing it needed an action space for per-unit casts (or a registered statement that these rows are
+never auto-cast). Checkpoint 57 took the first road: §2.4.
+
+### 2.4 Checkpoint 57 (2026-11-18): the item, measured and closed
+
+The item named twelve bases. Read against `war3map.w3u`/`w3a` and the script
+(`tests/diagnostic/diag_army_active_carriers.rs`, pinned by
+`episode::tests::the_army_active_rows_are_the_ones_the_map_defines`), **twenty-four army-shaped rows
+carry one of them and only six carry a number**:
+
+| row | base | number | how it fires |
+|---|---|---|---|
+| `h01G` `A0EQ` | `AHtb` | `Htb1` 10,000 | an order (`acdn` 25, `amcs` 0, `aran` 750) |
+| `h017` `A0EA` | `Apxf` | `pxf1` 150 | by itself every 0.2 s in the base's `Area1` 600 |
+| `h043` `A0GZ`/`A0H0` | `Apxf` | `pxf1` 132,500 | by itself every 2.13 s in `aare` 755 |
+| `h02D` `A03T` | `AIfb` | `Idam` 2,500 | rides the swing, splash in `aare` 225 |
+| `h03P` `A0BQ` | `Atdg` | `Tdg1` 20,000 | a 1 s building-only pulse in `aare` 900 |
+| `h04J` `A0WJ` | `Atdg` | `Tdg1` 100,000 | the same, in `aare` 750 |
+
+The other eighteen rows write **0** in their own damage field (`AEfk` `Efk1` x4, `AHtc` `Htc1` x4,
+`AOws` `Wrs1` x3, `ACfb` `Htb1` x4, `Afod` `Nfd1` x1), so a cast of one answers true and changes no
+number - the reading the zero-damage `AHbz` row already takes. Four of those carriers (`h0CN`,
+`h0A8`, `h0BR`, `h06G`) sit on no pool, are no recipe's result and are named by no script site, so no
+modelled action can own them either. Three of the nine bases (`ACbz`, `AOeq`, `ANcs`) have **zero**
+army carriers at all - they exist on script dummies only.
+
+What was implemented (`or-ordr-core`, `autonomous` only):
+
+* `episode::army_kit` - `ARMY_ACTIVE_ROWS` (nine bases, each with its damage field, damage type, order,
+  and the base row's `Area1`/`Cool1`/`Rng1`/`Dur1`/`HeroDur1`/`targs1`), `ArmyKits::build` for the four
+  self-firing/castable tables, and `RoundCombat::run_army_kit`;
+* `cast:<uid>[:<ability>]` (`ActionKind::Cast`) - the player's press for an order-only active, served by
+  the round on the engine's terms, with the row's `acdn` charged on the game clock;
+* the **phoenix volley** from an army body (`engine-external:phoenix-fire`, base-then-row for `A0EA`'s
+  missing `aare`/`acdn`);
+* the **orb of fire**'s flat bonus on every swing and its splash (`engine-external:orb-of-fire`);
+* the **tornado's** 1 s pulse (`engine-external:tornado-damage`, building-only).
+
+Two hits that cannot land are pinned as impossible instead of dropped: the bolt's stun has no body it
+can affect (a lane row deals no damage in this model and the stage cannot attack, `uaen` 0), and the
+tornado needs a building while the episode holds none - the live stage (`nfgo`) is not one and neither
+is any round unit or boss
+(`episode::tests::the_tornado_pulse_lands_on_a_building_and_the_episode_holds_none`).
+
+**Verdict.** The family is `EngineApprox` on two registered residuals: the engine's search over the
+`war3map.wpm` grid (`engine-external:w3x-format-wpm`, the entry `move_stop` already carries) and an
+ordered cast's own clock (`engine-external:army-cast-timeline`: the `acas` cast point and where `acdn`
+starts). Nothing map-data-shaped is left: `EXPECTED_OFF_GAPS` is `["advance", "trait"]` and
+`family_gaps_for(Easy, Mode::Off)` returns exactly that at all six difficulties.
 
 ## 3. `trait` - one 26,532-character item, of which three walls were already answered
 
@@ -189,8 +242,9 @@ Re-read and rewritten: the three families' `remaining` lists (11 items -> 8, no 
 no CLOSED label carried as a gap), their `reason` entries (each gets the checkpoint-56 paragraph),
 and `EXPECTED_OFF_GAPS`' comment.
 
-Not changed: the gate's verdict. All three families keep at least one **A** or **C** item, the
-refusing set is still `["advance", "story_portal", "trait"]`, and no evidence was invented to move
-one of them to `EngineApprox`. Closing `story_portal` now needs the army's unissued casts; closing
-`trait` needs a hero pool and the engine-side timings; closing `advance` needs object data (the 72
-attack types, `DestructableData.slk`) or the engine's own finder.
+Not changed at checkpoint 56: the gate's verdict. All three families kept at least one **A** or **C**
+item, the refusing set stayed `["advance", "story_portal", "trait"]`, and no evidence was invented to
+move one of them to `EngineApprox`. Checkpoint 57 then closed `story_portal` (§2.4) - the army's
+casts were the only **A** left in it. Closing `trait` needs a hero pool and the engine-side timings;
+closing `advance` needs object data (the 72 attack types, `DestructableData.slk`) or the engine's own
+finder.

@@ -3502,3 +3502,360 @@ fn a_script_hit_on_an_army_body_lands_on_its_pool_and_kills_at_zero() {
     combat.spell_apply(&mut state, hit(10.0), &mut BTreeMap::new(), 10.0, "test", None);
     assert_eq!(state.spell_life[&uid].0, 0.0);
 }
+
+// ---------------------------------------------------------------------------
+// FOUNDATION checkpoint 57: the army's own order-only actives, the phoenix volley, the orb and the
+// tornado's pulse
+// ---------------------------------------------------------------------------
+
+/// The twelve bases `story_portal`'s residual named, read off the map's own rows.
+///
+/// Twenty-four army-shaped `w3u` rows carry one of them; **six** carry a number that lands. Every
+/// other row writes 0 in its own damage field (measured, not assumed), which is why a cast of one
+/// answers true and changes no number. The four carriers no modelled action can own
+/// (`h0CN` `Afod`, `h0A8`/`h0BR`/`h06G`) are pinned here too: they sit on no pool, are no recipe's
+/// result and the script never names their rawcode (`docs/GATES_AUDIT_20261118.md` §2.3).
+#[test]
+fn the_army_active_rows_are_the_ones_the_map_defines() {
+    use crate::spell::{DAMAGE_TYPE_FIRE, DAMAGE_TYPE_SONIC};
+    let map = map();
+    // `h01G` `A0EQ`: the one damaging active - `Htb1` 10,000, `acdn` 25, `aran` 750, `amcs` 0,
+    // `adur` 2 (the bolt's stun on a non-hero; it lands nowhere, see `army_cast`).
+    let bolt = &map.army_actives["h01G"][0];
+    assert_eq!(bolt.ability, "A0EQ");
+    assert_eq!(bolt.base, "AHtb");
+    assert_eq!(bolt.damage, 10_000.0);
+    assert_eq!(bolt.damage_type, Some(DAMAGE_TYPE_SONIC));
+    assert_eq!(bolt.cooldown, 25.0);
+    assert_eq!(bolt.range, 750.0);
+    assert_eq!(bolt.cost, 0.0);
+    assert_eq!(bolt.stun, 2.0);
+    assert!(bolt.lands() && bolt.admitted());
+    // `ACfb` is the creep Fire Bolt (`code` `ANfb`), which the registered damage-type table puts
+    // under **Fire**; the map's three army rows carry it and every one writes `Htb1` 0.
+    for raw in ["h05O", "h08S", "h09T"] {
+        let row = &map.army_actives[raw][0];
+        assert_eq!(row.base, "ACfb");
+        assert_eq!(row.damage_type, Some(DAMAGE_TYPE_FIRE));
+        assert_eq!(row.damage, 0.0, "{raw} writes no number");
+        assert!(row.admitted() && !row.lands());
+    }
+    // `AEfk`, `AHtc`, `AOws` and `Afod`: four, four, three and one army rows, every one 0.
+    // Their bases *are* typed by the registered table - Hive 316271 puts Thunder Clap and War Stomp
+    // under `Sonic`, Fan of Knives under `Enhanced` - and every army row of them writes 0, so the
+    // type is carried and never used. `Afod` is the one base the table types (`Magic`) without a
+    // constant this port carries, so it stays `None`; its single row writes 0 either way.
+    for (raw, base, damage_type) in [
+        ("h042", "AEfk", Some(crate::spell::DAMAGE_TYPE_ENHANCED)),
+        ("h05A", "AEfk", Some(crate::spell::DAMAGE_TYPE_ENHANCED)),
+        ("h0BG", "AEfk", Some(crate::spell::DAMAGE_TYPE_ENHANCED)),
+        ("h04U", "AHtc", Some(crate::spell::DAMAGE_TYPE_SONIC)),
+        ("h08G", "AHtc", Some(crate::spell::DAMAGE_TYPE_SONIC)),
+        ("h0BR", "AHtc", Some(crate::spell::DAMAGE_TYPE_SONIC)),
+        ("H08Y", "AOws", Some(crate::spell::DAMAGE_TYPE_SONIC)),
+        ("h04P", "AOws", Some(crate::spell::DAMAGE_TYPE_SONIC)),
+        ("h0CM", "AOws", Some(crate::spell::DAMAGE_TYPE_SONIC)),
+        ("h0CN", "Afod", None),
+    ] {
+        let row = &map.army_actives[raw][0];
+        assert_eq!(row.base, base, "{raw}");
+        assert_eq!(row.damage, 0.0, "{raw} writes no number");
+        assert_eq!(row.damage_type, damage_type, "{raw}");
+        assert!(row.admitted() && !row.lands(), "{raw}");
+    }
+    // No army body carries `ACbz`, `AOeq` or `ANcs` at all: those three exist on script dummies
+    // only, so no army cast of theirs can be ordered.
+    for base in ["ACbz", "AOeq", "ANcs"] {
+        assert!(
+            !map.army_actives
+                .values()
+                .flatten()
+                .any(|row| row.base == base),
+            "{base} has no army carrier"
+        );
+    }
+    // The reachability half: the four rows no pool, no recipe and no script site can produce.
+    for raw in ["h0CN", "h0A8", "h0BR", "h06G"] {
+        assert!(
+            !map.pool("DQ").contains(&raw.to_owned()) && !map.pool("cW").contains(&raw.to_owned()),
+            "{raw}"
+        );
+        assert!(
+            map.recipes.iter().all(|(_, recipe)| recipe
+                .results
+                .iter()
+                .all(|(result, _)| result != raw)),
+            "{raw} is no recipe's result"
+        );
+    }
+}
+
+/// `Apxf` fires by itself: `pxf1` every `acdn` at every body inside `aare` its `atar` allows, from
+/// the carrier's own point (`engine-external:phoenix-fire`). `h043`'s two rows both write 132,500 at
+/// 2.13 s in 755; `h017`'s 150 at 0.2 s leaves `aare` alone and takes the base row's `Area1` 600.
+#[test]
+fn the_phoenix_rows_are_base_then_row() {
+    let map = map();
+    let pair = &map.army_phoenix["h043"];
+    assert_eq!(pair.len(), 2, "two `Apxf` rows on one body: {pair:?}");
+    for row in pair {
+        assert_eq!(row.damage, 132_500.0);
+        assert_eq!(row.radius, 755.0);
+        assert!((row.cooldown - 2.13).abs() < 1e-6, "{row:?}");
+    }
+    let small = &map.army_phoenix["h017"][0];
+    assert_eq!(small.damage, 150.0);
+    assert_eq!(small.radius, 600.0, "the base row's `Area1`, the row writes no `aare`");
+    assert!((small.cooldown - 0.2).abs() < 1e-6, "{small:?}");
+    // The table is per row, not per base: a script dummy's `A0FE` keeps its own 1,250 at 0.09 s in
+    // 1,000. It is keyed there too, and the volley only ever fires for a body in `state.army` - a
+    // script dummy is not one.
+    let dummy = &map.army_phoenix["e01C"][0];
+    assert_eq!(dummy.damage, 1_250.0);
+    assert_eq!(dummy.radius, 1_000.0);
+    // The orb and the tornado, likewise.
+    let orb = &map.army_orb_fires["h02D"][0];
+    assert_eq!(orb.bonus, 2_500.0);
+    assert_eq!(orb.radius, 225.0);
+    assert_eq!(map.army_tornadoes["h03P"][0].dps, 20_000.0);
+    assert_eq!(map.army_tornadoes["h03P"][0].radius, 900.0);
+    assert_eq!(map.army_tornadoes["h04J"][0].dps, 100_000.0);
+    assert_eq!(map.army_tornadoes["h04J"][0].radius, 750.0);
+}
+
+/// A `cast:<uid>` order is **the** missing half of the item: the engine runs an order-only ability
+/// from an order, and the player is the one who orders it. The bolt lands `Htb1` as ability damage -
+/// `ATTACK_TYPE_NORMAL`/`Sonic`, armour-bypassing - so the stage takes it through `A04Q`'s `Def5`
+/// column.
+#[test]
+fn an_ordered_bolt_lands_its_number_on_the_stage() {
+    use crate::spell::{ATTACK_TYPE_SPELLS, DAMAGE_TYPE_SONIC};
+    let map = map();
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    let mut unit = state.make_unit("h01G");
+    unit.dmg = 0;
+    unit.dice = 0;
+    unit.sides = 1;
+    state.army.add(unit).expect("army unit");
+    state.levels = LevelState::default();
+    state.story_hp = 1.0e12;
+    let stage = state.story_stage as usize;
+    let stage_raw = crate::story::STAGES[stage].unit;
+    let rv = crate::story::rv_level(Difficulty::Easy);
+    let uid = state.army.units[0].uid;
+    let row = map.army_actives["h01G"][0].clone();
+    assert!(state.order_army_cast(uid, None), "the body carries the row");
+    assert_eq!(state.army_cast_orders.get(&uid), Some(&row.ability));
+
+    let scout = RoundCombat::new(&mut state);
+    let need = scout.story_need.expect("the story walk");
+    drop(scout);
+    let mut combat = RoundCombat::new(&mut state);
+    state.story_travel = need;
+    let before = state.story_hp;
+    combat.tick(&mut state);
+    let dealt = before - state.story_hp;
+    let expected = crate::episode::spell_damage(
+        map,
+        row.damage as f32,
+        ATTACK_TYPE_SPELLS,
+        DAMAGE_TYPE_SONIC,
+        stage_raw,
+        state.story_armor,
+    ) * crate::story::a04q_magic_taken(rv);
+    assert!(expected > 0.0);
+    assert!(
+        (dealt - expected).abs() < 1e-3,
+        "the stage took {dealt}, the bolt prices {expected}"
+    );
+    // The order is served once and the row's `acdn` is charged on the game clock.
+    assert!(state.army_cast_orders.is_empty(), "the order is served");
+    let next = state.army_kit_ready_at(uid, "A0EQ").expect("a cooldown");
+    assert!((next - (state.game_time + row.cooldown)).abs() < 1e-9);
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// A cast of a row that writes **0** answers true and changes no number: `h05O`'s `A0DI` (`ACfb`,
+/// `Htb1` 0, `aran` 99999) is served at the stage, is spent, and the stage loses nothing.
+#[test]
+fn a_zero_damage_active_is_a_cast_that_lands_nothing() {
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    // `h06X`'s `A0YR` is an `AHtb` row that writes `Htb1` 0 and targets ground/organic enemies, so
+    // the stage is a legal target and the cast is served - and lands nothing.
+    let mut unit = state.make_unit("h06X");
+    unit.dmg = 0;
+    unit.dice = 0;
+    unit.sides = 1;
+    state.army.add(unit).expect("army unit");
+    state.levels = LevelState::default();
+    state.story_hp = 1.0e12;
+    let uid = state.army.units[0].uid;
+    assert!(state.order_army_cast(uid, Some("A0YR")));
+    let scout = RoundCombat::new(&mut state);
+    let need = scout.story_need.expect("the story walk");
+    drop(scout);
+    let mut combat = RoundCombat::new(&mut state);
+    state.story_travel = need;
+    let before = state.story_hp;
+    combat.tick(&mut state);
+    assert!((before - state.story_hp).abs() < 1e-6, "the row writes no number");
+    assert!(state.army_cast_orders.is_empty(), "the cast is still served and spent");
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// The phoenix volley on an army body: `h017`'s 150 every 0.2 s from the carrier's own point at
+/// every body inside 600 - the stage included once the story contact is open - priced as the
+/// carrier's own attack (armour applies, `ua1t` through the parent chain).
+#[test]
+fn an_army_phoenix_fires_from_its_carriers_own_point() {
+    let map = map();
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    let mut unit = state.make_unit("h017");
+    unit.dmg = 0;
+    unit.dice = 0;
+    unit.sides = 1;
+    state.army.add(unit).expect("army unit");
+    state.levels = LevelState::default();
+    state.story_hp = 1.0e12;
+    let stage = state.story_stage as usize;
+    let stage_raw = crate::story::STAGES[stage].unit;
+    let rv = crate::story::rv_level(Difficulty::Easy);
+    let row = map.army_phoenix["h017"][0].clone();
+    // The carrier stands at the stage body's own point, so the volley covers it; the round's line
+    // rows are far away at their track positions.
+    let layer = map.spell_layer().expect("the layer");
+    let stage_point = (f64::from(layer.stage_xy.0), f64::from(layer.stage_xy.1));
+    state.army.units[0].position = stage_point;
+    let scout = RoundCombat::new(&mut state);
+    let need = scout.story_need.expect("the story walk");
+    drop(scout);
+    let mut combat = RoundCombat::new(&mut state);
+    state.story_travel = need;
+    let before = state.story_hp;
+    combat.tick(&mut state);
+    let dealt = before - state.story_hp;
+    let amount = row.damage
+        * crate::misc::armor_multiplier_with(state.story_armor, map.misc.defense_armor())
+        * map.type_multiplier("h017", stage_raw);
+    let expected = crate::story::stage_damage(
+        amount,
+        rv,
+        crate::story::incoming_for_attack_type(&map.attack_type("h017")),
+    );
+    assert!(expected > 0.0);
+    assert!(
+        (dealt - expected).abs() < 1e-3,
+        "the stage took {dealt}, the volley prices {expected}"
+    );
+    // One `acdn` later the volley fires again; the clock is the game clock.
+    let uid = state.army.units[0].uid;
+    let next = state.army_kit_ready_at(uid, &row.ability).expect("a cadence");
+    assert!((next - (state.game_time + row.cooldown)).abs() < 1e-9);
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}
+
+/// The tornado's pulse is **building-only** (`engine-external:tornado-damage`), and the episode
+/// holds no building: the live stage body (`nfgo`) is not one, and no round unit or boss is. The
+/// pulse is therefore priced and lands nowhere - the shape a zero-damage row already takes.
+#[test]
+fn the_tornado_pulse_lands_on_a_building_and_the_episode_holds_none() {
+    let map = map();
+    // The stage body's own classification.
+    let stage_raw = crate::story::STAGES[0].unit;
+    assert!(
+        !crate::episode::body_is_structure(map, stage_raw),
+        "the stage is {stage_raw}"
+    );
+    // Every round unit and boss the map defines.
+    for round in 1..=65u32 {
+        if let Ok(raw) = map.round_unit(round) {
+            assert!(
+                !crate::episode::body_is_structure(map, &raw),
+                "round {round} is {raw}"
+            );
+        }
+        if let Ok(raw) = map.boss_id(round) {
+            assert!(
+                !crate::episode::body_is_structure(map, &raw),
+                "boss {round} is {raw}"
+            );
+        }
+    }
+    // The rows themselves are what the pulse reads.
+    assert_eq!(map.army_tornadoes["h03P"][0].ability, "A0BQ");
+    assert_eq!(map.army_tornadoes["h04J"][0].ability, "A0WJ");
+}
+
+/// An orb's `Idam` rides the carrier's swing: `h02D`'s 2,500 joins `base` before every multiplier,
+/// so a zero-damage carrier still deals the orb's number - and the splash finds no neighbour in a
+/// line that holds one row.
+#[test]
+fn an_orb_adds_its_bonus_to_every_swing() {
+    let map = map();
+    assert_eq!(crate::episode::army_orb_bonus(map, "h02D"), 2_500.0);
+    assert_eq!(crate::episode::army_orb_bonus(map, "h01G"), 0.0);
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    state.config.profile = "autonomous".to_owned();
+    state.army.units.clear();
+    let mut unit = state.make_unit("h02D");
+    unit.dmg = 0;
+    unit.dice = 0;
+    unit.sides = 1;
+    state.army.add(unit).expect("army unit");
+    state.levels = LevelState::default();
+    state.story_hp = 1.0e12;
+    let stage = state.story_stage as usize;
+    let stage_raw = crate::story::STAGES[stage].unit;
+    let rv = crate::story::rv_level(Difficulty::Easy);
+    let scout = RoundCombat::new(&mut state);
+    let need = scout.story_need.expect("the story walk");
+    drop(scout);
+    let mut combat = RoundCombat::new(&mut state);
+    state.story_travel = need;
+    let before = state.story_hp;
+    combat.tick(&mut state);
+    let dealt = before - state.story_hp;
+    let expected = crate::story::stage_damage(
+        2_500.0
+            * crate::misc::armor_multiplier_with(state.story_armor, map.misc.defense_armor())
+            * map.type_multiplier("h02D", stage_raw),
+        rv,
+        crate::story::incoming_for_attack_type(&map.attack_type("h02D")),
+    );
+    assert!(expected > 0.0);
+    assert!(
+        (dealt - expected).abs() < 1e-3,
+        "the stage took {dealt}, the orb prices {expected}"
+    );
+    assert!(state.spell_errors.is_empty(), "{:?}", state.spell_errors);
+}

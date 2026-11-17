@@ -101,6 +101,40 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
             }
         }
     }
+    // FOUNDATION checkpoint 57: `cast:<uid>` sits behind the same `order_actions` switch the other
+    // player-issued orders take (twelve armed slots would otherwise dilute `advance` further), which
+    // is a training-config choice, not a capability: the action parses and dispatches either way.
+    if state.config.profile == "autonomous" && !terminated && state.config.order_actions {
+        // `cast:<uid>` - the body's own order-only active. The engine runs
+        // such an ability from an order and the map's script never orders a player's body, so this
+        // is the player's (the agent's) press. Offered once the row's `acdn` is up; a body with more
+        // than one active also gets one token per row.
+        for unit in &state.army.units {
+            let Some(rows) = state.map.army_actives.get(&unit.raw) else {
+                continue;
+            };
+            let ready = |ability: &str| {
+                state
+                    .army_kit_ready_at(unit.uid, ability)
+                    .is_none_or(|next| next <= state.game_time + 1e-9)
+            };
+            let default = rows
+                .iter()
+                .find(|row| row.lands())
+                .or_else(|| rows.first());
+            if let Some(row) = default {
+                mask.insert(format!("cast:{}", unit.uid), status(ready(&row.ability)));
+            }
+            if rows.len() > 1 {
+                for row in rows {
+                    mask.insert(
+                        format!("cast:{}:{}", unit.uid, row.ability),
+                        status(ready(&row.ability)),
+                    );
+                }
+            }
+        }
+    }
     mask.insert(
         "buy_wood",
         status(!terminated && state.graduated && state.wood_stock > 0 && gold >= 10_000),

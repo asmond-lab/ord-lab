@@ -547,6 +547,22 @@ pub fn apply_action_with(
                 unit.position = destination;
             }
         }
+        ActionKind::Cast => {
+            // FOUNDATION checkpoint 57: `cast:<uid>[:<ability>]` records the player's order for the
+            // army body; the round serves it on the engine's terms
+            // (`episode::RoundCombat::run_army_kit`). An order naming a row the body does not carry
+            // is refused rather than silently retargeted.
+            let mut parts = token.split(':');
+            parts.next();
+            let uid = parts.next().and_then(|uid| uid.parse::<crate::unit::UnitId>().ok());
+            let ability = parts.next();
+            let Some(uid) = uid else {
+                return rejected(state, token);
+            };
+            if !state.order_army_cast(uid, ability) {
+                return rejected(state, token);
+            }
+        }
         ActionKind::Wait => {
             return rejected(state, token);
         }

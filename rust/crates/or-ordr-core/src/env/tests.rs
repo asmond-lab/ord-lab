@@ -573,3 +573,60 @@ fn mask_insertion_order_is_stable() {
     );
     assert_eq!(first.status("advance"), Some("allowed"));
 }
+
+/// FOUNDATION checkpoint 57: `cast:<uid>` is the player's press for an army body's order-only
+/// active. It parses with and without the ability name, is refused for a body that carries none,
+/// and is offered by the mask only under the `order_actions` switch the other player orders take.
+#[test]
+fn a_cast_token_orders_an_army_bodys_own_active() {
+    let action = Action::from_token("cast:7").expect("the short form");
+    assert_eq!(action.kind, ActionKind::Cast);
+    assert_eq!(action.uid_argument(), Some(7));
+    let action = Action::from_token("cast:7:A0EQ").expect("the named form");
+    assert_eq!(action.kind, ActionKind::Cast);
+    assert_eq!(action.uid_argument(), Some(7));
+    for bad in ["cast", "cast:0", "cast:7:A0EQ:1", "cast:notanumber"] {
+        assert!(Action::from_token(bad).is_err(), "{bad}");
+    }
+
+    let mut env = autonomous_env(31);
+    let mut belt = env.state.make_unit("h01G");
+    belt.dmg = 0;
+    belt.dice = 0;
+    belt.sides = 1;
+    env.state.army.add(belt).expect("h01G");
+    // `build_mask` is what assigns the episode ids, so the mask is read first.
+    let mask = env.mask();
+    let uid = env
+        .state
+        .army
+        .units
+        .iter()
+        .find(|unit| unit.raw == "h01G")
+        .expect("the bolt carrier")
+        .uid;
+    assert_ne!(uid, 0);
+
+    // The mask offers the token while `order_actions` is on, and not once it is off.
+    assert_eq!(mask.status(&format!("cast:{uid}")), Some("allowed"));
+    env.state.config.order_actions = false;
+    let mask = env.mask();
+    assert_eq!(mask.status(&format!("cast:{uid}")), None);
+    env.state.config.order_actions = true;
+
+    // A body with no priced active is refused rather than silently retargeted; a body that carries
+    // one records the order.
+    let other = env
+        .state
+        .army
+        .units
+        .iter()
+        .find(|unit| unit.raw != "h01G")
+        .map(|unit| unit.uid)
+        .expect("another body");
+    let outcome = env.step(&Action::from_token(&format!("cast:{other}")).expect("token"));
+    assert!(!outcome.accepted, "{}", outcome.info);
+    let outcome = env.step(&Action::from_token(&format!("cast:{uid}")).expect("token"));
+    assert!(outcome.accepted, "{}", outcome.info);
+    assert_eq!(env.state.army_cast_orders.get(&uid), Some(&"A0EQ".to_owned()));
+}
