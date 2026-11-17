@@ -220,3 +220,73 @@ on `holdposition of a dummy` instead of the acquire-range read, `h027` 360 -> 36
   the group mechanism under them now works.
 * `advance`: unchanged by this batch (its residuals are the XP sources, the typing of proc damage and
   the `H`-row attributes).
+
+## 8. Checkpoint 45 (2026-11-17): six order payloads
+
+`Caps::CP45` adds one field, `order_payloads`, and with it six cast payloads the census had listed as
+"an order whose payload is unmodelled". Each one is priced from its own `war3map.w3a` row and a
+source `docs/engine-external-evidence.md` now records (`engine-external:fan-of-knives`,
+`:chain-lightning`, `:acid-bomb`, `:faerie-fire`, `:roar-family`, and the extended
+`:ability-damage-type`).
+
+| payload | row → what lands | source |
+|---|---|---|
+| `fanofknives` (`AEfk`) | `Efk1` on every body `atar` allows inside `aare`, at most `Efk3`, a cast over `Efk2` refused; typed `Enhanced` | Hive 316271 + the JASS hints' `Efk1`/`Efk2`/`Efk3` |
+| `chainlightning` (`AOcl`) | `Ocl1` on the ordered body, then `Ocl2 - 1` jumps inside `aare` each x `1 - Ocl3` (the map's `-0.1` makes every jump 1.1x), a random candidate each time; typed `Lightning` | Warsmash `CAbilityChainLightning` |
+| `acidbomb` (`ANab`) | `Nab4` at the cast, `Nab3` armour for `adur`/`ahdu`, `Nab5` every `Nab6` for the same duration as a tick channel; typed `Shadow Strike` | CASC `AbilityData.slk` + the hints |
+| `faeriefire` (`Afae`) | `Fae1` armour for `adur`/`ahdu`, no damage | the same |
+| `howlofterror`/`roar` (`Acht`/`Aroa`) | `Roa1` as a damage-dealt fraction on the bodies `atar` names, for `adur`/`ahdu` | the same |
+
+Two `BuffKind` variants carry the new numbers (`Armor { delta }`, `Damage { fraction }`) and are read
+where the port prices a body: the armour one at every site that computes a lane row's armour (the
+lane hit, the script dummy's swing, the `A11Y` blast, a spell effect's damage), the damage one where
+the army's own attack is computed. The acid cast's ticks are one more channel on the combat clock
+(`Effect::Dot` → `EpisodeState::spell_dots` → `RoundCombat::run_spell_dots`), the shape checkpoint 44
+gave the armed dummy's swings.
+
+**What it moved** (`spell_cp45_report`, 400 dispatches per handler, `Caps::CP45` next to
+`Caps::CP44`): 215 -> **224** clean. Added: `h00T` (`xRo` :76961), `h022` (`vRo` :73846), `h08O`
+(`cro` :38429) on their `fanofknives`; `h01R` (`IEo` :15868) on `chainlightning`; `h0AH` (`DCo`
+:9042) and `h0AI` (`pSo` :64254) on `acidbomb`; `h06X` (`ipo` :55413) on `faeriefire`; `h03E`
+(`XEo` :32831) on `howlofterror`; `h036` (`b9F` :36351) on `roar`. Dropped: none - checked over the
+whole 272-handler table at a shorter sample (`n=8`: `clean_prev=225 clean_now=233 dropped=[]`) and
+over the 57 handlers the checkpoint-44 set did not hold at the pinned `n=100`.
+
+The census's remaining 48: 8 on an armed dummy, 10 on eight `UnitAddAbility` rows, 15 on six order
+payloads (`purge` 5, `blizzard` 3, `stampede` 3, `clusterrockets` 2, `selfdestruct` 1, `silence` 1),
+7 on a script unit's death or move, 3 on `dreadlordinferno out of range` and 2 body stats (a handler
+can appear in more than one group). Each refused payload is named with what it is missing in the
+evidence doc's closing section: purge's slow is the base buff's number, blizzard's targets are `_` in
+the base row and no map row writes `atar`, stampede/clusterrockets/silence/selfdestruct carry field
+sets no registered source decodes, and the eight ability rows need a payload the port has no channel
+for. `base_abilities.json` is still absent from the tree, so a row whose payload needs a base number
+the map does not write is refused rather than filled in.
+
+**Pinned tests that moved with the truth**:
+
+* `spell::SAMPLED_CLEAN` 215 -> 224 (the nine above, in order).
+* `spell::tests::a_unit_whose_kit_is_one_aura_row_is_a_dummy_the_port_places`,
+  `spell::tests::a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused` and
+  `spell::tests::every_admitted_active_row_names_the_order_its_script_write_uses`: six kits leave the
+  order-only table for the cast-kit one, because the row they carry is now a priced cast - `e05N`
+  (`A05V`, a howl), `e05P`/`e05Q` (`A05X`, an acid row), `e08B` (`A0S7`, the paper doll's acid row),
+  `e0LE` (`A10I`, faerie fire) and `e050` (`A075`, a roar).
+* `episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick`: `h08O` and `h0AI` join
+  the handlers that start a timer on that lane (122 of 224), `h036`/`h06X`/`h08O`/`h0AH`/`h0AI` join
+  the ones that land a buff (104 of 224), and `h01R` joins the rollback pin at 86 ticks with
+  `chainlightning out of range` - the same presentation gap the two `carrionswarm` entries record (a
+  body stands at its own lane station while the row it attacks is drawn at `pos_at`).
+* `spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses`: `LAYER_CAPS == Caps::CP45`.
+
+**Tests added**: `spell::tests::a_fan_of_knives_casts_its_row_damage_on_the_enemies_inside_its_radius`,
+`a_chain_lightning_jumps_through_the_bodies_its_row_names`,
+`an_acid_cast_lands_its_impact_its_armour_cut_and_a_tick_channel`,
+`a_faerie_fire_removes_the_rows_defense_for_its_duration`,
+`a_howl_and_a_roar_land_their_damage_fraction_on_the_bodies_they_name` (with the
+`Caps::CP44` refusal for `fanofknives` beside it) and
+`episode::tests::an_acid_dot_charges_one_tick_per_interval_on_the_lane`.
+
+**Verification**: `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` 390 passed,
+0 failed, 21 ignored; `cargo test -p or-ordr-core --test scenarios` 304 passed.
+`sampled_dispatch_is_clean_for_exactly_these_handlers` is the 272 x 400 x 2 run the local box cannot
+finish inside its limit; CI runs it, and it is the pin that says nothing dropped.

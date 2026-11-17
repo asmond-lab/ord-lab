@@ -1646,3 +1646,165 @@ Map half, per family:
 - What it does not claim: whether the engine trims a `currentStock` above `stockMax` at the call
   itself. The port reads the argument as given, which is the only reading under which the map's own
   `Hx` arithmetic (a script variable the map never clamps) and the shop agree.
+
+## Foundation checkpoint 45 (2026-11-17): six order payloads, and the rows that stay refused
+
+One registration per payload, each answered only under `spell::Caps::CP45` (`Caps::order_payloads`);
+`Caps::CP44` answers none of them and keeps the checkpoint-32 refusal string, so the census does not
+move for a handler the new caps do not finish.
+
+### engine-external:ability-damage-type (extended) — the three types this batch fires
+
+No new source: Hive "Spell/Ability Damage Types and what they mean" (thread 316271, Bribe with
+Tasyen, 2019-06-13, last edited 2022-05-09; fetched 2026-11-17 from
+https://www.hiveworkshop.com/threads/spell-ability-damage-types-and-what-they-mean.316271/), the same
+thread `engine-external:ability-damage-type` already cites. Its table's rows, verbatim:
+
+| Damage Type | Used by Abilities | Behavior |
+|---|---|---|
+| Magic | ... Dispel/Devour Magic/Purge/Abolish Magic (Damage Summon) | Cannot damage spell immune; bypasses Armor. |
+| Lightning | Chain Lightning Forked Lightning Mana Flare Lightning Shield (proxy damage source: shield wielder) Healing Wave (when set to negative) | Same as Magic |
+| Shadow Strike | Shadow Strike Acid Bomb | Same as Magic |
+| Enhanced | Cleaving Attack (subsequent targets only) Pulverize Fan of Knives Bladestorm Burning Oil | Same as Normal, but bypasses Armor. |
+
+common.j's constants (`vendor/common.j`, jassdoc `97aa8c57`): `DAMAGE_TYPE_ENHANCED` = 
+`ConvertDamageType(5)` (:2273), `DAMAGE_TYPE_LIGHTNING` = `ConvertDamageType(10)` (:2288) and
+`DAMAGE_TYPE_SHADOW_STRIKE` = `ConvertDamageType(25)` (:2364, `@patch 1.17a`).
+
+What this establishes, and only this: the damage `AEfk`, `AOcl` and `ANab` deal bypasses armour, so
+the port carries the base's own type and `episode::spell_damage` applies the attack-type x
+defence-type multiplier with no armour factor (the reading checkpoint 40 registered). What it does
+not: whether an ethereal or spell-immune body would take it (the map's targets are creeps and the
+stage, and the port models neither class).
+
+### engine-external:chain-lightning — the jump's multiplier, radius and count
+
+* Warsmash (an open reimplementation the repository already cites for `CAbilityThunderBolt`)
+  `CAbilityChainLightning`, at commit `8277a517ab7ffda72ff6f96334cb0671d1a2bcda`
+  (`core/src/com/etheller/warsmash/viewer5/handlers/w3x/simulation/abilities/skills/orc/farseer/CAbilityChainLightning.java`,
+  fetched 2026-11-17), verbatim:
+
+  ```java
+  this.damagePerTarget = worldEditorAbility.getFieldAsFloat(AbilityFields.ChainLightning.DAMAGE_PER_TARGET, level);
+  this.damageReductionPerTarget =
+      worldEditorAbility.getFieldAsFloat(AbilityFields.ChainLightning.DAMAGE_REDUCTION_PER_TARGET, level);
+  this.numberOfTargetsHit =
+      worldEditorAbility.getFieldAsInteger(AbilityFields.ChainLightning.NUMBER_OF_TARGETS_HIT, level);
+  this.areaOfEffect = worldEditorAbility.getFieldAsFloat(AbilityFields.AREA_OF_EFFECT, level);
+  ...
+  targetUnit.damage(simulation, caster, CAttackType.SPELLS, CDamageType.LIGHTNING,
+          CWeaponSoundTypeJass.WHOKNOWS.name(), damagePerTarget);
+  float remainingDamageJumpMultiplier = 1.0f - damageReductionPerTarget;
+  ...
+  simulation.registerEffect(new CEffectChainLightningBolt(..., damagePerTarget * remainingDamageJumpMultiplier,
+          remainingDamageJumpMultiplier, ..., this.areaOfEffect, this.numberOfTargetsHit - 1, previousTargets));
+  ```
+
+  and, in the bolt's own `update`, the jump target is drawn at random from the candidates inside
+  `jumpRadius` of the body it last hit:
+
+  ```java
+  game.getWorldCollision().enumUnitsInRange(targetUnit.getX(), targetUnit.getY(), jumpRadius,
+          (enumUnit) -> { if (enumUnit.canBeTargetedBy(game, caster, jumpTargetsAllowed) && !previousTargets.contains(enumUnit)) { possibleJumpTargets.add(enumUnit); } ... });
+  CUnit nextJumpTarget = possibleJumpTargets.get(game.getSeededRandom().nextInt(possibleJumpTargets.size()));
+  nextJumpTarget.damage(game, caster, CAttackType.SPELLS, CDamageType.LIGHTNING, ..., remainingDamage);
+  ```
+
+* The field ids, from the vendored 1.31 JASS hints (`scratch/cp31/common.lua`):
+  `ABILITY_RLF_DAMAGE_PER_TARGET_OCL1` (:1112), `ABILITY_RLF_DAMAGE_REDUCTION_PER_TARGET` (`Ocl3`,
+  :1113).
+
+What this establishes: `Ocl1` is the first body's damage, `Ocl2` the total number of bodies the chain
+may hit (so `Ocl2 - 1` jumps), `Ocl3` the fraction each jump is scaled by (`1 - Ocl3`, geometric
+rather than linear: the bolt passes `remainingDamage * multiplier` on), `aare` the jump radius, the
+damage is `ATTACK_TYPE_NORMAL` ("Spells") with the `Lightning` type, and the jump target is a random
+candidate rather than the nearest. The map's `A054` writes `Ocl3` **-0.1**, so each jump is 1.1x the
+one before it. What it does not: the engine's 0.25 s spacing between jumps (Warsmash's own
+`SECONDS_BETWEEN_JUMPS` constant is a reimplementation, not a documented number); the port lands the
+chain with the cast and records that as a residual.
+
+### engine-external:fan-of-knives — a radial hit with a target count and a total bound
+
+* CASC 3.0.1.24371 `AbilityData.slk` (`scratch/cp31/AbilityData.slk`, the sheet
+  `engine-external:ability-data-rows` registers) `AEfk`: comment "Warden - Fan of Knives", 3 levels,
+  `Area1` 400, `Cost1` 100, `DataA1` 75, `DataB1` 300, `targs1` "air,ground,enemy,organic".
+* The field ids, from the same JASS hints: `ABILITY_RLF_DAMAGE_PER_TARGET_EFK1` (:1353),
+  `ABILITY_RLF_MAXIMUM_TOTAL_DAMAGE` (`Efk2`, :1354) and
+  `ABILITY_ILF_MAXIMUM_NUMBER_OF_TARGETS_EFK3` (`Efk3`, :992, an **integer** field).
+
+What this establishes: `Efk1` is the damage each body inside `aare` takes, `Efk3` how many bodies the
+cast may hit, and `Efk2` a bound across the whole cast. The port refuses a cast that would exceed
+`Efk2` (what the engine does when the bound bites is not registered, and no map row's 800,000,000 can
+bite) and takes the bodies in the world's own order, which is the reading the `A11Y` blast already
+records for the engine's undocumented group order.
+
+### engine-external:acid-bomb — the impact, the tick and the armour penalty
+
+* CASC 3.0.1.24371 `AbilityData.slk` `ANab`: comment "Alchemist - Acid Bomb", 3 levels, `Dur1` 15,
+  `Area1` 200, `Rng1` 700, `Cost1` 75, `DataA1` 0, `DataB1` 0, `DataC1` 3, `DataD1` 5, `DataE1` 3,
+  `DataF1` 1, `BuffID1` `BNab`, `targs1` "ground,enemy,neutral,organic,air".
+* The field ids, from the same hints: `ABILITY_ILF_ARMOR_PENALTY_NAB3` (:1017),
+  `ABILITY_RLF_PRIMARY_DAMAGE` (`Nab4`, :1434), `ABILITY_RLF_SECONDARY_DAMAGE` (`Nab5`, :1435),
+  `ABILITY_RLF_DAMAGE_INTERVAL_NAB6` (`Nab6`, :1436), `ABILITY_RLF_MOVEMENT_SPEED_REDUCTION_PERCENT_NAB1`
+  (:1432), `ABILITY_RLF_ATTACK_SPEED_REDUCTION_PERCENT_NAB2` (:1433).
+
+What this establishes: `Nab4` is damage at the cast, `Nab5` the damage of each `Nab6`-second tick for
+the ability's `adur`/`ahdu`, `Nab3` an armour penalty for the same duration, and `Nab1`/`Nab2` the
+movement/attack-speed reductions - which the base row leaves at 0 and every map row leaves alone, so
+the payload the port lands is the three numbers above and nothing else. The tick count `R2I(adur /
+Nab6)` is the reading `crate::traits::A0s7Dot::tick_count` already takes for the same ability's
+`A0S7` row. What it does not state: the engine's own tick phase (the port lands the first tick one
+interval after the cast, the trait model's shape).
+
+### engine-external:faerie-fire — one armour number, no damage
+
+* CASC 3.0.1.24371 `AbilityData.slk` `Afae`: comment "Faerie Fire", 1 level, `Dur1` 120, `HeroDur1`
+  60, `Rng1` 700, `Cost1` 45, `DataA1` 4, `BuffID1` `Bfae`, `targs1` "air,ground,enemy,neutral".
+* `ABILITY_ILF_DEFENSE_REDUCTION` (`Fae1`, an **integer** field, the same hints :904).
+
+What this establishes: the whole payload is `Fae1` armour removed for `adur` (`ahdu` on a hero) - no
+damage, so the Hive table lists no damage type for it. The map's only row is `A10I`: `Fae1` 50,
+`adur` 60, `aran` 5000, `atar` "air,enemies,ground".
+
+### engine-external:roar-family — `Roa1` as a damage-dealt fraction
+
+* CASC 3.0.1.24371 `AbilityData.slk` `Acht` ("Howl of Terror", 1 level, `Dur1` 10, `Area1` 800,
+  `Cost1` 100, `DataA1` 0.25, `BuffID1` `BNht`, `targs1` "air,ground,enemy,neutral") and `Aroa`
+  (comment "null roar (summoner)", 1 level, `Area1` 50, `Cost1` 50, `DataA1` 0, `targs1` "notself").
+* `ABILITY_RLF_DAMAGE_INCREASE_PERCENT_ROA1` (`Roa1`, :1253), with `Roa2`
+  (`ABILITY_ILF_DEFENSE_INCREASE_ROA2`, :931) and `Roa7` (`ABILITY_ILF_MAX_UNITS_ROA7`, :932) the
+  row's other two channels - both 0 on every map row.
+
+What this establishes: `Roa1` is the fraction added to the target's own attack damage while the buff
+lives, which is why the map's howl rows write it **negative** (a reduction) and its roar row a
+positive 0.6. The port lands it as a damage-dealt fraction and reads it where it computes an army
+body's attack; a lane row's own attack is not a number the port computes at all, which is a residual
+recorded rather than a claim. The `atar` reading follows `targets_allow`: both map rows name
+`invulnerable`, which replaces the vulnerability category's default, so the buff lands on the map's
+army bodies (whose own `targ` words carry `invulnerable`) and not on a vulnerable lane row.
+
+### What this batch does not claim (each payload named with its own missing source)
+
+* `purge` (`Aprg`, 5 handlers): the slow's magnitude is the base buff `Bprg`'s, not the ability row's -
+  `Prg1`/`Prg2` are the *update frequencies*, `Prg3` the damage to a summoned unit (0 on every map
+  row), `Prg4`/`Prg5` a pause duration. The map's own `war3map.w3h` rows override only presentation
+  columns (e.g. `B06Y`: `frac`, `ftip`, `fube`), and no registered source tabulates `Bprg`'s movement
+  factor, so the cast cannot be priced.
+* `blizzard` (`AHbz`, 3 handlers): the base's `targs1` is `_` and no map row writes `atar`, so the
+  bodies a wave hits are not stated by any registered source; the wave interval is the ability's
+  casting time plus a constant only a reimplementation states.
+* `stampede` (`ANst`, 3), `clusterrockets` (`ANcs`, 2) and `silence` (`ANsi`, 1): their field sets
+  (`Nst1`-`Nst5`; `Ncs1`-`Ncs4`; `Nsi1`/`Nsi3`) are decoded by no registered source, and a silence's
+  own effect (a body cannot cast) has no term in a port whose lane rows cast nothing.
+* `selfdestruct` (`Asds`, 1): the map's rows write `Dda1`-`Dda4`, a field set no registered source
+  decodes.
+* The eight `UnitAddAbility` rows that still stop a handler: `A0QD` (`ACac` "Aura - Command (Creep)",
+  `Cac1` 0.2 at 825 - an army damage aura the port has no channel for), `A0SL` (`ANbr` "Battle Roar",
+  `Nbr1`), `A086`/`A03O` (`ACfl`, whose code is `ANfl` "Forked Lightning (creep)": the rows write
+  `Ocl1`/`Ocl2`, fields that base does not carry, so the numbers the engine reads are the base's),
+  `A08O` (`Apxf` Phoenix Fire, passive and self-firing), `A0SG` (`AHbn` "Blood Mage - Banish"),
+  `A0CA`/`A10X` (`AUsl` "Dreadlord - Sleep") and `A0CX` (`AHbh` "Mountain King - Bash").
+* And the standing one: the `base_abilities.json` dump the `spell_casts` base rows were first read
+  from (`scratch/step43/wc3data/base/base_abilities.json`) is not in the tree, so a row whose payload
+  needs a base number the map does not write is refused rather than filled in. The six payloads above
+  read their base numbers from the sheet named here, row by row.

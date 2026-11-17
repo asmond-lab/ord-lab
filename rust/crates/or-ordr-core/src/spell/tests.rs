@@ -638,7 +638,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP44);
+    assert_eq!(LAYER_CAPS, Caps::CP45);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -3229,13 +3229,14 @@ fn a_unit_whose_kit_is_one_aura_row_is_a_dummy_the_port_places() {
     assert_eq!(kits.get(&type_id("e00K")), Some(&vec![type_id("A089")]));
     assert_eq!(kits.get(&type_id("e03U")), Some(&vec![type_id("A0J0")]));
     assert_eq!(kits.get(&type_id("e03D")), Some(&vec![type_id("A157"), type_id("A0GU")]));
-    for refused in ["e0AE", "e05Q"] {
-        assert!(!kits.contains_key(&type_id(refused)), "{refused}");
-    }
+    assert!(!kits.contains_key(&type_id("e0AE")), "e0AE");
+    // FOUNDATION checkpoint 45: `e05Q` moves from the order-only table to this one - its `A05X` is an
+    // `ANab` (Acid Bomb) cast the port now prices, so the kit is a modelled cast beside the `A05Y`
+    // armour aura it is a carrier for.
     assert_eq!(
-        map.spell_order_only_kits().get(&type_id("e05Q")),
+        kits.get(&type_id("e05Q")),
         Some(&vec![type_id("A05Y"), type_id("A05X")]),
-        "checkpoint 39 places it as a carrier of one aura and one refused active"
+        "the armour carrier and the acid cast it also carries"
     );
     assert!(!map.dummy_auras.contains_key(&type_id("A0VM")), "a friendly buff aura");
     assert!(!kits.contains_key(&type_id("h076")), "an `AHad` row on an armed `hrif` child is not a kit");
@@ -3582,9 +3583,13 @@ fn a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused() {
     assert_eq!(kits.get(&type_id("e099")), Some(&vec![type_id("A097"), type_id("A0ZQ")]), "the mixed kit is placed now");
     // The same rule places every other type whose kit is an admitted active beside a stat-free
     // `AId1` row. None of them is created by a sampled handler; the list is what the rule admits.
-    for placed in ["o032", "o031", "o02E", "h089", "h06P", "e09A", "e08B"] {
+    for placed in ["o032", "o031", "o02E", "h089", "h06P", "e09A"] {
         assert!(kits.contains_key(&type_id(placed)), "{placed} is a mixed kit the rule places");
     }
+    // FOUNDATION checkpoint 45: `e08B` leaves this table for the cast-kit one - its only row is
+    // `A0S7`, an `ANab` (Acid Bomb) cast the port now prices (`pSo` writes it onto the paper doll).
+    assert!(!kits.contains_key(&type_id("e08B")), "e08B is a cast kit now");
+    assert_eq!(map.spell_dummy_kits().get(&type_id("e08B")), Some(&vec![type_id("A0S7")]), "the acid cast alone");
     for refused in ["h07G", "h06N"] {
         assert!(!kits.contains_key(&type_id(refused)), "{refused}");
         assert!(!map.spell_dummy_kits().contains_key(&type_id(refused)), "{refused}");
@@ -3755,8 +3760,15 @@ fn every_admitted_active_row_names_the_order_its_script_write_uses() {
         assert!(!map.order_only_rows.contains_key(&type_id(row)), "{row} is a stat row, not an active");
     }
     // The kits the table now places are the `ewsp` children whose whole kit is one of these rows.
-    for placed in ["e03T", "e051", "e05S", "e05T", "e05N", "e05P", "e0LE", "e050", "e0FY", "e0MC"] {
+    for placed in ["e03T", "e051", "e05S", "e05T", "e0FY", "e0MC"] {
         assert!(map.spell_order_only_kits().contains_key(&type_id(placed)), "{placed}");
+    }
+    // FOUNDATION checkpoint 45: the four kits whose whole kit is one of the rows this checkpoint
+    // prices leave this table for the cast-kit one (`e05N`'s `A05V`, `e05P`'s `A05X`, `e0LE`'s
+    // `A10I` and `e050`'s `A075`), and `e05Q`/`e08B` with them.
+    for placed in ["e05N", "e05P", "e0LE", "e050", "e05Q", "e08B"] {
+        assert!(!map.spell_order_only_kits().contains_key(&type_id(placed)), "{placed} is a cast kit now");
+        assert!(map.spell_dummy_kits().contains_key(&type_id(placed)), "{placed} is a cast kit now");
     }
     // An armed `hrif` child is never a kit: its payload is its own auto-attack, which the port does
     // not model, so placing one would drop it.
@@ -4988,3 +5000,374 @@ fn spell_cp44_report() {
         println!("SPELLCP44SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
     }
 }
+
+/// FOUNDATION checkpoint 45 report: the 400-dispatch sample under [`Caps::CP45`] next to
+/// [`Caps::CP44`], with the rollbacks that remain and the JASS line each remaining handler stops at.
+///
+/// ```text
+/// cargo test -p or-ordr-core --lib spell_cp45_report -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp45_report() {
+    let layer = layer_for_tests();
+    let max_level = layer.body_ability_levels.clone();
+    let mut seed = 0x2545_f491u64;
+    let mut rng = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP45_FROM", 0), env_num("CP45_TO", usize::MAX));
+    let n = env_num("CP45_N", 100) as u32;
+    let short_only = std::env::var("CP45_SHORT_ONLY").is_ok();
+    let whole = from == 0 && to == usize::MAX && !short_only;
+    let mut clean_prev: Vec<&str> = Vec::new();
+    let mut clean_now: Vec<&str> = Vec::new();
+    let mut added: Vec<&str> = Vec::new();
+    let mut census: BTreeMap<String, u32> = BTreeMap::new();
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let cp_prev = sample_handler_with(layer, Caps::CP44, &h.unit, n).0;
+        let (cp_now, rolled, errors) = sample_handler_with(layer, Caps::CP45, &h.unit, n);
+        if cp_prev == 4 * n {
+            clean_prev.push(h.unit.as_str());
+        }
+        if cp_now == 4 * n {
+            clean_now.push(h.unit.as_str());
+            if cp_prev != 4 * n {
+                added.push(h.unit.as_str());
+                println!("SPELLCP45ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp_prev, cp_now);
+            }
+            continue;
+        }
+        for key in rolled.keys() {
+            *census.entry(key.clone()).or_insert(0) += 1;
+        }
+        let units = sample_world(layer, &h.unit, false);
+        let mut vm = (*layer.init).clone();
+        let mut oi = 1;
+        let d = layer.on_attack_with(Caps::CP45, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+        let (mut where_, mut line) = ("attack", vm.line);
+        if d.unsupported.is_none() && d.error.is_none() {
+            let mut tt = 0.0;
+            while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                tt += 0.1;
+                let td = layer.run_timers_with(Caps::CP45, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                if td.rolled_back.first().is_some() {
+                    where_ = "timer";
+                    line = vm.line;
+                    break;
+                }
+            }
+        }
+        let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        println!("SPELLCP45\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp_prev, cp_now, where_, line, errors.first(), rolled.join(";"));
+    }
+    if whole {
+        let dropped: Vec<&str> = clean_prev.iter().copied().filter(|u| !clean_now.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP45ALL clean_prev={} clean_now={} added={added:?} dropped={dropped:?} census={}",
+            clean_prev.len(),
+            clean_now.len(),
+            census.join(" | ")
+        );
+    } else {
+        println!("SPELLCP45SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
+    }
+}
+
+/// FOUNDATION checkpoint 45: `AEfk`'s Fan of Knives - an **immediate** radial cast from the map's own
+/// site shape (`xRo` :76961-:76972: an `h0F5`, `UnitAddAbility(A08L)`, `IssueImmediateOrderById
+/// fanofknives`) - damages every enemy inside `aare` and nothing on the caster's own side. `A08L`'s
+/// row is `Efk1` 1500, `Efk3` 7 targets, `Efk2` 800,000,000 (a bound no cast of it can reach) at
+/// `aare` 1150, and its damage type is the engine's `Enhanced` (armour-bypassing).
+#[test]
+fn a_fan_of_knives_casts_its_row_damage_on_the_enemies_inside_its_radius() {
+    use crate::spell::{DAMAGE_TYPE_ENHANCED, CastKind};
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP45);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A08L"))]).expect("the row"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[dummy.clone(), Value::Str(Arc::from("fanofknives"))]).expect("fanofknives"),
+        Value::Bool(true)
+    );
+    let mut hits: Vec<(Body, f32, i32, i32)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Damage { target, amount, attack, damage } => Some((*target, *amount, *attack, *damage)),
+            _ => None,
+        })
+        .collect();
+    hits.sort_by_key(|(body, ..)| match body {
+        Body::Lane(index) => *index,
+        _ => usize::MAX,
+    });
+    assert_eq!(
+        hits,
+        vec![
+            (Body::Lane(0), 1500.0, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_ENHANCED),
+            (Body::Lane(1), 1500.0, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_ENHANCED),
+        ],
+        "the two enemies inside 1150, and not the army body on the caster's own side: {:?}",
+        host.effects
+    );
+    assert_eq!(CastKind::FanOfKnives.ability_damage_type(), DAMAGE_TYPE_ENHANCED);
+    assert_ne!(DAMAGE_TYPE_ENHANCED, crate::episode::SPELL_DAMAGE_TYPE_NORMAL, "Fan of Knives bypasses armour");
+    // Under the checkpoint-44 caps the same order keeps the checkpoint-32 refusal.
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP44);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A08L"))]).expect("the row"), Value::Bool(true));
+    match host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[dummy, Value::Str(Arc::from("fanofknives"))]) {
+        Err(VmError::Unsupported(why)) => assert!(why.contains("fanofknives"), "{why}"),
+        other => panic!("fanofknives under the checkpoint-44 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 45: `AOcl`'s Chain Lightning (`IEo` :15868-:15879: an `h0F5` given `A054`,
+/// ordered `chainlightning` at the body it attacked). `A054` is `Ocl1` 6000, `Ocl2` 8 targets,
+/// `Ocl3` -0.1 - a **negative** reduction, so each jump is 1.1x the last: 6000, then 6600.
+#[test]
+fn a_chain_lightning_jumps_through_the_bodies_its_row_names() {
+    use crate::spell::{DAMAGE_TYPE_LIGHTNING, CastKind};
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP45);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A054"))]).expect("the row"), Value::Bool(true));
+    let target = vm.host_units.get(&crate::spell::lane_key(0, 1)).copied().map(Value::Handle).expect("the presented row");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy.clone(), Value::Str(Arc::from("chainlightning")), target]).expect("chainlightning"),
+        Value::Bool(true)
+    );
+    let hits: Vec<(Body, f32, i32, i32)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Damage { target, amount, attack, damage } => Some((*target, *amount, *attack, *damage)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        hits,
+        vec![
+            (Body::Lane(0), 6000.0, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_LIGHTNING),
+            (Body::Lane(1), 6600.0, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_LIGHTNING),
+        ],
+        "the ordered body then the one jump its `aare` reaches, at `1 - Ocl3` = 1.1: {:?}",
+        host.effects
+    );
+    assert_eq!(CastKind::ChainLightning.ability_damage_type(), DAMAGE_TYPE_LIGHTNING);
+}
+
+/// FOUNDATION checkpoint 45: `ANab`'s Acid Bomb (`h0AH` `DCo` :9042-:9067 / `h0AI` `pSo`
+/// :64254-:64338, both through a paper doll carrying `A0S7`). `A0S7` is `Nab4` 80,000 impact,
+/// `Nab5` 80,000 a tick every `Nab6` 0.27 s for `adur` 2.7, and `Nab3` 25 armour removed for the same
+/// duration - three effects from one cast, with no armour on the damage (`Shadow Strike`).
+#[test]
+fn an_acid_cast_lands_its_impact_its_armour_cut_and_a_tick_channel() {
+    use crate::spell::{BuffKind, CastKind, DAMAGE_TYPE_SHADOW_STRIKE};
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP45);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2000.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A0S7"))]).expect("the row"), Value::Bool(true));
+    let target = vm.host_units.get(&crate::spell::lane_key(0, 1)).copied().map(Value::Handle).expect("the presented row");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy, Value::Str(Arc::from("acidbomb")), target]).expect("acidbomb"),
+        Value::Bool(true)
+    );
+    let impact: Vec<(Body, f32, i32, i32)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Damage { target, amount, attack, damage } => Some((*target, *amount, *attack, *damage)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(impact, vec![(Body::Lane(0), 80_000.0, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_SHADOW_STRIKE)], "{:?}", host.effects);
+    let cut = host
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Buff { target: Body::Lane(0), buff, .. } if matches!(buff.kind, BuffKind::Armor { .. }) => Some(*buff),
+            _ => None,
+        })
+        .expect("the armour cut landed");
+    assert_eq!(cut.kind, BuffKind::Armor { delta: -25.0 });
+    assert!((cut.until - 2.7).abs() < 1e-5, "{cut:?}");
+    let dot = host
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Dot { target: Body::Lane(0), interval, amount, .. } => Some((*interval, *amount)),
+            _ => None,
+        })
+        .expect("the tick channel opened");
+    assert_eq!(dot.0, f64::from(0.27_f32));
+    assert_eq!(dot.1, 80_000.0);
+    assert_eq!(CastKind::AcidBomb.ability_damage_type(), DAMAGE_TYPE_SHADOW_STRIKE);
+}
+
+/// FOUNDATION checkpoint 45: `Afae`'s Faerie Fire (`h06X` `ipo` :55413-:55423, an `e0LE` ordered
+/// `faeriefire` by id). `A10I` - the map's only `Afae` row - is `Fae1` 50 armour removed for `adur`
+/// 60, and no damage at all.
+#[test]
+fn a_faerie_fire_removes_the_rows_defense_for_its_duration() {
+    use crate::spell::BuffKind;
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP45);
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy.clone(), Value::Int(type_id("A10I"))]).expect("the row"), Value::Bool(true));
+    let target = vm.host_units.get(&crate::spell::lane_key(1, 2)).copied().map(Value::Handle).expect("the presented row");
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueTargetOrder", &[dummy, Value::Str(Arc::from("faeriefire")), target]).expect("faeriefire"),
+        Value::Bool(true)
+    );
+    let buff = host
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Buff { target: Body::Lane(1), buff, .. } => Some(*buff),
+            _ => None,
+        })
+        .expect("the defence cut landed");
+    assert_eq!(buff.kind, BuffKind::Armor { delta: -50.0 });
+    assert!((buff.until - 60.0).abs() < 1e-5, "{buff:?}");
+    assert!(
+        !host.effects.iter().any(|e| matches!(e, Effect::Damage { .. })),
+        "faerie fire deals no damage: {:?}",
+        host.effects
+    );
+}
+
+/// FOUNDATION checkpoint 45: `Acht`'s Howl of Terror and `Aroa`'s Roar (`h03E` `XEo` :32831-:32857
+/// and `h036` `b9F` :36351-:36369) - one number, `Roa1`, as a damage-dealt fraction on the bodies the
+/// row's `atar` names inside `aare`.
+///
+/// The map's howl rows name `self,friend,player` in their `atar` and write a **negative** `Roa1`
+/// (`A0MU`: -0.33 at 900 for 4.5 s), so the buff lands on the caster's own side only - the army body.
+/// Its roar row (`A0LS`: +0.6 at 900 for 40 s) names `enemies` too and still lands on the army body
+/// alone: both rows also name `invulnerable`, which *replaces* the vulnerability category's default
+/// (`targets_allow`), and the map's army types carry `invulnerable` in their own `targ` words
+/// (`h013`: `giant`, `invulnerable`, `targ:ground`) while every lane row is vulnerable. So the
+/// fraction moves the army's own attack and nothing else, which is the only place the port computes
+/// a damage-dealt number at all.
+#[test]
+fn a_howl_and_a_roar_land_their_damage_fraction_on_the_bodies_they_name() {
+    use crate::spell::BuffKind;
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let mut ex = Exec { prog: &layer.prog };
+    SpellLayer::present(&mut vm, &units);
+    let player = vm.player(0);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP45);
+    let howl = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[howl.clone(), Value::Int(type_id("A0MU"))]).expect("the row"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[howl, Value::Str(Arc::from("howlofterror"))]).expect("howlofterror"),
+        Value::Bool(true)
+    );
+    let landed: Vec<(Body, BuffKind, f64)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Buff { target, buff, .. } => Some((*target, buff.kind, buff.until)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        landed,
+        vec![(Body::Army(1), BuffKind::Damage { fraction: -0.33 }, 4.5)],
+        "the caster's own side inside 900, and nothing else: {:?}",
+        host.effects
+    );
+    // The roar names the enemies too, so the same shape lands on all three bodies - and its fraction
+    // is the positive one the row writes.
+    host.effects.clear();
+    let roar = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player, Value::Int(type_id("h0F5")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("h0F5 is placed again");
+    assert_eq!(host.native(&mut ex, &mut vm, "UnitAddAbility", &[roar.clone(), Value::Int(type_id("A0LS"))]).expect("the row"), Value::Bool(true));
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "IssueImmediateOrder", &[roar, Value::Str(Arc::from("roar"))]).expect("roar"),
+        Value::Bool(true)
+    );
+    let landed: Vec<(Body, BuffKind, f64)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Buff { target, buff, .. } => Some((*target, buff.kind, buff.until)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        landed,
+        vec![(Body::Army(1), BuffKind::Damage { fraction: 0.6 }, 40.0)],
+        "the row's `invulnerable` word admits the army body and not a vulnerable lane row: {:?}",
+        host.effects
+    );
+}
+
+
+
+

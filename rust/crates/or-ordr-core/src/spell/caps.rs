@@ -703,6 +703,30 @@ pub struct Caps {
     /// No native name is added: the seed is a world snapshot like the order and tech stores above,
     /// not a call.
     pub hero_group: bool,
+    /// FOUNDATION checkpoint 45: the six order payloads a script dummy's kit can cast - the
+    /// `AEfk` `fanofknives`, `AOcl` `chainlightning`, `ANab` `acidbomb`, `Afae` `faeriefire`, `Acht`
+    /// `howlofterror` and `Aroa` `roar` rows of `war3map.w3a`, each priced from the row's own fields
+    /// and the engine semantics registered in `docs/engine-external-evidence.md`
+    /// (`engine-external:fan-of-knives`, `:chain-lightning`, `:acid-bomb`, `:faerie-fire`,
+    /// `:roar-family`).
+    ///
+    /// The payloads are:
+    ///
+    /// * `fanofknives` - an immediate radial hit of `Efk1` on at most `Efk3` bodies inside `aare`,
+    ///   the whole cast bounded by `Efk2` (a cast that would exceed the bound rolls back), typed
+    ///   `Enhanced` (armour-bypassing);
+    /// * `chainlightning` - `Ocl1` on the ordered body, then up to `Ocl2 - 1` jumps inside `aare`
+    ///   of the last one, each scaled by `1 - Ocl3`, typed `Lightning`;
+    /// * `acidbomb` - `Nab4` at the cast, an armour penalty of `Nab3` for `adur`/`ahdu`, and `Nab5`
+    ///   every `Nab6` seconds for the same duration (the tick count `R2I(adur / Nab6)` the trait
+    ///   layer's `A0s7Dot` already takes), typed `Shadow Strike`;
+    /// * `faeriefire` - `Fae1` armour removed for `adur`/`ahdu`, no damage;
+    /// * `howlofterror`/`roar` - `Roa1` as a damage-dealt fraction on every body `atar` allows
+    ///   inside `aare` for `adur`/`ahdu`.
+    ///
+    /// Two new [`crate::spell::BuffKind`] variants carry the numbers (`Armor`, `Damage`), and the
+    /// acid cast's ticks are a channel on the episode's combat clock ([`crate::spell::Effect::Dot`]).
+    pub order_payloads: bool,
     /// FOUNDATION checkpoint 44: a script dummy type whose payload is its **own auto-attack**
     /// ([`ArmedDummy`]) - the `hrif` children `uaen` leaves armed, which checkpoints 32-43 refused
     /// as `dummy <type> carries abilities`. Admitting one is only half the model: the swing has to
@@ -777,6 +801,7 @@ impl Caps {
         wave_damage: false,
         hero_group: false,
         dummy_attack: false,
+        order_payloads: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -833,6 +858,7 @@ impl Caps {
         wave_damage: false,
         hero_group: false,
         dummy_attack: false,
+        order_payloads: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -889,6 +915,7 @@ impl Caps {
         wave_damage: false,
         hero_group: false,
         dummy_attack: false,
+        order_payloads: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -947,6 +974,7 @@ impl Caps {
         wave_damage: false,
         hero_group: false,
         dummy_attack: false,
+        order_payloads: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1096,6 +1124,14 @@ impl Caps {
         hero_group: true,
         dummy_attack: true,
         ..Caps::CP40
+    };
+    /// FOUNDATION checkpoint 45: the checkpoint-44 answers, plus the six order payloads
+    /// ([`Caps::order_payloads`]): `fanofknives`, `chainlightning`, `acidbomb` and `faeriefire` from
+    /// their `war3map.w3a` rows, and the `howlofterror`/`roar` damage fraction, with the armour-cut
+    /// and damage-fraction buffs and the acid cast's tick channel on the episode's clock.
+    pub const CP45: Caps = Caps {
+        order_payloads: true,
+        ..Caps::CP44
     };
 }
 
@@ -1293,6 +1329,16 @@ pub fn world_natives_cp35() -> Vec<&'static str> {
 /// `engine-external:order-only-ability`).
 ///
 /// The second element is the base's own order string, used only to *name* the refusal.
+///
+/// FOUNDATION checkpoint 45 prices six of these bases as real payloads ([`CastKind::FanOfKnives`],
+/// [`CastKind::ChainLightning`], [`CastKind::AcidBomb`], [`CastKind::FaerieFire`],
+/// [`CastKind::HowlOfTerror`], [`CastKind::Roar`]), so a row on one of them is a *cast* the port
+/// answers rather than an order it refuses: the type carrying such a row moves from
+/// `MapData::spell_order_only_kits` to `spell_dummy_kits`, and the entries below stay only as the
+/// table's own record of the base's order string (nothing reads them for those six any more). What
+/// still refuses an order are the bases below the six: `Aprg`, `ANst`, `AHbz`, `Asds`, `Aimp`,
+/// `ANsi`, `Ainf`, `Arej`, `ACpa` and the rest, each with its reason in
+/// `docs/engine-external-evidence.md`'s checkpoint-45 section.
 pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("AHtb", "thunderbolt"),
     ("AUcs", "carrionswarm"),
@@ -1374,11 +1420,11 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
     ("ANsi", "silence"),
 ];
 
-/// The configuration the layer dispatches with. It is [`Caps::CP44`] as of checkpoint 44, because
-/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-44 note in
+/// The configuration the layer dispatches with. It is [`Caps::CP45`] as of checkpoint 45, because
+/// `SAMPLED_CLEAN` was measured under it (see the checkpoint-45 note in
 /// `rust/notes/GATE_RESEARCH_20261117.md`), and the episode's dispatch must be the one the pin
-/// describes. Reverting to [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
+/// describes. Reverting to [`Caps::CP44`], [`Caps::CP37`], [`Caps::CP36`], [`Caps::CP35`], [`Caps::CP34`], [`Caps::CP31`],
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP44;
+pub const LAYER_CAPS: Caps = Caps::CP45;

@@ -236,6 +236,33 @@ pub struct ScriptAttacker {
     pub sides: i64,
 }
 
+/// FOUNDATION checkpoint 45: one live **damage-over-time** channel of an ability cast - `ANab`'s
+/// `Nab5` landed every `Nab6` seconds on the body the acid cast was aimed at
+/// ([`crate::spell::Effect::Dot`]).
+///
+/// The engine's own DoT is a per-unit effect (not a script timer): the ability applies one hit per
+/// interval while its duration holds. The port keeps the channel on the combat clock
+/// ([`crate::episode::RoundCombat::run_spell_dots`]), addressed by the body's world key so a lane
+/// row that dies and shifts the vector cannot receive another row's ticks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpellDot {
+    /// The body it was aimed at (`Body::Lane(i)`, `Body::Stage`, `Body::Army(u)`).
+    pub target: crate::spell::Body,
+    /// The body's world key ([`crate::spell::body_key`] / [`crate::spell::lane_key`]).
+    pub key: u64,
+    /// Game time of the next tick.
+    pub next: f64,
+    /// Game time the last tick may land (the cast's `adur`/`ahdu`).
+    pub until: f64,
+    /// Seconds between ticks (`Nab6`).
+    pub interval: f64,
+    /// `Nab5`, one tick's damage.
+    pub amount: f32,
+    /// `ATTACK_TYPE_*` / `DAMAGE_TYPE_*` of the cast that started it.
+    pub attack: i32,
+    pub damage: i32,
+}
+
 /// `NdF(as,.03)` :62354.
 pub const A11Y_FIRST_DELAY: f64 = 0.03;
 /// `tdF(as,.05,2)` :62387: phase 1 re-arms phase 2.

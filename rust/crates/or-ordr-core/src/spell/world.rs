@@ -263,22 +263,22 @@ pub struct WorldUnit {
 /// model's depth effect on the rest: `h05A` 312 -> 348, `h04D` (`XVt` :33104) 364 -> 364 now on
 /// `holdposition` of a dummy rather than on the acquire-range read it was stopped at, and `h027`
 /// (`AWF` :5973) 360 -> 360 now on the `selfdestruct` order the `h06O` kit's row names.
-pub const SAMPLED_CLEAN: [&str; 215] = [
+pub const SAMPLED_CLEAN: [&str; 224] = [
     "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094", "H095",
     "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AA",
     "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL",
-    "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00U", "h00W", "h012", "h013", "h01J", "h01L",
-    "h01M", "h01Q", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h023", "h025", "h026", "h028", "h029", "h02A", "h02B",
+    "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00T", "h00U", "h00W", "h012", "h013", "h01J", "h01L",
+    "h01M", "h01Q", "h01R", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h022", "h023", "h025", "h026", "h028", "h029", "h02A", "h02B",
     "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02M", "h02O", "h02P", "h02Q", "h02R",
     "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
-    "h03A", "h03B", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U",
+    "h036", "h03A", "h03B", "h03E", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U",
     "h03V", "h03W", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04C", "h04E",
     "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D",
     "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U",
-    "h06V", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N",
-    "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08P", "h08Q",
+    "h06V", "h06X", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N",
+    "h07R", "h07Z", "h081", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08O", "h08P", "h08Q",
     "h09J", "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X",
-    "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0B7",
+    "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0AH", "h0AI", "h0B7",
     "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C8", "h0CA", "h0CB",
     "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
 ];
@@ -387,6 +387,22 @@ pub enum Effect {
     /// owns - `EpisodeState::levels`) and ignores a write to any other player's table (the map's own
     /// stage and lane players).
     Tech { player: i32, upgrade: i32, level: i32 },
+    /// FOUNDATION checkpoint 45: an ability's **damage over time** - `ANab`'s `Nab5` landed every
+    /// `Nab6` seconds from `from` to `until` on one body. The engine's own DoT is a per-unit effect,
+    /// not a script timer, so the episode keeps the channel and charges one hit per interval on its
+    /// combat clock ([`crate::episode::RoundCombat::run_spell_dots`]). `key` is the body's world key,
+    /// so the channel follows the row it was aimed at when the line shifts.
+    Dot {
+        target: Body,
+        key: u64,
+        /// Game time of the first tick after the cast.
+        from: f64,
+        until: f64,
+        interval: f64,
+        amount: f32,
+        attack: i32,
+        damage: i32,
+    },
 }
 
 /// The episode side of the bridge.

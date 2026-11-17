@@ -57,6 +57,43 @@ pub enum CastKind {
     /// time (the port lands the hits with the cast) and the engine's per-tick sweep, which the
     /// record states as a residual.
     CarrionSwarm,
+    /// FOUNDATION checkpoint 45: `AEfk` (CASC `AbilityData.slk` comment "Warden - Fan of Knives"),
+    /// an **immediate** radial cast: `DataA` (`Efk1`, "damage per target") to every enemy inside
+    /// `aare`, at most `Efk3` ("maximum number of targets") of them, bounded by `Efk2` ("maximum
+    /// total damage") across the cast. The damage type is the engine's `Enhanced` (Hive 316271's
+    /// row "Enhanced: Fan of Knives ... Same as Normal, but bypasses Armor"), so it takes the
+    /// defence-type multiplier and no armour. Sources: `docs/engine-external-evidence.md`
+    /// `engine-external:fan-of-knives`.
+    FanOfKnives,
+    /// FOUNDATION checkpoint 45: `AOcl` ("Farseer - Chain Lightning"), a **unit-target** cast that
+    /// damages the target for `Ocl1` ("damage per target") and then jumps to up to `Ocl2 - 1`
+    /// further bodies inside `aare` of the one it last hit, each taking the previous jump's damage
+    /// times `1 - Ocl3` ("damage reduction per target"). The damage type is `Lightning`
+    /// (Hive 316271), which bypasses armour. Sources: `engine-external:chain-lightning` (Warsmash
+    /// `CAbilityChainLightning`, which states the multiplier, the jump radius and the two limit
+    /// fields).
+    ChainLightning,
+    /// FOUNDATION checkpoint 45: `ANab` ("Alchemist - Acid Bomb"), a **unit-target** cast whose
+    /// payload is three numbers on the same target: `Nab4` ("primary damage") at the cast, `Nab5`
+    /// ("secondary damage") every `Nab6` ("damage interval") for `adur`, and an armour penalty of
+    /// `Nab3` ("armor penalty") for the same `adur`. The damage type is `Shadow Strike`
+    /// (common.j :2364 `DAMAGE_TYPE_SHADOW_STRIKE`, Hive 316271's row "Shadow Strike: ... Acid
+    /// Bomb"), which bypasses armour. Sources: `engine-external:acid-bomb`.
+    AcidBomb,
+    /// FOUNDATION checkpoint 45: `Afae` ("Faerie Fire"), a **unit-target** cast whose whole payload
+    /// is `Fae1` ("defense reduction", an integer field) armour removed from the target for `adur`
+    /// (`ahdu` on a hero). No damage: Hive 316271 lists no damage type for it because the ability
+    /// deals none. Sources: `engine-external:faerie-fire`.
+    FaerieFire,
+    /// FOUNDATION checkpoint 45: `Acht` ("Howl of Terror"), an **immediate** radial cast whose
+    /// payload is `Roa1` ("damage increase percent") **added to the target's own attack damage** for
+    /// `adur` on every body its `atar` names inside `aare`. The map's rows write a negative
+    /// `Roa1`, i.e. a damage reduction. Sources: `engine-external:roar-family`.
+    HowlOfTerror,
+    /// FOUNDATION checkpoint 45: `Aroa` ("Roar"/`null roar (summoner)` in the CASC sheet), the same
+    /// payload as [`Self::HowlOfTerror`] with a positive `Roa1`. Sources:
+    /// `engine-external:roar-family`.
+    Roar,
 }
 
 impl CastKind {
@@ -69,6 +106,12 @@ impl CastKind {
             "AUin" => Some(Self::Inferno),
             "AHtb" => Some(Self::Thunderbolt),
             "AUcs" => Some(Self::CarrionSwarm),
+            "AEfk" => Some(Self::FanOfKnives),
+            "AOcl" => Some(Self::ChainLightning),
+            "ANab" => Some(Self::AcidBomb),
+            "Afae" => Some(Self::FaerieFire),
+            "Acht" => Some(Self::HowlOfTerror),
+            "Aroa" => Some(Self::Roar),
             _ => None,
         }
     }
@@ -83,12 +126,30 @@ impl CastKind {
             Self::Inferno => "dreadlordinferno",
             Self::Thunderbolt => "thunderbolt",
             Self::CarrionSwarm => "carrionswarm",
+            Self::FanOfKnives => "fanofknives",
+            Self::ChainLightning => "chainlightning",
+            Self::AcidBomb => "acidbomb",
+            Self::FaerieFire => "faeriefire",
+            Self::HowlOfTerror => "howlofterror",
+            Self::Roar => "roar",
         }
     }
 
     /// Whether the cast names a point (`IssuePointOrder*`), not a unit.
     pub fn is_point(self) -> bool {
         matches!(self, Self::Inferno | Self::CarrionSwarm)
+    }
+
+    /// Whether the cast names **nothing** (`IssueImmediateOrder`): the payload is the area around
+    /// the caster itself. FOUNDATION checkpoint 45.
+    pub fn is_immediate(self) -> bool {
+        matches!(self, Self::FanOfKnives | Self::HowlOfTerror | Self::Roar)
+    }
+
+    /// Whether this cast is one of the six payloads FOUNDATION checkpoint 45 added (the kinds behind
+    /// [`Caps::order_payloads`]).
+    pub fn order_payload(self) -> bool {
+        matches!(self, Self::FanOfKnives | Self::ChainLightning | Self::AcidBomb | Self::FaerieFire | Self::HowlOfTerror | Self::Roar)
     }
 
     /// FOUNDATION checkpoint 40: the **damage type** the engine's own row carries for this base.
@@ -103,7 +164,13 @@ impl CastKind {
         match self {
             Self::Firebolt => super::DAMAGE_TYPE_FIRE,
             Self::Thunderbolt | Self::CarrionSwarm => super::DAMAGE_TYPE_SONIC,
-            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno => 0,
+            // FOUNDATION checkpoint 45: the three the Hive 316271 table puts in its own rows -
+            // `Fan of Knives` under `Enhanced`, `Chain Lightning` under `Lightning` and
+            // `Acid Bomb` under `Shadow Strike` (common.j :2364). All three read "bypasses Armor".
+            Self::FanOfKnives => super::DAMAGE_TYPE_ENHANCED,
+            Self::ChainLightning => super::DAMAGE_TYPE_LIGHTNING,
+            Self::AcidBomb => super::DAMAGE_TYPE_SHADOW_STRIKE,
+            Self::FrostArmor | Self::Bloodlust | Self::Slow | Self::Inferno | Self::FaerieFire | Self::HowlOfTerror | Self::Roar => 0,
         }
     }
 }
@@ -139,6 +206,34 @@ pub struct CastLevel {
     /// FOUNDATION checkpoint 40: `Ucs4` (`ABILITY_RLF_FINAL_AREA_UCS4`), the corridor's radius at
     /// the far end of [`Self::distance`]. 0 for every base that has no channel.
     pub final_area: f32,
+    /// FOUNDATION checkpoint 45: `Efk2` ("maximum total damage") - the bound an [`CastKind::FanOfKnives`]
+    /// cast may deal across every body it hits. 0 means the row names none.
+    pub max_total: f32,
+    /// FOUNDATION checkpoint 45: `Efk3` ("maximum number of targets", an integer field) - how many
+    /// bodies an [`CastKind::FanOfKnives`] cast may hit. 0 means the row names none.
+    pub max_targets: f32,
+    /// FOUNDATION checkpoint 45: `Ocl2` ("number of targets hit", an integer field) - how many
+    /// bodies a [`CastKind::ChainLightning`] cast may hit in total, the first one included. 0 means
+    /// the row names none.
+    pub jumps: f32,
+    /// FOUNDATION checkpoint 45: `Ocl3` ("damage reduction per target") - the fraction each
+    /// [`CastKind::ChainLightning`] jump is scaled by (`1 - Ocl3`). Negative on the map's row, i.e.
+    /// each jump hits harder than the one before.
+    pub jump_reduction: f32,
+    /// FOUNDATION checkpoint 45: `Nab3`/`Fae1` ("armor penalty"/"defense reduction", integer
+    /// fields) - the armour an [`CastKind::AcidBomb`] or [`CastKind::FaerieFire`] cast removes from
+    /// its target for `dur` (`ahdu` on a hero). 0 means the row names none.
+    pub armor_cut: f32,
+    /// FOUNDATION checkpoint 45: `Nab5` ("secondary damage") - the damage of each [`CastKind::AcidBomb`]
+    /// tick.
+    pub tick: f32,
+    /// FOUNDATION checkpoint 45: `Nab6` ("damage interval") - the seconds between two
+    /// [`CastKind::AcidBomb`] ticks.
+    pub tick_interval: f32,
+    /// FOUNDATION checkpoint 45: `Roa1` ("damage increase percent") - the fraction an
+    /// [`CastKind::HowlOfTerror`]/[`CastKind::Roar`] cast adds to the target's own attack damage
+    /// while the buff lives (negative on the map's howl rows).
+    pub damage_fraction: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -377,6 +472,17 @@ pub enum BuffKind {
     /// names, added to `1` while it lives. A row with a movement or attack-speed delta is refused at
     /// the cast (`WorldHost::berserk`), so neither is carried here.
     Berserk { damage_taken: f32 },
+    /// FOUNDATION checkpoint 45: an armour delta on the body the buff lands on - `ANab`'s `Nab3` and
+    /// `Afae`'s `Fae1`, which the engine applies as a negative armour buff for the ability's
+    /// duration. Negative on every map row (an armour break); the port reads it wherever it prices
+    /// the body's armour.
+    Armor { delta: f32 },
+    /// FOUNDATION checkpoint 45: a **damage-dealt** fraction on the body the buff lands on - `Acht`'
+    /// and `Aroa`'s `Roa1`, the number the object editor calls "damage increase percent". Negative
+    /// on the map's howl rows (a reduction) and positive on its roar row. The port reads it where it
+    /// computes an army body's own attack (`crate::episode::combat`); a lane row's attack damage is
+    /// not a number the port holds, which is recorded as a residual rather than applied.
+    Damage { fraction: f32 },
 }
 
 impl BuffKind {
@@ -385,7 +491,7 @@ impl BuffKind {
     /// harm on the body it lands on, and the map's own `N3o` (:20994-:21014) does exactly this: it
     /// strips the body's negative buffs and then re-orders `berserk`.
     pub fn negative(self) -> bool {
-        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. })
+        matches!(self, Self::Stun | Self::Slow { .. } | Self::Berserk { .. } | Self::Armor { .. } | Self::Damage { .. })
     }
 }
 

@@ -426,9 +426,12 @@ impl RoundCombat {
                             Some(boss) => boss.clone(),
                             None => map.round_unit(self.r).unwrap_or_default(),
                         };
+                        // FOUNDATION checkpoint 45: an `ANab`/`Afae` armour-cut buff on the row
+                        // joins its own armour and any dummy aura covering it.
                         let armor = row.armor
                             + map.a04m_armor(row.a04m)
-                            + state.spell_aura_armor(p.0, p.1, now);
+                            + state.spell_aura_armor(p.0, p.1, now)
+                            + state.spell_buff_armor(crate::spell::lane_key(index, row.sid), now);
                         let mut base = channel.dmg as f64;
                         for _ in 0..channel.dice {
                             base += state.rng.randint(1, channel.sides) as f64;
@@ -497,6 +500,69 @@ impl RoundCombat {
             let incoming = crate::story::incoming_for_attack_type(&map.attack_type(&crate::spell::rawcode(stage_type)));
             state.damage_story_at(stage, incoming, now);
         }
+    }
+
+    /// FOUNDATION checkpoint 45: charge every damage-over-time tick due on the combat clock
+    /// ([`SpellDot`], created by [`crate::spell::Effect::Dot`] - the `ANab` acid cast's `Nab5`
+    /// every `Nab6` seconds).
+    ///
+    /// The engine's DoT is a per-unit effect the ability applies while its duration holds; the port
+    /// keeps the channel and lands one hit per interval, from one interval after the cast until the
+    /// cast's own `adur`/`ahdu` runs out. The damage goes through the same `spell_damage` path every
+    /// other ability hit takes (the attack type `ATTACK_TYPE_NORMAL` with the ability's own damage
+    /// type, which for `ANab` is `Shadow Strike` - armour-bypassing), against the row's `A11S`
+    /// damage-taken scale and the stage's own damage meter. The channel is addressed by the body's
+    /// world key, so a row that dies and shifts the line cannot take another row's ticks; a channel
+    /// whose body is gone ends.
+    pub(crate) fn run_spell_dots(&mut self, state: &mut EpisodeState, t: f64) {
+        let map = self.map;
+        let now = self.round_game_t0 + t;
+        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        let mut live: Vec<SpellDot> = Vec::new();
+        for mut dot in std::mem::take(&mut state.spell_dots) {
+            let mut alive = true;
+            while dot.next <= now + 1e-9 && dot.next <= dot.until + 1e-9 {
+                match dot.target {
+                    crate::spell::Body::Lane(_) => {
+                        let Some(index) = state.line.iter().position(|row| crate::spell::lane_key(0, row.sid) == dot.key) else {
+                            alive = false;
+                            break;
+                        };
+                        let row = &state.line[index];
+                        let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
+                        let armor = row.armor + map.ladder_armor(crate::spell::A04M, row.a04m);
+                        let dealt = crate::episode::spell_damage(map, dot.amount, dot.attack, dot.damage, &raw, armor)
+                            * state.line[index].a11y.damage_taken(now);
+                        state.line[index].hp -= dealt;
+                        if state.line[index].hp <= 0.0 {
+                            let row = state.line.remove(index);
+                            self.lane_row_died(state, &row, t);
+                        }
+                    }
+                    crate::spell::Body::Stage => {
+                        if !(0..14).contains(&state.story_stage) || state.story_pending >= 0 {
+                            alive = false;
+                            break;
+                        }
+                        let raw = crate::story::STAGES[state.story_stage as usize].unit;
+                        let dealt = crate::episode::spell_damage(map, dot.amount, dot.attack, dot.damage, raw, state.story_armor);
+                        let incoming = spell_incoming(dot.attack);
+                        state.damage_story_at(dealt, incoming, now);
+                    }
+                    // The port never arms a tick channel at an army body (the map's acid casts are
+                    // aimed at the body the army attacked).
+                    _ => {
+                        alive = false;
+                        break;
+                    }
+                }
+                dot.next += dot.interval;
+            }
+            if alive && dot.next <= dot.until + 1e-9 {
+                live.push(dot);
+            }
+        }
+        state.spell_dots = live;
     }
 
     /// FOUNDATION checkpoint 12: run every `o3o` timer expiry due by this tick's game time.
@@ -593,9 +659,11 @@ impl RoundCombat {
                             Some(boss) => boss.clone(),
                             None => map.round_unit(self.r).unwrap_or_default(),
                         };
+                        let buff_armor = state.spell_buff_armor(crate::spell::lane_key(index, state.line[index].sid), at);
                         let row = &mut state.line[index];
                         row.a04m = map.a04m_after_stack(row.a04m);
-                        let armor = row.armor + map.a04m_armor(row.a04m);
+                        // FOUNDATION checkpoint 45: an acid/faerie armour cut on the row.
+                        let armor = row.armor + map.a04m_armor(row.a04m) + buff_armor;
                         let chaos = map.defense_kind(&target_raw).map_or(1.0, |defense| {
                             map.misc
                                 .damage_bonus(crate::misc::AttackKind::Chaos, defense)
@@ -777,6 +845,11 @@ impl RoundCombat {
         // tick after the handler ran).
         if state.config.profile == "autonomous" && !state.script_attackers.is_empty() {
             self.run_script_attackers(state, t);
+        }
+        // FOUNDATION checkpoint 45: the damage-over-time channels an ability cast started
+        // (`ANab`'s `Nab5` every `Nab6`), one tick per interval on the same clock.
+        if state.config.profile == "autonomous" && !state.spell_dots.is_empty() {
+            self.run_spell_dots(state, t);
         }
         if !state.line.is_empty() {
             let ds_common: Vec<f64> = state
@@ -1007,7 +1080,10 @@ impl RoundCombat {
                         Some(boss) => boss.clone(),
                         None => map.round_unit(r).unwrap_or_default(),
                     };
-                    let armor = armor + map.a04m_armor(state.line[target].a04m);
+                    // FOUNDATION checkpoint 45: an acid/faerie armour cut on the row lands here too.
+                    let armor = armor
+                        + map.a04m_armor(state.line[target].a04m)
+                        + state.spell_buff_armor(crate::spell::lane_key(target, state.line[target].sid), self.round_game_t0 + t);
                     (
                         crate::misc::armor_multiplier_with(armor, map.misc.defense_armor()),
                         map.type_multiplier(&raw, &target_raw),
@@ -1015,11 +1091,22 @@ impl RoundCombat {
                 } else {
                     (armor_multiplier(armor), 1.0)
                 };
+                // FOUNDATION checkpoint 45: an `Acht`/`Aroa` damage-dealt fraction on this body
+                // (`Roa1`). The map's howl rows are negative - a reduction - and its roar row is
+                // +0.6, and both land on the bodies their `atar` names, which for these rows is the
+                // caster's own side. Only an army body's own attack is a number the port computes;
+                // a buff on a lane row has nothing to move (the lane deals no damage here) and is
+                // recorded as a residual.
+                let dealt = state.spell_damage_dealt(
+                    crate::spell::body_key(crate::spell::Body::Army(uid)),
+                    self.round_game_t0 + t,
+                );
                 let hit = base
                     * armor_factor
                     * type_factor
                     * (1.0 + state.item_dmg)
                     * (1.0 + damage_taken)
+                    * (1.0 + dealt)
                     * damage_scale(effective_a11s_level(state.line[target].a11s));
                 let cd = state.army.units[army_index].cd;
                 // FOUNDATION checkpoint 11: AGI times `AgiAttackSpeedBonus` (0.01) joins the sum.

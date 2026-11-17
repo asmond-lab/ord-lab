@@ -232,6 +232,8 @@ impl RoundCombat {
                             + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
                             + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
                             + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
+                            // FOUNDATION checkpoint 45: an `ANab`/`Afae` armour-cut buff on the row.
+                            + state.spell_buff_armor(key, now)
                             // FOUNDATION checkpoint 38: a script dummy's `AHad` armour aura covering
                             // the body (the map's rows are negative - an armour break). The carrier's
                             // own point is the measure, the way the `AOae` slow is measured.
@@ -322,6 +324,24 @@ impl RoundCombat {
                 // the lane walk reads it for whatever is inside it while it lasts.
                 Effect::Aura { unit, source } => {
                     state.spell_auras.insert(unit, source);
+                }
+                // FOUNDATION checkpoint 45: an ability's damage over time (`ANab`'s `Nab5` every
+                // `Nab6`). The engine's DoT is a per-unit effect, so the episode keeps the channel
+                // and charges one tick per interval on the combat clock; the first tick is one
+                // interval after the cast and the last one at or before `until`.
+                Effect::Dot { target, key, from, until, interval, amount, attack, damage } => {
+                    if interval > 0.0 && amount > 0.0 && until > from {
+                        state.spell_dots.push(SpellDot {
+                            target,
+                            key,
+                            next: from + interval,
+                            until,
+                            interval,
+                            amount,
+                            attack,
+                            damage,
+                        });
+                    }
                 }
                 // FOUNDATION checkpoint 33: a `SetPlayerState` write to a money counter. The purse
                 // the episode owns is `Player(0)`'s ([`Body::Army`]'s owner), which is what
