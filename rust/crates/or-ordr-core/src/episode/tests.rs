@@ -924,8 +924,10 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // world body now and its `Def5` is a term of the lane's damage. The 600-tick run reaches two
     // different ones instead: `h0AD` (`pko` :64648), whose machine gets through its `A04O` write
     // to `IssueTargetOrder(Mo,"innerfire",u)` (`:12079`) on an `Ainf` row the port refuses at the
-    // order, and `h0CB` (`vFo` :73681), whose dash machine ends by killing the body it moved
-    // (`KillUnit` of a world unit) - a death the port has no army path for.
+    // order, and `h0CB` (`vFo` :73681), whose dash machine ends by killing the body it moved.
+    // FOUNDATION checkpoint 49: `h0CB`'s 290 `KillUnit of an army body` rollbacks are gone - the
+    // kill is the unit's death now (`Caps::army_kill`), so that machine runs to its end and the
+    // surviving rollback list is the four below.
     // FOUNDATION checkpoint 40: the wave's damage is modelled, so two machines that used to stop on
     // `carrionswarm damage` now reach the cast's own range check on this lane - `h01J` (`JEt`
     // :16795) 75 and `h023` (`mko` :61087) 109 of the 600 ticks. The distance is the port's own
@@ -936,7 +938,6 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // row - the same presentation gap the two `carrionswarm` entries record.
     let expected: std::collections::BTreeMap<(String, String), u64> = [
         (("h0AD".to_owned(), "IssueTargetOrder innerfire on an ability the port does not model".to_owned()), 45),
-        (("h0CB".to_owned(), "KillUnit of an army body".to_owned()), 290),
         (("h01J".to_owned(), "carrionswarm out of range".to_owned()), 75),
         (("h023".to_owned(), "carrionswarm out of range".to_owned()), 109),
         (("h01R".to_owned(), "chainlightning out of range".to_owned()), 86),
@@ -998,10 +999,10 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
         [
             "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H092", "H094", "H095", "H097", "H098", "H09A", "H09B", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AE",
             "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "h012", "h01Q",
-            "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
-            "h046", "h048", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06V", "h071",
-            "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h087", "h08F", "h08I", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
-            "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AI", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CB",
+            "h01T", "h01X", "h01Y", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02X", "h02Y", "h02Z", "h032", "h033", "h037", "h03B", "h03J", "h03R", "h03S", "h03V", "h043",
+            "h046", "h048", "h04A", "h04D", "h04E", "h04F", "h04G", "h04Q", "h04U", "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h06A", "h06V", "h071",
+            "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083", "h087", "h088", "h08F", "h08I", "h08O", "h08Q", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U",
+            "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0AC", "h0AD", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CB",
             "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
         ]
     );
@@ -1096,6 +1097,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h02F", stun.clone()),
             ("h02G", "B02H:Bloodlust { attack_speed: 4.0 }".to_owned()),
             ("h02M", stun.clone()),
+            ("h02N", "B01N:FrostArmor { armor: 0.0 },B01O:Bloodlust { attack_speed: 0.35 }".to_owned()),
             ("h02O", stun.clone()),
             ("h02S", stun.clone()),
             ("h02W", stun.clone()),
@@ -1116,16 +1118,20 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h041", stun.clone()),
             ("h047", stun.clone()),
             ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h04A", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.45, attack_speed: 0.0 }".to_owned()),
             ("h04C", "B064:Bloodlust { attack_speed: 0.45 }".to_owned()),
+            ("h04D", "\0\0\0\0:Stun,B03E:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
             ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
             ("h057", "\0\0\0\0:Stun,B03P:FrostArmor { armor: 0.0 }".to_owned()),
             ("h059", "\0\0\0\0:Stun,B02Z:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h05B", stun.clone()),
             ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
             ("h05F", stun.clone()),
             ("h05G", stun.clone()),
             ("h05I", "Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+            ("h06A", "\0\0\0\0:Stun,B07O:FrostArmor { armor: 0.0 }".to_owned()),
             ("h06U", "\0\0\0\0:Stun,B077:Bloodlust { attack_speed: 4.0 }".to_owned()),
             ("h06V", stun.clone()),
             ("h06X", "Bfae:Armor { delta: -50.0 }".to_owned()),
@@ -1150,6 +1156,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h0AD", stun.clone()),
             ("h0AH", "B06Y:Armor { delta: -20.0 }".to_owned()),
             ("h0AI", "B06Y:Armor { delta: -20.0 }".to_owned()),
+            ("h0AV", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.45, attack_speed: 0.0 }".to_owned()),
             ("h0BB", stun.clone()),
             ("h0BC", stun.clone()),
             ("h0BM", stun.clone()),
@@ -2320,4 +2327,24 @@ fn a_phoenix_fire_carrier_fires_a_volley_per_cooldown_at_the_rows_around_it() {
     // Six volleys: 0.2, 0.4, 0.6, 0.8, 1.0 and 1.2 s, the last one at the timed life's edge.
     assert!((volleys - 6.0).abs() < 1e-6, "{volleys} volleys, {} dealt", dealt);
     assert!(state.spell_phoenix.is_empty(), "the channel ended with the carrier's timed life");
+}
+
+/// FOUNDATION checkpoint 49: `KillUnit` of an army body is the unit's death, and the port's army
+/// knows no life of its own - the body leaves the army. The kill is recorded where it lands (a
+/// dispatch runs inside the attack loop, which indexes `army.units` for the whole tick) and the unit
+/// is dropped before the next tick's attacks (`EpisodeState::reap_army_dead`).
+#[test]
+fn a_killed_army_body_leaves_the_army_before_the_next_ticks_attacks() {
+    let mut state = EpisodeState::new(EpisodeConfig::golden(500));
+    state.army.assign_ids().expect("ids");
+    let before = state.army.len();
+    let uid = state.army.units[1].uid;
+    assert_ne!(uid, 0, "the army hands out real ids before a kill can be recorded");
+    state.army_dead.insert(uid);
+    state.reap_army_dead();
+    assert_eq!(state.army.len(), before - 1);
+    assert!(state.army.get(uid).is_none(), "the killed body is gone");
+    // Idempotent: a round with no kill keeps every unit.
+    state.reap_army_dead();
+    assert_eq!(state.army.len(), before - 1);
 }

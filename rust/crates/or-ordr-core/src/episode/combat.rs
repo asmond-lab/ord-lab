@@ -859,6 +859,9 @@ impl RoundCombat {
         let difficulty = self.difficulty;
         let dt = self.dt;
         let t = self.t;
+        // FOUNDATION checkpoint 49: the army bodies a dispatch killed leave the army here, before
+        // this tick's attack loop takes its positions.
+        state.reap_army_dead();
         // `UnitApplyTimedLife` runs on the game clock; the round tick is the clock the episode
         // charges bodies on (`entity::Spawns::tick`). Bodies created in this tick are charged
         // from the next one.

@@ -658,7 +658,7 @@ fn the_layer_dispatches_under_the_caps_the_sample_uses() {
     let layer = layer_for_tests();
     assert_eq!(layer.caps, LAYER_CAPS, "the episode dispatches under LAYER_CAPS");
     assert_eq!(Caps::default(), Caps::PINNED, "the pinned configuration is the conservative default");
-    assert_eq!(LAYER_CAPS, Caps::CP48);
+    assert_eq!(LAYER_CAPS, Caps::CP49);
     let ext = world_natives_cp24();
     let mut unique = ext.clone();
     unique.sort_unstable();
@@ -5768,24 +5768,24 @@ fn spell_cp47_report() {
     }
 }
 
-/// FOUNDATION checkpoint 48: a **slice** of `sampled_dispatch_is_clean_for_exactly_these_handlers`,
+/// FOUNDATION checkpoint 49: a **slice** of `sampled_dispatch_is_clean_for_exactly_these_handlers`,
 /// so the 272 x 400 run can be executed on a box that kills processes after a few minutes. It
 /// measures exactly what the pin measures - `sample_handler(layer, unit, 100)` under [`LAYER_CAPS`],
 /// i.e. 100 attacks on a lane row and 100 on the stage, each at initial and at full army mana - over
-/// the handlers `[CP48_FROM, CP48_TO)` in the layer's own order, and asserts for each one that no
+/// the handlers `[CP49_FROM, CP49_TO)` in the layer's own order, and asserts for each one that no
 /// dispatch raised an error and that its clean/not-clean outcome is the one `SAMPLED_CLEAN` records.
 ///
 /// ```text
-/// CP48_FROM=0 CP48_TO=25 cargo test -p or-ordr-core --lib spell_cp48_pin_slice -- --ignored --nocapture
+/// CP49_FROM=0 CP49_TO=25 cargo test -p or-ordr-core --lib spell_cp49_pin_slice -- --ignored --nocapture
 /// ```
 #[test]
 #[ignore]
-fn spell_cp48_pin_slice() {
+fn spell_cp49_pin_slice() {
     let layer = layer_for_tests();
     let env_num = |name: &str, default: usize| {
         std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default)
     };
-    let (from, to) = (env_num("CP48_FROM", 0), env_num("CP48_TO", usize::MAX));
+    let (from, to) = (env_num("CP49_FROM", 0), env_num("CP49_TO", usize::MAX));
     let mut index = 0usize;
     let mut measured = 0usize;
     let mut clean = Vec::new();
@@ -5804,7 +5804,7 @@ fn spell_cp48_pin_slice() {
             clean.push(h.unit.as_str());
         }
     }
-    println!("SPELLCP48PIN from={from} to={to} measured={measured} clean={} order_ok={}", clean.len(), clean.windows(2).all(|w| SAMPLED_CLEAN.iter().position(|u| *u == w[0]) < SAMPLED_CLEAN.iter().position(|u| *u == w[1])));
+    println!("SPELLCP49PIN from={from} to={to} measured={measured} clean={} order_ok={}", clean.len(), clean.windows(2).all(|w| SAMPLED_CLEAN.iter().position(|u| *u == w[0]) < SAMPLED_CLEAN.iter().position(|u| *u == w[1])));
 }
 
 /// FOUNDATION checkpoint 48 report: the 400-dispatch sample under [`Caps::CP48`] next to
@@ -5891,6 +5891,101 @@ fn spell_cp48_report() {
         );
     } else {
         println!("SPELLCP48SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
+    }
+}
+
+/// FOUNDATION checkpoint 49 report: the 400-dispatch sample under [`Caps::CP49`] next to
+/// [`Caps::CP48`]. `CP49_ONLY` limits the run to a comma-separated list of handler keys, so a
+/// checkpoint's own walls can be re-measured without the whole 272-handler table.
+///
+/// ```text
+/// CP49_SHORT_ONLY=1 CP49_N=100 cargo test -p or-ordr-core --lib spell_cp49_report -- --ignored --nocapture
+/// CP49_ONLY=h02N,h05A CP49_N=100 cargo test -p or-ordr-core --lib spell_cp49_report -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore]
+fn spell_cp49_report() {
+    let layer = layer_for_tests();
+    let max_level = layer.body_ability_levels.clone();
+    let mut seed = 0x2545_f491u64;
+    let mut rng = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let env_num = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    };
+    let (from, to) = (env_num("CP49_FROM", 0), env_num("CP49_TO", usize::MAX));
+    let n = env_num("CP49_N", 100) as u32;
+    let short_only = std::env::var("CP49_SHORT_ONLY").is_ok();
+    let only: Option<Vec<String>> = std::env::var("CP49_ONLY").ok().map(|v| v.split(',').map(|s| s.trim().to_owned()).collect());
+    let whole = from == 0 && to == usize::MAX && !short_only && only.is_none();
+    let mut clean_prev: Vec<&str> = Vec::new();
+    let mut clean_now: Vec<&str> = Vec::new();
+    let mut added: Vec<&str> = Vec::new();
+    let mut census: BTreeMap<String, u32> = BTreeMap::new();
+    let mut index = 0usize;
+    for h in layer.handlers.values() {
+        if short_only && SAMPLED_CLEAN.contains(&h.unit.as_str()) {
+            continue;
+        }
+        if let Some(only) = &only {
+            if !only.iter().any(|u| u == &h.unit) {
+                continue;
+            }
+        }
+        if index < from || index >= to {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let cp_prev = sample_handler_with(layer, Caps::CP48, &h.unit, n).0;
+        let (cp_now, rolled, errors) = sample_handler_with(layer, Caps::CP49, &h.unit, n);
+        if cp_prev == 4 * n {
+            clean_prev.push(h.unit.as_str());
+        }
+        if cp_now == 4 * n {
+            clean_now.push(h.unit.as_str());
+            if cp_prev != 4 * n {
+                added.push(h.unit.as_str());
+                println!("SPELLCP49ADDED\t{}\t{}\t{}\t{} -> {}", h.unit, h.name, h.line, cp_prev, cp_now);
+            }
+            continue;
+        }
+        for key in rolled.keys() {
+            *census.entry(key.clone()).or_insert(0) += 1;
+        }
+        let units = sample_world(layer, &h.unit, false);
+        let mut vm = (*layer.init).clone();
+        let mut oi = 1;
+        let d = layer.on_attack_with(Caps::CP49, &mut vm, &units, Body::Lane(0), &max_level, &mut oi, 0.0, &mut rng);
+        let (mut where_, mut line) = ("attack", vm.line);
+        if d.unsupported.is_none() && d.error.is_none() {
+            let mut tt = 0.0;
+            while tt < SAMPLE_WINDOW && SpellLayer::pending(&vm) {
+                tt += 0.1;
+                let td = layer.run_timers_with(Caps::CP49, &mut vm, &units, tt, &max_level, &mut oi, &mut rng);
+                if td.rolled_back.first().is_some() {
+                    where_ = "timer";
+                    line = vm.line;
+                    break;
+                }
+            }
+        }
+        let rolled: Vec<String> = rolled.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        println!("SPELLCP49\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{}", h.unit, h.name, h.line, cp_prev, cp_now, where_, line, errors.first(), rolled.join(";"));
+    }
+    if whole {
+        let dropped: Vec<&str> = clean_prev.iter().copied().filter(|u| !clean_now.contains(u)).collect();
+        let census: Vec<String> = census.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        println!(
+            "SPELLCP49ALL clean_prev={} clean_now={} added={added:?} dropped={dropped:?} census={}",
+            clean_prev.len(),
+            clean_now.len(),
+            census.join(" | ")
+        );
+    } else {
+        println!("SPELLCP49SLICE from={from} to={to} short_only={short_only} clean_now={} added={added:?} census={census:?}", clean_now.len());
     }
 }
 
@@ -6208,5 +6303,209 @@ fn a_phoenix_fire_row_on_a_dummy_becomes_a_self_fired_channel() {
     match host.native(&mut ex, &mut vm, "UnitAddAbility", &[dummy, Value::Int(type_id("A08O"))]) {
         Err(VmError::Unsupported(name)) => assert_eq!(name, "UnitAddAbility A08O on a dummy"),
         other => panic!("the checkpoint-46 refusal: {other:?}"),
+    }
+}
+
+
+
+/// FOUNDATION checkpoint 49: a `SetUnitAbilityLevel` of a row the body does **not** carry is the
+/// engine's own no-op. common.j :17788 says the level natives "cannot be used to add/learn or
+/// remove/unlearn an ability", so a write to an absent row changes nothing and answers 0 - the same
+/// number `GetUnitAbilityLevel` already gives. The map's one site is
+/// `SetUnitAbilityLevelSwapped($41497372 = AIsr, u, level+3)` (:33913), and no body of this map
+/// carries `AIsr`: the map's only `war3map.w3a` entry with that id is the base of its copy `A04R`
+/// (`alev` 26), and `war3map.w3u` holds no `AIsr` at all (105 `A04R`). Under the checkpoint-48 caps
+/// the write is the bare refusal.
+#[test]
+fn a_level_write_to_a_row_the_body_does_not_carry_is_the_engines_no_op() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let handles = SpellLayer::present(&mut vm, &units);
+    let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+    let mut ex = Exec { prog: &layer.prog };
+    let aisr = Value::Int(type_id("AIsr"));
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP49);
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "SetUnitAbilityLevel", &[Value::Handle(army), aisr.clone(), Value::Int(4)])
+            .expect("the write is the no-op"),
+        Value::Int(0)
+    );
+    assert!(host.effects.is_empty(), "a no-op changes no number: {:?}", host.effects);
+    assert_eq!(
+        host.native(&mut ex, &mut vm, "GetUnitAbilityLevel", &[Value::Handle(army), aisr.clone()]).expect("the read"),
+        Value::Int(0),
+        "the read answers the level the write left - 0, the same number the no-op returned"
+    );
+    let mut old = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP48);
+    match old.native(&mut ex, &mut vm, "SetUnitAbilityLevel", &[Value::Handle(army), aisr, Value::Int(4)]) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "SetUnitAbilityLevel AIsr on a world unit"),
+        other => panic!("the write under the checkpoint-48 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 49: a `dreadlordinferno` point order beyond the row's `aran` is not a
+/// refused order in the engine - the caster walks into range and casts on arrival (Warsmash
+/// `CAbstractRangedBehavior.isWithinRange` over `canReach(target, ability.getCastRange())`, with
+/// `CBehaviorMoveIntoRangeFor` moving the unit). The port charges the walk as a straight line at the
+/// caster's own `umvs` and lands the row's stun at the arrival time; a caster whose speed resolves
+/// to 0 never arrives and the cast never happens.
+#[test]
+fn an_inferno_ordered_past_its_range_walks_in_and_lands_at_the_arrival() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let Some((id, spec)) = layer
+        .casts
+        .iter()
+        .find(|(_, s)| s.kind == CastKind::Inferno && {
+            let lv = &s.levels[0];
+            lv.cost == 0.0 && lv.impact_delay == 0.0 && lv.data_a == 0.0 && lv.area > 0.0 && lv.dur > 0.0 && lv.range > 0.0
+        })
+        .map(|(id, s)| (*id, s.clone()))
+    else {
+        panic!("the map ships no admissible inferno row");
+    };
+    let _ = id;
+    let (ty, speed) = layer
+        .speeds
+        .iter()
+        .find(|(_, s)| **s > 10.0)
+        .map(|(k, v)| (*k, f64::from(*v)))
+        .expect("a type with a walk speed");
+    let walk = 2.0;
+    let point = (2100.0f32, 0.0f32);
+    let lv = &spec.levels[0];
+    let start = point.0 - (lv.range + (speed * walk) as f32);
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let dummy = vm.new_unit(VmUnit { type_id: ty, owner: 4, x: start, y: 0.0, timed_life: Some(60.0), ..Default::default() });
+    let mut ex = Exec { prog: &layer.prog };
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP49);
+    assert_eq!(
+        host.inferno(&mut vm, &dummy, "dreadlordinferno", &spec, 1, &[dummy.clone(), Value::Null, Value::Real(point.0), Value::Real(point.1)])
+            .expect("the order walks in"),
+        Value::Bool(true)
+    );
+    let buffs: Vec<(Body, crate::spell::Buff)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Buff { target, buff, .. } => Some((*target, *buff)),
+            _ => None,
+        })
+        .collect();
+    assert!(!buffs.is_empty(), "the blast lands on the bodies inside aare: {:?}", host.effects);
+    for (target, buff) in &buffs {
+        assert!(buff.from >= walk - 1e-9, "{target:?} lands at the arrival, not at the order: {buff:?}");
+        assert!((buff.until - buff.from - f64::from(lv.dur)).abs() < 1e-6);
+    }
+    // A caster that cannot move never arrives: the order is accepted and nothing lands.
+    let far = point.0 - lv.range - 50_000.0;
+    let still = vm.new_unit(VmUnit { type_id: type_id("h04V"), owner: 4, x: far, y: 0.0, timed_life: Some(60.0), ..Default::default() });
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP49);
+    assert_eq!(
+        host.inferno(&mut vm, &still, "dreadlordinferno", &spec, 1, &[still.clone(), Value::Null, Value::Real(point.0), Value::Real(point.1)])
+            .expect("a 0-speed caster keeps the order"),
+        Value::Bool(true)
+    );
+    assert!(host.effects.is_empty(), "a body that cannot walk never casts: {:?}", host.effects);
+    // And under the checkpoint-48 caps the same out-of-range order is the bare refusal.
+    let mut old = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP48);
+    match old.inferno(&mut vm, &dummy, "dreadlordinferno", &spec, 1, &[dummy.clone(), Value::Null, Value::Real(point.0), Value::Real(point.1)]) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "dreadlordinferno out of range"),
+        other => panic!("the out-of-range cast under the checkpoint-48 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 49: `KillUnit` of an **army body** is a death, the shape the lane row got
+/// at checkpoint 46. The map's own handlers kill the attacker that fired them (`rTt` :68517 - the
+/// sacrifice mechanic - and `nUF` :61738 through `Ag`), and common.j :16810 has one meaning for
+/// every unit. The port's army carries no life of its own, so the kill is `Effect::Life` 0, which
+/// the episode turns into the unit leaving the army (`EpisodeState::reap_army_dead`). The stage body
+/// keeps refusing: killing it is the story's own path.
+#[test]
+fn a_kill_unit_of_an_army_body_is_the_units_death() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = BTreeMap::new();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let handles = SpellLayer::present(&mut vm, &units);
+    let army = handles[&body_key(Body::Army(1))].handle().expect("army handle");
+    let stage = handles[&body_key(Body::Stage)].handle().expect("stage handle");
+    let mut ex = Exec { prog: &layer.prog };
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP49);
+    assert_eq!(host.native(&mut ex, &mut vm, "KillUnit", &[Value::Handle(army)]).expect("kill"), Value::Null);
+    assert_eq!(
+        host.effects,
+        vec![Effect::Life { target: Body::Army(1), value: 0.0 }],
+        "the army body's death route"
+    );
+    match host.native(&mut ex, &mut vm, "KillUnit", &[Value::Handle(stage)]) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "KillUnit of the stage body"),
+        other => panic!("the stage's kill: {other:?}"),
+    }
+    let mut old = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP48);
+    match old.native(&mut ex, &mut vm, "KillUnit", &[Value::Handle(army)]) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "KillUnit of an army body"),
+        other => panic!("the army body's kill under the checkpoint-48 caps: {other:?}"),
+    }
+}
+
+/// FOUNDATION checkpoint 49: an armed script dummy the handler never orders is no longer a rollback.
+/// Warsmash's `CUnit.autoAcquireAttackTargets` over `AutoAttackTargetFinderEnum` walks the world's
+/// unit list and attacks the **first** body that is not allied, not dead, not invulnerable, not
+/// sleeping and inside `uacq` - it never compares distances. The port takes the same
+/// first-in-presentation-order candidate and charges the first wall of the four it can state; the
+/// `targs1` column its weapon rows do not carry is the answer's named residual.
+#[test]
+fn an_unordered_armed_dummy_acquires_the_first_candidate_inside_its_acquire_range() {
+    let layer = layer_for_tests();
+    let units = sample_world(layer, "h013", false);
+    let unit_types = layer.unit_types();
+    let max_level = layer.body_ability_levels.clone();
+    let mut rng = || 0.5;
+    let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
+    let handles = SpellLayer::present(&mut vm, &units);
+    let player = vm.player(4);
+    let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP49);
+    let mut ex = Exec { prog: &layer.prog };
+    let _ = &handles;
+    // `h05D` is one of the nine armed `hrif` children the port prices; it is created at the lane
+    // rows' own point and never ordered.
+    let dummy = host
+        .native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h05D")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("an armed dummy is placed");
+    let _ = dummy;
+    let state = vm.clone();
+    host.check_armed(&state).expect("the acquisition is not a rollback");
+    let channels: Vec<(Body, u64)> = host
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::ScriptAttack { target, type_id, .. } => Some((*target, u64::from(*type_id as u32))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(channels.len(), 1, "one dummy, one target: {:?}", host.effects);
+    // The sample world is [army(1), lane 0, lane 1, stage]. The army body comes first in the
+    // presentation, but it carries `Avul` (`spell_classes` marks it invulnerable) and Warsmash's
+    // enum skips an invulnerable unit, so the first candidate is the lane row standing on the
+    // dummy's own point - the map's whole player army is `Avul`, which is why the engine's
+    // acquisition never picks one.
+    assert_eq!(channels[0].0, Body::Lane(0), "the first admissible body the presentation hands over");
+    // Under the checkpoint-48 caps the same dispatch is the fail-closed rollback it was.
+    let mut old = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP48);
+    old.native(&mut ex, &mut vm, "CreateUnit", &[player.clone(), Value::Int(type_id("h05D")), Value::Real(2100.0), Value::Real(0.0), Value::Real(0.0)])
+        .expect("an armed dummy is placed");
+    match old.check_armed(&vm) {
+        Err(VmError::Unsupported(name)) => assert_eq!(name, "armed dummy h05D never ordered to attack"),
+        other => panic!("the unordered dummy under the checkpoint-48 caps: {other:?}"),
     }
 }

@@ -599,3 +599,121 @@ Every remaining handler's wall is the one §9.2/§10.3 recorded, with two rows s
 | `spell_cp48_report`, all 272 handlers, `CP48_N=25` | `clean_prev=228 clean_now=230 added=["h027", "h0C2"] dropped=[]` |
 | `spell_cp48_report`, the 43 remaining, `CP48_N=100`, `CP48_SHORT_ONLY=1` | 43 measured, 0 finished |
 | `spell_cp48_pin_slice` (the 272 x 400 pin, run in slices on the authoring box) | 31 slices covering indices 0-272, 272 handlers measured, `order_ok=true` in every slice, no assertion failure - so `SAMPLED_CLEAN` (229) is exactly what the pin measures and nothing dropped |
+
+## 12. Checkpoint 49 (2026-11-17): the four script-unit walls that had a source, and the gates re-read
+
+`Caps::CP49` prices four of the walls §11.4 left: **seven handlers finish, 229 -> 236**. Each answer is
+a widening of a native [`WORLD_NATIVES`] already lists, so no name is added, and each is registered in
+`docs/engine-external-evidence.md`.
+
+### 12.1 The four answers
+
+| answer | what it is | evidence |
+|---|---|---|
+| `Caps::level_noop` | `SetUnitAbilityLevel` of a row the body **does not carry** is the engine's own no-op and answers 0. The map's one site is `SetUnitAbilityLevelSwapped($41497372 = AIsr, u, level+3)` (:33913), and no body of this map carries `AIsr`: the map's single `war3map.w3a` `AIsr` entry is the base of its copy `A04R` (`alev` 26), and `war3map.w3u` holds no `AIsr` at all (105 `A04R`). Under CP48 the write was the bare refusal, and the refusal's reason ("the base row's `alev` is not in the tree") was the wrong question - the level never mattered because the ability is not on the unit. | common.j :17788 ("cannot be used to add/learn or remove/unlearn"); CASC `AbilityData.slk` `AIsr` row `levels` 1, "Runed Bracers" (`scratch/cp31/AbilityData.slk`); `war3map.w3a`/`war3map.w3u` counts |
+| `Caps::inferno_approach` | a `dreadlordinferno` point order **outside** the row's `aran`: the caster walks toward the point and casts when it is inside the range, so the port charges the walk as a straight line at the caster's own `umvs` and lands the row's stun at the arrival time (`Buff::from`). A caster whose resolved speed is 0 never arrives and the cast never happens - the engine leaves the order standing. All three handlers are that second shape: their `h04V` dummy (a `hhou` child, no `umvs`, so the base building's 0) is ordered at a point 10.6 units past the row's **9999** `aran`. | Warsmash `CAbstractRangedBehavior.isWithinRange` (`canReach(target, ability.getCastRange())`) and `CBehaviorMoveIntoRangeFor` (the behavior that moves the caster until the range holds) |
+| `Caps::army_kill` | `KillUnit` of an **army body** is a death: the body's presented life becomes 0 and the episode drops it from the army before the next tick's attacks. The map's own handlers kill the attacker that fired them (`rTt` :68517 - the sacrifice mechanic - and `nUF` :61738 through `Ag`), which is why the census's 3 `KillUnit` handlers name an army body and not a lane row. `SetUnitState` still refuses a non-positive army life, so a 0 in this arm can only come from `KillUnit`. | common.j :16810 ("Kills the unit", one meaning for every unit); the port's own lane death route (`Effect::Life` 0) |
+| `Caps::dummy_acquire` | an armed script dummy the handler never orders is no longer a rollback: the engine acquires the **first** candidate the world's own unit enumeration hands it that is not allied, not dead, not invulnerable, not sleeping and inside `uacq`, and attacks it. The port takes the same first-in-presentation-order candidate and opens the swing channel CP44 built. CP44's fail-closed rule was right that no *registered* source stated the choice; this one does. | Warsmash `CUnit.autoAcquireAttackTargets` + `AutoAttackTargetFinderEnum` (`CUnit.java` :2406-:2423, :3671-:3726): `enumUnitsInRect` over `acquisitionRange`, `hasAlliance(...,PASSIVE)`, `isDead`, `isInvulnerable`, `isUnitType(SLEEPING)`, `canReach(unit, acquisitionRange)`, then `beginBehavior(attack)` on the **first** match |
+
+Two of the four move a number in a policy run only (`autonomous`): the army death shrinks the army, and
+the acquisition charges swings that used to be a rollback. `compat` keeps its own reading (no caps), so
+its goldens are bit-identical (`cargo test -p or-ordr-core --test scenarios` 304 passed).
+
+### 12.2 What it moved (`spell_cp49_report`, n=100 over the 43 §11.4 left, `Caps::CP49` next to `CP48`)
+
+| handler | body | prev -> now | what finished it |
+|---|---|---|---|
+| `h02N` | `puo` :65014 | 0 -> **400** | the `h05D` dummy it creates and never orders now acquires the lane row at its own point |
+| `h04A`, `h0AV` | `XHt` :32906 | 200 -> **400** | the `h04V` caster cannot arrive, so its out-of-range inferno is the engine's own "order stands, cast never happens" instead of a rollback |
+| `h04D` | `XVt` :33104 | 364 -> **400** | the `h08H` dummy its machine builds is acquired instead of refused |
+| `h05B` | `CTt` :8386 | 360 -> **400** | the same, on the `h06H` dummy its timer's `QWF` builds |
+| `h06A` | `ypF` :78547 | 200 -> **400** | the inferno answer, through its timer |
+| `h088` | `nUF` :61730 | 200 -> **400** | `KillUnit` of the army body it names |
+
+Nothing dropped: the whole-table scan at n=25 is `clean_prev=230 clean_now=238
+added=[h02N, h04A, h04D, h05A, h05B, h06A, h088, h0AV] dropped=[]` (the n=25 column reads 230 rather
+than 229 because `h05A` is clean at 25 dispatches and stops at 392 of 400 - it is the `h079` dummy its
+machine also builds, a kit the port does not admit).
+
+Depth moves without finishes, all of them a wall the next batch names:
+`h05A` 364 -> 392 stops on `dummy h079 carries abilities` (a stat-free-by-omission type the kit table
+does not take); `h021` 348 -> 374 moves from its `AIsr` write to the timer's own `SetUnitX on a lane
+body`; `h067`/`h0AF` 356/357 -> 387/388 and `h04D`'s old wall on `h04O`'s `Apiv` remain.
+
+### 12.3 The 36 that remain (n=100, `CP49_SHORT_ONLY=1`, `CP49_N=100`)
+
+| wall | handlers | count |
+|---|---|---:|
+| `purge` (the base buff `Bprg`'s movement factor) | `H096`, `H0BN`, `h02V`, `h03C`, `h04J` | 5 |
+| `blizzard` (base `targs1` `_`, no `atar` on any row) | `H08B`, `H08V`, `h01P` | 3 |
+| `stampede` (`Nst*` in no registered sheet) | `H08U`, `H0C1`, `h03G` | 3 |
+| `clusterrockets` (`Ncs*`) | `H0AM`, `h04P` | 2 |
+| `silence` (`Nsi1` 0 vs Warsmash's four unconditional disables) | `h08R` | 1 |
+| a dummy whose kit is a row the port does not price | `h040` (`\0\0\0\0`), `H0CO` (`h0CP`), `h039` (`h07F`), `h042`/`h0A8` (`h085`/`h0A9`), `h049` (`h056`/`h05J`), `h05A` (`h079`), `h067`/`h0AF` (`h04O`), `h08M` (`h0CG`), `h084` (`h086`), `h01Z` (`e01C`), `h0CC` (`h0CD`), `h04B` (`h0BH`) | 15 |
+| `UnitAddAbility` (`A0SL` `Nbr1`, `A086` `ACfl`) | `H099`, `H0C9`, `h00Q` | 3 |
+| `UnitAddAbility A03O` (`ACfl`) | `h024` | 1 |
+| `SetUnitX` of a lane row | `H090`, `h02U`, `h021` | 3 |
+| `IssuePointOrderLoc move` to a dummy | `h04B` | (same handler) |
+| `IssueTargetOrder attack` to a world unit (the story's stage body) | `h06H` | 1 |
+
+A handler can appear in more than one row (`h04B`), so the rows do not add to 36. The counts are the
+distinct handlers the n=100 run leaves, `272 - 236 = 36`.
+
+### 12.4 What still refuses, and what a next batch would need
+
+* **`SetUnitX`/`SetUnitY` of a lane row** (3 handlers, and the wall `h021` now reaches). The CP46
+  reading stands: a lane row's position is one number on the lane track, and projecting an arbitrary
+  (x, y) onto it loses the perpendicular offset - the map's own writes are `PolarProjectionBJ(±115..300)`
+  off a body's point, i.e. deliberately *off* the track. A model would need the row to carry a second
+  coordinate (an across-track offset) and every site that measures a row's position to read the pair.
+* **`IssuePointOrderLoc move` to a dummy** (`h04B`). A dummy's march needs a per-dummy tick the port
+  does not have; note that CP49 priced the one walk a *cast* needs (into range) and not a free march,
+  which is why the two answers are stated apart.
+* **The acquisition's target list.** Warsmash also filters candidates by the attack's
+  `getTargetsAllowed()`; the port's weapon rows do not carry `UnitWeapons.slk`'s `targs1`, so a body the
+  weapon's own list would exclude can be acquired. This is the answer's recorded residual (it widens
+  what the port admits, and the swing still has to pass `ua1r`). The minimum-attack-range term is *not*
+  a residual: Warsmash reads `minRange` with a 0 default, the retail `Units/UnitData.slk` this tree
+  ships has no `minRange` column, and no `war3map.w3u` row writes `uamn`.
+* **`IssueTargetOrder(JTt,"attack",hTt)`** (`h06H`, `rTt` :68540). The order names the **stage** body,
+  and the port's army has no per-unit attack order at all - the lane attack is the model's own
+  (`advance`'s acquisition residual), and the story path is `EpisodeState`'s. Accepting the order as a
+  no-op would state "this changes nothing" for a body the port's story model moves by its own rule, so
+  it stays refused until the story path owns that answer.
+* **`KillUnit` of the stage body** keeps refusing: killing the stage is the story's own completion
+  path, not a unit death.
+
+### 12.5 The three gate families, re-read on this tree (2026-11-17, after CP49)
+
+This is the re-measure the batch was asked for: what each of `advance`, `story_portal` and `trait`
+actually depends on now, and which piece lives **outside** the spell layer.
+
+| family | what keeps it `Partial` | measured today | whose module |
+|---|---|---|---|
+| `advance` | (a) the hero model's three open items: the XP sources the port does not run (`QhF` :25281-:25336, `Mgo` :20712-:20723, the `Teo` copy :28832-:28835, `Cqt` :8764-:8785), proc/rider damage carrying no attack-type x defence-type factor with the hidden raid still on the stock 0.06 curve and `unit_dps` still reading the compat sentinel, and 46 of the 70 `H`-rows starting 0/0/0 over a non-hero parent; (b) the acquisition residual: the engine selects targets by `uacq` and walks a unit when `uacq > ua1r`, the env selects the nearest line unit within `ua1r` from its station. | the env's model is unchanged by this batch: the lane's own acquisition is still `ua1r`-nearest, and CP49's `dummy_acquire` answers a **script dummy's** acquisition (a spell-layer body the env never sees) - the two must not be read as one. The army's death route is new (`Caps::army_kill`) and *is* an `advance`-side model: a `KillUnit` on an army body now removes it. | **outside the spell layer**: (a) is `episode`/`hero`/`env` + map data, (b) is the env lane model. Neither is a spell-layer residual - no further handler can close `advance`. |
+| `story_portal` | (a) `Def5` (the stage's magic-taken multiplier) has no **spell-typed** source at the stage: the modelled stage hits are `ua1t` attacks (piercing/other) and the one `attacker_skill` proc; the army's own engine damage abilities (bases `Apxf`, `Aroc`, `AHbh`, `Aspo`, `Aliq`, `AIfb`, `Atdg`, `ACbz`, `ACfb`, `AEfk`, `AHtc`, `AHtb`, `AOws`, `AOeq`, `ANcs`, `Afod`) are the missing half; (b) the engine pathfinding detail of the two walked story legs. | the spell layer's half is 236/272 handlers, 36 stopping; the stopping set's walls are the table above and none of them is a spell that reaches the stage - the handlers that do dispatch already send their `spells`-typed damage through `Def5` (`episode::tests::a_ported_map_handler_hits_the_player_five_stage_through_def5`). | split: (a) is **half spell layer** (the handlers' casts) and **half `episode`** (the army's engine damage abilities, which no handler owns); (b) is `story` (already on the grid; only the engine's search remains). |
+| `trait` | the `A04M` writers (`lEt`/`hft`-driven) among the handlers that stop: the group mechanism is wired (CP44 presents `cO`), and `hft` walks the presented bodies (CP44's pin), so what is left is the writers' own bodies - `UnitAddAbility A0CA`, `fanofknives`/`purge`/`howlofterror`, `GetItemCharges`, `UnitCountBuffsEx`. | 236 of 272 handlers complete the 400-dispatch sample; 36 stop. Of the `A04M` writers the entry names, `h05B` (`CTt` :8386, the `A0CA` write and its sleep order) is clean as of this batch, and what still stops is the writer kit itself: `h067`/`h0AF` (`vUF` :73878, the `h04O` `Apiv` row), `h049` (`cHo` :37738, `h056`/`h05J`'s `AHpx`/`AHbh`), `h08M` (`sct` :69863, `h0CG`'s `AHpx`) and `h0CC` (`VPF` :31097, `h0CD`'s `AIcb`) - each one a dummy type the kit table does not admit. | **spell layer** (the writers' bodies), except the `A11Y` pulse, which is `episode`'s and modelled. The family cannot be closed by an `episode` change. |
+
+**The one gate condition that is not the spell layer at all** is `advance`: its three residuals are the
+env's hero arithmetic, the env's proc typing and the map's `H`-row attributes - the spell layer only
+touches it through `SAMPLED_CLEAN`-counted handlers, and no handler can close it. `story_portal`'s
+remaining engine-pathfinding item is `story`'s (already walked on `war3map.wpm`); its `Def5` item needs
+**both** a spell-layer source and an `episode`-side army-ability model. `trait` is the only family whose
+remaining work is entirely the spell layer.
+
+### 12.6 Verification
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean ...` | 410 passed, 0 failed, 23 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 304 passed, 0 failed |
+| `cargo check --workspace --locked` | finished |
+| `spell_cp49_report`, all 272 handlers, `CP49_N=25` | `clean_prev=230 clean_now=238 added=[h02N, h04A, h04D, h05A, h05B, h06A, h088, h0AV] dropped=[]` |
+| `spell_cp49_report`, the 43 §11.4 left, `CP49_N=100`, `CP49_SHORT_ONLY=1` | 43 measured, 7 finished, 36 remain |
+| `spell_cp49_pin_slice` (the 272 x 400 pin, sliced) | every slice over indices 0-272 passed: 272 handlers measured, `order_ok=true`, no assertion failure - `SAMPLED_CLEAN` (236) is exactly what the pin measures and nothing dropped. Handlers 36 and 37 are the two whose machines need ~2 minutes each; they ran as one-handler slices. |
+
+The pinned tests that moved with the truth are `spell::SAMPLED_CLEAN` (229 -> 236),
+`spell::tests::the_layer_dispatches_under_the_caps_the_sample_uses` (`LAYER_CAPS == Caps::CP49`) and
+`episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` (six new timer starters -
+`h02N`, `h04A`, `h04D`, `h06A`, `h088`, `h0AV` - for 131 of 236; six new buff landers, for 112 of 236;
+and `h0CB`'s 290 `KillUnit of an army body` rollbacks gone from the residual map).

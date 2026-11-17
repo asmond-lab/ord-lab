@@ -287,22 +287,34 @@ pub struct WorldUnit {
 /// :61694, 0 -> 400 - the engine's own armour getter, now the lane model's number) and `h027`
 /// (`AWF` :5973, 360 -> 400 - the `selfdestruct` order the `h06O` kit's row names, whose blast is
 /// centred on the caster). Nothing dropped (whole-table scan at n=25: `dropped=[]`).
-pub const SAMPLED_CLEAN: [&str; 229] = [
+/// FOUNDATION checkpoint 49 answers the four script-unit walls that had a source
+/// (`docs/engine-external-evidence.md` `engine-external:auto-acquire`, `:cast-into-range`, the
+/// `:ability-level-natives` extension, and common.j :16810 for an army body's death) and re-measured
+/// under `Caps::CP49`, finding **236**: `h02N` (`puo` :65014, 0 -> 400 - the `h05D` dummy it never
+/// orders now acquires), `h04A`/`h0AV` (`XHt` :32906, 200 -> 400), `h06A` (`ypF` :78547, 200 -> 400 -
+/// the three `h04V` casters whose inferno point is 10.6 units past a 9999 `aran` cannot arrive, so the
+/// order stands and the cast never happens instead of the dispatch rolling back), `h04D` (`XVt`
+/// :33104, 364 -> 400) and `h05B` (`CTt` :8386, 360 -> 400) on the dummies their machines build, and
+/// `h088` (`nUF` :61730, 200 -> 400 - `KillUnit` of the army body it names). Nothing dropped
+/// (whole-table scan at n=25: `clean_prev=230 clean_now=238 dropped=[]`; the 272 x 400 pin sliced
+/// over every index). The 36 that remain stop on the walls `rust/notes/GATE_RESEARCH_20261117.md`
+/// §12.3 names one per handler.
+pub const SAMPLED_CLEAN: [&str; 236] = [
     "H05N", "H08E", "H08J", "H08W", "H08X", "H08Y", "H08Z", "H091", "H092", "H093", "H094", "H095",
     "H097", "H098", "H09A", "H09B", "H09C", "H09D", "H09E", "H09F", "H09G", "H09H", "H09I", "H0A5", "H0AA",
     "H0AB", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL",
     "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ", "H0C0", "H0CL", "h00A", "h00M", "h00P", "h00R", "h00T", "h00U", "h00W", "h012", "h013", "h014", "h01J", "h01L",
     "h01M", "h01Q", "h01R", "h01S", "h01T", "h01V", "h01W", "h01X", "h01Y", "h022", "h023", "h025", "h026", "h027", "h028", "h029", "h02A", "h02B",
-    "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02M", "h02O", "h02P", "h02Q", "h02R",
+    "h02C", "h02E", "h02F", "h02G", "h02H", "h02I", "h02J", "h02K", "h02L", "h02M", "h02N", "h02O", "h02P", "h02Q", "h02R",
     "h02S", "h02T", "h02W", "h02X", "h02Y", "h02Z", "h030", "h031", "h032", "h033", "h034", "h035",
     "h036", "h037", "h03A", "h03B", "h03E", "h03H", "h03I", "h03J", "h03K", "h03L", "h03M", "h03N", "h03O", "h03R", "h03S", "h03U",
-    "h03V", "h03W", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04C", "h04E",
-    "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05C", "h05D",
-    "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06N", "h06T", "h06U",
+    "h03V", "h03W", "h03X", "h03Y", "h03Z", "h041", "h043", "h044", "h045", "h046", "h047", "h048", "h04A", "h04C", "h04D", "h04E",
+    "h04F", "h04G", "h04H", "h04I", "h04Q", "h04U", "h055", "h057", "h058", "h059", "h05B", "h05C", "h05D",
+    "h05E", "h05F", "h05G", "h05H", "h05I", "h05J", "h05S", "h05V", "h05W", "h06A", "h06N", "h06T", "h06U",
     "h06V", "h06X", "h071", "h072", "h073", "h076", "h077", "h07G", "h07I", "h07J", "h07L", "h07M", "h07N",
-    "h07R", "h07Z", "h081", "h083", "h085", "h086", "h087", "h08F", "h08G", "h08H", "h08I", "h08O", "h08P", "h08Q",
+    "h07R", "h07Z", "h081", "h083", "h085", "h086", "h087", "h088", "h08F", "h08G", "h08H", "h08I", "h08O", "h08P", "h08Q",
     "h09J", "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X",
-    "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0AH", "h0AI", "h0B7",
+    "h09Y", "h09Z", "h0A0", "h0A1", "h0A2", "h0A3", "h0A6", "h0A7", "h0A9", "h0AC", "h0AD", "h0AH", "h0AI", "h0AV", "h0B7",
     "h0BA", "h0BB", "h0BC", "h0BF", "h0BI", "h0BJ", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CA", "h0CB",
     "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ", "h0CK", "h0CM", "h0CP",
 ];
