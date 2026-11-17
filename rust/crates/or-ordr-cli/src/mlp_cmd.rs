@@ -301,7 +301,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         out.display()
     );
     println!("training device: {}", report.device);
-    if let Some(bc) = bc_report {
+    if let Some(bc) = &bc_report {
         println!(
             "bc warm start: {} target decision(s) ({} filler, {} episode(s) skipped), ce {:.4} -> \
              {:.4}",
@@ -312,19 +312,32 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             bc.last_loss()
         );
     }
-    println!(
-        "summary {}",
-        serde_json::json!({
-            "command": "train-mlp",
-            "difficulty_id": difficulty as u8,
-            "device": report.device,
-            "updates": report.updates.len(),
-            "final_win_rate": report.final_win_rate(),
-            "unordered": decision.unordered,
-            "diagnostic_only": !open_gaps.is_empty(),
-            "open_gates": open_gaps,
-        })
-    );
+    // How the checkpoint came to be is part of the run's evidence: a summary that says nothing about
+    // the warm start cannot tell a PPO run from nothing apart from one that began on the clone's
+    // play-through (which is the whole point of `train-bc-then-mlp`).
+    let mut summary = serde_json::json!({
+        "command": "train-mlp",
+        "difficulty_id": difficulty as u8,
+        "device": report.device,
+        "updates": report.updates.len(),
+        "final_win_rate": report.final_win_rate(),
+        "unordered": decision.unordered,
+        "diagnostic_only": !open_gaps.is_empty(),
+        "open_gates": open_gaps,
+    });
+    if let Some(bc) = &bc_report {
+        summary["bc_warm_start"] = serde_json::json!({
+            "dataset": bc_dataset.map(|path| path.display().to_string()),
+            "episodes": bc.episodes,
+            "skipped_episodes": bc.skipped_episodes,
+            "target_decisions": bc.samples,
+            "filler_decisions": bc.filler,
+            "epochs": bc.epochs,
+            "ce_first": bc.first_loss(),
+            "ce_last": bc.last_loss(),
+        });
+    }
+    println!("summary {summary}");
     Ok(())
 }
 

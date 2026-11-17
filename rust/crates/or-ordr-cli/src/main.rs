@@ -535,4 +535,114 @@ mod mlp_cli_tests {
         assert!(DeviceRequest::parse("cuda").is_err());
         assert!(DeviceRequest::parse("auto").is_ok());
     }
+
+    /// The one-shot lane (`command: train-bc-then-mlp` in `docs/ci/github-actions-train.yml`) is two
+    /// CLI invocations. These are the argument vectors the workflow builds for its two halves, so a
+    /// flag renamed on either side of the bridge fails here instead of an hour into a GPU job.
+    #[test]
+    fn the_one_shot_warm_start_lane_builds_arguments_that_parse() {
+        // The `train-bc` half: the corpus clone, playing the train seeds out to the dataset.
+        let cli = Cli::try_parse_from([
+            "or-ordr-cli",
+            "train-bc",
+            "--replays",
+            "../replays/nightmare_isekai_clears",
+            "--difficulty",
+            "easy",
+            "--mode",
+            "isekai",
+            "--epochs",
+            "4",
+            "--out",
+            "train-bc-easy.json",
+            "--report",
+            "train-bc-easy-report.json",
+            "--seed-start",
+            "2000",
+            "--episodes",
+            "20",
+            "--dump-mlp-dataset",
+            "train-bc-easy-dataset.jsonl",
+            "--allow-open-gates",
+        ])
+        .expect("the one-shot lane's train-bc half parses");
+        match cli.command {
+            Command::TrainBc {
+                mode,
+                seed_start,
+                episodes,
+                dump_mlp_dataset,
+                allow_open_gates,
+                ..
+            } => {
+                assert_eq!(mode, "isekai");
+                assert_eq!(seed_start, 2000);
+                assert_eq!(episodes, 20);
+                assert_eq!(
+                    dump_mlp_dataset.as_deref(),
+                    Some(std::path::Path::new("train-bc-easy-dataset.jsonl")),
+                    "the export is the file the neural half is handed"
+                );
+                assert!(allow_open_gates);
+            }
+            _ => panic!("train-bc parsed as another command"),
+        }
+
+        // The `train-mlp` half: the same band, the same mode, warm-started on the file above.
+        let cli = Cli::try_parse_from([
+            "or-ordr-cli",
+            "train-mlp",
+            "--difficulty",
+            "easy",
+            "--mode",
+            "isekai",
+            "--seed-start",
+            "2000",
+            "--episodes",
+            "20",
+            "--updates",
+            "50",
+            "--episodes-per-update",
+            "4",
+            "--epochs",
+            "4",
+            "--max-steps",
+            "1200",
+            "--threads",
+            "16",
+            "--device",
+            "gpu",
+            "--bc-dataset",
+            "train-bc-easy-dataset.jsonl",
+            "--out",
+            "train-mlp-easy.json",
+            "--allow-open-gates",
+        ])
+        .expect("the one-shot lane's train-mlp half parses");
+        match cli.command {
+            Command::TrainMlp {
+                mode,
+                seed_start,
+                episodes,
+                device,
+                bc_dataset,
+                out,
+                ..
+            } => {
+                assert_eq!(
+                    mode, "isekai",
+                    "the dump's mode and the replay's mode are one input"
+                );
+                assert_eq!(seed_start, 2000);
+                assert_eq!(episodes, 20);
+                assert_eq!(device, "gpu");
+                assert_eq!(
+                    bc_dataset.as_deref(),
+                    Some(std::path::Path::new("train-bc-easy-dataset.jsonl"))
+                );
+                assert_eq!(out, std::path::PathBuf::from("train-mlp-easy.json"));
+            }
+            _ => panic!("train-mlp parsed as another command"),
+        }
+    }
 }

@@ -5,7 +5,7 @@ Two pure-Rust workflows live in this directory:
 | File | Where it runs | What it does |
 |---|---|---|
 | `github-actions-ci.yml` | GitHub-hosted `ubuntu-latest` | `cargo test --workspace --locked --no-fail-fast` on every push and pull request |
-| `github-actions-train.yml` | a **self-hosted Windows runner** on your own PC | `cargo test --workspace --locked`, then one of the three learners with the inputs you pick — `train` (linear, CEM/REINFORCE), `train-bc` (replay clone) or `train-mlp` (neural lane, PPO with GPU updates) — then the `eval` / `eval-mlp` measurement on the band you pick, and uploads the checkpoint and logs as an artifact |
+| `github-actions-train.yml` | a **self-hosted Windows runner** on your own PC | `cargo test --workspace --locked`, then the learner(s) with the inputs you pick — `train` (linear, CEM/REINFORCE), `train-bc` (replay clone), `train-mlp` (neural lane, PPO with GPU updates), or `train-bc-then-mlp` (clone, warm-start the neural lane on that clone, then score it, all in one job) — then the `eval` / `eval-mlp` measurement on the band you pick, and uploads the checkpoints, the dataset and the logs as an artifact |
 
 Neither workflow runs Python. There is no Python left in the repository: the simulator, the learner,
 the CLI, the replay probe and the CI itself are Rust.
@@ -97,7 +97,7 @@ always safe; the next run clones again.
 
 | Input | Default | Notes |
 |---|---|---|
-| `command` | `train` | `train` (pure RL from the zero policy), `train-bc` (behaviour-clone the committed clear-replay corpus) or `train-mlp` (PPO on the neural lane, gradient updates on the GPU). The inputs below marked *train-bc only* / *train-mlp only* are ignored by the other lanes, and the ones `train-bc` does not read (`algorithm`, `seed_start`, `episodes`, `generations`, `passes`, `threads`, `prior_log`, `max_steps`) are ignored by it |
+| `command` | `train` | `train` (pure RL from the zero policy), `train-bc` (behaviour-clone the committed clear-replay corpus), `train-mlp` (PPO on the neural lane, gradient updates on the GPU) or `train-bc-then-mlp` (the clone, then the neural lane warm-started on the clone's play-through, then `eval-mlp` — see [The one-shot warm start](#the-one-shot-warm-start-train-bc-then-mlp)). The inputs below marked *train-bc only* / *train-mlp only* are ignored by the other lanes, and the ones `train-bc` does not read (`algorithm`, `seed_start`, `episodes`, `generations`, `passes`, `threads`, `prior_log`, `max_steps`) are ignored by it |
 | `difficulty` | `easy` | `easy` … `nightmare` |
 | `algorithm` | `cem` | `cem` learns from the zero policy; `reinforce` needs a non-zero starting signal and is for diagnosis |
 | `replays` | `../replays/nightmare_isekai_clears` | *train-bc only*: the `.w3g` corpus, as a path inside the checkout |
@@ -109,8 +109,8 @@ always safe; the next run clones again.
 | `mlp_episodes_per_update` | `4` | *train-mlp only*: episodes rolled out per update (the CPU fan-out width) |
 | `mlp_epochs` | `4` | *train-mlp only*: passes over each collected batch |
 | `mlp_max_steps` | `1200` | *train-mlp only*: step cap per episode, the lane's own default. It is lower than `train`'s `2500` on purpose: a capped episode is truncated and never trains |
-| `mlp_bc_dataset` | empty | *train-mlp only*: optional warm start — a JSON-lines action log that an earlier `train-mlp --dump-actions` wrote (for example `train-mlp-easy-actions.jsonl` from a previous run's artifact), or `train-bc-<difficulty>-dataset.jsonl` from a `train-bc` run with `bc_dump_mlp_dataset` on. It must have been recorded in the same `mode` |
-| `bc_dump_mlp_dataset` | `false` | *train-bc only*: also write the clone's own play-through of the train seeds as `train-bc-<difficulty>-dataset.jsonl` — one JSON line per seed, with a `labels` mask so the decisions the corpus did not label (filler that only played a round) do not train. That file is the `mlp_bc_dataset` of the next `train-mlp` run |
+| `mlp_bc_dataset` | empty | *train-mlp only*: optional warm start — a JSON-lines action log that an earlier `train-mlp --dump-actions` wrote (for example `train-mlp-easy-actions.jsonl` from a previous run's artifact), or `train-bc-<difficulty>-dataset.jsonl` from a `train-bc` run with `bc_dump_mlp_dataset` on. It must have been recorded in the same `mode`. `train-bc-then-mlp` ignores this input: it warm-starts on the dataset its own first half writes, and says so in the log |
+| `bc_dump_mlp_dataset` | `false` | *train-bc only*: also write the clone's own play-through of the train seeds as `train-bc-<difficulty>-dataset.jsonl` — one JSON line per seed, with a `labels` mask so the decisions the corpus did not label (filler that only played a round) do not train. That file is the `mlp_bc_dataset` of the next `train-mlp` run — which has to be the *same job*, since `actions/checkout` starts every job on a clean workspace. `train-bc-then-mlp` always writes it |
 | `mlp_dump_actions` | `false` | *train-mlp only*: also write the trained policy's own argmax play-through as `train-mlp-<difficulty>-actions.jsonl`, i.e. the `mlp_bc_dataset` of the next run |
 | `episodes` | `20` | episodes per pass (`train-mlp`: train seeds cycled) |
 | `generations` | `30` | CEM generations (`reinforce` ignores it) |
@@ -170,7 +170,9 @@ When it finishes, the run page's **Artifacts** section holds `ord-lab-train-<run
 - `train-<difficulty>-<algorithm>.log` — the training output, verbatim
 - `train-bc-<difficulty>.json` / `train-bc-<difficulty>.log` / `train-bc-<difficulty>-report.json` —
   the BC clone's checkpoint, its verbatim output and its per-epoch report, when `command` was
-  `train-bc`
+  `train-bc` or `train-bc-then-mlp`
+- `train-bc-<difficulty>-dataset.jsonl` — the clone's play-through in the neural lane's action-log
+  format, when `bc_dump_mlp_dataset` was on or the command was `train-bc-then-mlp`
 - `train-mlp-<difficulty>.json` / `train-mlp-<difficulty>.log` — the neural lane's checkpoint
   (`kind: "ordr-mlp-policy-value-v1"`, which no other lane can load) and its verbatim output, when
   `command` was `train-mlp`
@@ -184,6 +186,53 @@ When it finishes, the run page's **Artifacts** section holds `ord-lab-train-<run
 Download the artifact and pass the checkpoint back to `cargo run -p or-ordr-cli -- eval --policy
 <file>` (or `eval-mlp --policy <file>` for a `train-mlp` checkpoint, or `--episode --policy <file>`)
 locally; checkpoints are plain JSON and the schema hash is recorded next to the weights.
+
+### The one-shot warm start (`train-bc-then-mlp`)
+
+The first GPU pre-flights showed what the neural lane was missing: a freshly initialised MLP puts
+almost all of its mass on one token. In the run whose dump is analysed in
+`train-mlp-44173035332/ANALYSIS.md`, the argmax chose `noop` on 23,130 of 23,210 decisions (99.66%),
+`eval-mlp` cleared 0/20 seeds, and 15 PPO updates moved `|theta|` by 0.1 — there was nothing for the
+gradient to follow. What moves a policy off that token is recorded play, and the replay clone
+produces exactly that. `command: train-bc-then-mlp` produces it and consumes it in one job:
+
+1. `train-bc --replays … --difficulty … --mode … --epochs … --seed-start … --episodes … --out train-bc-<difficulty>.json --report … --dump-mlp-dataset train-bc-<difficulty>-dataset.jsonl`
+   — clone the linear policy from the `.w3g` corpus, then play the train seeds out and write the
+   sequences in the neural lane's action-log format.
+2. `train-mlp --bc-dataset train-bc-<difficulty>-dataset.jsonl … --device gpu` — behaviour-clone the
+   MLP on those sequences (the warm start), then run the PPO updates from that checkpoint.
+3. `eval-mlp --policy train-mlp-<difficulty>.json --selection argmax` — score the result on
+   `eval_seed_start`, exactly as a plain `train-mlp` run is scored.
+
+**Why one job and not two runs.** `actions/checkout` starts every job on a clean workspace
+(`git clean -ffdx`), and `--bc-dataset` only accepts a path inside the checkout, so a dataset written
+by one run is gone before the next one starts — this is what blocked the two-run warm-start
+comparison in the pre-flight. Inside one job the file never leaves `rust/`.
+
+**The two halves cannot drift.** Both read the same `difficulty`, `mode`, `seed_start` and
+`episodes`, so the dataset was recorded in the mode it is replayed in (`train-mlp` refuses a dataset
+whose recorded mode disagrees, and counts — with a warning — any episode whose tokens stopped being
+legal on this build as `skipped`), and it covers the same band and the same train seeds the PPO run
+cycles.
+
+**Inputs.** `evaluate` behaves as usual. `mlp_bc_dataset` is ignored, and the log says so, because
+the lane has its own warm start; `mlp_dump_actions` still works and writes the trained policy's own
+play-through, so a later run can warm-start from *that*. `allow_open_gates` is passed to both
+halves, so the whole lane can be pre-flighted as a labelled diagnostic while fidelity families are
+open — and the `train-bc` half needs it just as much as the neural half does.
+
+**What comes back.** The artifact holds both checkpoints (`train-bc-<difficulty>.json`,
+`train-mlp-<difficulty>.json`), both logs, the BC report, the dataset
+(`train-bc-<difficulty>-dataset.jsonl`) and the `eval-mlp` log and rows. The `train-mlp` summary line
+records the warm start as `bc_warm_start` — the dataset path, episodes, target and filler decisions,
+skipped episodes, and the cross-entropy it reached — so a reader of the log can tell a run that began
+on the clone's play-through from one that began on nothing.
+
+**Cost.** It is the two lanes one after another: the `train-bc` half is the corpus clone plus one
+play-through of `episodes` seeds, the `train-mlp` half is the PPO run (a 15-update run took 3 m 25 s
+of a 9 m job on the 3080 Ti). Budget for the sum, and note the job timeout is 240 minutes. The
+`episodes` input sizes both the export and the neural lane's seed cycle, which is why the one-shot
+lane passes it to `train-bc` where the `train-bc` lane leaves the CLI default (8).
 
 ## What the ubuntu workflow runs
 
