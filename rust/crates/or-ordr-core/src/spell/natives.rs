@@ -79,6 +79,10 @@ pub const WORLD_NATIVES: &[&str] = &[
     "AddSpecialEffect",
     "AddSpecialEffectLoc",
     "DestroyEffect",
+    // FOUNDATION checkpoint 48: the engine's own armour getter, answered from the number the port's
+    // armour reduction already reads (`EpisodeState::lane_armor`), so a script formula and a port hit
+    // share it. See `Caps::unit_armor` for the two reads that still refuse.
+    "BlzGetUnitArmor",
 ];
 
 /// FOUNDATION checkpoint 33: the two `playerstate` counters the port owns, from `common.j`

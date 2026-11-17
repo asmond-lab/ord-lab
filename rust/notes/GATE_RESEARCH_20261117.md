@@ -487,3 +487,115 @@ The pinned tests that moved with the truth are `episode::tests::dispatched_handl
 `a_bash_proc_stuns_the_row_the_script_dummy_hits`,
 `an_ethereal_body_moves_slower_and_takes_the_engine_damage_table` and
 `a_phoenix_fire_carrier_fires_a_volley_per_cooldown_at_the_rows_around_it`.
+
+## 11. Checkpoint 48 (2026-11-17): the engine's armour getter, and the sapper's own blast
+
+`Caps::CP48` answers `BlzGetUnitArmor` and prices the `Asds` self-destruct. **Two handlers finish:
+227 -> 229.**
+
+### 11.1 One armour sum, and the getter that reads it
+
+The batch's real work is a port defect, not a new payload. Six sites priced a lane row's armour and
+each carried its own copy of part of the sum:
+
+| site | its own terms |
+|---|---|
+| `spell_bridge`'s `Effect::Damage` on a lane row | row + `A04M` + `A04N` + `A04O` + `A04P` + armour buff + `AHad` aura |
+| the army's lane hit (`combat`) | row + army-side auras + `A04M` + armour buff (no `A04N`/`A04O`/`A04P`, no dummy aura) |
+| an armed dummy's swing | row + `A04M` + `AHad` aura + armour buff |
+| the phoenix volley | the same three |
+| the acid tick | row + `A04M` only |
+| the `A11Y` blast | row + `A04M` + armour buff (no aura) |
+
+So the same body could be hit at two different armours on one tick, and no site agreed with any
+other. `EpisodeState::lane_armor(map, index, now)` is now the one sum (row `udef` number, the four
+ladders, an `ANab`/`Afae` armour cut, a dummy's `AHad` aura) and every site above reads it; the
+army's own item auras stay outside it because their radius is measured from the attacker's station,
+not from the body. `EpisodeState::body_armor` gives the same number per `Body` (`lane_armor` for a
+row, `story_armor` for the stage, `None` for an army body), the world snapshot carries it
+(`WorldUnit::armor`), and the native answers it - which is what `common.j` :27000 says the getter is
+("Returns TOTAL amount of armor a unit has, including bonus (green) armor from auras, buffs, agility
+and items"). Pinned by
+`episode::tests::one_armour_sum_is_what_the_spell_hit_and_the_armour_getter_share` (a row carrying
+every ladder, an armour cut and an `AHad` carrier: the hit, `lane_armor`, `body_armor` and the
+presented `armor` are one number, within `1e-9`/`1e-6`) and
+`spell::tests::the_armour_getter_answers_the_lane_models_number_and_refuses_an_army_body` (the
+native's answer, the army and script-unit refusals, and the bare-name refusal under `Caps::CP47`).
+
+Two number changes follow, both only under the `autonomous` profile (`compat` keeps its own reading:
+the row plus the army's aura extents at the stock 0.06, with no ladder, no buff and no dummy aura, so
+its goldens are bit-identical - `cargo test -p or-ordr-core --test scenarios` 304 passed):
+
+* a row carrying `A04N`/`A04O`/`A04P` now takes those ladders at **every** site (the acid tick, the
+  `A11Y` blast, the phoenix volley and the army's own hit did not read them before);
+* a row inside an `AHad` carrier's radius now takes that aura at the acid tick and the `A11Y` blast
+  too, and an `ANab`/`Afae` armour cut now reaches the acid tick (it knew only `A04M`).
+
+### 11.2 `Asds`, the self-destruct
+
+`engine-external:self-destruct` is the record: Warsmash `CAbilityKaboom` names `DATA_A`..`DATA_F` as
+full radius, full amount, partial radius, partial amount, building factor and explodes-on-death, and
+`vendor/common.j` :8266-:8286 names the same six `Dda1`-`Dda4`/`Sds1`/`Sds6` in the same order. The
+payload is the blast around the **caster** (`doEffect` kills it; `onDeath` explodes), typed
+`CAttackType.SPELLS`/`CDamageType.DEMOLITION`, with buildings taking `Sds1` of it.
+
+The map's `A03A` (`h06O`) writes `Dda1` 500 / `Dda2` 10000 / `Dda3`/`Dda4` 0 / `Sds1` 1, so every
+enemy body within 500 of the carrier takes 10,000; `A07D` (`h06P`) writes 500 / 500000 with no
+`Sds1`, so a building inside that blast refuses. Pinned by
+`spell::tests::a_self_destruct_row_lands_its_full_damage_on_the_bodies_around_the_caster` (two lane
+rows inside the radius take `10000` with `ATTACK_TYPE_SPELLS`/`DAMAGE_TYPE_DEMOLITION`, the allied
+army body and the far stage do not, the caster dies, a carrier standing 4,000 units away lands
+nothing, and `Caps::CP47` keeps the census's `does not model` string).
+
+Residuals recorded rather than guessed: the engine's cast-range check on the order (the row carries
+no `aran`, the base `Asds` row is not in this tree, and Warsmash adds a hardcoded 128 to it), the
+`canReach` collision term of the blast (the port measures point distance), and a hit on an army body
+(`dropped_army_hits`).
+
+### 11.3 What it moved (`spell_cp48_report`, n=100, `Caps::CP48` next to `Caps::CP47`)
+
+| handler | body | prev -> now | what finished it |
+|---|---|---|---|
+| `h0C2` | `nLF` :61694 | 0 -> **400** | the `BlzGetUnitArmor` read its `TJ` machine's timer makes, answered from the lane model's own sum |
+| `h027` | `AWF` :5973 | 360 -> **400** | the `selfdestruct` order its `h06O` carrier is given |
+
+Nothing dropped: the whole-table scan at n=25 is `clean_prev=228 clean_now=230 added=[h027, h0C2]
+dropped=[]`, and the n=100 measurement above is the two additions (the n=25 column reads the new
+map-data tables, which is why `clean_prev` is 228 there and not 227).
+
+The pinned tests that moved with the truth are `spell::SAMPLED_CLEAN` (227 -> 229) and
+`episode::tests::dispatched_handlers_run_their_timers_through_the_lane_tick` (`h0C2` joins the
+handlers that start a timer on that lane - 125 of 229 - and the ones that land a buff,
+`B07I`/`B08N` - 106 of 229). `spell::tests::a_dummy_carrying_an_order_only_active_is_placed_but_its_cast_is_refused`
+moves `h06P` from the order-only table to the cast-kit one, because its `A07D` is an `Asds` row the
+port now prices.
+
+### 11.4 The 43 that remain, and the two rows that defeated a payload
+
+Every remaining handler's wall is the one §9.2/§10.3 recorded, with two rows sharper than before:
+
+* `A0SL` (`ANbr`): `Nbr1` is `ABILITY_RLF_DAMAGE_INCREASE` in `common.j` :8606, Warsmash's
+  `nightElfUnitActives` entry reads `DataA` as an `ALLATKPCT` **fraction**, the stock value is 10 and
+  this map's row writes **70000** - a fraction and a flat amount differ by five orders of magnitude
+  here, and the engine's own base row is not in this tree. A second `ANbr` row (`A0J3`) writes
+  `Nbr1` 0 and `Roa3` 50, so the map does not even use one field set for both. Refused.
+* `silence` (`A0YU`): `Nsi1` 0 says attacks are **not** prevented, while Warsmash's silence behavior
+  adds `DISABLE_MELEE_ATTACK`/`DISABLE_RANGED_ATTACK`/`DISABLE_SPECIAL_ATTACK`/`DISABLE_SPELLS`
+  unconditionally. The field's name and the reimplementation's reading contradict each other, so
+  neither is an answer the port can price.
+* The rest are unchanged: `purge` (5), `blizzard` (3), `stampede` (3, `Nst3` 0 and beasts the port
+  has no march for), `clusterrockets` (2, `Ncs1` 0 and a 500 mana cost), 8 armed dummies the script
+  never orders, the six `UnitAddAbility` rows above, `KillUnit` of an army body (3), `SetUnitX` of a
+  lane row (2), `IssuePointOrderLoc move` to a dummy (1), `dreadlordinferno out of range` (3) and
+  `SetUnitAbilityLevel AIsr` (1).
+
+### 11.5 Verification
+
+| command | result |
+|---|---|
+| `cargo test -p or-ordr-core --lib -- --skip sampled_dispatch_is_clean` | 405 passed, 0 failed, 28 ignored |
+| `cargo test -p or-ordr-core --test scenarios` | 304 passed, 0 failed |
+| `cargo check --workspace --locked` | finished, 1 pre-existing `dead_code` warning |
+| `spell_cp48_report`, all 272 handlers, `CP48_N=25` | `clean_prev=228 clean_now=230 added=["h027", "h0C2"] dropped=[]` |
+| `spell_cp48_report`, the 43 remaining, `CP48_N=100`, `CP48_SHORT_ONLY=1` | 43 measured, 0 finished |
+| `spell_cp48_pin_slice` (the 272 x 400 pin, run in slices on the authoring box) | 31 slices covering indices 0-272, 272 handlers measured, `order_ok=true` in every slice, no assertion failure - so `SAMPLED_CLEAN` (229) is exactly what the pin measures and nothing dropped |

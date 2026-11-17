@@ -794,12 +794,30 @@ pub struct Caps {
     /// override) with normal-damage-type physical hits dealing nothing (Warsmash
     /// `CUnitDefaultEtherealDamageModListener`). Sources: `engine-external:banish`.
     pub banish: bool,
-    /// FOUNDATION checkpoint 47: an `Apxf` row a script dummy carries - the self-fired volley
+    /// NOTE: FOUNDATION checkpoint 47: an `Apxf` row a script dummy carries - the self-fired volley
     /// [`WorldHost::collect_phoenix_fires`] keeps on the episode's clock. Warsmash's
     /// `CAbilityPhoenixFire.onTick` fires once per `acdn` at **every** body inside `aare` its `atar`
     /// allows, for `pxf1`; a row that carries `pxf2`, or a carrier with no timed life, is refused.
     /// Sources: `engine-external:phoenix-fire`.
     pub phoenix_fire: bool,
+    /// FOUNDATION checkpoint 48: `BlzGetUnitArmor` (common.j :27000) - "Returns TOTAL amount of
+    /// armor a unit has, including bonus (green) armor from auras, buffs, agility and items". The
+    /// answer is the number the port's own armour reduction reads, not a second copy of it: a lane
+    /// row's total is [`EpisodeState::lane_armor`] (the row's own `udef` number, its
+    /// `A04M`/`A04N`/`A04O`/`A04P` ladders, an armour-cut buff and any dummy's `AHad` aura covering
+    /// it), and the stage body's is `story_armor` (its `udef` plus its techs). The presentation
+    /// carries it per body ([`WorldUnit::armor`]), so the read needs no state of its own.
+    ///
+    /// Fail-closed: an **army body**'s defence is a number the port prices nowhere (the model's lane
+    /// bodies take every hit and deal none, so nothing reads it), and a read of one refuses rather
+    /// than answering a value with no site behind it.
+    pub unit_armor: bool,
+    /// FOUNDATION checkpoint 48: an `Asds` row a script dummy carries and the `selfdestruct` order
+    /// it answers ([`CastKind::SelfDestruct`]). The payload is the blast around the **caster** - `Dda2`
+    /// inside `Dda1`, `Dda4` outside it (times `Sds1` on a building) - typed
+    /// `CAttackType.SPELLS`/`CDamageType.DEMOLITION` (Warsmash `CAbilityKaboom`). Sources:
+    /// `docs/engine-external-evidence.md` `engine-external:self-destruct`.
+    pub self_destruct: bool,
 }
 
 impl Caps {
@@ -867,6 +885,8 @@ impl Caps {
         bash: false,
         banish: false,
         phoenix_fire: false,
+        unit_armor: false,
+        self_destruct: false,
     };
     /// Every checkpoint-22 native on, no checkpoint-23 native.
     pub const CP22: Caps = Caps {
@@ -931,6 +951,8 @@ impl Caps {
         bash: false,
         banish: false,
         phoenix_fire: false,
+        unit_armor: false,
+        self_destruct: false,
     };
     /// Every checkpoint-22 and checkpoint-23 native on.
     pub const CP23: Caps = Caps {
@@ -995,6 +1017,8 @@ impl Caps {
         bash: false,
         banish: false,
         phoenix_fire: false,
+        unit_armor: false,
+        self_destruct: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on: the script creates the stage body and registers
     /// its `EVENT_UNIT_DAMAGED` subscription, and the damage meter can read the source's
@@ -1061,6 +1085,8 @@ impl Caps {
         bash: false,
         banish: false,
         phoenix_fire: false,
+        unit_armor: false,
+        self_destruct: false,
     };
     /// Every checkpoint-22, -23 and -24 answer on, plus the checkpoint-25 order-id family.
     pub const CP25: Caps = Caps {
@@ -1242,6 +1268,14 @@ impl Caps {
         banish: true,
         phoenix_fire: true,
         ..Caps::CP46
+    };
+    /// FOUNDATION checkpoint 48: the checkpoint-47 answers, plus `BlzGetUnitArmor`
+    /// ([`Caps::unit_armor`]), answered from the one armour sum every damage site already reads
+    /// ([`EpisodeState::lane_armor`]), and the `Asds` self-destruct ([`Caps::self_destruct`]).
+    pub const CP48: Caps = Caps {
+        unit_armor: true,
+        self_destruct: true,
+        ..Caps::CP47
     };
 }
 
@@ -1537,4 +1571,4 @@ pub const ORDER_ONLY_BASES: &[(&str, &str)] = &[
 /// [`Caps::CP30`], [`Caps::CP29`], [`Caps::CP28`], [`Caps::CP27`], [`Caps::CP26`], [`Caps::CP25`],
 /// [`Caps::CP24`], [`Caps::CP23`], [`Caps::CP22`] or [`Caps::PINNED`] restores the earlier
 /// behaviour; the sample must be re-measured whenever this changes.
-pub const LAYER_CAPS: Caps = Caps::CP47;
+pub const LAYER_CAPS: Caps = Caps::CP48;

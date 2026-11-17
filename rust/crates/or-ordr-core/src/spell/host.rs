@@ -617,6 +617,12 @@ impl WorldHost<'_> {
         if (spec.kind == CastKind::Sleep && !self.caps.sleep) || (spec.kind == CastKind::Banish && !self.caps.banish) {
             return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
         }
+        // FOUNDATION checkpoint 48: the `Asds` self-destruct, behind its own [`Caps`] field. Under an
+        // earlier configuration it keeps the same refusal string, so a measurement's census key does
+        // not move.
+        if spec.kind == CastKind::SelfDestruct && !self.caps.self_destruct {
+            return Err(VmError::Unsupported(format!("{name} {order} on an ability the port does not model")));
+        }
         // FOUNDATION checkpoint 45: an **immediate** cast names no target: the payload is the area
         // around the caster itself (`fanofknives`, `howlofterror`, `roar`).
         if spec.kind.is_immediate() {
@@ -654,6 +660,15 @@ impl WorldHost<'_> {
         }
         if lv.cost > 0.0 {
             return Err(VmError::Unsupported(format!("{order} mana cost")));
+        }
+        // FOUNDATION checkpoint 48: an `Asds` cast's payload is the area around the **caster** - the
+        // ordered body is only the engine's targeting check (`canBeTargetedBy`), which the
+        // `targets_allow` arm above already answered. The engine also checks the ability's cast
+        // range, which for this row is the base `Asds` row's `aran` that this tree does not ship
+        // (`engine-external:self-destruct` states that residual); the arm therefore returns here,
+        // before the distance check, rather than refusing every cast on a number it does not hold.
+        if spec.kind.caster_centred() && self.caps.self_destruct {
+            return self.self_destruct(st, &caster_v, &caster, &order, &spec, level);
         }
         let dist = ((w.x - caster.x).powi(2) + (w.y - caster.y).powi(2)).sqrt();
         if dist > lv.range {
@@ -727,6 +742,11 @@ impl WorldHost<'_> {
             // FOUNDATION checkpoint 45: the six payloads return above, each from its own arm - an
             // immediate cast before the target lookup, a unit-target one after the shared checks.
             CastKind::FanOfKnives | CastKind::ChainLightning | CastKind::AcidBomb | CastKind::FaerieFire | CastKind::HowlOfTerror | CastKind::Roar => {
+                return Err(VmError::Unsupported(format!("{order} needs its own payload")));
+            }
+            // FOUNDATION checkpoint 48: a self-destruct's payload returns above, beside the cost
+            // check (it is centred on the caster, not on this body).
+            CastKind::SelfDestruct => {
                 return Err(VmError::Unsupported(format!("{order} needs its own payload")));
             }
             // FOUNDATION checkpoint 47: a sleep is a stun whose duration is the row's own `Usl1`
@@ -1041,6 +1061,58 @@ impl WorldHost<'_> {
             _ => return Err(VmError::Unsupported(format!("{order} is not an immediate cast"))),
         }
         if let Some(u) = st.unit_mut(caster_v) {
+            u.order = order_id(order);
+        }
+        Ok(Value::Bool(true))
+    }
+
+    /// FOUNDATION checkpoint 48: `Asds`'s self-destruct (`engine-external:self-destruct`).
+    ///
+    /// Warsmash `CAbilityKaboom`: `doEffect` kills the caster, and on its death the blast enumerates
+    /// every body within `max(partialRadius, fullRadius)` of the caster's own point. A body inside
+    /// `fullRadius` takes `Dda2`, one outside it (but inside the partial radius) takes `Dda4`, and a
+    /// building's share is multiplied by `Sds1`. The damage is `CAttackType.SPELLS` (the JASS
+    /// `ATTACK_TYPE_NORMAL`, [`ATTACK_TYPE_SPELLS`]) with `CDamageType.DEMOLITION`
+    /// ([`DAMAGE_TYPE_DEMOLITION`]), so the port's `spell_damage` applies the defence-type multiplier
+    /// and no armour.
+    ///
+    /// The map's `A03A` writes `Dda1` 500, `Dda2` 10000, `Dda3`/`Dda4` 0 and `Sds1` 1, so every
+    /// enemy body within 500 of the caster takes 10,000. What the port does not claim: the engine's
+    /// cast-range check (`CAbilityKaboom.populateData` adds 128 to the base row's range, which this
+    /// tree does not hold), the body's `canReach` collision term (the port measures point distance,
+    /// the reading every other area cast records), and a hit on an **army** body, which is the same
+    /// `dropped_army_hits` residual every script damage to an army body has.
+    pub(crate) fn self_destruct(&mut self, st: &mut VmState, caster_v: &Value, caster: &VmUnit, order: &str, spec: &CastSpec, level: i32) -> Result<Value, VmError> {
+        let lv = &spec.levels[(level.max(1) as usize - 1).min(spec.levels.len() - 1)];
+        if lv.full_radius <= 0.0 && lv.partial_radius <= 0.0 {
+            return Err(VmError::Unsupported(format!("{order} without a blast radius")));
+        }
+        let radius = lv.full_radius.max(lv.partial_radius);
+        let hit = self.area_bodies(st, caster.owner, caster.x, caster.y, radius, &lv.targets)?;
+        let damage_type = spec.kind.ability_damage_type();
+        let mut land: Vec<(Body, f32)> = Vec::new();
+        for index in hit {
+            let w = &self.units[index];
+            let dx = f64::from(w.x) - f64::from(caster.x);
+            let dy = f64::from(w.y) - f64::from(caster.y);
+            let dist = (dx * dx + dy * dy).sqrt();
+            let amount = if dist <= f64::from(lv.full_radius) { lv.data_a } else { lv.partial_damage };
+            if amount == 0.0 {
+                continue;
+            }
+            let building = w.classes.contains("structure");
+            if building && lv.building_factor == 0.0 {
+                return Err(VmError::Unsupported(format!("{order} on a building with no damage factor")));
+            }
+            let amount = if building { amount * lv.building_factor } else { amount };
+            land.push((w.body, amount));
+        }
+        for (body, amount) in land {
+            self.damage(body, amount, ATTACK_TYPE_SPELLS, damage_type);
+        }
+        // `doEffect` kills the caster (common.j :16810's kill: life 0, no killer, no bounty).
+        if let Some(u) = st.unit_mut(caster_v) {
+            u.dead = true;
             u.order = order_id(order);
         }
         Ok(Value::Bool(true))
@@ -1581,6 +1653,31 @@ impl Host for WorldHost<'_> {
                 let dist = ((ux - x).powi(2) + (uy - y).powi(2)).sqrt();
                 Value::Bool(dist <= distance + radius)
             }
+            // FOUNDATION checkpoint 48: `BlzGetUnitArmor` (common.j :27000) - "Returns TOTAL amount
+            // of armor a unit has, including bonus (green) armor from auras, buffs, agility and
+            // items". The answer is the number the port's own armour reduction uses, presented per
+            // body ([`WorldUnit::armor`], built from [`crate::episode::EpisodeState::lane_armor`] for
+            // a lane row and `story_armor` for the stage body), so the script's own armour formulas
+            // and the port's damage cannot disagree on one body.
+            //
+            // Two reads keep refusing, each with its reason: an **army body**, whose defence the
+            // port prices nowhere (its lane bodies take every hit and deal none, so no site reads
+            // it), and a **script unit**, whose armour would be its type's `udef` through a base-SLK
+            // fallback the port's rows do not state - the same fail-closed reading the weapon fields
+            // take. Neither shape is reached by the map's four call sites (`xTo` :15900, `KLF` :18241,
+            // `aLF` :35385, `uLF` :71761 all read a body their handler was handed).
+            "BlzGetUnitArmor" if self.caps.unit_armor => match self.world(st, &arg(0)) {
+                Some(w) => match w.armor {
+                    Some(armor) => Value::Real(armor as f32),
+                    None => return Err(VmError::Unsupported("BlzGetUnitArmor of a body the port does not price".into())),
+                },
+                None => {
+                    if st.unit(&arg(0)).is_some() {
+                        return Err(VmError::Unsupported("BlzGetUnitArmor of a script unit".into()));
+                    }
+                    Value::Real(0.0)
+                }
+            },
             "GetUnitState" | "GetWidgetLife" => {
                 let state = if name == "GetWidgetLife" { 0 } else { n(1) };
                 match self.world(st, &arg(0)) {

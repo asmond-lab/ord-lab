@@ -94,3 +94,10 @@ pub const DAMAGE_TYPE_LIGHTNING: i32 = 10;
 /// patch 1.17a) - the damage type the engine's `ANab` Acid Bomb fires (Hive 316271's row "Shadow
 /// Strike: Shadow Strike, Acid Bomb - Same as Magic").
 pub const DAMAGE_TYPE_SHADOW_STRIKE: i32 = 25;
+
+/// FOUNDATION checkpoint 48: `DAMAGE_TYPE_DEMOLITION` (common.j :2348, `ConvertDamageType(22)`) -
+/// the damage type Warsmash's `CAbilityKaboom` (the `Asds` self-destruct) fires, together with
+/// `CAttackType.SPELLS` ([`ATTACK_TYPE_SPELLS`]). Outside `DAMAGE_TYPE_NORMAL`, so the port's
+/// [`crate::episode::spell_damage`] applies the defence-type multiplier and no armour - the same
+/// column every ability-damage base lands in. Sources: `engine-external:self-destruct`.
+pub const DAMAGE_TYPE_DEMOLITION: i32 = 22;

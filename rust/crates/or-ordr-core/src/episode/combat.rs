@@ -429,12 +429,11 @@ impl RoundCombat {
                             Some(boss) => boss.clone(),
                             None => map.round_unit(self.r).unwrap_or_default(),
                         };
-                        // FOUNDATION checkpoint 45: an `ANab`/`Afae` armour-cut buff on the row
-                        // joins its own armour and any dummy aura covering it.
-                        let armor = row.armor
-                            + map.a04m_armor(row.a04m)
-                            + state.spell_aura_armor(p.0, p.1, now)
-                            + state.spell_buff_armor(crate::spell::lane_key(index, row.sid), now);
+                        // FOUNDATION checkpoint 45-48: the row's armour is the one sum every site
+                        // reads ([`EpisodeState::lane_armor`]): its own number, the
+                        // `A04M`/`A04N`/`A04O`/`A04P` ladders, an `ANab`/`Afae` armour cut, and a
+                        // dummy's `AHad` aura covering it.
+                        let armor = state.lane_armor(map, index, now);
                         let mut base = channel.dmg as f64;
                         for _ in 0..channel.dice {
                             base += state.rng.randint(1, channel.sides) as f64;
@@ -592,10 +591,8 @@ impl RoundCombat {
                         None => lane_raw.clone(),
                     };
                     let key = crate::spell::lane_key(index, row.sid);
-                    let armor = row.armor
-                        + map.a04m_armor(row.a04m)
-                        + state.spell_aura_armor(p.0, p.1, now)
-                        + state.spell_buff_armor(key, now);
+                    // FOUNDATION checkpoint 48: the row's armour, one sum for every site.
+                    let armor = state.lane_armor(map, index, now);
                     let ethereal = state.spell_ethereal_taken(map, key, now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
                     let amount = f64::from(channel.amount)
                         * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
@@ -677,7 +674,8 @@ impl RoundCombat {
                         };
                         let row = &state.line[index];
                         let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
-                        let armor = row.armor + map.ladder_armor(crate::spell::A04M, row.a04m);
+                        // FOUNDATION checkpoint 48: the row's armour, the one helper's number.
+                        let armor = state.lane_armor(map, index, now);
                         // FOUNDATION checkpoint 47: the ethereal table and the sleep wake rule.
                         let ethereal = state.spell_ethereal_taken(map, dot.key, now, crate::episode::spell_attack_kind(dot.attack), dot.damage);
                         state.note_hit(dot.key);
@@ -812,11 +810,12 @@ impl RoundCombat {
                             Some(boss) => boss.clone(),
                             None => map.round_unit(self.r).unwrap_or_default(),
                         };
-                        let buff_armor = state.spell_buff_armor(crate::spell::lane_key(index, state.line[index].sid), at);
+                        state.line[index].a04m = map.a04m_after_stack(state.line[index].a04m);
+                        // FOUNDATION checkpoint 48: the row's armour after the stack this blast
+                        // lands, from the one helper (the `A04N`/`A04O`/`A04P` ladders and any
+                        // covering `AHad` aura included).
+                        let armor = state.lane_armor(map, index, at);
                         let row = &mut state.line[index];
-                        row.a04m = map.a04m_after_stack(row.a04m);
-                        // FOUNDATION checkpoint 45: an acid/faerie armour cut on the row.
-                        let armor = row.armor + map.a04m_armor(row.a04m) + buff_armor;
                         let chaos = map.defense_kind(&target_raw).map_or(1.0, |defense| {
                             map.misc
                                 .damage_bonus(crate::misc::AttackKind::Chaos, defense)
@@ -1201,7 +1200,13 @@ impl RoundCombat {
                         }
                     }
                 }
-                let mut armor = state.line[target].armor;
+                // FOUNDATION checkpoint 48: an **army-side** aura (`self.auras`, the item/ability
+                // extents) is measured from the attacker's own station, not from the body, so it
+                // stays outside the body's own armour - which is the one sum
+                // [`EpisodeState::lane_armor`] gives every site (the row's number, its
+                // `A04M`/`A04N`/`A04O`/`A04P` ladders, an armour-cut buff and a dummy's `AHad` aura
+                // measured at the body's own point).
+                let mut army_aura_armor = 0.0;
                 for (aura_id, aura) in &self.auras {
                     if ds[target] > aura.radius {
                         continue;
@@ -1211,15 +1216,7 @@ impl RoundCombat {
                         .get(aura_id)
                         .copied()
                         .unwrap_or(1);
-                    armor += aura_level_value(aura, level);
-                }
-                // FOUNDATION checkpoint 38: a script dummy's `AHad` armour aura covering the body
-                // removes armour (the map's rows are all negative). It is a different aura from the
-                // army's own above: it is measured from the *carrier's* point, not from the army's
-                // distance to the body, because that is where the map's machines stand the dummy.
-                if state.config.profile == "autonomous" {
-                    let p = pos_at(state.line[target].position);
-                    armor += state.spell_aura_armor(p.0, p.1, self.round_game_t0 + t);
+                    army_aura_armor += aura_level_value(aura, level);
                 }
                 // `ACac` `Cac1` (A0KR +0.3): the aura's allies hit harder, so the lane body in range
                 // takes that much more. Only the autonomous profile ever fills `aura_extents`, and
@@ -1251,16 +1248,15 @@ impl RoundCombat {
                         Some(boss) => boss.clone(),
                         None => map.round_unit(r).unwrap_or_default(),
                     };
-                    // FOUNDATION checkpoint 45: an acid/faerie armour cut on the row lands here too.
-                    let armor = armor
-                        + map.a04m_armor(state.line[target].a04m)
-                        + state.spell_buff_armor(crate::spell::lane_key(target, state.line[target].sid), self.round_game_t0 + t);
+                    // FOUNDATION checkpoint 48: the body's own armour is the one helper's number,
+                    // and the army-side aura joins it here.
+                    let armor = state.lane_armor(map, target, self.round_game_t0 + t) + army_aura_armor;
                     (
                         crate::misc::armor_multiplier_with(armor, map.misc.defense_armor()),
                         map.type_multiplier(&raw, &target_raw),
                     )
                 } else {
-                    (armor_multiplier(armor), 1.0)
+                    (armor_multiplier(state.line[target].armor + army_aura_armor), 1.0)
                 };
                 // FOUNDATION checkpoint 45: an `Acht`/`Aroa` damage-dealt fraction on this body
                 // (`Roa1`). The map's howl rows are negative - a reduction - and its roar row is

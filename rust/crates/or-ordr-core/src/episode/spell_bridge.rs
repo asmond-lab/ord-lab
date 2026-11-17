@@ -85,6 +85,10 @@ impl RoundCombat {
                 // FOUNDATION checkpoint 29: the default window is the row's own value, with no
                 // script write applied (`GetUnitDefaultPropWindow`).
                 prop_window_default: map.spell_prop_window_degrees(&raw),
+                // FOUNDATION checkpoint 48: an army body's defence is a number the port prices
+                // nowhere (a lane row deals it no damage in this model), so the read stays
+                // unmodelled instead of answering a made-up value (`BlzGetUnitArmor`).
+                armor: None,
             }
         };
         let mut units = Vec::new();
@@ -154,6 +158,9 @@ impl RoundCombat {
                 acquire_range: map.spell_acquire_range(&raw),
                 prop_window: state.spell_prop_now(map, lane_key(index, row.sid), &raw),
                 prop_window_default: map.spell_prop_window_degrees(&raw),
+                // FOUNDATION checkpoint 48: the row's total armour, the same sum every damage site
+                // reduces with and `BlzGetUnitArmor` answers.
+                armor: Some(state.lane_armor(map, index, now)),
             });
         }
         if stage_up {
@@ -192,6 +199,9 @@ impl RoundCombat {
                 acquire_range: map.spell_acquire_range(raw),
                 prop_window: state.spell_prop_now(map, crate::spell::stage_body_key(index), raw),
                 prop_window_default: map.spell_prop_window_degrees(raw),
+                // FOUNDATION checkpoint 48: the stage's own armour - the number the army's stage
+                // hit and every script hit on the stage reduce with (`story_armor`).
+                armor: Some(state.story_armor),
             });
         }
         // FOUNDATION checkpoint 36: a facing the script wrote to a body wins over the geometry the
@@ -218,29 +228,19 @@ impl RoundCombat {
                         let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
                         let key = crate::spell::lane_key(index, row.sid);
                         // FOUNDATION checkpoint 37: the two ladders `lEt` (`:9947`) and `OUt`
-                        // (`:8512`) stack on this row when a dispatch writes them. `A04N` is a
-                        // second armour ladder (0, -3, ... -30), so it joins the `A04M` term the
-                        // row already carries; `A04Q` is the `Aegr` damage-taken row the stage
-                        // carries (`story::a04q_damage_scale`), and a row that does not carry it
-                        // (level 0) takes the hit unscaled. `Def1` is 1.0 at every level, so the
-                        // piercing multiplier it names is a no-op and only `Def5` moves a number.
+                        // (`:8512`) stack on this row when a dispatch writes them. FOUNDATION
+                        // checkpoint 48: the row's armour is the one sum every site reads
+                        // ([`EpisodeState::lane_armor`]) - its own number, the `A04M`/`A04N`/`A04O`/
+                        // `A04P` ladders, an armour-cut buff and a dummy's `AHad` aura - so this
+                        // hit and `BlzGetUnitArmor` cannot disagree. `A04Q` is the `Aegr`
+                        // damage-taken row the stage carries (`story::a04q_damage_scale`), and a
+                        // row that does not carry it (level 0) takes the hit unscaled. `Def1` is
+                        // 1.0 at every level, so the piercing multiplier it names is a no-op and
+                        // only `Def5` moves a number.
                         let level_of = |id: i32| {
                             state.spell_ability_levels.get(&key).and_then(|m| m.get(&id)).copied().unwrap_or(0).max(0) as u32
                         };
-                        let armor = row.armor
-                            + map.ladder_armor(crate::spell::A04M, row.a04m)
-                            + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
-                            + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
-                            + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
-                            // FOUNDATION checkpoint 45: an `ANab`/`Afae` armour-cut buff on the row.
-                            + state.spell_buff_armor(key, now)
-                            // FOUNDATION checkpoint 38: a script dummy's `AHad` armour aura covering
-                            // the body (the map's rows are negative - an armour break). The carrier's
-                            // own point is the measure, the way the `AOae` slow is measured.
-                            + {
-                                let p = crate::episode::pos_at(row.position);
-                                state.spell_aura_armor(p.0, p.1, now)
-                            };
+                        let armor = state.lane_armor(map, index, now);
                         // FOUNDATION checkpoint 37: the two damage-taken rows. `A04Q` is the `Aegr`
                         // row the stage carries (`Def1` for a piercing hit, `Def5` for a spells/magic
                         // one), `A04R` the `isr2` magic reduction `oUt` stacks; a row that carries
