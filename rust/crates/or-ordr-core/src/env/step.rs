@@ -101,7 +101,12 @@ pub fn apply_action_with(
     match action.kind {
         ActionKind::Noop => {}
         ActionKind::Advance => advance(state),
-        ActionKind::StoryAttack => story_attack(state),
+        // The map has no story-attack input: the stage body takes the army's swings inside the
+        // round's timer loops, and the oracle env keeps this token UNKNOWN and never executes it
+        // (`ordr/action_interface.py`, `ordr/env.py:10`). `build_mask` closes the family and
+        // `executable_with` refuses it before this match, so the arm is unreachable; it stays
+        // empty rather than inventing damage the map's cooldown clock never grants.
+        ActionKind::StoryAttack => {}
         ActionKind::Fuse => {
             let fused = if let Some(ability) = token.strip_prefix("fuse:") {
                 // Enforced again at execution: the mask cannot carry a cast target.

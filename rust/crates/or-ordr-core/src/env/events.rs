@@ -1,6 +1,9 @@
-//! The one-shot map events: search, the glyph channel, the ascension, the story attack, the
-//! archaeologist, the unique dig, the stomp, the KC casts, dig, the treasure box, and the
-//! item effects.
+//! The one-shot map events: search, the glyph channel, the ascension, the archaeologist, the
+//! unique dig, the stomp, the KC casts, dig, the treasure box, and the item effects.
+//!
+//! No story-attack handler lives here any more: the story body is damaged by the army's own swings
+//! inside the round's timer loops, and the map exposes no input for it (`env/mask.rs` records the
+//! oracle's `UNKNOWN` and the measurement that closed it).
 
 use super::*;
 
@@ -272,52 +275,6 @@ pub fn ascend(state: &mut EpisodeState) -> bool {
         .player_disabled_abilities
         .insert(ASCEND_ABILITY.to_owned());
     true
-}
-
-/// One step of the army's damage against the live stage body.
-///
-/// No damage number is invented: the army's own sustained damage is
-/// [`crate::episode::unit_dps`], and one dispatch charges exactly one combat step of it, not a
-/// round. The port's step is the `RoundCombat` tick: `let dt = state.config.dt`
-/// (`episode.rs:4437`, read again as `self.dt` at `episode.rs:4559`), and it is the slice the
-/// story loop already spends per tick - the cited walk at `episode.rs:5073`
-/// (`state.story_travel += dt`) and lane movement at `episode.rs:4640`
-/// (`row.position += row.speed as f64 * dt`; the aura-scaled twin is `episode.rs:4636`) both
-/// advance by exactly it. `dt` is 0.1 s
-/// (`episode.rs:2536`), so a whole-round window here would let a policy that can dispatch this
-/// action many times in one round inject `round_seconds / dt` rounds of army damage.
-/// [`hidden`] may charge a round window because that action runs `advance(state)` and really
-/// does consume the round; this action consumes no round, so it must not. The lane path
-/// (`attack_in_range_lane`, folded into `advance`) sizes its per-tick work from the same `dt`.
-/// [`EpisodeState::damage_story_at`] (`episode.rs:3784`) owns the armour/A04Q scaling, the reward
-/// payout and the next-stage spawn, so a kill here is the map's kill;
-/// `IncomingAttack::Piercing` is the type the story loop's own stage hits carry
-/// (`episode.rs:5118-5120`).
-pub(crate) fn story_attack(state: &mut EpisodeState) {
-    if !state.story_enabled() || state.story_stage >= 14 || state.story_hp <= 0.0 {
-        return;
-    }
-    let dps: f64 = state
-        .army
-        .units
-        .iter()
-        .map(|unit| {
-            crate::episode::unit_dps_with(
-                state.map,
-                &unit.raw,
-                &state.levels,
-                state.weapon_policy(),
-            )
-        })
-        .sum();
-    // One dispatch is one combat step: the expression `RoundCombat::new` uses (`episode.rs:4437`),
-    // the same slice the story walk charges per tick (`episode.rs:5073`).
-    let step_seconds = state.config.dt;
-    state.damage_story_at(
-        dps * step_seconds,
-        crate::story::IncomingAttack::Piercing,
-        state.game_time,
-    );
 }
 
 /// `env._dig` + `episode.dig_item`: 90% normal pool, else unique; a claim removes the entry.

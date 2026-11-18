@@ -20,6 +20,7 @@ pub mod reinforce;
 pub mod replay_prior;
 pub mod sha256;
 pub mod sim;
+pub mod stall;
 
 use thiserror::Error;
 
@@ -57,6 +58,7 @@ pub use reinforce::{
     Transition, DEFAULT_DISCOUNT, LEARNING_RATE, UPDATE_DEFAULT_LEARNING_RATE,
 };
 pub use sim::{BanditSim, Lcg, Sim, StepInfo, StepResult};
+pub use stall::{DecisionKey, LoopWatch, MAX_TAKES};
 
 /// Errors shared by the learner's components.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

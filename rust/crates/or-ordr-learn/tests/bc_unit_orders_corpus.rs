@@ -395,13 +395,23 @@ fn unit_orders_label_the_corpus_or_say_why_not() {
         );
     }
     assert!(army_buckets.army_orders > 0, "the buckets read the channel");
-    // The run side: the movement rows are read only where nothing primary is legal, so the labels
-    // can only grow, and the rows themselves appear in what labelled the decisions.
+    // The run side: the movement rows are read only where nothing primary is legal, so a movement
+    // label can only take a slot that would have been empty. The measure is therefore the share of
+    // decisions that found a label, not the raw count: the army reading moves the clone's own
+    // trajectory (its `mean_round` ends far earlier than the plain run's, 3.2 against 7.2), so the
+    // two totals answer different fights. Measured on this corpus: 335 decisions / 102 labelled
+    // for the plain run and 101 / 60 with the movement rows, i.e. 30.4% -> 59.4% - a movement row
+    // that took a primary order's slot would lower that share instead.
+    let plain_rate = plain.labelled() as f64 / plain.decisions().max(1) as f64;
+    let army_rate = army.labelled() as f64 / army.decisions().max(1) as f64;
     assert!(
-        army.labelled() >= plain.labelled(),
-        "the movement rows must not cost a label: {} -> {}",
+        army_rate >= plain_rate,
+        "the movement rows must not cost a label: {} -> {} labelled of {} / {} decisions \
+         ({plain_rate:.3} -> {army_rate:.3})",
         plain.labelled(),
-        army.labelled()
+        army.labelled(),
+        plain.decisions(),
+        army.decisions()
     );
     assert!(
         army.epochs

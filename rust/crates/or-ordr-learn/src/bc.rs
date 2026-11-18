@@ -1288,6 +1288,11 @@ impl BcReport {
     pub fn labelled(&self) -> usize {
         self.epochs.iter().map(|epoch| epoch.labelled).sum()
     }
+
+    /// Total decisions the rollouts took (labelled and not), so a caller can read the label rate.
+    pub fn decisions(&self) -> usize {
+        self.epochs.iter().map(|epoch| epoch.decisions).sum()
+    }
 }
 
 /// One episode of a BC rollout, as the action sequence it drove the simulator with.
