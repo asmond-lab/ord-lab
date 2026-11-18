@@ -63,14 +63,15 @@ on:
         default: cem
         options: [cem, reinforce]
       replays:
-        description: "train-bc only: the replay corpus, as a path inside the checkout"
+        description: "train-bc only: the replay corpus, as a path inside the checkout. The committed corpus was played at nightmare with the 이세계 toggle on, so a clone of it pairs difficulty nightmare with mode isekai"
         type: string
         default: "../replays/nightmare_isekai_clears"
       mode:
-        description: "the episode mode: train-bc records the corpus in it, train-mlp replays a --bc-dataset in it and trains in it, eval-mlp measures in it (keep it equal to the one the checkpoint learned)"
+        description: "the episode mode: off, or isekai (the map offers its 이세계 toggle only from 지옥/hell up, so isekai needs difficulty hell, god or nightmare and is refused below it)"
         type: choice
-        default: isekai
-        options: [off, isekai]
+        # Quoted so no YAML reader can turn the word `off` into a boolean.
+        default: "off"
+        options: ["off", "isekai"]
       bc_epochs:
         description: "passes over the corpus the lane is cloning from: train-bc's replay corpus, and train-mlp's warm-start dataset (the clone's play-through) when the neural lane runs with one"
         type: number
@@ -230,6 +231,17 @@ jobs:
           # disagrees, and counts any episode whose tokens stopped being legal).
           $bcLane = $command -eq 'train-bc' -or $command -eq 'train-bc-then-mlp'
           $mlpLane = $command -eq 'train-mlp' -or $command -eq 'train-bc-then-mlp'
+          # The map's own mode rule, before any episode exists: the 이세계 toggle is on the start
+          # picker only from 지옥 (hell) up - `K1t` refuses the click below it (`:17827-:17830`,
+          # `지옥 난이도 이상에서만 모드를 선택할 수 있습니다.`) and the picker hides the toggle group
+          # below it (`:25764-:25782`). `or-ordr-core` carries the same gate as `audit::ISEKAI_FROM`.
+          # `easy` + `isekai` is a game the map cannot start, so the form refuses it here instead of
+          # spending an hour of the PC's time on it.
+          # Only the lanes that read `mode` are held to it: `train` never passes `--mode`, so an
+          # isekai word left on the form cannot make it an impossible run.
+          if (($bcLane -or $mlpLane) -and '${{ inputs.mode }}' -eq 'isekai' -and '${{ inputs.difficulty }}' -notin @('hell', 'god', 'nightmare')) {
+            throw "mode=isekai needs difficulty hell, god or nightmare: the map opens its 이세계 toggle only from 지옥. Pick difficulty hell or above (the committed corpus's rung is nightmare), or set mode=off."
+          }
           $bcDataset = "train-bc-${{ inputs.difficulty }}-dataset.jsonl"
           if ($bcLane) {
             # Behaviour-clone from the committed clear-replay corpus. The corpus path is relative to
@@ -370,7 +382,13 @@ jobs:
               '--mode', "${{ inputs.mode }}",
               '--policy', "$env:MLP_CHECKPOINT",
               '--seed-start', "${{ inputs.eval_seed_start }}",
-              '--selection', 'argmax',
+              # `both` = the argmax band (the promotion number, written to `$env:MLP_EVAL`) followed
+              # by the sampled band (written beside it as `eval-mlp-<difficulty>-sample.jsonl`). One
+              # call then separates a greedy collapse from the policy's skill: on run #44219973651
+              # the argmax band truncated 15 of 20 episodes on a free-action loop while the sampled
+              # rollouts were still playing to round 35, and a lane that logs only one of the two
+              # numbers could not tell those apart.
+              '--selection', 'both',
               '--max-steps', "${{ inputs.mlp_max_steps }}",
               '--threads', "${{ inputs.threads }}",
               '--device', "${{ inputs.device }}",
