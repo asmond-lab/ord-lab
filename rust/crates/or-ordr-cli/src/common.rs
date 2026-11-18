@@ -215,11 +215,24 @@ pub(crate) fn order_config_with_mode(difficulty: Difficulty, seed: u64, mode: &s
     config
 }
 
-pub(crate) fn require_mode(mode: &str) -> Result<(), Box<dyn Error>> {
-    match mode {
-        "off" | "isekai" => Ok(()),
-        other => Err(format!("unknown --mode {other:?}; expected off or isekai").into()),
+/// `require_mode` with the map's difficulty rule applied: the 이세계 toggle is not on the map's
+/// start picker below 지옥 (HELL) (`or_ordr_core::audit::ISEKAI_FROM`, map `:17827-:17830`), so
+/// `--mode isekai --difficulty easy` names a game the map cannot start and is refused here instead
+/// of being simulated.
+pub(crate) fn require_mode(mode: &str, difficulty: Difficulty) -> Result<(), Box<dyn Error>> {
+    let parsed = or_ordr_core::audit::Mode::from_token(mode).ok_or_else(|| {
+        format!("unknown --mode {mode:?}; expected off or isekai").to_owned()
+    })?;
+    if let Err(error) = parsed.require_selectable(difficulty) {
+        return Err(format!(
+            "refusing --mode {mode} at {}: {error} (use --mode {} or --difficulty {} / nightmare)",
+            difficulty.stage_label(),
+            or_ordr_core::audit::Mode::Off.token(),
+            or_ordr_core::audit::ISEKAI_FROM.difficulty_name(),
+        )
+        .into());
     }
+    Ok(())
 }
 
 pub(crate) fn read_text(path: &Path) -> Result<String, Box<dyn Error>> {

@@ -78,11 +78,11 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         return Err("--episodes must be greater than zero".into());
     }
     require_backend("ordr")?;
-    require_mode(mode)?;
     let request = DeviceRequest::parse(device)?;
     let resolved = resolve_device(request)?;
     let (threads, available) = resolve_threads(threads)?;
     let difficulty = parse_difficulty(difficulty)?;
+    require_mode(mode, difficulty)?;
     let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
     or_ordr_learn::curriculum::validate_seeds(
         &seeds,
@@ -377,7 +377,7 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
     let resolved = resolve_device(request)?;
     let (threads, available) = resolve_threads(threads)?;
     let difficulty = parse_difficulty(difficulty)?;
-    require_mode(mode)?;
+    require_mode(mode, difficulty)?;
     let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
     or_ordr_learn::validate_eval_seeds(&seeds)?;
     let selection = match selection {

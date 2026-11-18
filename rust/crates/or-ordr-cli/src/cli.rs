@@ -291,7 +291,9 @@ pub(crate) enum Command {
         #[arg(long, default_value = "easy")]
         difficulty: String,
         /// Episode mode: `off` (the config `train`/`eval` use) or `isekai` (the mode the corpus was
-        /// recorded in, which opens `isekai_gamble`).
+        /// recorded in, which opens `isekai_gamble`). The map offers its 이세계 toggle only from
+        /// 지옥 (`hell`) up (`or_ordr_core::audit::ISEKAI_FROM`), so `isekai` needs a difficulty of
+        /// at least that.
         #[arg(long, default_value = "off")]
         mode: String,
         #[arg(long, default_value_t = 2000)]
@@ -357,7 +359,8 @@ pub(crate) enum Command {
         checkpoint: PathBuf,
         #[arg(long, default_value = "easy")]
         difficulty: String,
-        /// Episode mode: `off` or `isekai`; use the one the clone was trained under.
+        /// Episode mode: `off` or `isekai`; use the one the clone was trained under. `isekai` needs
+        /// a difficulty of 지옥 (`hell`) or above.
         #[arg(long, default_value = "off")]
         mode: String,
         #[arg(long, default_value_t = 2000)]
@@ -402,7 +405,8 @@ pub(crate) enum Command {
         difficulty: String,
         /// Episode mode: `off` (the config `train`/`eval` use) or `isekai` (the mode the clear
         /// corpus was recorded in, which opens `isekai_gamble`). A `--bc-dataset` recorded in one
-        /// mode has to be replayed in that mode: the tokens were legal there.
+        /// mode has to be replayed in that mode: the tokens were legal there. `isekai` needs a
+        /// difficulty of 지옥 (`hell`) or above.
         #[arg(long, default_value = "off")]
         mode: String,
         /// First train seed; the band must stay inside `2000..3000`.
@@ -476,7 +480,8 @@ pub(crate) enum Command {
         policy: PathBuf,
         #[arg(long, default_value = "easy")]
         difficulty: String,
-        /// Episode mode: keep it equal to the `--mode` the checkpoint was trained under.
+        /// Episode mode: keep it equal to the `--mode` the checkpoint was trained under. `isekai`
+        /// needs a difficulty of 지옥 (`hell`) or above.
         #[arg(long, default_value = "off")]
         mode: String,
         /// The final holdout is `3000..=3019`; model selection is `4000..=4019`.

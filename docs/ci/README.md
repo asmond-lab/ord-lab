@@ -125,10 +125,10 @@ always safe; the next run clones again.
 | Input | Default | Notes |
 |---|---|---|
 | `command` | `train` | `train` (pure RL from the zero policy), `train-bc` (behaviour-clone the committed clear-replay corpus), `train-mlp` (PPO on the neural lane, gradient updates on the GPU) or `train-bc-then-mlp` (the clone, then the neural lane warm-started on the clone's play-through, then `eval-mlp` — see [The one-shot warm start](#the-one-shot-warm-start-train-bc-then-mlp)). The inputs below marked *train-bc only* / *train-mlp only* are ignored by the other lanes, and the ones `train-bc` does not read (`algorithm`, `seed_start`, `episodes`, `generations`, `passes`, `threads`, `prior_log`, `max_steps`) are ignored by it |
-| `difficulty` | `easy` | `easy` … `nightmare` |
+| `difficulty` | `easy` | `easy` … `nightmare`. The map offers its 이세계 toggle only from `hell` (지옥) up, so `--mode isekai` below it is refused ([the mode rule](#the-이세계-mode-is-a-지옥-difficulty-mode)) |
 | `algorithm` | `cem` | `cem` learns from the zero policy; `reinforce` needs a non-zero starting signal and is for diagnosis |
 | `replays` | `../replays/nightmare_isekai_clears` | *train-bc only*: the `.w3g` corpus, as a path inside the checkout |
-| `mode` | `isekai` | the episode mode. `train-bc` records the corpus in it, `train-mlp` replays a `mlp_bc_dataset` in it and trains in it, `eval-mlp` measures in it — keep it equal across the whole run, or a dataset's tokens are no longer legal where they were recorded |
+| `mode` | `off` | the episode mode: `off` or `isekai`. `train-bc` records the corpus in it, `train-mlp` replays a `mlp_bc_dataset` in it and trains in it, `eval-mlp` measures in it — keep it equal across the whole run, or a dataset's tokens are no longer legal where they were recorded. `isekai` needs `difficulty` `hell` (지옥) or above ([the mode rule](#the-이세계-mode-is-a-지옥-difficulty-mode)) |
 | `bc_epochs` | `4` | passes over the corpus the lane is cloning from: *train-bc*'s replay corpus (`train-bc --epochs`), and — when the neural lane runs with a warm start, i.e. `train-mlp` with `mlp_bc_dataset` or the second half of `train-bc-then-mlp` — that dataset too (`train-mlp --bc-epochs`, whose CLI default is `3`). One number for both halves, because they are the same act on the same corpus |
 | `allow_open_gates` | `false` | *train-bc and train-mlp*: run as a **diagnostic** although the fidelity families are not all full (`--allow-open-gates`). The run then warns loudly, its summary carries `diagnostic_only: true` (and a `train-mlp` checkpoint records the same flag in its provenance), and the checkpoint is not promotion evidence. Leave it off unless you know you want a diagnostic |
 | `device` | `auto` | *train-mlp only*: `auto` uses the RTX 3080 Ti when WGPU answers and falls back to the CPU; `gpu` **refuses** instead of falling back, which is how you prove the GPU is the thing training; `cpu` never probes. The log prints the resolved device and adapter |
@@ -154,6 +154,40 @@ to the CLI default of `3`: run
 [#44219973651](https://github.com/asmond-lab/ord-lab/actions/runs/44219973651) cloned the corpus 4
 times and then cloned the clone's own dataset 3 times, although the form said 4 for the lane. A
 `train-mlp` run with no warm start does not receive the flag at all.
+
+#### The 이세계 mode is a 지옥 difficulty mode
+
+The 이세계 toggle is part of the map's start-of-game screen, not a flag of this project: the map
+refuses to switch it on until the host has picked a high enough difficulty, and ORDR 2.331 puts that
+line at 지옥. `war3map-recovered.j` states it twice and both agree:
+
+- `:17827-:17830`, the click handler `K1t` for the toggle bodies:
+  `if Lp<4 then` → `지옥 난이도 이상에서만 모드를 선택할 수 있습니다.` → `return`. `Lp` is the map's
+  difficulty (1 쉬움 … 4 지옥, 5 신, 6 악몽), so the toggle cannot be set below 지옥.
+- `:25764-:25782`, the difficulty picker: after a difficulty is chosen, the whole toggle group is
+  animated to `"Death"` when `Lp<4` and to `"Stand"` otherwise — 변질 (`Ps`, `u007`, `:28209`) and
+  이세계 (`Ls`, `u00C`, `:28213`) together (the 연구소 unit `ms` is never created in this version).
+
+The recorded ladder labels only the top two rungs `신(이세계)` / `악몽(이세계)`
+(`or-ordr-learn/src/curriculum.rs`) because those are the rungs the 15 committed clears were played
+on, not because the toggle is absent at 지옥. The simulator follows the script:
+`or-ordr-core`'s `audit::ISEKAI_FROM` is `Difficulty::Hell`, and that one constant is where the
+reading lives.
+
+What that means for a run, in every lane that takes `mode`:
+
+- `--mode isekai` with `--difficulty easy`, `normal` or `hard` is **refused** by the CLI
+  (`refusing --mode isekai at 쉬움: the map cannot be in mode isekai at 쉬움 …`), by the core's
+  `EpisodeConfig::validate`, and by the fidelity gate (`GateError::ModeNotSelectable`). Before this
+  rule the workflow's defaults sent exactly that pair (`difficulty: easy` + `mode: isekai`) to the
+  PC runner, i.e. a game the map cannot start.
+- `hell`, `god` and `nightmare` accept the mode. The committed corpus
+  (`replays/nightmare_isekai_clears/`, 15 clears) was played at **악몽 with the toggle on**, so the
+  lane that clones it is `difficulty: nightmare` + `mode: isekai`. The form's defaults are the
+  map-valid `easy` + `off` pair, because `train` (the default command) starts the curriculum at
+  `easy`; set both inputs by hand for a clone of the isekai corpus.
+- `mode: off` is admitted at all six difficulties: the `rp[2]` block and the `dx` branch it sets
+  simply never run (`:5173-:5181`, `set dx=true` `:5180`).
 
 The promotion gate is not a formality: `easy` trains from nothing, and every stage above it needs
 proof that the stage below cleared its holdout. To train `normal`, first run this workflow on `easy`

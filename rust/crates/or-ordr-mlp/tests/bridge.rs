@@ -88,7 +88,7 @@ fn a_cloned_trajectory_warm_starts_the_neural_lane_episode_for_episode() {
     let config = linear_config();
     let mut policy = LinearSoftmaxPolicy::new();
     let clone = clone_linear(&mut policy, &timelines, &config, |seed| {
-        EpisodeEnv::new(episode_config(Difficulty::Easy, seed))
+        EpisodeEnv::new(episode_config(Difficulty::Hell, seed))
     })
     .expect("the linear clone runs");
     assert_eq!(clone.replays, 1);
@@ -96,7 +96,7 @@ fn a_cloned_trajectory_warm_starts_the_neural_lane_episode_for_episode() {
 
     // 2. the export: the clone's own play-through of the train seeds.
     let rollouts = collect_rollouts(&policy, &timelines, &config, |seed| {
-        EpisodeEnv::new(episode_config(Difficulty::Easy, seed))
+        EpisodeEnv::new(episode_config(Difficulty::Hell, seed))
     })
     .expect("the export runs");
     assert_eq!(rollouts.len(), config.seeds.len(), "one rollout per seed");
@@ -117,7 +117,7 @@ fn a_cloned_trajectory_warm_starts_the_neural_lane_episode_for_episode() {
     let logs: Vec<ActionLog> = rollouts
         .iter()
         .map(|rollout| ActionLog {
-            difficulty: Difficulty::Easy.stage_label().to_owned(),
+            difficulty: Difficulty::Hell.stage_label().to_owned(),
             mode: MODE.to_owned(),
             seed: rollout.seed,
             actions: rollout.actions.clone(),
@@ -140,7 +140,7 @@ fn a_cloned_trajectory_warm_starts_the_neural_lane_episode_for_episode() {
         },
         &ResolvedDevice::Cpu,
         None,
-        |seed| EpisodeEnv::new(episode_config(Difficulty::Easy, seed)),
+        |seed| EpisodeEnv::new(episode_config(Difficulty::Hell, seed)),
     )
     .expect("the neural lane warm-starts on the exported trajectory");
 
@@ -165,7 +165,7 @@ fn a_cloned_trajectory_warm_starts_the_neural_lane_episode_for_episode() {
 #[test]
 fn a_dataset_the_bridge_cannot_have_written_is_refused() {
     let path = temp_path();
-    let line = "{\"difficulty\":\"easy\",\"mode\":\"isekai\",\"seed\":2000,\
+    let line = "{\"difficulty\":\"hell\",\"mode\":\"isekai\",\"seed\":2000,\
                 \"actions\":[\"advance\",\"advance\"],\"labels\":[true]}\n";
     std::fs::write(&path, line).expect("write");
     let error = load_action_log(&path).unwrap_err();
