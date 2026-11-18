@@ -37,12 +37,14 @@ name: Train (self-hosted)
 # and a file with more does not load at all — it is listed under its path instead of its `name`,
 # no job is created, and a dispatch is refused with `maxProperties: got 26, want 25`. Commit
 # `8f90ac1` added two inputs (`bc_ability_orders`, `bc_army_orders`) to the 24 the form had, and that
-# is exactly what happened. The form now carries **24**, one of them room for the next knob. A lane
-# preference that no run would sensibly turn off belongs in the script below, not in a new input: the
-# replay clone always reads both label channels (`--ability-orders --army-orders`), and `bc_epochs`
-# feeds both halves of the clone-then-neural lane. Count before adding:
+# is exactly what happened. The form now carries **25**, the ceiling itself: a new knob means taking
+# one away, and a lane preference that no run would sensibly turn off belongs in the script below
+# rather than in a new field — the replay clone always reads both label channels
+# (`--ability-orders --army-orders`), and `bc_epochs` feeds both halves of the clone-then-neural
+# lane. `mlp_init` is the last slot spent: the `--init` path names a file per run, so it cannot live
+# in the script. Count before adding:
 #
-#   grep -c '^      [a-z_]*:$' docs/ci/github-actions-train.yml   # the inputs, 24 of them
+#   grep -c '^      [a-z_]*:$' docs/ci/github-actions-train.yml   # the inputs, 25 of them
 
 on:
   workflow_dispatch:
@@ -103,6 +105,10 @@ on:
         default: 1200
       mlp_bc_dataset:
         description: "train-mlp only: optional warm start, a JSON-lines action log written by an earlier train-mlp --dump-actions or by train-bc --dump-mlp-dataset, as a path inside the checkout; it must have been recorded in the same mode. train-bc-then-mlp ignores this input: its warm start is the dataset its own first half writes"
+        type: string
+        default: ""
+      mlp_init:
+        description: "train-mlp only (both neural commands): continue from an MLP checkpoint instead of the zero policy or a fresh start, as a path inside the checkout such as checkpoints/easy-off-44219973651.json. The new checkpoint records it as provenance.init_checkpoint and keeps the BC lineage it inherited; combine it with mlp_bc_dataset only when the clone's dataset is meant to be replayed on top of that starting point"
         type: string
         default: ""
       bc_dump_mlp_dataset:
@@ -324,6 +330,16 @@ jobs:
             # same run it was.
             if ($null -ne $mlpWarmStart) {
               $mlpArgs += @('--bc-dataset', $mlpWarmStart, '--bc-epochs', "${{ inputs.bc_epochs }}")
+            }
+            # Continue from a checkpoint inside the checkout. `train-mlp` loads it before the BC
+            # warm start, so `--init` plus a dataset clones on top of that starting point; on its
+            # own it is the plain continuation (PPO from a policy that already wins some seeds,
+            # which is the only way this lane's +1/-1 reward carries a signal at all).
+            if ("${{ inputs.mlp_init }}" -ne '') {
+              if (-not (Test-Path -LiteralPath "${{ inputs.mlp_init }}")) {
+                throw "mlp_init points at ${{ inputs.mlp_init }}, which is not in the checkout; commit it (checkpoints/README.md) or fix the path"
+              }
+              $mlpArgs += @('--init', "${{ inputs.mlp_init }}")
             }
             if ("${{ inputs.prior_log }}" -ne '') { $mlpArgs += @('--prior-log', "${{ inputs.prior_log }}") }
             if ('${{ inputs.mlp_dump_actions }}' -eq 'true') { $mlpArgs += @('--dump-actions', "train-mlp-${{ inputs.difficulty }}-actions.jsonl") }
