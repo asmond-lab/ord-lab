@@ -64,6 +64,14 @@ on:
         description: "train-bc only: passes over the replay corpus"
         type: number
         default: 4
+      bc_ability_orders:
+        description: "train-bc only: feed the command-card presses the map's handlers name (2,289 of the corpus' 18,763 presses: A05D search, A09G/A0BA/A0B8 the three sales, AG01 dig, A0KQ the chest, A082 the KC trait cast) into the round buckets, and add their rows to the table"
+        type: boolean
+        default: true
+      bc_army_orders:
+        description: "train-bc only: feed the player's own unit orders into the round buckets (holdposition/stop, and a ground smart click that lands on one of the four army points), and add the movement rows to the table; those rows are read only where no purchase, research or ability row is legal, so they can add labels but never change one"
+        type: boolean
+        default: true
       allow_open_gates:
         description: "train-bc / train-mlp: diagnostic run although fidelity families are open; the run warns, its summary says diagnostic_only, and the checkpoint is not promotion evidence"
         type: boolean
@@ -246,6 +254,12 @@ jobs:
               $bcArgs += @('--dump-mlp-dataset', $bcDataset)
             }
             if ('${{ inputs.allow_open_gates }}' -eq 'true') { $bcArgs += '--allow-open-gates' }
+            # The two label channels, on by default: the presses (2,289 of the corpus' 18,763) and
+            # the player's own unit orders (3,982 of its 40,019 numeric records). Both are opt-in in
+            # the CLI so a bare `train-bc` still reads the 10,111-order table; this lane is where the
+            # wider corpus is what a run is for.
+            if ('${{ inputs.bc_ability_orders }}' -eq 'true') { $bcArgs += '--ability-orders' }
+            if ('${{ inputs.bc_army_orders }}' -eq 'true') { $bcArgs += '--army-orders' }
             cargo run --release --locked -p or-ordr-cli -- train-bc @bcArgs 2>&1 | Tee-Object -FilePath "train-bc-${{ inputs.difficulty }}.log"
             if ($LASTEXITCODE -ne 0) { throw "train-bc exited with $LASTEXITCODE" }
           }
