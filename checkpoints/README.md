@@ -26,7 +26,12 @@ To continue from it, dispatch the training workflow with:
     command=train-mlp
     difficulty=easy
     mode=off
-    mlp_init=checkpoints/easy-off-44219973651.json
+    mlp_init=../checkpoints/easy-off-44219973651.json
 
 and the same `seed_start`/`episodes`/`mlp_updates`/`mlp_max_steps` the run is meant to hold to. The
 new checkpoint records `provenance.init_checkpoint`, so a chain of continuations stays legible.
+
+`mlp_init` is read from the workflow's `rust/` working directory, like `replays` (whose default is
+`../replays/nightmare_isekai_clears`): from the repository root the file is
+`checkpoints/easy-off-44219973651.json`, from `rust/` it is `../checkpoints/easy-off-44219973651.json`,
+and the form takes the second form. Run #44296388841 is the first to carry it.
