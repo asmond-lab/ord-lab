@@ -237,7 +237,9 @@ jobs:
           # below it (`:25764-:25782`). `or-ordr-core` carries the same gate as `audit::ISEKAI_FROM`.
           # `easy` + `isekai` is a game the map cannot start, so the form refuses it here instead of
           # spending an hour of the PC's time on it.
-          if ('${{ inputs.mode }}' -eq 'isekai' -and '${{ inputs.difficulty }}' -notin @('hell', 'god', 'nightmare')) {
+          # Only the lanes that read `mode` are held to it: `train` never passes `--mode`, so an
+          # isekai word left on the form cannot make it an impossible run.
+          if (($bcLane -or $mlpLane) -and '${{ inputs.mode }}' -eq 'isekai' -and '${{ inputs.difficulty }}' -notin @('hell', 'god', 'nightmare')) {
             throw "mode=isekai needs difficulty hell, god or nightmare: the map opens its 이세계 toggle only from 지옥. Pick difficulty hell or above (the committed corpus's rung is nightmare), or set mode=off."
           }
           $bcDataset = "train-bc-${{ inputs.difficulty }}-dataset.jsonl"
