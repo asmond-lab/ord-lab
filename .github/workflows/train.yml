@@ -32,6 +32,17 @@ name: Train (self-hosted)
 #   git add .github/workflows/train.yml
 #   git commit -m "Update the training workflow from docs/ci"
 #   git push
+#
+# One hard limit shapes the form below: GitHub accepts at most **25** `workflow_dispatch` inputs,
+# and a file with more does not load at all — it is listed under its path instead of its `name`,
+# no job is created, and a dispatch is refused with `maxProperties: got 26, want 25`. Commit
+# `8f90ac1` added two inputs (`bc_ability_orders`, `bc_army_orders`) to the 24 the form had, and that
+# is exactly what happened. The form now carries **24**, one of them room for the next knob. A lane
+# preference that no run would sensibly turn off belongs in the script below, not in a new input: the
+# replay clone always reads both label channels (`--ability-orders --army-orders`), and `bc_epochs`
+# feeds both halves of the clone-then-neural lane. Count before adding:
+#
+#   grep -c '^      [a-z_]*:$' docs/ci/github-actions-train.yml   # the inputs, 24 of them
 
 on:
   workflow_dispatch:
@@ -61,17 +72,9 @@ on:
         default: isekai
         options: [off, isekai]
       bc_epochs:
-        description: "train-bc only: passes over the replay corpus"
+        description: "passes over the corpus the lane is cloning from: train-bc's replay corpus, and train-mlp's warm-start dataset (the clone's play-through) when the neural lane runs with one"
         type: number
         default: 4
-      bc_ability_orders:
-        description: "train-bc only: feed the command-card presses the map's handlers name (2,289 of the corpus' 18,763 presses: A05D search, A09G/A0BA/A0B8 the three sales, AG01 dig, A0KQ the chest, A082 the KC trait cast) into the round buckets, and add their rows to the table"
-        type: boolean
-        default: true
-      bc_army_orders:
-        description: "train-bc only: feed the player's own unit orders into the round buckets (holdposition/stop, and a ground smart click that lands on one of the four army points), and add the movement rows to the table; those rows are read only where no purchase, research or ability row is legal, so they can add labels but never change one"
-        type: boolean
-        default: true
       allow_open_gates:
         description: "train-bc / train-mlp: diagnostic run although fidelity families are open; the run warns, its summary says diagnostic_only, and the checkpoint is not promotion evidence"
         type: boolean
@@ -254,12 +257,13 @@ jobs:
               $bcArgs += @('--dump-mlp-dataset', $bcDataset)
             }
             if ('${{ inputs.allow_open_gates }}' -eq 'true') { $bcArgs += '--allow-open-gates' }
-            # The two label channels, on by default: the presses (2,289 of the corpus' 18,763) and
-            # the player's own unit orders (3,982 of its 40,019 numeric records). Both are opt-in in
-            # the CLI so a bare `train-bc` still reads the 10,111-order table; this lane is where the
-            # wider corpus is what a run is for.
-            if ('${{ inputs.bc_ability_orders }}' -eq 'true') { $bcArgs += '--ability-orders' }
-            if ('${{ inputs.bc_army_orders }}' -eq 'true') { $bcArgs += '--army-orders' }
+            # The two label channels, always on: the presses (2,289 of the corpus' 18,763) and the
+            # player's own unit orders (3,982 of its 40,019 numeric records). Both are opt-in in the
+            # CLI so a bare `train-bc` still reads the 10,111-order table, and this lane is where the
+            # wider corpus is what a run is for. They are flags rather than inputs because the
+            # `workflow_dispatch` form is capped at 25 (see the header) and no run here wants them
+            # off: every checkpoint this lane produces should come from the same corpus.
+            $bcArgs += @('--ability-orders', '--army-orders')
             cargo run --release --locked -p or-ordr-cli -- train-bc @bcArgs 2>&1 | Tee-Object -FilePath "train-bc-${{ inputs.difficulty }}.log"
             if ($LASTEXITCODE -ne 0) { throw "train-bc exited with $LASTEXITCODE" }
           }
@@ -286,6 +290,7 @@ jobs:
               '--device', "${{ inputs.device }}",
               '--out', "$env:MLP_CHECKPOINT"
             )
+            $mlpWarmStart = $null
             if ($command -eq 'train-bc-then-mlp') {
               # The warm start of this lane is the file the clone just wrote. The `mlp_bc_dataset`
               # input is not ignored quietly: it would otherwise look like it was in force.
@@ -295,9 +300,18 @@ jobs:
               if (-not (Test-Path -LiteralPath $bcDataset)) {
                 throw "the clone wrote no $bcDataset, so the neural lane has nothing to warm-start from; the train-bc half's log says why"
               }
-              $mlpArgs += @('--bc-dataset', $bcDataset)
+              $mlpWarmStart = $bcDataset
             } elseif ("${{ inputs.mlp_bc_dataset }}" -ne '') {
-              $mlpArgs += @('--bc-dataset', "${{ inputs.mlp_bc_dataset }}")
+              $mlpWarmStart = "${{ inputs.mlp_bc_dataset }}"
+            }
+            # The warm start's own pass count, from the same `bc_epochs` input the clone reads. It
+            # has to be passed: `train-mlp`'s `--bc-epochs` default is 3, so run #44219973651's
+            # clone-then-neural lane cloned over the corpus 4 times (the input) and then over its
+            # own dataset 3 times (the CLI default), and the form said 4. Without a dataset the
+            # flag means nothing and is left off, which is how a plain `train-mlp` run stays the
+            # same run it was.
+            if ($null -ne $mlpWarmStart) {
+              $mlpArgs += @('--bc-dataset', $mlpWarmStart, '--bc-epochs', "${{ inputs.bc_epochs }}")
             }
             if ("${{ inputs.prior_log }}" -ne '') { $mlpArgs += @('--prior-log', "${{ inputs.prior_log }}") }
             if ('${{ inputs.mlp_dump_actions }}' -eq 'true') { $mlpArgs += @('--dump-actions', "train-mlp-${{ inputs.difficulty }}-actions.jsonl") }
