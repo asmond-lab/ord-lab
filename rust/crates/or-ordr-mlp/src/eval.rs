@@ -50,6 +50,10 @@ pub struct MlEpisodeReport {
     /// high count is the measured shape of a greedy loop that is not the round clock's business.
     #[serde(default)]
     pub guard_steps: usize,
+    /// How many of `guard_steps` removed a 창고 `store:N` / `take:N` round trip inside one round (or
+    /// a second `Ao` flip from one state key): the shape run #44262291808's dump asked for.
+    #[serde(default)]
+    pub reversal_blocks: usize,
     /// The actions the run actually took, in order (only written when `--dump-actions` asked).
     pub actions: Vec<String>,
     /// One flag per action in `actions`: true where that step was the clock's, not the policy's.
@@ -79,6 +83,9 @@ pub struct EvalReport {
     /// Sum of the rows' free-action guard steps.
     #[serde(default)]
     pub guard_steps: usize,
+    /// Sum of the rows' 창고 round-trip removals (part of `guard_steps`).
+    #[serde(default)]
+    pub reversal_blocks: usize,
     pub rows: Vec<MlEpisodeReport>,
 }
 
@@ -106,6 +113,7 @@ impl EvalReport {
                 "unit_count_zero": row.unit_count_zero,
                 "forced_advances": row.forced_advances,
                 "guard_steps": row.guard_steps,
+                "reversal_blocks": row.reversal_blocks,
                 "actions": row.actions,
                 "forced": row.forced,
             }))?);
@@ -131,6 +139,8 @@ impl EvalReport {
             "threshold": self.threshold,
             "passes_threshold": self.passes_threshold,
             "forced_advances": self.forced_advances,
+            "guard_steps": self.guard_steps,
+            "reversal_blocks": self.reversal_blocks,
         }))?);
         out.push('\n');
         Ok(out)
@@ -191,6 +201,7 @@ where
                     unit_count_zero: run.won && run.line_count == 0.0,
                     forced_advances: run.forced_advances,
                     guard_steps: run.guard_steps,
+                    reversal_blocks: run.reversal_blocks,
                     actions,
                     forced,
                 })
@@ -240,6 +251,7 @@ where
         passes_threshold: clear_rate >= threshold,
         forced_advances: rows.iter().map(|row| row.forced_advances).sum(),
         guard_steps: rows.iter().map(|row| row.guard_steps).sum(),
+        reversal_blocks: rows.iter().map(|row| row.reversal_blocks).sum(),
         rows,
     })
 }

@@ -44,6 +44,7 @@ use or_ordr_learn::reinforce::seed_stream;
 use or_ordr_learn::DifficultyLabel;
 use or_ordr_learn::{
     compute_state_features, feature_vector_with_state, DecisionKey, Lcg, LoopWatch, Observation, Sim,
+    Verdict,
 };
 
 pub use crate::batch::Payload;
@@ -61,6 +62,9 @@ use crate::{MlpError, ResolvedDevice};
 #[derive(Debug, Clone, PartialEq)]
 pub struct MlpTrainSpec {
     pub difficulty: Difficulty,
+    /// The episode mode the rollout drives (`off` or `isekai`), stamped into the checkpoint's
+    /// provenance so an eval can be read against the game the policy learned (`net::TrainProvenance`).
+    pub mode: String,
     /// Seeds from the train split (`2000..3000`). The run cycles through them; the CLI is what
     /// refuses a seed outside the band.
     pub seeds: Vec<u64>,
@@ -170,6 +174,10 @@ pub struct PpoUpdateReport {
     /// Steps the round clock played instead of a policy decision. A sampled rollout never takes
     /// one (see [`run_episode`]), so this is the measured half of that contract.
     pub forced_advances: usize,
+    /// How many of `guard_steps` removed a 창고 `store:N` / `take:N` round trip (or a second `Ao`
+    /// flip from one state key) instead of a repeated token.
+    #[serde(default)]
+    pub reversal_blocks: usize,
 }
 
 /// The whole run's report.
@@ -209,6 +217,9 @@ pub(crate) struct EpisodeRun {
     /// How many of `steps` the free-action guard took instead of the policy: the greedy choice was
     /// the third take of one token at one state key in a round (see [`LoopWatch`]).
     pub guard_steps: usize,
+    /// How many of `guard_steps` removed a 창고 round trip (`store:N` then `take:N` inside one round,
+    /// or a second `Ao` flip from one key).
+    pub reversal_blocks: usize,
 }
 
 /// The per-round decision budget behind the argmax stall guard.
@@ -312,6 +323,9 @@ pub(crate) fn run_episode<S: Sim>(
     // carries it; a sampled rollout's exploration is what leaves a round.
     let mut loops: LoopWatch<DecisionKey> = LoopWatch::default();
     let mut guard_steps = 0usize;
+    // How many of `guard_steps` removed a 창고 round trip rather than a repeated token, so a report
+    // can say which rule the run needed (`or-ordr-learn/src/stall.rs`).
+    let mut reversal_blocks = 0usize;
 
     while !done && samples.len() < max_steps {
         let observation = sim.observe();
@@ -381,17 +395,24 @@ pub(crate) fn run_episode<S: Sim>(
             Selection::Sample => sample_index(&probabilities, draw()),
         };
         // The free-action guard. `blocked` is asked of the policy's own choice only, and the
-        // replacement is the best-scoring action the round has not already answered with twice, so
-        // the guard never invents a preference - it removes a loop. A step it takes is marked
-        // `forced`, exactly like the clock's, because no log-probability measured it.
+        // replacement is the best-scoring action the round has not already answered with twice (or
+        // undone a 창고 move with), so the guard never invents a preference - it removes a loop. A
+        // step it takes is marked `forced`, exactly like the clock's, because no log-probability
+        // measured it.
         let mut guided = false;
-        if guarded && loops.blocked(&key, legal[index].as_str()) {
-            if let Some(alternative) = argmax_with_priority_allowed(&logits, &legal, |token| {
-                !loops.blocked(&key, token)
-            }) {
-                index = alternative;
-                guided = true;
-                guard_steps += 1;
+        if guarded {
+            let verdict = loops.verdict(&key, legal[index].as_str());
+            if !verdict.is_open() {
+                if let Some(alternative) = argmax_with_priority_allowed(&logits, &legal, |token| {
+                    !loops.blocked(&key, token)
+                }) {
+                    index = alternative;
+                    guided = true;
+                    guard_steps += 1;
+                    if verdict == Verdict::Reversal {
+                        reversal_blocks += 1;
+                    }
+                }
             }
         }
         let log_prob = log_prob_of(&probabilities, index);
@@ -444,6 +465,7 @@ pub(crate) fn run_episode<S: Sim>(
         terminal_reward,
         forced_advances,
         guard_steps,
+        reversal_blocks,
     })
 }
 
@@ -616,17 +638,28 @@ where
             train_s,
             elapsed_s: started.elapsed().as_secs_f64(),
             forced_advances: runs.iter().map(|run| run.forced_advances).sum(),
+            reversal_blocks: runs.iter().map(|run| run.reversal_blocks).sum(),
         });
     }
 
     let params: Vec<ParamRow> = model.clone().valid().params();
     let mut provenance = TrainProvenance::now("train-mlp");
     provenance.difficulty = spec.difficulty.stage_label().to_owned();
+    provenance.mode = spec.mode.clone();
     provenance.seed_start = spec.seeds.first().copied().unwrap_or(0);
     provenance.episodes = spec.seeds.len();
     provenance.updates = spec.updates;
     provenance.device = device_label.to_owned();
     provenance.diagnostic_only = spec.diagnostic_only;
+    // The warm start's own record travels with the weights: a PPO run that began on a clone is a
+    // different artefact from one that began from nothing, and the run's own report is not what a
+    // reader of the file has. `--init <a PPO checkpoint>` carries its ancestor's clone forward, so
+    // the lineage is never lost by a second stage.
+    if let Some(init) = init {
+        provenance.bc_episodes = init.provenance.bc_episodes;
+        provenance.bc_epochs = init.provenance.bc_epochs;
+        provenance.bc_dataset = init.provenance.bc_dataset.clone();
+    }
     let checkpoint = Checkpoint::new(params, provenance);
     Ok((
         checkpoint,
@@ -924,6 +957,7 @@ mod tests {
     fn ppo_updates_and_records_a_finite_loss() {
         let spec = MlpTrainSpec {
             difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
             seeds: vec![2000, 2001, 2002, 2003],
             episodes_per_update: 2,
             updates: 3,
@@ -954,6 +988,86 @@ mod tests {
         assert_eq!(reloaded.params, checkpoint.params);
     }
 
+    /// The checkpoint has to say which game it learned and what taught it before the reward did:
+    /// run #44262291808's `train-mlp-easy.json` recorded `bc_episodes: 0`, `bc_epochs: 0` and no
+    /// mode at all, so a reader of the file could not tell a warm-started `isekai` run from a bare
+    /// `off` one.
+    #[test]
+    fn the_checkpoint_records_its_mode_and_its_clone() {
+        let mut clone = Checkpoint::new(
+            CpuPolicy::fresh().expect("policy").params(),
+            TrainProvenance::now("train-mlp --bc"),
+        );
+        clone.provenance.bc_episodes = 20;
+        clone.provenance.bc_epochs = 4;
+        clone.provenance.bc_dataset = Some("train-bc-easy-dataset.jsonl".to_owned());
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "isekai".to_owned(),
+            seeds: vec![2000],
+            episodes_per_update: 1,
+            updates: 1,
+            max_steps: 4,
+            diagnostic_only: false,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let (checkpoint, _) = train_ppo(
+            &spec,
+            &PpoConfig::default(),
+            &pool,
+            &ResolvedDevice::Cpu,
+            Some(&clone),
+            |_seed| ToggleSim { decided: false },
+        )
+        .expect("train");
+        assert_eq!(checkpoint.provenance.command, "train-mlp");
+        assert_eq!(checkpoint.provenance.mode, "isekai");
+        assert_eq!(checkpoint.provenance.bc_episodes, 20);
+        assert_eq!(checkpoint.provenance.bc_epochs, 4);
+        assert_eq!(
+            checkpoint.provenance.bc_dataset.as_deref(),
+            Some("train-bc-easy-dataset.jsonl")
+        );
+        // And it survives the file, which is the only way a later stage or an eval reads it.
+        let reloaded =
+            Checkpoint::from_json(&checkpoint.to_json().expect("json")).expect("reload");
+        assert_eq!(reloaded.provenance.mode, "isekai");
+        assert_eq!(reloaded.provenance.bc_episodes, 20);
+        assert_eq!(reloaded.provenance.bc_epochs, 4);
+    }
+
+    /// A run with no clone says so with zeros rather than leaving the reader to guess, and a
+    /// checkpoint written before the fields existed still loads.
+    #[test]
+    fn a_bare_run_records_no_clone_and_an_old_file_still_loads() {
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000],
+            episodes_per_update: 1,
+            updates: 1,
+            max_steps: 4,
+            diagnostic_only: false,
+        };
+        let (checkpoint, _) = run(&spec, &PpoConfig::default());
+        assert_eq!(checkpoint.provenance.mode, "off");
+        assert_eq!(checkpoint.provenance.bc_episodes, 0);
+        assert_eq!(checkpoint.provenance.bc_epochs, 0);
+        assert!(checkpoint.provenance.bc_dataset.is_none());
+        let mut value: serde_json::Value =
+            serde_json::from_str(&checkpoint.to_json().expect("json")).expect("json");
+        let provenance = value["provenance"].as_object_mut().expect("provenance");
+        provenance.remove("mode");
+        provenance.remove("bc_episodes");
+        provenance.remove("bc_epochs");
+        let old = Checkpoint::from_json(&value.to_string()).expect("an older file loads");
+        assert_eq!(old.provenance.mode, "");
+        assert_eq!(old.provenance.bc_episodes, 0);
+    }
+
     #[test]
     fn an_all_zero_reward_bandit_still_produces_a_value_target() {
         // Both actions lose, so every advantage is `-1 - V` and the value head still has signal.
@@ -980,6 +1094,7 @@ mod tests {
         }
         let spec = MlpTrainSpec {
             difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
             seeds: vec![2000],
             episodes_per_update: 1,
             updates: 2,
@@ -1245,6 +1360,7 @@ mod tests {
     fn every_update_reports_its_own_seconds() {
         let spec = MlpTrainSpec {
             difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
             seeds: vec![2000, 2001],
             episodes_per_update: 1,
             updates: 2,
