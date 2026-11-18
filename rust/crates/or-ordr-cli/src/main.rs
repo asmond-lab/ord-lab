@@ -569,6 +569,10 @@ mod mlp_cli_tests {
     /// The one-shot lane (`command: train-bc-then-mlp` in `docs/ci/github-actions-train.yml`) is two
     /// CLI invocations. These are the argument vectors the workflow builds for its two halves, so a
     /// flag renamed on either side of the bridge fails here instead of an hour into a GPU job.
+    ///
+    /// The pair is 나이트메어 + 이세계 because that is the corpus the lane clones: the 15 committed
+    /// clears were played at 악몽 with the 이세계 toggle on, and the map offers that toggle only from
+    /// 신 (`or_ordr_core::audit::ISEKAI_FROM`), so `easy` + `isekai` is a game the map cannot start.
     #[test]
     fn the_one_shot_warm_start_lane_builds_arguments_that_parse() {
         // The `train-bc` half: the corpus clone, playing the train seeds out to the dataset.
@@ -578,21 +582,21 @@ mod mlp_cli_tests {
             "--replays",
             "../replays/nightmare_isekai_clears",
             "--difficulty",
-            "easy",
+            "nightmare",
             "--mode",
             "isekai",
             "--epochs",
             "4",
             "--out",
-            "train-bc-easy.json",
+            "train-bc-nightmare.json",
             "--report",
-            "train-bc-easy-report.json",
+            "train-bc-nightmare-report.json",
             "--seed-start",
             "2000",
             "--episodes",
             "20",
             "--dump-mlp-dataset",
-            "train-bc-easy-dataset.jsonl",
+            "train-bc-nightmare-dataset.jsonl",
             "--ability-orders",
             "--army-orders",
             "--allow-open-gates",
@@ -619,7 +623,7 @@ mod mlp_cli_tests {
                 assert!(army_orders, "and the unit-order channel with it");
                 assert_eq!(
                     dump_mlp_dataset.as_deref(),
-                    Some(std::path::Path::new("train-bc-easy-dataset.jsonl")),
+                    Some(std::path::Path::new("train-bc-nightmare-dataset.jsonl")),
                     "the export is the file the neural half is handed"
                 );
                 assert!(allow_open_gates);
@@ -632,7 +636,7 @@ mod mlp_cli_tests {
             "or-ordr-cli",
             "train-mlp",
             "--difficulty",
-            "easy",
+            "nightmare",
             "--mode",
             "isekai",
             "--seed-start",
@@ -652,9 +656,9 @@ mod mlp_cli_tests {
             "--device",
             "gpu",
             "--bc-dataset",
-            "train-bc-easy-dataset.jsonl",
+            "train-bc-nightmare-dataset.jsonl",
             "--out",
-            "train-mlp-easy.json",
+            "train-mlp-nightmare.json",
             "--allow-open-gates",
         ])
         .expect("the one-shot lane's train-mlp half parses");
@@ -677,11 +681,49 @@ mod mlp_cli_tests {
                 assert_eq!(device, "gpu");
                 assert_eq!(
                     bc_dataset.as_deref(),
-                    Some(std::path::Path::new("train-bc-easy-dataset.jsonl"))
+                    Some(std::path::Path::new("train-bc-nightmare-dataset.jsonl"))
                 );
-                assert_eq!(out, std::path::PathBuf::from("train-mlp-easy.json"));
+                assert_eq!(out, std::path::PathBuf::from("train-mlp-nightmare.json"));
             }
             _ => panic!("train-mlp parsed as another command"),
         }
+    }
+}
+
+#[cfg(test)]
+mod mode_rule_tests {
+    use or_ordr_core::episode::Difficulty;
+
+    /// The map opens its 이세계 toggle only from 지옥 (HELL): `K1t` refuses the click below it
+    /// (`:17827-:17830`) and the picker hides the toggle group there (`:25764-:25782`, a rule the
+    /// core carries as `or_ordr_core::audit::ISEKAI_FROM`). So the pair the workflow used to send by
+    /// default (`easy` + `isekai`) is a game the map cannot start. The CLI refuses it, and every
+    /// difficulty below 지옥, before any episode is built.
+    #[test]
+    fn the_cli_refuses_isekai_below_hell() {
+        assert!(crate::common::require_mode("off", Difficulty::Easy).is_ok());
+        assert!(crate::common::require_mode("isekai", Difficulty::Hell).is_ok());
+        assert!(crate::common::require_mode("isekai", Difficulty::God).is_ok());
+        assert!(
+            crate::common::require_mode("isekai", Difficulty::Nightmare).is_ok(),
+            "the committed corpus lives on the nightmare rung"
+        );
+        for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+            let error = crate::common::require_mode("isekai", difficulty)
+                .expect_err("the map cannot start isekai below hell");
+            let text = error.to_string();
+            assert!(
+                text.contains("refusing --mode isekai"),
+                "the refusal names the flag it refused: {text}"
+            );
+            assert!(
+                text.contains("--difficulty 지옥") || text.contains("지옥(이세계)"),
+                "the refusal names the lowest difficulty that can carry the mode: {text}"
+            );
+        }
+        assert!(
+            crate::common::require_mode("on", Difficulty::Hell).is_err(),
+            "a word the map does not have is not a mode"
+        );
     }
 }

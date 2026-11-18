@@ -589,7 +589,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
     } = request;
     require_backend(backend)?;
     let difficulty = parse_difficulty(difficulty)?;
-    require_mode(mode)?;
+    require_mode(mode, difficulty)?;
     if episodes == 0 {
         return Err("--episodes must be greater than zero".into());
     }
@@ -922,7 +922,7 @@ pub(crate) fn run_train_bc_ft(request: BcFtRequest<'_>) -> Result<(), Box<dyn Er
     } = request;
     require_backend(backend)?;
     let difficulty = parse_difficulty(difficulty)?;
-    require_mode(mode)?;
+    require_mode(mode, difficulty)?;
     if episodes == 0 {
         return Err("--episodes must be greater than zero".into());
     }

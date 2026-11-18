@@ -21,7 +21,10 @@ fn story_env(difficulty: Difficulty) -> EpisodeEnv {
         control_mode: "policy".to_owned(),
         story_track: "cited-route".to_owned(),
         hidden_track: "cited-air".to_owned(),
-        mode: "isekai".to_owned(),
+        // The observation this file measures is the story bar, which the 이세계 toggle does not
+        // change; the toggle itself is not on the map's start picker below 신 (`audit::ISEKAI_FROM`),
+        // so an easy story run is a mode-off run.
+        mode: "off".to_owned(),
         ..EpisodeConfig::default()
     })
 }

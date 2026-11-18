@@ -118,9 +118,13 @@ impl EpisodeEnv {
     pub fn reset(&mut self, seed: u64, difficulty: crate::episode::Difficulty) -> Observation {
         self.state.config.difficulty = difficulty;
         self.state.config.seed = seed;
+        // `reset` is where the difficulty meets the config, so it is also where a `mode` the map
+        // cannot offer at that difficulty would first become reachable: the 이세계 toggle opens
+        // only from 신 (`audit::ISEKAI_FROM`). Debug builds stop here; every caller that faces a
+        // user (`or-ordr-cli`) refuses the pair first with a message.
         debug_assert!(
             self.state.config.validate().is_ok(),
-            "invalid profile contract: {:?}",
+            "invalid episode config: {:?}",
             self.state.config.validate()
         );
         self.state.reset(seed);

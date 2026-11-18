@@ -121,10 +121,24 @@ impl EpisodeConfig {
     ///
     /// The oracle raises on each of these; a config that violates the contract would silently run
     /// map-side automation the policy is supposed to perform itself.
+    ///
+    /// The `mode` word is a map rule too. It names the start-of-game mode toggle the map offers
+    /// ([`crate::audit::Mode`]), and the 이세계 toggle is not on the picker below 지옥 (HELL)
+    /// (`audit::ISEKAI_FROM`, `:17827-:17830`, `:25764-:25782`): `easy`/`normal`/`hard` with
+    /// `mode = "isekai"` is a game the map cannot start, so it is refused here rather than
+    /// simulated.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if self.profile != "compat" && self.profile != "autonomous" {
             return Err(ConfigError::UnknownProfile(self.profile.clone()));
         }
+        let mode = crate::audit::Mode::from_token(&self.mode)
+            .ok_or_else(|| ConfigError::UnknownMode(self.mode.clone()))?;
+        mode.require_selectable(self.difficulty)
+            .map_err(|_| ConfigError::ModeNotSelectable {
+                difficulty: self.difficulty,
+                mode: self.mode.clone(),
+                lowest: crate::audit::ISEKAI_FROM,
+            })?;
         if self.profile == "autonomous" {
             if self.control_mode != "policy" || self.auto_research || self.auto_shop {
                 return Err(ConfigError::AutonomousNeedsPolicy);
@@ -185,6 +199,17 @@ impl EpisodeConfig {
 pub enum ConfigError {
     #[error("profile must be one of {{compat, autonomous}}, got {0:?}")]
     UnknownProfile(String),
+    #[error("mode must be one of {{off, isekai}}, got {0:?}")]
+    UnknownMode(String),
+    #[error(
+        "mode={mode:?} is not selectable at {difficulty:?}: the map opens the 이세계 toggle only \
+         from {lowest:?}"
+    )]
+    ModeNotSelectable {
+        difficulty: Difficulty,
+        mode: String,
+        lowest: Difficulty,
+    },
     #[error(
         "profile='autonomous' requires control_mode='policy' with auto_research/auto_shop off"
     )]

@@ -172,9 +172,84 @@ pub enum Mode {
     Isekai,
 }
 
+/// The lowest difficulty at which the map lets a player pick [`Mode::Isekai`]
+/// (`Difficulty::Hell`, the script's `Lp >= 4`).
+///
+/// The mode is not a free switch: the map offers its start-of-game mode toggles only on a high enough
+/// difficulty, and the recorded ORDR 2.331 script states that difficulty in one place for both
+/// toggles that exist in this version:
+///
+/// * The click handler `K1t` refuses with `지옥 난이도 이상에서만 모드를 선택할 수 있습니다.` when
+///   `Lp<4` and returns without setting `rp[2]` (`:17827-:17830`).
+/// * The difficulty picker shows the toggle group only from that same `Lp>=4`: `:25764-:25782`
+///   animates 변질 (`Ps`, `u007`, `:28209`) and 이세계 (`Ls`, `u00C`, `:28213`) to `"Death"` below it
+///   and to `"Stand"` above (the 연구소 unit `ms` is never created in this version).
+///
+/// So `easy`, `normal` and `hard` cannot be 이세계 runs, and `hell`, `god` and `nightmare` can. The
+/// recorded ladder labels only the top two rungs as 이세계
+/// (`or-ordr-learn/src/curriculum.rs`, `Stage::korean_label` writes `신(이세계)` / `악몽(이세계)`)
+/// because those are the rungs the replay corpus was played on, not because the toggle is absent at
+/// 지옥: the script's own gate is `Lp>=4`. This constant is that gate, and it is the only place the
+/// reading lives.
+pub const ISEKAI_FROM: Difficulty = Difficulty::Hell;
+
+impl Mode {
+    /// `true` for the 이세계 toggle (the map's `rp[2]` and `dx`).
+    pub const fn is_isekai(self) -> bool {
+        matches!(self, Self::Isekai)
+    }
+
+    /// The map's own word for the mode, as the CLI spells it (`off` / `isekai`).
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Isekai => "isekai",
+        }
+    }
+
+    /// The mode a config's `mode` word names, or `None` for a word the map does not have.
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "off" => Some(Self::Off),
+            "isekai" => Some(Self::Isekai),
+            _ => None,
+        }
+    }
+
+    /// Whether the map can be in this mode at `difficulty` at all.
+    ///
+    /// `Off` is every run's default and needs nothing; [`Mode::Isekai`] needs [`ISEKAI_FROM`] or
+    /// above.
+    pub const fn selectable_at(self, difficulty: Difficulty) -> bool {
+        match self {
+            Self::Off => true,
+            Self::Isekai => (difficulty as u8) >= (ISEKAI_FROM as u8),
+        }
+    }
+
+    /// Refuse a combination the map cannot produce.
+    pub fn require_selectable(self, difficulty: Difficulty) -> Result<(), GateError> {
+        if self.selectable_at(difficulty) {
+            Ok(())
+        } else {
+            Err(GateError::ModeNotSelectable {
+                difficulty,
+                mode: self,
+            })
+        }
+    }
+}
+
 /// Why the gate refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateError {
+    /// The map cannot be in this mode at this difficulty: the 이세계 toggle is not on the start
+    /// picker below [`ISEKAI_FROM`] (`:17827-:17830`, `:25764-:25782`). A configuration the map
+    /// cannot produce is refused before any family question is asked.
+    ModeNotSelectable {
+        difficulty: Difficulty,
+        mode: Mode,
+    },
     /// The catalog itself is not evaluable (wrong size or duplicate ids). This is an error, not a
     /// pass: an unreadable gate must never look ready.
     CatalogNotEvaluable { detail: &'static str },
@@ -187,11 +262,11 @@ pub enum GateError {
 }
 
 impl GateError {
-    /// The blocking family ids, empty for a catalog error.
+    /// The blocking family ids, empty for a catalog error or a mode the map cannot be in.
     pub fn gaps(&self) -> &[&'static str] {
         match self {
             Self::FamiliesNotReady { gaps, .. } => gaps,
-            Self::CatalogNotEvaluable { .. } => &[],
+            Self::CatalogNotEvaluable { .. } | Self::ModeNotSelectable { .. } => &[],
         }
     }
 }
@@ -199,6 +274,17 @@ impl GateError {
 impl fmt::Display for GateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ModeNotSelectable { difficulty, mode } => write!(
+                f,
+                "the map cannot be in mode {} at {}: the 이세계 toggle is selectable only from {} \
+                 and up (`K1t` refuses the click below it, :17827-:17830, and the picker hides the \
+                 toggle group below it, :25764-:25782). Use mode off, or a difficulty of {} or \
+                 above",
+                mode.token(),
+                difficulty.korean_name(),
+                ISEKAI_FROM.korean_name(),
+                ISEKAI_FROM.korean_name(),
+            ),
             Self::CatalogNotEvaluable { detail } => write!(f, "catalog is not evaluable: {detail}"),
             Self::FamiliesNotReady {
                 difficulty,
@@ -1372,8 +1458,16 @@ fn family_blocks(fam: &Family, mode: Mode, evidence_doc: &str) -> bool {
 /// The gate, against an explicit evidence document (the public entry point uses [`EVIDENCE_DOC`]).
 fn family_gaps_with(difficulty: Difficulty, mode: Mode, evidence_doc: &str) -> Vec<&'static str> {
     // The map scopes action families by MODE only; no family appears on one difficulty and not
-    // another, so `difficulty` is validated and forwarded but never used to hide a gap.
+    // another, so `difficulty` is validated and forwarded but never used to hide a gap. What the
+    // difficulty does decide is whether the mode can exist at all ([`ISEKAI_FROM`]); an impossible
+    // pair has no gap set, so it is caught here in a debug build and by
+    // [`Mode::require_selectable`] in every build.
     debug_assert!(Difficulty::ALL.contains(&difficulty));
+    debug_assert!(
+        mode.selectable_at(difficulty),
+        "{difficulty:?} cannot open mode {} in the map",
+        mode.token()
+    );
     catalog()
         .into_iter()
         .filter(|fam| family_blocks(fam, mode, evidence_doc))
@@ -1385,9 +1479,12 @@ fn family_gaps_with(difficulty: Difficulty, mode: Mode, evidence_doc: &str) -> V
 ///
 /// A family blocks unless it is `Full`, or `EngineApprox` and evidenced, or `Partial` whose entire
 /// split remainder is isekai-tagged while `mode` is [`Mode::Off`]. With the checkpoints through
-/// 2026-11-18 (58) this is one family at every difficulty with dx off (`advance`); `Mode::Isekai` adds
-/// the four isekai-only families and the compat-scoped `navi:UPo:1`.
+/// 2026-11-18 (59) this set is empty at every difficulty with dx off; `Mode::Isekai` adds only the
+/// compat-scoped `navi:UPo:1`.
 /// The authoritative list is `fidelity_gate_tests::EXPECTED_OFF_GAPS`.
+///
+/// The pair must be one the map can produce: [`Mode::Isekai`] below [`ISEKAI_FROM`] has no gap set
+/// to report, so call that pair through [`require_eval_ready`] (a refusal) instead.
 pub fn family_gaps_for(difficulty: Difficulty, mode: Mode) -> Vec<&'static str> {
     family_gaps_with(difficulty, mode, EVIDENCE_DOC)
 }
@@ -1398,6 +1495,9 @@ pub fn family_gaps_for(difficulty: Difficulty, mode: Mode) -> Vec<&'static str> 
 /// document turns every `EngineApprox` family into a gap. Call this as the first statement of any
 /// promotion or training-trigger function.
 pub fn require_eval_ready(difficulty: Difficulty, mode: Mode) -> Result<(), GateError> {
+    // The map's mode rule comes first: a (difficulty, mode) pair the map cannot produce is not a
+    // fidelity question, and nothing downstream should be asked to reason about it.
+    mode.require_selectable(difficulty)?;
     if !catalog_is_intact() {
         return Err(GateError::CatalogNotEvaluable {
             detail: "the 65-family catalog is missing entries or has duplicate ids",
@@ -1604,8 +1704,8 @@ mod fidelity_gate_tests {
 
     #[test]
     fn isekai_adds_only_the_compat_scoped_family() {
-        let off = family_gaps_for(Difficulty::Easy, Mode::Off);
-        let isekai = family_gaps_for(Difficulty::Easy, Mode::Isekai);
+        let off = family_gaps_for(Difficulty::Hell, Mode::Off);
+        let isekai = family_gaps_for(Difficulty::Hell, Mode::Isekai);
         let added: Vec<&'static str> = isekai
             .iter()
             .copied()
@@ -1808,6 +1908,54 @@ mod fidelity_gate_tests {
             );
             assert_eq!(family_gaps_for(difficulty, Mode::Off), EXPECTED_OFF_GAPS);
         }
+    }
+
+    /// The map's mode rule: the 이세계 toggle is not offered below 지옥 (HELL) - `K1t` answers
+    /// `지옥 난이도 이상에서만 모드를 선택할 수 있습니다.` for `Lp<4` (`:17827-:17830`) and the
+    /// picker hides the toggle group below it (`:25764-:25782`) - so a run there cannot be an 이세계
+    /// run. The refusal is the mode's own, not a family list, and it comes before the catalog
+    /// question.
+    #[test]
+    fn isekai_is_refused_below_hell_and_admitted_from_it() {
+        assert_eq!(ISEKAI_FROM, Difficulty::Hell);
+        for difficulty in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+            assert!(
+                !Mode::Isekai.selectable_at(difficulty),
+                "{difficulty:?} must not offer the 이세계 toggle"
+            );
+            match require_eval_ready(difficulty, Mode::Isekai) {
+                Err(GateError::ModeNotSelectable { difficulty: at, mode }) => {
+                    assert_eq!(at, difficulty);
+                    assert_eq!(mode, Mode::Isekai);
+                }
+                other => panic!("{difficulty:?} + isekai must be refused by the mode rule, got {other:?}"),
+            }
+        }
+        for difficulty in [Difficulty::Hell, Difficulty::God, Difficulty::Nightmare] {
+            assert!(Mode::Isekai.selectable_at(difficulty));
+            assert_eq!(Mode::Isekai.require_selectable(difficulty), Ok(()));
+            assert_eq!(family_gaps_for(difficulty, Mode::Isekai), COMPAT_SCOPED_GAPS.to_vec());
+            // The family set is what refuses these, never the mode rule.
+            assert!(matches!(
+                require_eval_ready(difficulty, Mode::Isekai),
+                Err(GateError::FamiliesNotReady { .. })
+            ));
+        }
+        // `off` is every run's default and is admitted at all six difficulties.
+        for difficulty in Difficulty::ALL {
+            assert!(Mode::Off.selectable_at(difficulty));
+        }
+    }
+
+    /// The CLI's two words and the enum are one vocabulary: a word the map does not have is not a
+    /// mode, and every mode round-trips through its token.
+    #[test]
+    fn mode_tokens_round_trip() {
+        for mode in [Mode::Off, Mode::Isekai] {
+            assert_eq!(Mode::from_token(mode.token()), Some(mode));
+        }
+        assert_eq!(Mode::from_token("on"), None);
+        assert_eq!(Mode::from_token("Isekai"), None, "the map's words are lower case");
     }
 
     #[test]

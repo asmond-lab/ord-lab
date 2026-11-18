@@ -1128,7 +1128,9 @@ fn rich_env(profile: &str, hidden: bool, graduated: bool) -> EpisodeEnv {
     config.mode = "isekai".to_owned();
     config.hidden_track = if hidden { "cited-air" } else { "off" }.to_owned();
     let mut env = EpisodeEnv::new(config);
-    env.reset(500, crate::episode::Difficulty::Easy);
+    // The 이세계 toggle is not on the map's start picker below 신 (`audit::ISEKAI_FROM`), so the
+    // richest state these handler tests build sits at the lowest difficulty that can carry the mode.
+    env.reset(500, crate::episode::Difficulty::God);
     let state = &mut env.state;
     state.round = 20;
     state.gold = 5_000_000;
