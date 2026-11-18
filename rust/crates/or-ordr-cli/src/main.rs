@@ -129,6 +129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             player,
             unit_orders,
             ability_orders,
+            army_orders,
             bucket_window,
             order_map,
             out,
@@ -138,6 +139,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             bucket_window,
             unit_orders,
             ability_orders,
+            army_orders,
             order_map.as_deref(),
             out.as_deref(),
         ),
@@ -146,6 +148,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             player,
             order_map,
             ability_orders,
+            army_orders,
             difficulty,
             mode,
             seed_start,
@@ -167,6 +170,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             player,
             order_map: order_map.as_deref(),
             ability_orders,
+            army_orders,
             difficulty: &difficulty,
             mode: &mode,
             seed_start,
@@ -407,6 +411,7 @@ mod compat_guard_tests {
 #[cfg(test)]
 mod learning_contract_cli_tests {
     use crate::cli::Cli;
+    use crate::Command;
     use clap::Parser;
 
     #[test]
@@ -448,6 +453,31 @@ mod learning_contract_cli_tests {
                 assert!(allow_open_gates);
             }
             other => panic!("expected TrainBc, got {other:?}"),
+        }
+    }
+
+    /// Both label channels default to off in the parser: the workflow decides whether a run feeds
+    /// them, and a bare `train-bc` keeps reading the 10,111-order table it always read.
+    #[test]
+    fn the_two_bc_label_channels_default_to_off() {
+        for command in ["train-bc", "replay-timeline"] {
+            let cli = Cli::try_parse_from(["ordr", command, "--out", "bc.json"])
+                .expect("the command parses");
+            let (ability, army) = match cli.command {
+                Command::TrainBc {
+                    ability_orders,
+                    army_orders,
+                    ..
+                }
+                | Command::ReplayTimeline {
+                    ability_orders,
+                    army_orders,
+                    ..
+                } => (ability_orders, army_orders),
+                other => panic!("{command} parsed as {other:?}"),
+            };
+            assert!(!ability, "{command}: the press channel is opt-in");
+            assert!(!army, "{command}: the unit-order channel is opt-in");
         }
     }
 
@@ -563,6 +593,8 @@ mod mlp_cli_tests {
             "20",
             "--dump-mlp-dataset",
             "train-bc-easy-dataset.jsonl",
+            "--ability-orders",
+            "--army-orders",
             "--allow-open-gates",
         ])
         .expect("the one-shot lane's train-bc half parses");
@@ -572,12 +604,19 @@ mod mlp_cli_tests {
                 seed_start,
                 episodes,
                 dump_mlp_dataset,
+                ability_orders,
+                army_orders,
                 allow_open_gates,
                 ..
             } => {
                 assert_eq!(mode, "isekai");
                 assert_eq!(seed_start, 2000);
                 assert_eq!(episodes, 20);
+                assert!(
+                    ability_orders,
+                    "the workflow's default is the press channel on"
+                );
+                assert!(army_orders, "and the unit-order channel with it");
                 assert_eq!(
                     dump_mlp_dataset.as_deref(),
                     Some(std::path::Path::new("train-bc-easy-dataset.jsonl")),
