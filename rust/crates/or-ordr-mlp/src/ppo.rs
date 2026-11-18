@@ -1734,6 +1734,13 @@ mod tests {
 
     /// The starting point is scored before the first update, every `every`-th update after it, and
     /// always the last one: a run has to score the weights it would emit.
+    ///
+    /// Which of those updates wins is deliberately *not* asserted here. The network this test trains
+    /// is randomly initialised, and on a bandit this small (`max_steps` 4, two selection seeds) a
+    /// fresh init sometimes reads a later update as better than the start, so `Some(0)` was a coin
+    /// flip that failed on the Windows runner (#44331516763). The tie rule that keeps the start is
+    /// covered deterministically by `a_run_that_never_improves_keeps_its_starting_weights_as_the_best`;
+    /// what belongs to this test is the schedule and the reporting that follows from it.
     #[test]
     fn the_selection_band_is_scored_at_the_start_and_on_the_updates_it_is_due() {
         let spec = MlpTrainSpec {
@@ -1759,14 +1766,36 @@ mod tests {
             .collect();
         assert_eq!(scored, vec![0, 2, 3], "start, every 2nd, and the last update");
         assert!(outcome.report.selections[0].best, "the start is a candidate");
-        assert_eq!(outcome.report.best_update, Some(outcome.report.selections[0].update));
         assert_eq!(
             outcome.report.selections[0].score.episodes, 2,
             "two selection seeds, not the train seeds"
         );
+        // The run reports the update that scored best, that update is one it actually scored, and
+        // nothing it scored beats it — the ordering the checkpoint is chosen by.
+        let best_update = outcome
+            .report
+            .best_update
+            .expect("a scored run reports its best update");
+        assert!(
+            scored.contains(&best_update),
+            "the best is one of the scored updates: {best_update} not in {scored:?}"
+        );
+        let best_score = &outcome
+            .report
+            .selections
+            .iter()
+            .find(|score| score.update == best_update)
+            .expect("the best update was scored")
+            .score;
+        for selection in &outcome.report.selections {
+            assert!(
+                !selection.score.better_than(best_score),
+                "nothing the run scored beats the best it reports: {selection:?}"
+            );
+        }
         let best = outcome.best.expect("a scored run reports its best");
-        assert_eq!(best.update, 0);
-        assert_eq!(best.checkpoint.provenance.best_update, Some(0));
+        assert_eq!(best.update, best_update, "the emitted weights are the best score's");
+        assert_eq!(best.checkpoint.provenance.best_update, Some(best_update));
         let record = best
             .checkpoint
             .provenance
