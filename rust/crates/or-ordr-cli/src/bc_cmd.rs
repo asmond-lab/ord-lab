@@ -38,6 +38,16 @@ pub(crate) struct ReplayCorpus {
     /// held back because their click is already in `events` as a rawcode order.
     ability_orders_fed: usize,
     ability_presses_with_rawcode_order: usize,
+    /// The unit-order channel (`--army-orders`): the numeric records seen, the ones
+    /// [`or_ordr_learn::bc::army_order_label`] could label at all, the ones whose label the table
+    /// names (fed), and the ones a label was built for but no row covers. The three together account
+    /// for every numeric record in the corpus, which is the point of reporting them (§14).
+    army_records: usize,
+    army_labelled: usize,
+    army_orders_fed: usize,
+    army_unmapped: usize,
+    /// The fed unit orders per label (`holdposition`, `smart:entry`), most issued first when printed.
+    army_order_counts: BTreeMap<String, usize>,
     /// What the selection stream did across the corpus (`replay_probe::selection`), and how much of
     /// the order log it attributes to a unit. §12 of `rust/notes/REPLAY_BC_20261115.md`.
     selection: replay_probe::selection::SelectionSummary,
@@ -71,11 +81,27 @@ fn army_order_points() -> [(&'static str, f64, f64); 4] {
     ]
 }
 
+/// The three order channels `load_replay_corpus` can be asked to fill.
+///
+/// `unit_orders` is the measurement switch (`--unit-orders`): it feeds the decoded numeric records
+/// as they are, which is how the distribution is reported. `ability` and `army` are the label
+/// channels: each carries a table, and a record is fed only when that table names its label, so an
+/// unmapped record can never enter a bucket (the rule §13.3 set for the presses).
+pub(crate) struct CorpusChannels<'a> {
+    pub(crate) unit_orders: bool,
+    pub(crate) ability: Option<&'a or_ordr_learn::bc::OrderMap>,
+    pub(crate) army: Option<&'a or_ordr_learn::bc::OrderMap>,
+}
+
 pub(crate) fn load_replay_corpus(
     path: &Path,
-    unit_orders: bool,
-    ability_map: Option<&or_ordr_learn::bc::OrderMap>,
+    channels: CorpusChannels<'_>,
 ) -> Result<ReplayCorpus, Box<dyn Error>> {
+    let CorpusChannels {
+        unit_orders,
+        ability: ability_map,
+        army: army_map,
+    } = channels;
     let files = replay_probe::timeline::replay_files(path)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     if files.is_empty() {
@@ -98,6 +124,11 @@ pub(crate) fn load_replay_corpus(
     let mut press_source_inside = 0usize;
     let mut ability_orders_fed = 0usize;
     let mut ability_presses_with_rawcode_order = 0usize;
+    let mut army_records = 0usize;
+    let mut army_labelled = 0usize;
+    let mut army_orders_fed = 0usize;
+    let mut army_unmapped = 0usize;
+    let mut army_order_counts: BTreeMap<String, usize> = BTreeMap::new();
     let points = army_order_points();
     for file in files {
         match replay_probe::timeline::parse_file(&file) {
@@ -171,12 +202,43 @@ pub(crate) fn load_replay_corpus(
                         .collect(),
                 };
                 ability_orders_fed += abilities.len();
+                // The player's own unit orders, as the labels `army_order_label` derives: a stop by
+                // its name, a ground move by its region. Only the ones a table row names are fed,
+                // like the press channel — an unmapped label could only add an `unmapped_orders`
+                // row — and every numeric record is counted into one of the three buckets so the
+                // report can say what the channel left behind.
+                let mut army: Vec<or_ordr_learn::bc::ReplayOrder> = Vec::new();
+                if army_map.is_some() {
+                    for event in raw.numeric_orders() {
+                        army_records += 1;
+                        let Some(label) = or_ordr_learn::bc::army_order_label(
+                            &event.order,
+                            event.target,
+                            event.object,
+                        ) else {
+                            continue;
+                        };
+                        army_labelled += 1;
+                        if !army_map.is_some_and(|map| map.lookup(&label).is_some()) {
+                            army_unmapped += 1;
+                            continue;
+                        }
+                        *army_order_counts.entry(label.clone()).or_insert(0) += 1;
+                        army.push(or_ordr_learn::bc::ReplayOrder {
+                            time_ms: event.time_ms,
+                            player_id: event.player_id,
+                            order: label,
+                        });
+                    }
+                }
+                army_orders_fed += army.len();
                 timelines.push(
                     or_ordr_learn::bc::ReplayTimeline::from_orders(
                         file.display().to_string(),
                         orders,
                     )
-                    .with_abilities(abilities),
+                    .with_abilities(abilities)
+                    .with_army_orders(army),
                 );
             }
             Err(error) => failures.push((file.display().to_string(), error)),
@@ -193,6 +255,11 @@ pub(crate) fn load_replay_corpus(
         ability_counts,
         ability_orders_fed,
         ability_presses_with_rawcode_order,
+        army_records,
+        army_labelled,
+        army_orders_fed,
+        army_unmapped,
+        army_order_counts,
         selection,
         order_records,
         order_attributed,
@@ -207,16 +274,20 @@ pub(crate) fn load_replay_corpus(
 ///
 /// `with_abilities` starts from [`or_ordr_learn::bc::OrderMap::simulator_with_abilities`] instead of
 /// the plain table: the seven command-card abilities whose cast the simulator already implements
-/// (`or_ordr_learn::bc::ABILITY_ORDERS`). The default table is untouched by that change, so a run
-/// without the flag reads exactly the table it read before.
+/// (`or_ordr_learn::bc::ABILITY_ORDERS`). `with_army` adds the unit-order rows
+/// (`or_ordr_learn::bc::UNIT_ORDERS`), which are [`or_ordr_learn::bc::OrderTier::Movement`] and are
+/// therefore read only where no purchase is legal. The default table is untouched by either, so a run
+/// without the flags reads exactly the table it read before.
 pub(crate) fn load_order_map(
     path: Option<&Path>,
     with_abilities: bool,
+    with_army: bool,
 ) -> Result<or_ordr_learn::bc::OrderMap, Box<dyn Error>> {
-    let mut map = if with_abilities {
-        or_ordr_learn::bc::OrderMap::simulator_with_abilities()
-    } else {
-        or_ordr_learn::bc::OrderMap::simulator()
+    let mut map = match (with_abilities, with_army) {
+        (true, true) => or_ordr_learn::bc::OrderMap::simulator_with_all_orders(),
+        (true, false) => or_ordr_learn::bc::OrderMap::simulator_with_abilities(),
+        (false, true) => or_ordr_learn::bc::OrderMap::simulator_with_unit_orders(),
+        (false, false) => or_ordr_learn::bc::OrderMap::simulator(),
     };
     let Some(path) = path else {
         return Ok(map);
@@ -229,14 +300,14 @@ pub(crate) fn load_order_map(
         )
     })?;
     for (order, action) in extra {
-        // A value that ends with `:` names a family (`recycle:`, `sell:special:`), which is how the
-        // per-unit sales are spelled (`or_ordr_learn::bc::token_matches`): the token it stands for
-        // carries a uid no replay can supply, so the check is that the family names a real one.
-        let family = action.ends_with(':');
-        let probe = if family {
+        // A value that ends with `:` names a family (`recycle:`, `sell:special:`) and one with a `*`
+        // segment names a token whose argument a replay cannot supply (`move:*:entry`): both are how
+        // a per-unit action is spelled (`or_ordr_learn::bc::token_matches`). The check is that the
+        // spelling names a real token once the part no replay can supply is filled in.
+        let probe = if action.ends_with(':') {
             format!("{action}1")
         } else {
-            action.clone()
+            action.replacen('*', "1", 1)
         };
         if !or_ordr_learn::action_supported(&probe) {
             return Err(format!(
@@ -256,11 +327,19 @@ pub(crate) fn run_replay_timeline(
     bucket_window: u32,
     unit_orders: bool,
     ability_orders: bool,
+    army_orders: bool,
     order_map: Option<&Path>,
     out: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
-    let map = load_order_map(order_map, ability_orders)?;
-    let corpus = load_replay_corpus(replays, unit_orders, ability_orders.then_some(&map))?;
+    let map = load_order_map(order_map, ability_orders, army_orders)?;
+    let corpus = load_replay_corpus(
+        replays,
+        CorpusChannels {
+            unit_orders,
+            ability: ability_orders.then_some(&map),
+            army: army_orders.then_some(&map),
+        },
+    )?;
     for (file, error) in &corpus.failures {
         eprintln!("skip {file}: {error}");
     }
@@ -300,6 +379,25 @@ pub(crate) fn run_replay_timeline(
         buckets.ability_orders,
         corpus.ability_presses_with_rawcode_order
     );
+    // The unit-order channel (`--army-orders`): every numeric record into one of the four buckets,
+    // so the numbers and the fed count add up to the 40,019 §11 decoded.
+    println!(
+        "army_orders={} fed_to_buckets={army_orders} in_buckets={} labelled={} unmapped={} records={}",
+        corpus.army_orders_fed,
+        buckets.army_orders,
+        corpus.army_labelled,
+        corpus.army_unmapped,
+        corpus.army_records
+    );
+    if army_orders {
+        let mut ranked: Vec<(&String, &usize)> = corpus.army_order_counts.iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        let rows: Vec<String> = ranked
+            .iter()
+            .map(|(label, count)| format!("{label}:{count}"))
+            .collect();
+        println!("army orders by label: {}", rows.join(" "));
+    }
     let mut unit_ranked: Vec<(&String, &usize)> = corpus.unit_orders.iter().collect();
     unit_ranked.sort_by(|a, b| b.1.cmp(a.1));
     for (order, count) in unit_ranked.iter().take(20) {
@@ -378,6 +476,14 @@ pub(crate) fn run_replay_timeline(
                 "in_buckets": buckets.ability_orders,
                 "presses_with_a_rawcode_order": corpus.ability_presses_with_rawcode_order,
             },
+            "army_orders": {
+                "fed_to_buckets": army_orders,
+                "in_buckets": buckets.army_orders,
+                "records": corpus.army_records,
+                "labelled": corpus.army_labelled,
+                "unmapped": corpus.army_unmapped,
+                "by_label": corpus.army_order_counts,
+            },
             "unit_order_targets_at_an_army_point": corpus.target_regions,
             "unit_order_target_bearing_records": corpus.target_bearing,
             "selection_stream": {
@@ -434,6 +540,9 @@ pub(crate) struct BcRequest<'a> {
     pub(crate) order_map: Option<&'a Path>,
     /// Feed the command-card presses into the buckets and the ability rows into the table.
     pub(crate) ability_orders: bool,
+    /// Feed the player's own unit orders (stop, and a ground move onto one of the four army points)
+    /// into the buckets, and the movement rows into the table.
+    pub(crate) army_orders: bool,
     pub(crate) difficulty: &'a str,
     pub(crate) mode: &'a str,
     pub(crate) seed_start: u64,
@@ -460,6 +569,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         player,
         order_map,
         ability_orders,
+        army_orders,
         difficulty,
         mode,
         seed_start,
@@ -531,10 +641,17 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         require_family_gaps(difficulty)?;
         Vec::new()
     };
-    // The table first: `--ability-orders` decides both sides of the opt-in — which presses become
-    // orders and which action each ability names — so they always move together.
-    let order_map_value = load_order_map(order_map, ability_orders)?;
-    let corpus = load_replay_corpus(replays, false, ability_orders.then_some(&order_map_value))?;
+    // The table first: each flag decides both sides of its opt-in — which records become orders and
+    // which action each one names — so they always move together.
+    let order_map_value = load_order_map(order_map, ability_orders, army_orders)?;
+    let corpus = load_replay_corpus(
+        replays,
+        CorpusChannels {
+            unit_orders: false,
+            ability: ability_orders.then_some(&order_map_value),
+            army: army_orders.then_some(&order_map_value),
+        },
+    )?;
     for (file, error) in &corpus.failures {
         eprintln!("skip {file}: {error}");
     }
@@ -593,6 +710,17 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
             epoch.clears,
             epoch.param_l2
         );
+        // Which corpus row named each label: a widened table has to be judged on this, not on the
+        // count alone — a movement label and a purchase cost the same decision.
+        if !epoch.label_orders.is_empty() {
+            let mut rows: Vec<(&String, &usize)> = epoch.label_orders.iter().collect();
+            rows.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+            let listed: Vec<String> = rows
+                .iter()
+                .map(|(order, count)| format!("{order}x{count}"))
+                .collect();
+            println!("  labels by order: {}", listed.join(" "));
+        }
         // Why the unlabelled decisions were unlabelled: without this a 1.4% label rate cannot be
         // attributed to the corpus, the round buckets, or the state the simulator offered.
         let drops = &epoch.label_drops;
@@ -633,6 +761,22 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         "ability orders: {} fed={ability_orders} presses_with_a_rawcode_order={}",
         bc_report.ability_orders, corpus.ability_presses_with_rawcode_order
     );
+    println!(
+        "army orders: {} fed={army_orders} of {} numeric record(s) ({} labelled, {} unmapped)",
+        bc_report.army_orders,
+        corpus.army_records,
+        corpus.army_labelled,
+        corpus.army_unmapped
+    );
+    if army_orders && !corpus.army_order_counts.is_empty() {
+        let mut rows: Vec<(&String, &usize)> = corpus.army_order_counts.iter().collect();
+        rows.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        let listed: Vec<String> = rows
+            .iter()
+            .map(|(label, count)| format!("{label}x{count}"))
+            .collect();
+        println!("army orders by label: {}", listed.join(" "));
+    }
     println!("label ranking: {}", bucket_ranking.as_str());
     println!("mapped orders: {:?}", bc_report.mapped_orders);
     if !bc_report.unmapped_orders.is_empty() {
@@ -722,6 +866,7 @@ pub(crate) fn run_train_bc(request: BcRequest<'_>) -> Result<(), Box<dyn Error>>
         "seeds": seeds.len(),
         "labelled": bc_report.labelled(),
         "ability_orders": bc_report.ability_orders,
+        "army_orders": bc_report.army_orders,
         "diagnostic_only": !open_gaps.is_empty(),
         "open_gates": open_gaps,
         "note": "behaviour cloning is not promotion evidence: score the checkpoint on the holdout",

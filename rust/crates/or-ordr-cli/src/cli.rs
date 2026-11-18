@@ -230,10 +230,10 @@ pub(crate) enum Command {
         /// Replay slot to read; omitted, each file's dominant slot (the player who ordered most).
         #[arg(long)]
         player: Option<u8>,
-        /// Feed the decoded unit and ability orders (`smart`, `attack`, `stop`, ...) into the round
-        /// buckets too, not only the shop/research rawcodes. No `OrderMap` entry names one, so they
-        /// land in `unmapped_orders`; the flag exists to measure that, and the `unit_orders=...`
-        /// summary reports the distribution either way.
+        /// Feed the decoded unit and ability orders into the round buckets exactly as they are decoded
+        /// (`smart`, `attack`, `stop`, ...). No row names those raw labels, so they land in
+        /// `unmapped_orders`; the flag exists to measure that distribution, and `--army-orders` is the
+        /// one that feeds the orders a row *does* name.
         #[arg(long)]
         unit_orders: bool,
         /// Feed the command-card presses into the round buckets as their own orders, and extend the
@@ -243,6 +243,13 @@ pub(crate) enum Command {
         /// cannot label anything; with it, the committed 10,111-order baseline gains them.
         #[arg(long)]
         ability_orders: bool,
+        /// Feed the player's own unit orders into the round buckets, each as the label
+        /// `army_order_label` derives: `holdposition`/`stop` as themselves, and a ground `smart`
+        /// click that lands within 100 units of one of the four army order points as `smart:<region>`.
+        /// The rows are movement rows, so they are read only where no shop, research or ability row is
+        /// legal — the run's existing labels cannot change, and this can only add.
+        #[arg(long)]
+        army_orders: bool,
         /// Rounds of neighbourhood searched when a round has no recorded order.
         #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BUCKET_WINDOW)]
         bucket_window: u32,
@@ -275,6 +282,11 @@ pub(crate) enum Command {
         /// corpus and every number measured against it stay what they are without it.
         #[arg(long)]
         ability_orders: bool,
+        /// Feed the player's own unit orders as orders and add the movement rows
+        /// (`ORDER_MAP`'s `UNIT_ORDERS`) to the table. Those rows are read only where no purchase,
+        /// research or ability row is legal, so this flag can add labels but never change one.
+        #[arg(long)]
+        army_orders: bool,
         /// Map difficulty the clone is trained against: English identifier or the map's label.
         #[arg(long, default_value = "easy")]
         difficulty: String,

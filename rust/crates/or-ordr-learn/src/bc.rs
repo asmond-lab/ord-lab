@@ -87,7 +87,7 @@ pub struct ReplayOrder {
 
 /// One replay's orders, in command order.
 ///
-/// Two channels ride here, and only the first is on by default:
+/// Three channels ride here, and only the first is on by default:
 ///
 /// * `orders` — the shop/research/item rawcodes the bucket has always read (10,111 on the committed
 ///   corpus), and the numeric unit orders under `--unit-orders`;
@@ -95,9 +95,13 @@ pub struct ReplayOrder {
 ///   empty unless the caller fills it. §12 of `rust/notes/REPLAY_BC_20261115.md` shows why they are
 ///   a separate channel: a press carries no rawcode order of its own, so nothing in `OrderMap` could
 ///   ever name one until [`ABILITY_ORDERS`] was written.
+/// * `army` — the player's own unit orders, already labelled by [`army_order_label`] (`smart:entry`,
+///   `holdposition`), empty unless the caller fills it. They are a third channel for the same reason
+///   the presses are a second one: the raw label (`smart`) names no action, and which action it names
+///   depends on a target point the bucket does not carry (§14).
 ///
-/// Keeping the second channel empty is what keeps every earlier BC number identical: the buckets
-/// fold `orders`, and only a caller that fills `abilities` adds a second set.
+/// Keeping the second and third channels empty is what keeps every earlier BC number identical: the
+/// buckets fold `orders`, and only a caller that fills `abilities` or `army` adds another set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReplayTimeline {
     /// Where the records came from (a file name, usually).
@@ -106,6 +110,10 @@ pub struct ReplayTimeline {
     /// Pressed abilities, in command order: the same shape as `orders`, with the ability id in
     /// `order`. Empty by default; see [`Self::with_abilities`].
     pub abilities: Vec<ReplayOrder>,
+    /// Unit orders, in command order: the same shape as `orders`, with the label
+    /// [`army_order_label`] derived from the order id and its target (`smart:entry`). Empty by
+    /// default; see [`Self::with_army_orders`].
+    pub army: Vec<ReplayOrder>,
 }
 
 impl ReplayTimeline {
@@ -114,6 +122,7 @@ impl ReplayTimeline {
             source: source.into(),
             orders: Vec::new(),
             abilities: Vec::new(),
+            army: Vec::new(),
         }
     }
 
@@ -123,6 +132,7 @@ impl ReplayTimeline {
             source: source.into(),
             orders,
             abilities: Vec::new(),
+            army: Vec::new(),
         }
     }
 
@@ -135,9 +145,23 @@ impl ReplayTimeline {
         self
     }
 
-    /// Both channels in command order, abilities after orders (the order they were extracted in).
+    /// Attach the player's own unit orders: `(time_ms, player_id, label)` rows, each label produced
+    /// by [`army_order_label`] from one numeric order record.
+    ///
+    /// Opt-in like [`Self::with_abilities`]: `--army-orders` is the caller that fills this in, and a
+    /// timeline that leaves it empty is the same event set every earlier number was measured on.
+    pub fn with_army_orders(mut self, army: Vec<ReplayOrder>) -> Self {
+        self.army = army;
+        self
+    }
+
+    /// Every channel in command order, abilities and then unit orders after the rawcodes (the order
+    /// they were extracted in).
     pub fn all_orders(&self) -> impl Iterator<Item = &ReplayOrder> {
-        self.orders.iter().chain(self.abilities.iter())
+        self.orders
+            .iter()
+            .chain(self.abilities.iter())
+            .chain(self.army.iter())
     }
 
     /// Highest command time, i.e. a lower bound on the file's game length.
@@ -185,6 +209,12 @@ impl ReplayTimeline {
                 .collect(),
             abilities: self
                 .abilities
+                .iter()
+                .filter(|order| keep(order, player))
+                .cloned()
+                .collect(),
+            army: self
+                .army
                 .iter()
                 .filter(|order| keep(order, player))
                 .cloned()
@@ -363,6 +393,14 @@ impl BucketAccumulator {
     }
 }
 
+/// Which of a timeline's three channels an order came from, so the report can count each one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OrderChannel {
+    Rawcode,
+    Ability,
+    Army,
+}
+
 /// The corpus, bucketed by estimated round.
 #[derive(Debug, Clone)]
 pub struct TimelineBuckets {
@@ -376,6 +414,9 @@ pub struct TimelineBuckets {
     /// Of those, the command-card presses (`ReplayTimeline::abilities`). Zero unless the caller
     /// filled that channel, so a default run reports the same `orders` it always did.
     pub ability_orders: usize,
+    /// Of those, the player's own unit orders (`ReplayTimeline::army`). Zero unless the caller filled
+    /// that channel.
+    pub army_orders: usize,
     /// Events per slot before the player filter, so a report can show whose log this is.
     pub players: BTreeMap<u8, usize>,
 }
@@ -392,13 +433,15 @@ impl TimelineBuckets {
         let mut players: BTreeMap<u8, usize> = BTreeMap::new();
         let mut orders = 0usize;
         let mut ability_orders = 0usize;
+        let mut army_orders = 0usize;
         for (replay, timeline) in timelines.iter().enumerate() {
             let channel = player.or_else(|| timeline.dominant_player());
-            for (order, is_ability) in timeline
+            for (order, source) in timeline
                 .orders
                 .iter()
-                .map(|order| (order, false))
-                .chain(timeline.abilities.iter().map(|order| (order, true)))
+                .map(|order| (order, OrderChannel::Rawcode))
+                .chain(timeline.abilities.iter().map(|order| (order, OrderChannel::Ability)))
+                .chain(timeline.army.iter().map(|order| (order, OrderChannel::Army)))
             {
                 *players.entry(order.player_id).or_insert(0) += 1;
                 if let Some(channel) = channel {
@@ -412,8 +455,10 @@ impl TimelineBuckets {
                     .add(&order.order, replay);
                 global.add(&order.order, replay);
                 orders += 1;
-                if is_ability {
-                    ability_orders += 1;
+                match source {
+                    OrderChannel::Rawcode => {}
+                    OrderChannel::Ability => ability_orders += 1,
+                    OrderChannel::Army => army_orders += 1,
                 }
             }
         }
@@ -427,6 +472,7 @@ impl TimelineBuckets {
             replays: timelines.len(),
             orders,
             ability_orders,
+            army_orders,
             players,
         }
     }
@@ -552,7 +598,7 @@ impl TimelineBuckets {
 /// 2.1%).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderMap {
-    entries: BTreeMap<String, String>,
+    entries: BTreeMap<String, (String, OrderTier)>,
 }
 
 /// The default table, taken from the shops `build_mask_with` gates and the handlers behind them.
@@ -627,18 +673,188 @@ pub const ABILITY_ORDERS: [(&str, &str); 7] = [
     ("A082", "kc_cast:A082"),
 ];
 
+// ---------------------------------------------------------------------------------------------
+// The player's own unit orders
+// ---------------------------------------------------------------------------------------------
+
+/// How close a numeric order's target has to be to one of the port's four army order points to be
+/// read as aimed at it, in map units.
+///
+/// The four points are the centres of the map's own lane rects (`Dc` 128 × 64 at `:81241`, `lc`,
+/// `Sc`, and the start location), so a click anywhere inside one is within ~72 units of its centre and
+/// 100 covers the rect with margin. The points are 575 units apart at their closest (start to `oc`),
+/// so no two of them can claim the same click.
+pub const ARMY_REGION_TOLERANCE: f64 = 100.0;
+
+/// The numeric order ids that name a **move** the port models, in the replay's own spelling
+/// (`OrderId2String`).
+///
+/// The committed corpus issues `smart` (26,404 records) and never the standard `move`/`AImove` ids
+/// (§11: `0xD0012` and `0xD0014`, 0 records each); they are listed because the mapping is the same one
+/// and a corpus recorded against another client can issue them.
+///
+/// `attack` (`0xD000F`, 3,683 records) is deliberately **not** here, and §14 has the number that
+/// decides it: 3,308 of those records name a unit object (attack-that-unit, which the port does not
+/// model), and the 1,141 that land within tolerance of `entry` are the creeps' own position at the
+/// lane's fight — a region label would claim "attack-move to entry" for a click on the creep standing
+/// there. `patrol` is 9 records and the map never issues it (`grep -c 'OrderId("patrol")'` = 0).
+pub const ARMY_MOVE_ORDERS: [&str; 3] = ["smart", "move", "AImove"];
+
+/// The numeric order ids that name a **stop**, in the replay's own spelling.
+///
+/// `stop` (`0xD0004`, 339 records) is the command card's stop; `holdposition` (`0xD0019`, 3,330) is
+/// the hold the map itself uses for a station (`fPt`'s `holdposition`, cited at
+/// `episode/state.rs:2133`) and the one `A0JE`'s handler issues. The port has one family for both —
+/// `stop:<uid>`, which clears `army_order` (`env/step.rs:530`) and is therefore the only player action
+/// in this group that a gate can see.
+pub const ARMY_STOP_ORDERS: [&str; 2] = ["stop", "holdposition"];
+
+/// The unit-order rows of the table: `label -> action token`, every one [`OrderTier::Movement`].
+///
+/// A row's **label** is what [`army_order_label`] builds from one replay record, which is why the
+/// movement rows read like the replay (`smart:entry`, `holdposition`) rather than like the port. Five
+/// of them need [`token_matches`]' `*` segment: `move:<uid>:<entry|exit|oc|start>` names the unit it
+/// walks, and no action token can hold the per-game net tag §12 gives as that unit's only identity.
+///
+/// What is deliberately absent, and why (§14):
+///
+/// * `attack:*` — `attack:<x>:<y>` is only offered under `EpisodeConfig::order_actions`, and the
+///   records do not survive the region test (see [`ARMY_MOVE_ORDERS`]).
+/// * `cast:*` — the army's order-only actives (`A0EQ` and the five other carriers `army_kit` prices)
+///   are also behind `order_actions`, and the corpus presses them **once** in 18,763 presses.
+/// * the ability-mirror ids (`waterelemental` 1,919, `summonphoenix` 1,178, `roar` 1,109, ...): those
+///   numeric records are the `order_id` slot of a press the ability channel already carries, and
+///   `summonphoenix` is the sharpest case — §12.4 counted 1,178 presses over eight buttons issuing it,
+///   the same 1,178 the numeric channel decoded, so a row here would count one click twice.
+pub const UNIT_ORDERS: [(&str, &str); 14] = [
+    ("stop", "stop:"),
+    ("holdposition", "stop:"),
+    ("smart:entry", "move:*:entry"),
+    ("smart:exit", "move:*:exit"),
+    ("smart:oc", "move:*:oc"),
+    ("smart:start", "move:*:start"),
+    ("move:entry", "move:*:entry"),
+    ("move:exit", "move:*:exit"),
+    ("move:oc", "move:*:oc"),
+    ("move:start", "move:*:start"),
+    ("AImove:entry", "move:*:entry"),
+    ("AImove:exit", "move:*:exit"),
+    ("AImove:oc", "move:*:oc"),
+    ("AImove:start", "move:*:start"),
+];
+
+/// The label one numeric order record becomes, or `None` when the port has no action for it.
+///
+/// `order` is `replay_probe::timeline::OrderEvent::order` (the order string the game reports),
+/// `target` its decoded position and `object` its object tag (`[u32::MAX; 2]` on a ground click).
+///
+/// A stop is labelled by its own name. A move keeps its name and gains the region its target landed
+/// in (`smart:entry`), because the port's token is per region (`move:<uid>:entry`) and the region is
+/// the only part of the target a fixed action vocabulary can hold. A click that names a unit is not a
+/// move: §11 measured 2,041 of the corpus' 26,404 `smart` records carrying a unit tag, and those are
+/// an interaction with that unit, not an order to walk to where it stands.
+pub fn army_order_label(
+    order: &str,
+    target: Option<[f32; 2]>,
+    object: Option<[u32; 2]>,
+) -> Option<String> {
+    if ARMY_STOP_ORDERS.contains(&order) {
+        return Some(order.to_owned());
+    }
+    if !ARMY_MOVE_ORDERS.contains(&order) {
+        return None;
+    }
+    if matches!(object, Some(tag) if tag != [u32::MAX; 2]) {
+        return None;
+    }
+    let region = army_region(target?, ARMY_REGION_TOLERANCE)?;
+    Some(format!("{order}:{region}"))
+}
+
+/// The name of the army order point `target` lands on, or `None` when it is not within `tolerance`
+/// of any of them.
+///
+/// The names and the points are read from the simulator's own tables (`env::MOVE_TARGETS` and
+/// `env::ARMY_ORDER_POINTS` are index-aligned), so a row here cannot drift from the mask that offers
+/// the tokens.
+pub fn army_region(target: [f32; 2], tolerance: f64) -> Option<&'static str> {
+    let mut best: Option<(&'static str, f64)> = None;
+    for (name, (x, y)) in or_ordr_core::env::MOVE_TARGETS
+        .iter()
+        .zip(or_ordr_core::env::ARMY_ORDER_POINTS)
+    {
+        let distance = ((f64::from(target[0]) - x).powi(2) + (f64::from(target[1]) - y).powi(2))
+            .sqrt();
+        if distance > tolerance {
+            continue;
+        }
+        if best.is_none_or(|(_, best)| distance < best) {
+            best = Some((name, distance));
+        }
+    }
+    best.map(|(name, _)| name)
+}
+
+/// What a table row is allowed to label.
+///
+/// The corpus issues two very different kinds of order, and a round ranks them by count: a `smart`
+/// click is 26,404 of its 40,019 numeric records, so a table that ranked movement and purchases
+/// together would let right-clicks outrank every shop row the map sells. The tier separates them
+/// without throwing the movement orders away:
+///
+/// * [`OrderTier::Primary`] — a purchase, a research, an ability cast: an order that spends
+///   something. Read first, exactly as before.
+/// * [`OrderTier::Movement`] — a unit order (`move:<uid>:<region>`, `stop:<uid>`). Read only where no
+///   primary row is legal.
+///
+/// The consequence is the property the measurement rests on: **a movement row can only add a label,`
+/// never replace one**, so every decision the earlier table labelled keeps its label and the gain is
+/// counted straight off `BcEpochReport::labelled`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub enum OrderTier {
+    #[default]
+    Primary,
+    Movement,
+}
+
 /// True when a table value names a legal action token.
 ///
-/// An exact token matches itself. A value that ends with `:` is a **family**: it names every token
-/// that starts with it (`recycle:` covers `recycle:12`, `sell:special:` covers `sell:special:7`). No
-/// legal token ends with `:` on its own (`Action::from_token` refuses `recycle:` as a missing
-/// argument), so a family value can never be mistaken for a button.
+/// Three forms, and only the first is a button:
+///
+/// * an exact token matches itself (`buy_h06f`, `search`, `move:*:entry` is **not** one of these);
+/// * a value that ends with `:` is a **family**: it names every token that starts with it
+///   (`recycle:` covers `recycle:12`, `sell:special:` covers `sell:special:7`);
+/// * a value with a `*` segment matches any one argument in that position (`move:*:entry` covers
+///   `move:12:entry`).
+///
+/// The family and the wildcard are two spellings of the same problem — a replay cannot supply an
+/// argument the token needs. A sale needs the uid of the unit it consumes, which the press does not
+/// carry (§12.2: a net tag is a handle, not a type), and a move needs the uid of the unit that was
+/// ordered (§14: the selection stream names it, but as a per-game handle no action token can hold).
+/// No legal token ends with `:` on its own (`Action::from_token` refuses `recycle:` as a missing
+/// argument) and none carries a `*`, so neither form can be mistaken for a button.
 pub fn token_matches(mapped: &str, action: &str) -> bool {
     match mapped.strip_suffix(':') {
         Some(prefix) => {
             action
                 .strip_prefix(prefix)
                 .is_some_and(|rest| rest.starts_with(':') && rest.len() > 1)
+        }
+        None if mapped.contains('*') => {
+            let mut want = mapped.split(':');
+            let mut got = action.split(':');
+            loop {
+                match (want.next(), got.next()) {
+                    (Some(want), Some(got)) => {
+                        if want != "*" && want != got {
+                            return false;
+                        }
+                    }
+                    (None, None) => return true,
+                    // Different argument counts: `move:*:entry` is not `move:12`.
+                    _ => return false,
+                }
+            }
         }
         None => mapped == action,
     }
@@ -656,7 +872,9 @@ impl OrderMap {
         Self {
             entries: SIMULATOR_ORDERS
                 .iter()
-                .map(|(order, action)| ((*order).to_owned(), (*action).to_owned()))
+                .map(|(order, action)| {
+                    ((*order).to_owned(), ((*action).to_owned(), OrderTier::Primary))
+                })
                 .collect(),
         }
     }
@@ -667,6 +885,25 @@ impl OrderMap {
         let mut map = Self::simulator();
         for (ability, action) in ABILITY_ORDERS {
             map.insert(ability, action);
+        }
+        map
+    }
+
+    /// The built-in table plus [`UNIT_ORDERS`]: the opt-in table for a run that feeds the player's
+    /// own unit orders (`--army-orders`).
+    pub fn simulator_with_unit_orders() -> Self {
+        let mut map = Self::simulator();
+        for (label, action) in UNIT_ORDERS {
+            map.insert_movement(label, action);
+        }
+        map
+    }
+
+    /// Both opt-in tables: what a run with `--ability-orders --army-orders` reads.
+    pub fn simulator_with_all_orders() -> Self {
+        let mut map = Self::simulator_with_abilities();
+        for (label, action) in UNIT_ORDERS {
+            map.insert_movement(label, action);
         }
         map
     }
@@ -691,8 +928,16 @@ impl OrderMap {
         map
     }
 
+    /// One primary row: the order is read with every other decisive order.
     pub fn insert(&mut self, order: impl Into<String>, action: impl Into<String>) {
-        self.entries.insert(order.into(), action.into());
+        self.entries
+            .insert(order.into(), (action.into(), OrderTier::Primary));
+    }
+
+    /// One movement row: read only where no primary row is legal ([`OrderTier`]).
+    pub fn insert_movement(&mut self, order: impl Into<String>, action: impl Into<String>) {
+        self.entries
+            .insert(order.into(), (action.into(), OrderTier::Movement));
     }
 
     pub fn len(&self) -> usize {
@@ -703,13 +948,18 @@ impl OrderMap {
         self.entries.is_empty()
     }
 
+    /// The tier of a table row, or `None` when the table does not name the order.
+    pub fn tier(&self, order: &str) -> Option<OrderTier> {
+        self.entries.get(order).map(|(_, tier)| *tier)
+    }
+
     /// True when some replay order could name this action token: an explicit entry produces it, or
     /// it has the `research:<id>` shape [`Self::lookup`] builds for any research rawcode.
     pub fn action_is_reachable(&self, action: &str) -> bool {
         if self
             .entries
             .values()
-            .any(|mapped| token_matches(mapped, action))
+            .any(|(mapped, _tier)| token_matches(mapped, action))
         {
             return true;
         }
@@ -735,10 +985,10 @@ impl OrderMap {
     /// is spelled: the map's ids are `R000`, `R00H`, `R004` and so on). A hero-ability order such as
     /// `Rhfc` is not a research id, so the second byte has to be a digit.
     pub fn lookup(&self, order: &str) -> Option<String> {
-        if let Some(action) = self.entries.get(order) {
+        if let Some((action, _tier)) = self.entries.get(order) {
             return Some(action.clone());
         }
-        if let Some((_, action)) = self
+        if let Some((_, (action, _tier))) = self
             .entries
             .iter()
             .find(|(candidate, _)| candidate.eq_ignore_ascii_case(order))
@@ -1012,6 +1262,10 @@ pub struct BcEpochReport {
     pub param_l2: f64,
     /// Why the unlabelled decisions were unlabelled, by stage.
     pub label_drops: LabelDropReport,
+    /// Labels per corpus row, most issued row first when printed: which order named each labelled
+    /// decision. A widened table is judged from this — a purchase label and a movement label cost the
+    /// same decision, so the count alone cannot say what the clone learned.
+    pub label_orders: BTreeMap<String, usize>,
 }
 
 /// A whole BC run.
@@ -1021,6 +1275,8 @@ pub struct BcReport {
     pub orders: usize,
     /// Of `orders`, the command-card presses. `0` on a run that did not feed them.
     pub ability_orders: usize,
+    /// Of `orders`, the player's own unit orders. `0` on a run that did not feed them.
+    pub army_orders: usize,
     pub rounds: usize,
     pub mapped_orders: BTreeMap<String, usize>,
     pub unmapped_orders: BTreeMap<String, usize>,
@@ -1079,6 +1335,8 @@ struct EpisodeRoll {
     nll_total: f64,
     probability_total: f64,
     hits: usize,
+    /// Labels per corpus row: which order produced each labelled decision.
+    label_orders: BTreeMap<String, usize>,
     drops: LabelDropReport,
 }
 
@@ -1192,11 +1450,13 @@ fn roll_episode<S: Sim>(
             );
         }
 
-        if let Some(index) = label {
+        if let Some(label) = &label {
+            let index = label.index;
             let probability = probabilities[index].max(1e-12);
             roll.nll_total += -probability.ln();
             roll.probability_total += probability;
             roll.labelled_count += 1;
+            *roll.label_orders.entry(label.order.clone()).or_insert(0) += 1;
             if argmax(&scores) == index {
                 roll.hits += 1;
             }
@@ -1236,7 +1496,8 @@ fn roll_episode<S: Sim>(
         };
         previous_key = Some(key);
         let forced = repeat >= 2;
-        let chosen = legal[choose_action(label, forced, &scores, &legal)].clone();
+        let chosen = legal[choose_action(label.as_ref().map(|label| label.index), forced, &scores, &legal)]
+            .clone();
         if forced {
             repeat = 0;
         }
@@ -1329,6 +1590,7 @@ where
         let mut nll_total = 0.0f64;
         let mut probability_total = 0.0f64;
         let mut hits = 0usize;
+        let mut label_orders: BTreeMap<String, usize> = BTreeMap::new();
         let mut drops = LabelDropReport::default();
 
         for seed in &config.seeds {
@@ -1344,6 +1606,9 @@ where
             nll_total += roll.nll_total;
             probability_total += roll.probability_total;
             hits += roll.hits;
+            for (order, count) in &roll.label_orders {
+                *label_orders.entry(order.clone()).or_insert(0) += count;
+            }
             drops.absorb(&roll.drops);
         }
 
@@ -1376,6 +1641,7 @@ where
                 hits as f64 / labelled as f64
             },
             param_l2,
+            label_orders,
             label_drops: drops,
         });
     }
@@ -1384,6 +1650,7 @@ where
         replays: dataset.replays,
         orders: dataset.orders,
         ability_orders: dataset.ability_orders,
+        army_orders: dataset.army_orders,
         rounds: dataset.buckets.len(),
         mapped_orders: dataset.mapped_orders(&config.order_map),
         unmapped_orders: dataset.unmapped_orders(&config.order_map),
@@ -1391,33 +1658,63 @@ where
     })
 }
 
+/// The order a decision is labelled by: the legal action it names, and the corpus row that named it.
+///
+/// The row is carried out of [`label_index`] so the epoch report can say *which* replay order every
+/// label came from (`label_orders`) — without it a run cannot tell a purchase label from a movement
+/// one, which is the whole question a widened table is asked (§14).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Label {
+    /// Index into the decision's legal list.
+    pub index: usize,
+    /// The bucket row (a rawcode, an ability id, or a unit-order label) that produced it.
+    pub order: String,
+}
+
 /// The legal action the bucket prefers: the highest-ranked order whose action is legal right now.
 ///
 /// `ranking` decides what "highest" means (see [`BucketRanking`]); the choice only reorders the
 /// rawcodes the round actually issued, so a mode can change *which* legal purchase is imitated but
 /// never invents an order the corpus did not issue.
+///
+/// Two tiers, read in order ([`OrderTier`]): every [`OrderTier::Primary`] row is tried first and the
+/// [`OrderTier::Movement`] rows only where none of them is legal. The first pass is what the table did
+/// before movement rows existed, so a table without them labels exactly what it labelled before, and
+/// a table with them can only add.
 fn label_index(
     bucket: &RoundBucket,
     map: &OrderMap,
     legal: &[ActionId],
     ranking: BucketRanking,
-) -> Option<usize> {
-    let first = |order: &str| {
-        legal
-            .iter()
-            .position(|action| map.order_matches(order, action.as_str()))
-    };
-    match ranking {
+) -> Option<Label> {
+    let ranked: Vec<&str> = match ranking {
         BucketRanking::Count => bucket
             .ranked
             .iter()
-            .find_map(|(order, _count)| first(order)),
+            .map(|(order, _count)| order.as_str())
+            .collect(),
         BucketRanking::Replay => bucket
             .breadth
             .iter()
-            .find_map(|(order, _count)| first(order)),
-        BucketRanking::Sequence => bucket.sequence.iter().find_map(|order| first(order)),
-    }
+            .map(|(order, _count)| order.as_str())
+            .collect(),
+        BucketRanking::Sequence => bucket.sequence.iter().map(String::as_str).collect(),
+    };
+    let pick = |tier: OrderTier| -> Option<Label> {
+        ranked
+            .iter()
+            .filter(|order| map.tier(order).unwrap_or(OrderTier::Primary) == tier)
+            .find_map(|order| {
+                legal
+                    .iter()
+                    .position(|action| map.order_matches(order, action.as_str()))
+                    .map(|index| Label {
+                        index,
+                        order: (*order).to_owned(),
+                    })
+            })
+    };
+    pick(OrderTier::Primary).or_else(|| pick(OrderTier::Movement))
 }
 
 fn argmax(scores: &[f64]) -> usize {
@@ -1519,6 +1816,17 @@ impl ObservationKey {
 mod tests {
     use super::*;
     use crate::sim::{StepInfo, StepResult};
+
+    /// The legal index [`label_index`] picked, for the tests that are about *which token* is
+    /// labelled rather than which corpus row named it.
+    fn picked(
+        bucket: &RoundBucket,
+        map: &OrderMap,
+        legal: &[ActionId],
+        ranking: BucketRanking,
+    ) -> Option<usize> {
+        label_index(bucket, map, legal, ranking).map(|label| label.index)
+    }
 
     /// A simulator with a fixed observation and a fixed legal list, used to prove the update.
     struct ScriptSim {
@@ -1854,13 +2162,13 @@ mod tests {
             ActionId::from("sell:special:12"),
         ];
         assert_eq!(
-            label_index(&bucket, &map, &legal, BucketRanking::Count),
+            picked(&bucket, &map, &legal, BucketRanking::Count),
             Some(2),
             "A0BA ranks first and its family is legal"
         );
         let only_recycle = vec![ActionId::from("advance"), ActionId::from("recycle:3")];
         assert_eq!(
-            label_index(&bucket, &map, &only_recycle, BucketRanking::Count),
+            picked(&bucket, &map, &only_recycle, BucketRanking::Count),
             Some(1)
         );
     }
@@ -1930,12 +2238,12 @@ mod tests {
         ];
         // `h06F` is not legal right now, `H0AZ` is, `A0IW` has no action.
         assert_eq!(
-            label_index(&bucket, &map, &legal, BucketRanking::Count),
+            picked(&bucket, &map, &legal, BucketRanking::Count),
             Some(1)
         );
         let nothing_legal = vec![ActionId::from("noop"), ActionId::from("advance")];
         assert_eq!(
-            label_index(&bucket, &map, &nothing_legal, BucketRanking::Count),
+            picked(&bucket, &map, &nothing_legal, BucketRanking::Count),
             None
         );
     }
@@ -1983,15 +2291,15 @@ mod tests {
         let map = OrderMap::simulator();
         let legal = vec![ActionId::from("buy_h06f"), ActionId::from("research:R00F")];
         assert_eq!(
-            label_index(bucket, &map, &legal, BucketRanking::Count),
+            picked(bucket, &map, &legal, BucketRanking::Count),
             Some(0)
         );
         assert_eq!(
-            label_index(bucket, &map, &legal, BucketRanking::Replay),
+            picked(bucket, &map, &legal, BucketRanking::Replay),
             Some(1)
         );
         assert_eq!(
-            label_index(bucket, &map, &legal, BucketRanking::Sequence),
+            picked(bucket, &map, &legal, BucketRanking::Sequence),
             Some(0)
         );
         // The mode only reorders what the round issued, so every mode agrees once only one order
@@ -2002,8 +2310,223 @@ mod tests {
             BucketRanking::Replay,
             BucketRanking::Sequence,
         ] {
-            assert_eq!(label_index(bucket, &map, &only_research, ranking), Some(0));
+            assert_eq!(picked(bucket, &map, &only_research, ranking), Some(0));
         }
+    }
+
+    // ---- the unit-order channel ----------------------------------------------------------------
+
+    #[test]
+    fn the_unit_order_rows_are_movement_rows_and_the_default_table_has_none() {
+        let plain = OrderMap::simulator();
+        for (label, _action) in UNIT_ORDERS {
+            assert_eq!(
+                plain.lookup(label),
+                None,
+                "{label} must stay out of the default table"
+            );
+            assert_eq!(plain.tier(label), None);
+        }
+        let with = OrderMap::simulator_with_unit_orders();
+        assert_eq!(with.len(), SIMULATOR_ORDERS.len() + UNIT_ORDERS.len());
+        for (label, action) in UNIT_ORDERS {
+            assert_eq!(with.lookup(label).as_deref(), Some(action));
+            assert_eq!(
+                with.tier(label),
+                Some(OrderTier::Movement),
+                "{label} must never outrank a purchase"
+            );
+        }
+        // The two opt-in tables compose, and neither leaves a third behind.
+        let all = OrderMap::simulator_with_all_orders();
+        assert_eq!(
+            all.len(),
+            SIMULATOR_ORDERS.len() + ABILITY_ORDERS.len() + UNIT_ORDERS.len()
+        );
+        assert_eq!(all.tier("A05D"), Some(OrderTier::Primary));
+        assert_eq!(all.tier("h06F"), Some(OrderTier::Primary));
+        assert_eq!(all.tier("holdposition"), Some(OrderTier::Movement));
+    }
+
+    #[test]
+    fn every_unit_order_row_names_a_token_the_simulator_dispatches() {
+        // The `*` segment stands for the uid no replay can supply (§14), and the family form needs
+        // one appended; the probe fills whichever the row uses.
+        for (label, action) in UNIT_ORDERS {
+            let probe = if action.ends_with(':') {
+                format!("{action}1")
+            } else {
+                action.replacen('*', "1", 1)
+            };
+            assert!(
+                crate::action_supported(&probe),
+                "{label} -> {action} is not a token the simulator knows"
+            );
+        }
+    }
+
+    #[test]
+    fn a_move_label_needs_a_ground_click_on_one_of_the_four_points() {
+        let ground = Some([u32::MAX; 2]);
+        // The four `ARMY_ORDER_POINTS`, read from the simulator, so the test cannot drift from it.
+        let points = or_ordr_core::env::ARMY_ORDER_POINTS;
+        for (index, name) in or_ordr_core::env::MOVE_TARGETS.iter().enumerate() {
+            let target = [points[index].0 as f32, points[index].1 as f32];
+            assert_eq!(
+                army_order_label("smart", Some(target), ground).as_deref(),
+                Some(format!("smart:{name}").as_str())
+            );
+        }
+        // A click on a unit is an interaction, not a move (§11: 2,041 of `smart`'s 26,404).
+        assert_eq!(
+            army_order_label("smart", Some([points[0].0 as f32, points[0].1 as f32]), Some([7, 9])),
+            None
+        );
+        // A free coordinate is not one of the port's four points, and the tolerance is bounded.
+        assert_eq!(army_order_label("smart", Some([0.0, 0.0]), ground), None);
+        assert_eq!(
+            army_order_label("smart", Some([points[0].0 as f32 + 99.0, points[0].1 as f32]), ground)
+                .as_deref(),
+            Some("smart:entry")
+        );
+        assert_eq!(
+            army_order_label(
+                "smart",
+                Some([points[0].0 as f32 + 200.0, points[0].1 as f32]),
+                ground
+            ),
+            None
+        );
+        // An order the port has no family for is not labelled at all — not lumped onto a move.
+        assert_eq!(
+            army_order_label("attack", Some([points[0].0 as f32, points[0].1 as f32]), ground),
+            None,
+            "an attack click lands at the fight, not at a destination (§14)"
+        );
+        assert_eq!(army_order_label("waterelemental", None, None), None);
+        assert_eq!(army_order_label("smart", None, ground), None);
+    }
+
+    #[test]
+    fn a_stop_is_labelled_by_its_own_name_and_needs_no_target() {
+        assert_eq!(
+            army_order_label("holdposition", None, None).as_deref(),
+            Some("holdposition")
+        );
+        assert_eq!(army_order_label("stop", None, None).as_deref(), Some("stop"));
+        for (label, _action) in UNIT_ORDERS {
+            if label.starts_with("stop") || label == "holdposition" {
+                continue;
+            }
+            assert!(
+                label.contains(':'),
+                "{label} is a region label and has to name its region"
+            );
+        }
+    }
+
+    #[test]
+    fn the_wildcard_row_names_one_argument_and_nothing_else() {
+        assert!(token_matches("move:*:entry", "move:7:entry"));
+        assert!(!token_matches("move:*:entry", "move:7:exit"));
+        assert!(
+            !token_matches("move:*:entry", "move:7"),
+            "a different argument count is a different token"
+        );
+        assert!(!token_matches("move:*:entry", "stop:7"));
+        assert!(
+            !token_matches("move:*:entry", "move:7:entry:extra"),
+            "the wildcard is one segment, not a prefix"
+        );
+        let map = OrderMap::simulator_with_unit_orders();
+        assert!(map.order_matches("smart:oc", "move:12:oc"));
+        assert!(!map.order_matches("smart:oc", "move:12:start"));
+        assert!(map.order_matches("holdposition", "stop:12"));
+        assert!(map.action_is_reachable("move:3:exit"));
+        assert!(map.action_is_reachable("stop:3"));
+    }
+
+    #[test]
+    fn a_movement_row_only_fills_where_no_primary_row_is_legal() {
+        // `smart` outranks nothing: the round issued 12 `smart:entry` clicks and one `h06F`, and the
+        // purchase is labelled while it is legal, the move only once it is not.
+        let bucket = RoundBucket {
+            round: 1,
+            total: 13,
+            ranked: vec![("smart:entry".to_owned(), 12), ("h06F".to_owned(), 1)],
+            breadth: vec![("smart:entry".to_owned(), 12), ("h06F".to_owned(), 1)],
+            sequence: vec!["smart:entry".to_owned(), "h06F".to_owned()],
+        };
+        let map = OrderMap::simulator_with_unit_orders();
+        let both = vec![
+            ActionId::from("advance"),
+            ActionId::from("move:5:entry"),
+            ActionId::from("buy_h06f"),
+        ];
+        let label = label_index(&bucket, &map, &both, BucketRanking::Count).expect("a label");
+        assert_eq!(label.order, "h06F");
+        assert_eq!(both[label.index].as_str(), "buy_h06f");
+        let move_only = vec![ActionId::from("advance"), ActionId::from("move:5:entry")];
+        let label = label_index(&bucket, &map, &move_only, BucketRanking::Count).expect("a label");
+        assert_eq!(label.order, "smart:entry");
+        assert_eq!(move_only[label.index].as_str(), "move:5:entry");
+        // Without the movement rows the same state is unlabelled, which is exactly what the tier
+        // promises: the rows can only add.
+        assert_eq!(
+            picked(&bucket, &OrderMap::simulator(), &move_only, BucketRanking::Count),
+            None
+        );
+    }
+
+    #[test]
+    fn the_army_channel_is_empty_until_the_caller_fills_it() {
+        let plain = corpus(&[(0, 0, "h06F")]);
+        assert_eq!(TimelineBuckets::from_timelines(&plain, None).army_orders, 0);
+
+        let with_army = vec![plain[0].clone().with_army_orders(vec![ReplayOrder {
+            time_ms: 40_000,
+            player_id: 0,
+            order: "holdposition".to_owned(),
+        }])];
+        let buckets = TimelineBuckets::from_timelines(&with_army, None);
+        assert_eq!(buckets.orders, 2);
+        assert_eq!(buckets.army_orders, 1);
+        assert_eq!(buckets.ability_orders, 0);
+        assert_eq!(buckets.buckets[&2].ranked, vec![("holdposition".to_owned(), 1)]);
+        assert!(buckets
+            .mapped_orders(&OrderMap::simulator_with_unit_orders())
+            .contains_key("holdposition"));
+        // The channel counts as an order for the slot census and the slot filter, like the others.
+        let other = vec![plain[0].clone().with_army_orders(vec![ReplayOrder {
+            time_ms: 50_000,
+            player_id: 1,
+            order: "stop".to_owned(),
+        }])];
+        let filtered = TimelineBuckets::from_timelines(&other, Some(0));
+        assert_eq!(filtered.army_orders, 0, "slot 1 is not the clearer here");
+    }
+
+    #[test]
+    fn the_epoch_report_says_which_order_named_each_label() {
+        // One labelled decision from `h06F`, then a state with no legal purchase at all: the only
+        // label left is the movement row's.
+        let timelines = corpus(&[(0, 0, "h06F")]);
+        let config = BcConfig {
+            order_map: OrderMap::simulator_with_unit_orders(),
+            seeds: vec![2000],
+            epochs: 1,
+            ..toy_config()
+        };
+        let mut policy = LinearSoftmaxPolicy::new();
+        let sim = |_seed: u64| ScriptSim::with_legal(1.0, &["noop", "buy_h06f", "advance"]);
+        let report = train_bc(&mut policy, &timelines, &config, sim).expect("a run");
+        assert_eq!(
+            report.epochs[0].label_orders.get("h06F").copied(),
+            Some(report.epochs[0].labelled),
+            "every label this state has comes from the one purchase row"
+        );
+        assert!(report.epochs[0].labelled > 0);
+        assert_eq!(report.army_orders, 0, "the corpus carries no unit order here");
     }
 
     #[test]
