@@ -10,6 +10,18 @@ name: Train (self-hosted)
 # clone (`train-bc`, `.w3g` order timelines) and the neural lane (`train-mlp`: a burn MLP with a
 # value head and PPO, rollouts on the CPU threads and gradient updates on the RTX 3080 Ti through
 # WGPU). Each lane keeps its own checkpoint format, so a checkpoint from one never loads in another.
+# They are not sealed off from each other either: `train-bc --dump-mlp-dataset` writes the clone's
+# own play-through in `train-mlp --bc-dataset` form, so the replay clone can warm-start the neural
+# lane (`command: train-bc` with `bc_dump_mlp_dataset`, then `command: train-mlp` with
+# `mlp_bc_dataset` pointing at that file and the same `mode`).
+#
+# `command: train-bc-then-mlp` is that pair as one lane and one job: the clone is trained, its
+# play-through is written to `train-bc-<difficulty>-dataset.jsonl`, and `train-mlp` warm-starts on
+# that file before its PPO updates, then `eval-mlp` scores the result. It has to be one job —
+# `actions/checkout` starts every job on a clean workspace, so a dataset written by one run is not
+# there for the next one, and `--bc-dataset` only accepts a path inside the checkout. The warm start
+# is what the first GPU pre-flights were missing: a fresh MLP puts almost all of its mass on one
+# token (`noop`/`advance`), and the clone's play-through is the demonstration that moves it off.
 #
 # This file lives in `docs/ci/` rather than `.github/workflows/` because the GitHub App that
 # commits here does not hold the `workflows` permission (see `docs/ci/README.md`). Copy it into
@@ -25,10 +37,10 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: "train (pure RL from the zero policy), train-bc (behaviour-clone the clear replays) or train-mlp (PPO on the neural lane, GPU updates)"
+        description: "train (pure RL from the zero policy), train-bc (behaviour-clone the clear replays), train-mlp (PPO on the neural lane, GPU updates) or train-bc-then-mlp (clone, then warm-start the neural lane on that clone, then score it — all in one job)"
         type: choice
         default: train
-        options: [train, train-bc, train-mlp]
+        options: [train, train-bc, train-mlp, train-bc-then-mlp]
       difficulty:
         description: "Map difficulty"
         type: choice
@@ -44,7 +56,7 @@ on:
         type: string
         default: "../replays/nightmare_isekai_clears"
       mode:
-        description: "train-bc only: the episode mode the corpus was recorded in"
+        description: "the episode mode: train-bc records the corpus in it, train-mlp replays a --bc-dataset in it and trains in it, eval-mlp measures in it (keep it equal to the one the checkpoint learned)"
         type: choice
         default: isekai
         options: [off, isekai]
@@ -78,9 +90,13 @@ on:
         type: number
         default: 1200
       mlp_bc_dataset:
-        description: "train-mlp only: optional warm start, a JSON-lines action log written by an earlier train-mlp --dump-actions, as a path inside the checkout"
+        description: "train-mlp only: optional warm start, a JSON-lines action log written by an earlier train-mlp --dump-actions or by train-bc --dump-mlp-dataset, as a path inside the checkout; it must have been recorded in the same mode. train-bc-then-mlp ignores this input: its warm start is the dataset its own first half writes"
         type: string
         default: ""
+      bc_dump_mlp_dataset:
+        description: "train-bc only: also write the clone's own play-through of the train seeds as train-bc-<difficulty>-dataset.jsonl, i.e. the --bc-dataset of the next train-mlp run (one JSON line per seed, with a labels mask so filler decisions do not train). train-bc-then-mlp always writes it"
+        type: boolean
+        default: false
       mlp_dump_actions:
         description: "train-mlp only: also write the trained policy's own argmax play-through as the next run's --bc-dataset"
         type: boolean
@@ -146,7 +162,7 @@ defaults:
 
 jobs:
   train:
-    name: ${{ format('cargo test + {0} ({1}, {2})', inputs.command, inputs.difficulty, inputs.command == 'train-mlp' && format('device {0}', inputs.device) || format('algorithm {0}', inputs.algorithm)) }}
+    name: ${{ format('cargo test + {0} ({1}, {2})', inputs.command, inputs.difficulty, (inputs.command == 'train-mlp' || inputs.command == 'train-bc-then-mlp') && format('device {0}', inputs.device) || format('algorithm {0}', inputs.algorithm)) }}
     # The default labels a fresh Windows runner receives. If the runner was registered with a
     # custom label set, add or replace the labels here to match it.
     runs-on: [self-hosted, Windows, X64]
@@ -194,23 +210,46 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ('${{ inputs.command }}' -eq 'train-bc') {
+          $command = '${{ inputs.command }}'
+          # `train-bc-then-mlp` is the other two lanes one after another inside this job: the clone
+          # plays the train seeds out to `train-bc-<difficulty>-dataset.jsonl`, and the neural lane
+          # warm-starts on that file. Both halves read the same `difficulty`, `mode`, `seed_start`
+          # and `episodes`, so the dataset was recorded in the mode it is replayed in and covers the
+          # seeds and the band the PPO run then trains on (`train-mlp` refuses a dataset whose mode
+          # disagrees, and counts any episode whose tokens stopped being legal).
+          $bcLane = $command -eq 'train-bc' -or $command -eq 'train-bc-then-mlp'
+          $mlpLane = $command -eq 'train-mlp' -or $command -eq 'train-bc-then-mlp'
+          $bcDataset = "train-bc-${{ inputs.difficulty }}-dataset.jsonl"
+          if ($bcLane) {
             # Behaviour-clone from the committed clear-replay corpus. The corpus path is relative to
             # the `rust/` working directory; the checkout carries `replays/`, so no extra setup step
             # is needed. The checkpoint is a normal policy JSON, so `eval --policy` scores it.
-            $out = "train-bc-${{ inputs.difficulty }}.json"
             $bcArgs = @(
               '--replays', "${{ inputs.replays }}",
               '--difficulty', "${{ inputs.difficulty }}",
               '--mode', "${{ inputs.mode }}",
               '--epochs', "${{ inputs.bc_epochs }}",
-              '--out', "$out",
+              '--out', "train-bc-${{ inputs.difficulty }}.json",
               '--report', "train-bc-${{ inputs.difficulty }}-report.json"
             )
+            # The bridge to the neural lane: the clone plays the train seeds out and writes the
+            # sequences in train-mlp's --bc-dataset format. The one-shot lane always writes it, over
+            # the band and the seed count the neural half reads, so the warm start covers the same
+            # train seeds the PPO run cycles rather than a different sample of them.
+            if ($command -eq 'train-bc-then-mlp') {
+              $bcArgs += @(
+                '--seed-start', "${{ inputs.seed_start }}",
+                '--episodes', "${{ inputs.episodes }}",
+                '--dump-mlp-dataset', $bcDataset
+              )
+            } elseif ('${{ inputs.bc_dump_mlp_dataset }}' -eq 'true') {
+              $bcArgs += @('--dump-mlp-dataset', $bcDataset)
+            }
             if ('${{ inputs.allow_open_gates }}' -eq 'true') { $bcArgs += '--allow-open-gates' }
             cargo run --release --locked -p or-ordr-cli -- train-bc @bcArgs 2>&1 | Tee-Object -FilePath "train-bc-${{ inputs.difficulty }}.log"
             if ($LASTEXITCODE -ne 0) { throw "train-bc exited with $LASTEXITCODE" }
-          } elseif ('${{ inputs.command }}' -eq 'train-mlp') {
+          }
+          if ($mlpLane) {
             # The neural lane: a 1043 -> 128 -> 64 -> 1 MLP with a value head, PPO on the map's
             # win/loss only. The rollouts fan out over CPU threads; the gradient updates run on
             # `--device`, where `auto` resolves to the RTX 3080 Ti through WGPU and `gpu` refuses
@@ -222,6 +261,7 @@ jobs:
             # families.
             $mlpArgs = @(
               '--difficulty', "${{ inputs.difficulty }}",
+              '--mode', "${{ inputs.mode }}",
               '--seed-start', "${{ inputs.seed_start }}",
               '--episodes', "${{ inputs.episodes }}",
               '--updates', "${{ inputs.mlp_updates }}",
@@ -232,13 +272,26 @@ jobs:
               '--device', "${{ inputs.device }}",
               '--out', "$env:MLP_CHECKPOINT"
             )
+            if ($command -eq 'train-bc-then-mlp') {
+              # The warm start of this lane is the file the clone just wrote. The `mlp_bc_dataset`
+              # input is not ignored quietly: it would otherwise look like it was in force.
+              if ("${{ inputs.mlp_bc_dataset }}" -ne '') {
+                Write-Warning "train-bc-then-mlp warm-starts on $bcDataset; the mlp_bc_dataset input is ignored"
+              }
+              if (-not (Test-Path -LiteralPath $bcDataset)) {
+                throw "the clone wrote no $bcDataset, so the neural lane has nothing to warm-start from; the train-bc half's log says why"
+              }
+              $mlpArgs += @('--bc-dataset', $bcDataset)
+            } elseif ("${{ inputs.mlp_bc_dataset }}" -ne '') {
+              $mlpArgs += @('--bc-dataset', "${{ inputs.mlp_bc_dataset }}")
+            }
             if ("${{ inputs.prior_log }}" -ne '') { $mlpArgs += @('--prior-log', "${{ inputs.prior_log }}") }
-            if ("${{ inputs.mlp_bc_dataset }}" -ne '') { $mlpArgs += @('--bc-dataset', "${{ inputs.mlp_bc_dataset }}") }
             if ('${{ inputs.mlp_dump_actions }}' -eq 'true') { $mlpArgs += @('--dump-actions', "train-mlp-${{ inputs.difficulty }}-actions.jsonl") }
             if ('${{ inputs.allow_open_gates }}' -eq 'true') { $mlpArgs += '--allow-open-gates' }
             cargo run --release --locked -p or-ordr-cli -- train-mlp @mlpArgs 2>&1 | Tee-Object -FilePath "$env:MLP_LOG"
             if ($LASTEXITCODE -ne 0) { throw "train-mlp exited with $LASTEXITCODE" }
-          } else {
+          }
+          if (-not $bcLane -and -not $mlpLane) {
             $trainArgs = @(
               '--difficulty', "${{ inputs.difficulty }}",
               '--algorithm', "${{ inputs.algorithm }}",
@@ -263,27 +316,15 @@ jobs:
       # eval log, so the same `prior_log` input is passed here.
       #
       # Both learners are scored on that band: `eval` for a linear checkpoint, `eval-mlp` for a
-      # neural one. `eval-mlp` takes no `prior_log`; the ordering gate belongs to training, and it
-      # only ever reads a linear log (`kind: "summary"`), never an `mlp-*` one.
+      # neural one — which is both neural commands, `train-mlp` and the second half of
+      # `train-bc-then-mlp`. `eval-mlp` takes no `prior_log`; the ordering gate belongs to training,
+      # and it only ever reads a linear log (`kind: "summary"`), never an `mlp-*` one.
       - name: Evaluate
-        if: ${{ inputs.evaluate && (inputs.command == 'train' || inputs.command == 'train-mlp') }}
+        if: ${{ inputs.evaluate && (inputs.command == 'train' || inputs.command == 'train-mlp' || inputs.command == 'train-bc-then-mlp') }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ('${{ inputs.command }}' -eq 'train-mlp') {
-            $mlpEvalArgs = @(
-              '--difficulty', "${{ inputs.difficulty }}",
-              '--policy', "$env:MLP_CHECKPOINT",
-              '--seed-start', "${{ inputs.eval_seed_start }}",
-              '--selection', 'argmax',
-              '--max-steps', "${{ inputs.mlp_max_steps }}",
-              '--threads', "${{ inputs.threads }}",
-              '--device', "${{ inputs.device }}",
-              '--out', "$env:MLP_EVAL"
-            )
-            cargo run --release --locked -p or-ordr-cli -- eval-mlp @mlpEvalArgs 2>&1 | Tee-Object -FilePath "eval-mlp-${{ inputs.difficulty }}.log"
-            if ($LASTEXITCODE -ne 0) { throw "eval-mlp exited with $LASTEXITCODE" }
-          } else {
+          if ('${{ inputs.command }}' -eq 'train') {
             $evalArgs = @(
               '--difficulty', "${{ inputs.difficulty }}",
               '--policy', "$env:CHECKPOINT",
@@ -295,6 +336,20 @@ jobs:
             if ("${{ inputs.prior_log }}" -ne '') { $evalArgs += @('--prior-log', "${{ inputs.prior_log }}") }
             cargo run --release --locked -p or-ordr-cli -- eval @evalArgs 2>&1 | Tee-Object -FilePath "eval-${{ inputs.difficulty }}.log"
             if ($LASTEXITCODE -ne 0) { throw "eval exited with $LASTEXITCODE" }
+          } else {
+            $mlpEvalArgs = @(
+              '--difficulty', "${{ inputs.difficulty }}",
+              '--mode', "${{ inputs.mode }}",
+              '--policy', "$env:MLP_CHECKPOINT",
+              '--seed-start', "${{ inputs.eval_seed_start }}",
+              '--selection', 'argmax',
+              '--max-steps', "${{ inputs.mlp_max_steps }}",
+              '--threads', "${{ inputs.threads }}",
+              '--device', "${{ inputs.device }}",
+              '--out', "$env:MLP_EVAL"
+            )
+            cargo run --release --locked -p or-ordr-cli -- eval-mlp @mlpEvalArgs 2>&1 | Tee-Object -FilePath "eval-mlp-${{ inputs.difficulty }}.log"
+            if ($LASTEXITCODE -ne 0) { throw "eval-mlp exited with $LASTEXITCODE" }
           }
 
       - name: Upload the checkpoint and the logs
