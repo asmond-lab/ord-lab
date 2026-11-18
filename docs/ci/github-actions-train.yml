@@ -23,6 +23,15 @@ name: Train (self-hosted)
 # is what the first GPU pre-flights were missing: a fresh MLP puts almost all of its mass on one
 # token (`noop`/`advance`), and the clone's play-through is the demonstration that moves it off.
 #
+# Both neural commands keep their own best checkpoint. `train-mlp` scores its argmax policy on the
+# model-selection band (`4000..4019`) at its starting point, every `--best-every`-th update and after
+# the last one, and writes the best-scoring weights to `--out` when they beat the last update's,
+# keeping the last update's beside it as `train-mlp-<difficulty>-final.json` (and the best as
+# `-best.json`). Nothing here has to pass a flag for that: the defaults are the lane's behaviour, the
+# measurement costs a few seconds per score, and `rust/train-*.json` already uploads both files. It is
+# the answer to run #44296388841, whose 20-update continuation wrote a 1/20 policy over the 6/20 one
+# it started from; the `-best`/`-final` pair makes that impossible to lose silently.
+#
 # This file lives in `docs/ci/` rather than `.github/workflows/` because the GitHub App that
 # commits here does not hold the `workflows` permission (see `docs/ci/README.md`). Copy it into
 # place on the branch or on `main` from an account that does, keeping this copy where it is:
@@ -381,6 +390,10 @@ jobs:
       # run *is* that decision. Above `easy` the promotion gate wants the previous stage's passing
       # eval log, so the same `prior_log` input is passed here.
       #
+      # For the neural lanes `$env:MLP_CHECKPOINT` is the policy the run *emitted*: `train-mlp`
+      # writes its best-scoring weights there when they beat the last update's (see the header), so
+      # this step scores the same policy the run chose in training instead of a degraded last update.
+      #
       # Both learners are scored on that band: `eval` for a linear checkpoint, `eval-mlp` for a
       # neural one — which is both neural commands, `train-mlp` and the second half of
       # `train-bc-then-mlp`. `eval-mlp` takes no `prior_log`; the ordering gate belongs to training,
@@ -432,6 +445,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
           path: |
+            # `train-*.json` covers the checkpoint the run emitted, its `-best` (the selection band's
+            # winner) and its `-final` (the last update, when that is not what was emitted).
             rust/train-*.json
             rust/train-*.jsonl
             rust/train-*.log

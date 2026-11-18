@@ -424,8 +424,14 @@ pub(crate) enum Command {
         /// `auto` (GPU when WGPU answers, else CPU), `gpu`, or `cpu`.
         #[arg(long, default_value = "auto")]
         device: String,
-        #[arg(long, default_value_t = 0.0003)]
+        /// Adam step size. `1e-4` by default: with ~150 optimizer steps per update, `3e-4` moved
+        /// `|θ|` by 13% in 20 updates on run #44296388841 and took argmax from 6/20 clears to 1/20.
+        #[arg(long, default_value_t = 0.0001)]
         lr: f64,
+        /// KL valve for one update: once the mean KL from the behaviour policy passes
+        /// `1.5 × this`, the update's remaining epochs are skipped. `0` runs every epoch.
+        #[arg(long, default_value_t = 0.02)]
+        target_kl: f64,
         /// PPO clip range `ε`; must be in `(0, 1)`.
         #[arg(long, default_value_t = 0.2)]
         clip: f64,
@@ -455,9 +461,27 @@ pub(crate) enum Command {
         /// Continue from an MLP checkpoint instead of a fresh initialisation.
         #[arg(long)]
         init: Option<PathBuf>,
-        /// Where to write the trained MLP checkpoint.
+        /// Where to write the trained MLP checkpoint. This is the policy the run emits: the
+        /// best-scoring one when the run scored itself (see `--best-seeds`), otherwise the last
+        /// update's — so a run can no longer overwrite a better policy with a degraded one.
         #[arg(long)]
         out: PathBuf,
+        /// Score the argmax policy on the model-selection band while training and keep the weights
+        /// that scored best: how many selection seeds to score, `0` to score nothing. The run's own
+        /// starting point is scored too, so a run that improves nothing emits what it was handed.
+        #[arg(long, default_value_t = 20)]
+        best_seeds: usize,
+        /// First selection seed; the band has to stay inside the model-selection split
+        /// `4000..4020` (the holdout `3000..3020` is read once per promotion, never mid-run).
+        #[arg(long, default_value_t = 4000)]
+        best_seed_start: u64,
+        /// Score after every Nth update. The start and the last update are always scored.
+        #[arg(long, default_value_t = 5)]
+        best_every: usize,
+        /// Where to write the best-scoring checkpoint; `<out>` with `-best` on the stem when
+        /// omitted. The last update's weights are kept beside it as `-final` when the two differ.
+        #[arg(long)]
+        best_out: Option<PathBuf>,
         /// Prior evaluation log (JSONL) proving every lower difficulty passed.
         #[arg(long)]
         prior_log: Option<PathBuf>,

@@ -8,7 +8,7 @@ use or_ordr_learn::DifficultyLabel;
 use or_ordr_mlp::{
     load_action_log, resolve_device, run_eval as run_eval_mlp, train_bc, train_ppo, write_action_log,
     ActionLog, BcConfig, Checkpoint as MlpCheckpoint, DeviceRequest, EvalSpec as MlpEvalSpec,
-    MlpTrainSpec, PpoConfig,
+    MlpTrainSpec, PpoConfig, SelectionSpec, TrainOutcome,
 };
 
 use crate::common::{
@@ -25,6 +25,8 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) episodes_per_update: usize,
     pub(crate) device: &'a str,
     pub(crate) lr: f64,
+    /// PPO's KL valve on one update; `0` runs every epoch of every update.
+    pub(crate) target_kl: f64,
     pub(crate) clip: f64,
     pub(crate) epochs: usize,
     pub(crate) minibatch: usize,
@@ -37,6 +39,10 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) bc_lr: f64,
     pub(crate) init: Option<&'a Path>,
     pub(crate) out: &'a Path,
+    pub(crate) best_seeds: usize,
+    pub(crate) best_seed_start: u64,
+    pub(crate) best_every: usize,
+    pub(crate) best_out: Option<&'a Path>,
     pub(crate) prior_log: Option<&'a Path>,
     pub(crate) dump_actions: Option<&'a Path>,
     pub(crate) allow_open_gates: bool,
@@ -48,6 +54,16 @@ pub(crate) struct MlpTrainArgs<'a> {
 /// runnable, the seeds must be the train split, the difficulty must be fully implemented, and the
 /// ordering rule must be satisfied by a prior holdout log. The only difference is the model and the
 /// optimiser.
+///
+/// Two things the lane did not do before, and why it does now (run #44296388841, 2026-11-18):
+///
+/// * It scores its own argmax policy on the model-selection band while it trains (`--best-seeds`,
+///   `--best-seed-start`, `--best-every`) and writes the best-scoring weights to `--out`, keeping the
+///   last update's beside it as `-final`. The run that lost 6/20 clears to 1/20 wrote only its last
+///   update, so the policy it started from was gone by the time anyone looked.
+/// * It moves in smaller steps: `--lr` defaults to `1e-4` and `--target-kl` cuts an update short once
+///   the policy has moved past its valve, because ~150 Adam steps at `3e-4` took `|θ|` 13% further in
+///   20 updates and broke the greedy read.
 pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>> {
     let MlpTrainArgs {
         difficulty,
@@ -58,6 +74,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         episodes_per_update,
         device,
         lr,
+        target_kl,
         clip,
         epochs,
         minibatch,
@@ -70,6 +87,10 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         bc_lr,
         init,
         out,
+        best_seeds,
+        best_seed_start,
+        best_every,
+        best_out,
         prior_log,
         dump_actions,
         allow_open_gates,
@@ -77,6 +98,17 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     if episodes == 0 {
         return Err("--episodes must be greater than zero".into());
     }
+    if best_seeds > 0 && best_every == 0 {
+        return Err("--best-every must be at least 1 update".into());
+    }
+    if !(target_kl.is_finite() && target_kl >= 0.0) {
+        return Err("--target-kl must be a finite number >= 0 (0 disables the valve)".into());
+    }
+    let target_kl = if target_kl > 0.0 {
+        Some(target_kl)
+    } else {
+        None
+    };
     require_backend("ordr")?;
     let request = DeviceRequest::parse(device)?;
     let resolved = resolve_device(request)?;
@@ -117,6 +149,25 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     if decision.unordered {
         eprintln!("{}", or_ordr_learn::UNORDERED_WARNING);
     }
+    // The band a run scores itself on while it trains. It is the model-selection split on purpose:
+    // choosing between a run's own checkpoints is what it is reserved for, and the holdout is read
+    // once per promotion decision. A band outside it is refused here, not at the first score, so a
+    // run cannot quietly measure itself on the seeds it trained on.
+    let selection = if best_seeds == 0 {
+        None
+    } else {
+        let seeds: Vec<u64> = (best_seed_start..best_seed_start + best_seeds as u64).collect();
+        or_ordr_learn::curriculum::validate_seeds(
+            &seeds,
+            Some(&or_ordr_learn::curriculum::SELECTION_SPLIT),
+        )
+        .map_err(|error| format!("selection seeds rejected: {error}"))?;
+        Some(SelectionSpec {
+            seed_start: best_seed_start,
+            episodes: best_seeds,
+            every: best_every.max(1),
+        })
+    };
     let starting = match init {
         Some(path) => Some(MlpCheckpoint::load(path)?),
         None => None,
@@ -208,6 +259,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         updates,
         max_steps,
         diagnostic_only: !open_gaps.is_empty(),
+        selection,
     };
     let config = PpoConfig {
         learning_rate: lr,
@@ -216,9 +268,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         minibatch,
         value_coef,
         entropy_coef,
+        target_kl,
         ..PpoConfig::default()
     };
-    let (mut checkpoint, report) = train_ppo(
+    let TrainOutcome {
+        final_checkpoint,
+        best,
+        report,
+    } = train_ppo(
         &spec,
         &config,
         &pool,
@@ -227,11 +284,31 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
     )?;
     // `--init` is the one thing the crate cannot see: the run was handed a file, and the file's own
-    // provenance (its difficulty, its mode, its clone) is not the same as this run's.
-    checkpoint.provenance.init_checkpoint = init.map(|path| path.display().to_string());
+    // provenance (its difficulty, its mode, its clone) is not the same as this run's. It goes on
+    // both files, because both have that starting point in their lineage.
+    let init_path = init.map(|path| path.display().to_string());
+    let mut final_checkpoint = final_checkpoint;
+    final_checkpoint.provenance.init_checkpoint = init_path.clone();
+    let best = best.map(|mut best| {
+        best.checkpoint.provenance.init_checkpoint = init_path;
+        best
+    });
+    // The starting point's own score first: it is the number every later score has to beat, and a
+    // reader of the log has to be able to see what the run was handed.
+    if let Some(start) = report.selections.iter().find(|score| score.update == 0) {
+        println!(
+            "selection {:>4}: argmax clears={}/{} wins={}/{} mean_rounds={:.1} | the run's starting point",
+            0,
+            start.score.clears,
+            start.score.episodes,
+            start.score.wins,
+            start.score.episodes,
+            start.score.mean_rounds
+        );
+    }
     for update in &report.updates {
         println!(
-            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
+            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
             update.update,
             update.episodes,
             update.wins,
@@ -248,12 +325,96 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             update.mean_ratio,
             update.clip_fraction,
             update.params_l2,
+            update.optimizer_steps,
+            update.epochs_run,
+            update.mean_kl,
+            if update.early_stop { " (stopped by --target-kl)" } else { "" },
             update.rollout_s,
             update.train_s,
             update.elapsed_s
         );
+        // Its own selection score, when this update was one the run scored.
+        if let Some(score) = report
+            .selections
+            .iter()
+            .find(|score| score.update == update.update)
+        {
+            println!(
+                "selection {:>4}: argmax clears={}/{} wins={}/{} mean_rounds={:.1}{}",
+                score.update,
+                score.score.clears,
+                score.score.episodes,
+                score.score.wins,
+                score.score.episodes,
+                score.score.mean_rounds,
+                if score.best { " | new best" } else { "" }
+            );
+        }
     }
-    checkpoint.save(out)?;
+    // Which weights `<out>` holds: the run's best score when it measured one, and the last update's
+    // beside it as `-final`. The failure this lane is recovering from is a run that wrote a degraded
+    // last update over a policy that still cleared 6/20 (run #44296388841); with the best score
+    // scored before the first update, a run can no longer emit anything worse than what it was handed.
+    let last_update = report.updates.len();
+    let emitted: &MlpCheckpoint = match &best {
+        Some(best) => &best.checkpoint,
+        None => &final_checkpoint,
+    };
+    emitted.save(out)?;
+    let final_path = match &best {
+        Some(best) if best.update != last_update => {
+            let path = sibling_path(out, "-final");
+            final_checkpoint.save(&path)?;
+            Some(path)
+        }
+        _ => None,
+    };
+    match (&best, &final_path) {
+        (Some(best), Some(final_path)) => println!(
+            "emitted: the best-scoring weights (update {} of {}) -> {}; the last update's -> {}",
+            best.update,
+            last_update,
+            out.display(),
+            final_path.display()
+        ),
+        (Some(best), None) => println!(
+            "emitted: the last update ({}), which is also the best score -> {}",
+            best.update,
+            out.display()
+        ),
+        (None, _) => {}
+    }
+    if let Some(best) = &best {
+        let best_path = match best_out {
+            Some(path) => path.to_path_buf(),
+            None => sibling_path(out, "-best"),
+        };
+        if best_path != out {
+            best.checkpoint.save(&best_path)?;
+        }
+        println!(
+            "best: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} (seeds {}..={}) -> {}",
+            best.update,
+            best.score.clears,
+            best.score.episodes,
+            best.score.wins,
+            best.score.episodes,
+            best.score.mean_rounds,
+            best.checkpoint
+                .provenance
+                .best_selection
+                .map(|record| record.seed_start)
+                .unwrap_or(0),
+            best.checkpoint
+                .provenance
+                .best_selection
+                .map(|record| record.seed_start + record.episodes as u64 - 1)
+                .unwrap_or(0),
+            best_path.display()
+        );
+    } else {
+        println!("best: none measured (--best-seeds 0): the last update's weights are all this run has");
+    }
     if let Some(path) = dump_actions {
         // The trained policy's own play-through of the train seeds, in the BC dataset format: a run
         // can warm-start the next one from what it already does.
@@ -265,7 +426,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             selection: or_ordr_learn::Selection::Argmax,
         };
         let eval = run_eval_mlp(
-            &checkpoint,
+            emitted,
             &spec,
             &pool,
             report.device.as_str(),
@@ -346,6 +507,42 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             "ce_last": bc.last_loss(),
         });
     }
+    // The two numbers a reader of this run needs and cannot get from the file names alone: what the
+    // selection band said at the start and at the best update, and which weights were written where.
+    if let Some(start) = report.selections.first() {
+        summary["selection_start"] = serde_json::json!({
+            "update": start.update,
+            "clears": start.score.clears,
+            "episodes": start.score.episodes,
+            "wins": start.score.wins,
+            "mean_rounds": start.score.mean_rounds,
+        });
+    }
+    if let Some(best) = &best {
+        summary["best"] = serde_json::json!({
+            "update": best.update,
+            "clears": best.score.clears,
+            "episodes": best.score.episodes,
+            "wins": best.score.wins,
+            "mean_rounds": best.score.mean_rounds,
+        });
+    }
+    summary["emitted_update"] = serde_json::json!(match &best {
+        Some(best) => best.update,
+        None => last_update,
+    });
+    summary["learning_rate"] = serde_json::json!(lr);
+    summary["target_kl"] = serde_json::json!(target_kl);
+    summary["optimizer_steps"] = serde_json::json!(report
+        .updates
+        .iter()
+        .map(|update| update.optimizer_steps)
+        .sum::<usize>());
+    summary["early_stops"] = serde_json::json!(report
+        .updates
+        .iter()
+        .filter(|update| update.early_stop)
+        .count());
     println!("summary {summary}");
     Ok(())
 }

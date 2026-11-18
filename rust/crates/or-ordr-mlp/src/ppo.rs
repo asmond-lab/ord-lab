@@ -27,6 +27,38 @@
 //!
 //! Weights are copied device→host once per update, and each rollout thread builds its own CPU copy of
 //! the network from those parameters, so no tensor is shared across threads.
+//!
+//! # How far one update may move the policy
+//!
+//! A rollout pays only the map's terminal `±1`, so with `--episodes-per-update 4` a single win among
+//! three losses *is* the advantage scale of the whole update, and Adam turns any consistent sign into
+//! a step of `lr` on every parameter it touches: `lr × optimizer steps` is the distance the update can
+//! travel, whatever the gradient norm was. Measured on run #44296388841, continuing from
+//! `checkpoints/easy-off-44219973651.json` (easy/off, argmax 6/20 clears, 37.9 rounds) with `lr = 3e-4`
+//! and ~150 optimizer steps per update moved `|θ|` by 13% in 20 updates and took argmax from 6/20 to
+//! 1/20; a further 60 updates took the sampled band from 6/20 to 0/20 as well (`|θ| +34%`). The
+//! sampled rollouts kept their 6/20 at the 20-update mark, so the policy still knew a winning path —
+//! only its greedy read had broken.
+//!
+//! Two things follow, and both are defaults here:
+//!
+//! * `lr = 1e-4` ([`PpoConfig::learning_rate`]): the same run moves `|θ|` by ~4% in 20 updates.
+//! * [`PpoConfig::target_kl`]: an update stops as soon as its measured KL from the behaviour policy
+//!   passes `1.5 × target_kl`, so a batch that would push the policy far is cut short instead of
+//!   running every epoch of every minibatch.
+//!
+//! Neither is a reward term, and neither chooses between actions: the map's win/loss is still the
+//! only learning signal, and the update bound is a step size, not a heuristic.
+//!
+//! # The best checkpoint
+//!
+//! A run also scores its own greed (`Selection::Argmax`) on the reserved model-selection band at its
+//! starting point, every [`SelectionSpec::every`]-th update and after the last one, and keeps the
+//! weights that scored best ([`TrainOutcome::best`]). Run #44296388841 is why: the run that lost 6/20
+//! to 1/20 held the 6/20 policy only inside its own weights at an earlier update, and the file it
+//! wrote said nothing about it. The score is the promotion unit first (clears), then wins, then mean
+//! rounds, and a tie keeps the earlier checkpoint — so a run that improves nothing emits exactly what
+//! it was handed.
 
 use std::time::Instant;
 
@@ -54,7 +86,7 @@ use crate::batch::{
 };
 use crate::net::{
     state_summary, Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyValueNet,
-    TrainProvenance,
+    SelectionRecord, TrainProvenance,
 };
 use crate::{MlpError, ResolvedDevice};
 
@@ -77,6 +109,86 @@ pub struct MlpTrainSpec {
     /// --allow-open-gates`). It changes nothing about the run; it stamps the checkpoint's provenance
     /// so a diagnostic checkpoint cannot be mistaken for promotion evidence later.
     pub diagnostic_only: bool,
+    /// Where the run scores its own greed while it trains, and which weights it keeps as its best.
+    /// `None` scores nothing and emits the last update's weights only, which is what every run did
+    /// before [`SelectionSpec`] existed.
+    pub selection: Option<SelectionSpec>,
+}
+
+/// The band a run scores itself on while it trains, and how often.
+///
+/// `train-mlp` used to keep only the last update's weights. Run #44296388841 measured what that
+/// costs: continuing from `checkpoints/easy-off-44219973651.json` (easy/off argmax 6/20 clears, 37.9
+/// rounds) for 20 updates left the sampled band at 6/20 but took the argmax read to 1/20, and 80
+/// updates took both to 0/20. Nothing in the written file said a better policy had existed earlier in
+/// the run, and the run that could still clear 6/20 was gone.
+///
+/// So a run now scores the argmax policy on the reserved model-selection band
+/// (`or_ordr_learn::curriculum::SELECTION_SPLIT`, `4000..4020`) at its starting point, after every
+/// `every`-th update, and after the last one, and keeps the weights of the best score seen
+/// ([`TrainOutcome::best`]). The band is the selection split, not the holdout: choosing between
+/// checkpoints is exactly what it is reserved for, and the holdout (`3000..3020`) is read once per
+/// promotion decision, never mid-run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectionSpec {
+    /// First selection seed; the band must stay inside `SELECTION_SPLIT` (the CLI refuses the rest).
+    pub seed_start: u64,
+    pub episodes: usize,
+    /// Score after every `every`-th update. The start and the last update are always scored.
+    pub every: usize,
+}
+
+/// One argmax score on the selection band.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SelectionScore {
+    pub episodes: usize,
+    /// Wins with an empty line: the promotion unit, `eval-mlp`'s `clears`.
+    pub clears: usize,
+    pub wins: usize,
+    pub mean_rounds: f64,
+}
+
+impl SelectionScore {
+    /// Strictly better than `other`: clears, then wins, then mean rounds. A tie is not better, so a
+    /// later update has to actually win more to take the file from an earlier one.
+    pub fn better_than(&self, other: &SelectionScore) -> bool {
+        match (self.clears, self.wins).cmp(&(other.clears, other.wins)) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Equal => self.mean_rounds.total_cmp(&other.mean_rounds).is_gt(),
+        }
+    }
+}
+
+/// One score the run took while it trained, as its log reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PpoSelectionReport {
+    /// `0` is the run's starting point (the `--init` policy or the BC warm start); `n` is after
+    /// update `n`.
+    pub update: usize,
+    pub score: SelectionScore,
+    /// True when this score became the run's best. The first score always does, so the starting
+    /// point is a candidate and nothing later can be worse than it.
+    pub best: bool,
+}
+
+/// The best score a run measured, with the weights that scored it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BestSelection {
+    /// `0` is the run's starting point; `n` is after update `n`.
+    pub update: usize,
+    pub score: SelectionScore,
+    pub checkpoint: Checkpoint,
+}
+
+/// What a training run produced.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrainOutcome {
+    /// The last update's weights, always.
+    pub final_checkpoint: Checkpoint,
+    /// The best-measured weights, when the run scored itself at all (`MlpTrainSpec::selection`).
+    pub best: Option<BestSelection>,
+    pub report: PpoReport,
 }
 
 /// PPO and optimiser hyper-parameters.
@@ -94,21 +206,34 @@ pub struct PpoConfig {
     /// Seed for the minibatch shuffle and for the CPU initialisation, so a run replays its own
     /// order. The weights themselves come from the framework's initialiser.
     pub seed: u64,
+    /// Stop an update once the KL from the behaviour policy, averaged over the minibatches it has
+    /// measured so far, passes `EARLY_STOP_KL_FACTOR × target_kl`; the rest of that update's epochs
+    /// are skipped and its weights kept. `None` runs every epoch of every update.
+    ///
+    /// This is the second half of the step-size bound `lr` sets (see the module docs): it is the
+    /// only thing here that reacts to *how far* the update actually moved the policy, and it is the
+    /// reason a batch with one win among three losses cannot spend four epochs pushing that win.
+    pub target_kl: Option<f64>,
 }
 
 impl Default for PpoConfig {
     fn default() -> Self {
         Self {
-            learning_rate: 3.0e-4,
+            learning_rate: 1.0e-4,
             clip: 0.2,
             epochs: 4,
             minibatch: 64,
             value_coef: 0.5,
             entropy_coef: 0.0,
             seed: 0x0d15_ea5e_5bad_5eed,
+            target_kl: Some(DEFAULT_TARGET_KL),
         }
     }
 }
+
+/// PPO's usual KL safety valve, and the factor an update has to pass to be cut short.
+pub const DEFAULT_TARGET_KL: f64 = 0.02;
+pub const EARLY_STOP_KL_FACTOR: f64 = 1.5;
 
 impl PpoConfig {
     pub fn validate(&self) -> Result<(), MlpError> {
@@ -138,6 +263,14 @@ impl PpoConfig {
             return Err(MlpError::Config(
                 "--entropy-coef must be a finite number >= 0".to_owned(),
             ));
+        }
+        if let Some(target) = self.target_kl {
+            if !(target.is_finite() && target > 0.0) {
+                return Err(MlpError::Config(
+                    "--target-kl must be a positive finite number (0 disables it in the CLI)"
+                        .to_owned(),
+                ));
+            }
         }
         Ok(())
     }
@@ -171,6 +304,21 @@ pub struct PpoUpdateReport {
     /// Seconds from the start of this update to its log line, so a reader of a tee'd stdout can
     /// total the run without timing the process around it.
     pub elapsed_s: f64,
+    /// How many optimizer (Adam) steps this update took: all of them unless the KL valve stopped it
+    /// early. With a fixed `lr`, `lr × this` is how far the update could have moved every parameter.
+    #[serde(default)]
+    pub optimizer_steps: usize,
+    /// How many epochs of its batch the update actually ran (`0` when the batch held nothing
+    /// usable).
+    #[serde(default)]
+    pub epochs_run: usize,
+    /// Mean KL from the behaviour policy over the minibatches this update measured
+    /// (`mean(ratio - 1 - log ratio)`), the number `target_kl` is compared against.
+    #[serde(default)]
+    pub mean_kl: f64,
+    /// True when `target_kl` cut the update short: the rest of its epochs were skipped.
+    #[serde(default)]
+    pub early_stop: bool,
     /// Steps the round clock played instead of a policy decision. A sampled rollout never takes
     /// one (see [`run_episode`]), so this is the measured half of that contract.
     pub forced_advances: usize,
@@ -185,6 +333,12 @@ pub struct PpoUpdateReport {
 pub struct PpoReport {
     pub device: String,
     pub updates: Vec<PpoUpdateReport>,
+    /// Every score the run took while it trained, in order: the starting point first.
+    #[serde(default)]
+    pub selections: Vec<PpoSelectionReport>,
+    /// The update whose weights scored best (`0` is the starting point), when the run scored itself.
+    #[serde(default)]
+    pub best_update: Option<usize>,
 }
 
 impl PpoReport {
@@ -471,7 +625,9 @@ pub(crate) fn run_episode<S: Sim>(
 
 /// Train a policy/value network with PPO.
 ///
-/// `make` builds a fresh simulator per episode (seeded), so the fan-out owns its simulators.
+/// `make` builds a fresh simulator per episode (seeded), so the fan-out owns its simulators. It is
+/// also what builds the simulators of the run's own selection scores ([`SelectionSpec`]), which are
+/// the same map on the model-selection band.
 pub fn train_ppo<S, F>(
     spec: &MlpTrainSpec,
     config: &PpoConfig,
@@ -479,7 +635,7 @@ pub fn train_ppo<S, F>(
     device: &ResolvedDevice,
     init: Option<&Checkpoint>,
     make: F,
-) -> Result<(Checkpoint, PpoReport), MlpError>
+) -> Result<TrainOutcome, MlpError>
 where
     S: Sim + Send,
     F: Fn(u64) -> S + Sync,
@@ -499,6 +655,19 @@ where
     if spec.seeds.is_empty() {
         return Err(MlpError::Config("the seed list is empty".to_owned()));
     }
+    if let Some(selection) = &spec.selection {
+        if selection.episodes == 0 {
+            return Err(MlpError::Config(
+                "a selection score needs at least one episode; drop the spec to score nothing"
+                    .to_owned(),
+            ));
+        }
+        if selection.every == 0 {
+            return Err(MlpError::Config(
+                "--best-every must be >= 1".to_owned(),
+            ));
+        }
+    }
     match device {
         ResolvedDevice::Cpu => {
             train_with::<CpuAutodiff, S, F>(spec, config, pool, "cpu (ndarray)", init, make)
@@ -514,6 +683,47 @@ where
     }
 }
 
+/// Score the greedy policy on the selection band: the same measurement `eval-mlp --selection argmax`
+/// takes, on the seeds the band reserves for choosing between checkpoints.
+fn score_selection<S, F>(
+    params: &[ParamRow],
+    selection: &SelectionSpec,
+    max_steps: usize,
+    pool: &rayon::ThreadPool,
+    make: &F,
+) -> Result<SelectionScore, MlpError>
+where
+    S: Sim + Send,
+    F: Fn(u64) -> S + Sync,
+{
+    let seeds: Vec<u64> = (selection.seed_start..selection.seed_start + selection.episodes as u64)
+        .collect();
+    let runs: Vec<EpisodeRun> = pool.install(|| {
+        seeds
+            .par_iter()
+            .map(|seed| {
+                let policy = CpuPolicy::from_params(params)?;
+                let mut sim = make(*seed);
+                run_episode(&mut sim, &policy, *seed, max_steps, Selection::Argmax, false)
+            })
+            .collect::<Result<Vec<_>, MlpError>>()
+    })?;
+    let episodes = runs.len();
+    Ok(SelectionScore {
+        episodes,
+        clears: runs
+            .iter()
+            .filter(|run| run.won && run.line_count == 0.0)
+            .count(),
+        wins: runs.iter().filter(|run| run.won).count(),
+        mean_rounds: if episodes == 0 {
+            0.0
+        } else {
+            runs.iter().map(|run| f64::from(run.rounds)).sum::<f64>() / episodes as f64
+        },
+    })
+}
+
 fn train_with<B, S, F>(
     spec: &MlpTrainSpec,
     config: &PpoConfig,
@@ -521,7 +731,7 @@ fn train_with<B, S, F>(
     device_label: &str,
     init: Option<&Checkpoint>,
     make: F,
-) -> Result<(Checkpoint, PpoReport), MlpError>
+) -> Result<TrainOutcome, MlpError>
 where
     B: AutodiffBackend,
     S: Sim + Send,
@@ -535,6 +745,21 @@ where
     let mut optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
     let mut updates = Vec::with_capacity(spec.updates);
     let mut shuffle = Lcg::new(config.seed);
+    let mut selections: Vec<PpoSelectionReport> = Vec::new();
+    // The best score so far, with the weights that took it: `(update, score, params)`. Update `0`
+    // is the run's starting point, so `--init <the kept policy>` can never emit something worse than
+    // the file it was handed.
+    let mut best: Option<(usize, SelectionScore, Vec<ParamRow>)> = None;
+    if let Some(selection) = &spec.selection {
+        let params: Vec<ParamRow> = model.clone().valid().params();
+        let score = score_selection(&params, selection, spec.max_steps, pool, &make)?;
+        selections.push(PpoSelectionReport {
+            update: 0,
+            score: score.clone(),
+            best: true,
+        });
+        best = Some((0, score, params));
+    }
 
     for update in 0..spec.updates {
         // Timed per update and printed per update by the CLI, so a tee'd stdout is enough to split
@@ -573,8 +798,16 @@ where
         }
         let usable_decisions = usable.len();
         let mut aggregate = UpdateAggregate::default();
+        let mut epochs_run = 0usize;
+        let mut optimizer_steps = 0usize;
+        let mut early_stop = false;
+        let mut kl_total = 0.0f64;
         if !usable.is_empty() {
-            for epoch in 0..config.epochs {
+            // `target_kl` is the only bound on this update that reads what the update did rather
+            // than what it was told: once the mean KL from the behaviour policy passes the valve,
+            // the remaining epochs and minibatches are skipped and the weights stand.
+            'update: for epoch in 0..config.epochs {
+                epochs_run += 1;
                 let mut order: Vec<usize> = (0..usable.len()).collect();
                 shuffle_permutation(&mut order, &mut shuffle);
                 for chunk in order.chunks(config.minibatch) {
@@ -584,7 +817,15 @@ where
                     let (next_model, metrics) =
                         update_once::<B, _>(model, &mut optimizer, &payload, config, &device)?;
                     model = next_model;
+                    optimizer_steps += 1;
+                    kl_total += metrics.kl;
                     aggregate.absorb(&metrics, epoch);
+                    if let Some(target) = config.target_kl {
+                        if kl_total / optimizer_steps as f64 > EARLY_STOP_KL_FACTOR * target {
+                            early_stop = true;
+                            break 'update;
+                        }
+                    }
                 }
             }
             aggregate.normalise();
@@ -609,14 +850,15 @@ where
         } else {
             runs.iter().map(|run| f64::from(run.rounds)).sum::<f64>() / episodes as f64
         };
-        let params_l2 = {
-            let rows: Vec<ParamRow> = model.clone().valid().params();
-            rows.iter()
-                .flat_map(|row| row.values.iter())
-                .map(|value| f64::from(*value) * f64::from(*value))
-                .sum::<f64>()
-                .sqrt()
-        };
+        // Device -> host once: the same rows name this update's `|θ|` and, when the run scores
+        // itself here, are what a later score would have to beat to become the best.
+        let current_params: Vec<ParamRow> = model.clone().valid().params();
+        let params_l2 = current_params
+            .iter()
+            .flat_map(|row| row.values.iter())
+            .map(|value| f64::from(*value) * f64::from(*value))
+            .sum::<f64>()
+            .sqrt();
         updates.push(PpoUpdateReport {
             update: update + 1,
             episodes,
@@ -637,9 +879,44 @@ where
             rollout_s,
             train_s,
             elapsed_s: started.elapsed().as_secs_f64(),
+            optimizer_steps,
+            epochs_run,
+            mean_kl: if optimizer_steps == 0 {
+                f64::NAN
+            } else {
+                kl_total / optimizer_steps as f64
+            },
+            early_stop,
             forced_advances: runs.iter().map(|run| run.forced_advances).sum(),
             reversal_blocks: runs.iter().map(|run| run.reversal_blocks).sum(),
         });
+        if let Some(selection) = &spec.selection {
+            // Every `every`-th update, and always the last one: a run has to score the weights it
+            // would emit, or "the best" is only the best of the ones it happened to look at.
+            let due = (update + 1) % selection.every == 0 || update + 1 == spec.updates;
+            if due {
+                let scored = update + 1;
+                let score = score_selection(
+                    &current_params,
+                    selection,
+                    spec.max_steps,
+                    pool,
+                    &make,
+                )?;
+                let improved = match &best {
+                    Some((_, incumbent, _)) => score.better_than(incumbent),
+                    None => true,
+                };
+                if improved {
+                    best = Some((scored, score.clone(), current_params));
+                }
+                selections.push(PpoSelectionReport {
+                    update: scored,
+                    score,
+                    best: improved,
+                });
+            }
+        }
     }
 
     let params: Vec<ParamRow> = model.clone().valid().params();
@@ -660,14 +937,40 @@ where
         provenance.bc_epochs = init.provenance.bc_epochs;
         provenance.bc_dataset = init.provenance.bc_dataset.clone();
     }
-    let checkpoint = Checkpoint::new(params, provenance);
-    Ok((
-        checkpoint,
-        PpoReport {
+    let final_checkpoint = Checkpoint::new(params, provenance.clone());
+    let best_update = best.as_ref().map(|(update, _, _)| *update);
+    let best = match (best, &spec.selection) {
+        (Some((update, score, params)), Some(selection)) => {
+            // The best file says which update it holds and what it scored: `updates` still describes
+            // the run that produced it, so the file alone can be read as "update 5 of a 20-update
+            // run, measured on seeds 4000..4019".
+            let mut best_provenance = provenance;
+            best_provenance.best_update = Some(update);
+            best_provenance.best_selection = Some(SelectionRecord {
+                seed_start: selection.seed_start,
+                episodes: score.episodes,
+                clears: score.clears,
+                wins: score.wins,
+                mean_rounds: score.mean_rounds,
+            });
+            Some(BestSelection {
+                update,
+                score,
+                checkpoint: Checkpoint::new(params, best_provenance),
+            })
+        }
+        _ => None,
+    };
+    Ok(TrainOutcome {
+        final_checkpoint,
+        best,
+        report: PpoReport {
             device: device_label.to_owned(),
             updates,
+            selections,
+            best_update,
         },
-    ))
+    })
 }
 
 fn shuffle_permutation(order: &mut [usize], rng: &mut Lcg) {
@@ -684,6 +987,8 @@ struct UpdateMetrics {
     entropy: f64,
     mean_ratio: f64,
     clip_fraction: f64,
+    /// `mean(ratio - 1 - log ratio)`: PPO's estimator of the KL from the behaviour policy.
+    kl: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -801,7 +1106,10 @@ where
     let loss = policy_loss.clone() + value_loss.clone().mul_scalar(config.value_coef)
         - entropy.clone().mul_scalar(config.entropy_coef);
 
-    // Ratio diagnostics are read before the step, so the numbers describe this minibatch's data.
+    // Ratio and KL diagnostics are read before the step, so the numbers describe this minibatch's
+    // data. The KL is PPO's own estimator for sampled actions, `mean(ratio - 1 - log ratio)`: the
+    // number `target_kl` stops an update on.
+    let kl = host_scalar((ratio.clone() - 1.0 - ratio.clone().log()).mean());
     let ratio_values = host_values(ratio);
     let mean_ratio = mean_of(&ratio_values);
     let clip_fraction = if ratio_values.is_empty() {
@@ -821,6 +1129,7 @@ where
         entropy: host_scalar(entropy),
         mean_ratio,
         clip_fraction,
+        kl,
     };
 
     if !host_scalar(loss.clone()).is_finite() {
@@ -924,7 +1233,7 @@ mod tests {
         }
     }
 
-    fn run(spec: &MlpTrainSpec, config: &PpoConfig) -> (Checkpoint, PpoReport) {
+    fn run(spec: &MlpTrainSpec, config: &PpoConfig) -> TrainOutcome {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
             .build()
@@ -963,13 +1272,15 @@ mod tests {
             updates: 3,
             max_steps: 4,
             diagnostic_only: false,
+            selection: None,
         };
         let config = PpoConfig {
             minibatch: 2,
             epochs: 2,
             ..PpoConfig::default()
         };
-        let (checkpoint, report) = run(&spec, &config);
+        let outcome = run(&spec, &config);
+        let (checkpoint, report) = (&outcome.final_checkpoint, &outcome.report);
         assert_eq!(report.updates.len(), 3);
         for update in &report.updates {
             assert_eq!(update.episodes, 2);
@@ -1009,12 +1320,13 @@ mod tests {
             updates: 1,
             max_steps: 4,
             diagnostic_only: false,
+            selection: None,
         };
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
             .build()
             .expect("pool");
-        let (checkpoint, _) = train_ppo(
+        let outcome = train_ppo(
             &spec,
             &PpoConfig::default(),
             &pool,
@@ -1023,6 +1335,7 @@ mod tests {
             |_seed| ToggleSim { decided: false },
         )
         .expect("train");
+        let checkpoint = &outcome.final_checkpoint;
         assert_eq!(checkpoint.provenance.command, "train-mlp");
         assert_eq!(checkpoint.provenance.mode, "isekai");
         assert_eq!(checkpoint.provenance.bc_episodes, 20);
@@ -1051,8 +1364,10 @@ mod tests {
             updates: 1,
             max_steps: 4,
             diagnostic_only: false,
+            selection: None,
         };
-        let (checkpoint, _) = run(&spec, &PpoConfig::default());
+        let outcome = run(&spec, &PpoConfig::default());
+        let checkpoint = &outcome.final_checkpoint;
         assert_eq!(checkpoint.provenance.mode, "off");
         assert_eq!(checkpoint.provenance.bc_episodes, 0);
         assert_eq!(checkpoint.provenance.bc_epochs, 0);
@@ -1100,12 +1415,13 @@ mod tests {
             updates: 2,
             max_steps: 4,
             diagnostic_only: false,
+            selection: None,
         };
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
             .build()
             .expect("pool");
-        let (_checkpoint, report) = train_ppo(
+        let outcome = train_ppo(
             &spec,
             &PpoConfig::default(),
             &pool,
@@ -1114,6 +1430,7 @@ mod tests {
             |_seed| Loser,
         )
         .expect("train");
+        let report = &outcome.report;
         assert_eq!(report.final_win_rate(), 0.0);
         assert!(report.updates.iter().all(|update| update.losses == 1));
     }
@@ -1366,8 +1683,9 @@ mod tests {
             updates: 2,
             max_steps: 4,
             diagnostic_only: false,
+            selection: None,
         };
-        let (_, report) = run(&spec, &PpoConfig::default());
+        let report = run(&spec, &PpoConfig::default()).report;
         for update in &report.updates {
             assert!(
                 update.elapsed_s.is_finite() && update.elapsed_s >= 0.0,
@@ -1384,5 +1702,195 @@ mod tests {
                 "a training rollout samples, so the clock never plays for it"
             );
         }
+    }
+
+    /// The step size is a measurement, not a taste: run #44296388841 moved `|θ|` by 13% in 20 updates
+    /// at `3e-4` and took the greedy read from 6/20 clears to 1/20, so the lane's default is a
+    /// decade below it and the KL valve is on. A future change to either has to say so here.
+    #[test]
+    fn the_default_step_is_the_one_the_measured_run_asked_for() {
+        let config = PpoConfig::default();
+        assert_eq!(config.learning_rate, 1.0e-4);
+        assert_eq!(config.target_kl, Some(DEFAULT_TARGET_KL));
+        assert_eq!(config.clip, 0.2, "PPO's clip range is unchanged");
+    }
+
+    /// Clears first, then wins, then rounds — and a tie is not an improvement, which is what makes
+    /// the starting point win every tie.
+    #[test]
+    fn a_selection_score_orders_by_clears_then_wins_then_rounds() {
+        let score = |clears, wins, mean_rounds| SelectionScore {
+            episodes: 20,
+            clears,
+            wins,
+            mean_rounds,
+        };
+        assert!(score(6, 8, 20.0).better_than(&score(5, 19, 60.0)));
+        assert!(score(6, 9, 20.0).better_than(&score(6, 8, 60.0)));
+        assert!(score(6, 8, 30.0).better_than(&score(6, 8, 29.9)));
+        assert!(!score(6, 8, 30.0).better_than(&score(6, 8, 30.0)), "a tie is not an improvement");
+        assert!(!score(6, 8, 30.0).better_than(&score(6, 9, 10.0)));
+    }
+
+    /// The starting point is scored before the first update, every `every`-th update after it, and
+    /// always the last one: a run has to score the weights it would emit.
+    #[test]
+    fn the_selection_band_is_scored_at_the_start_and_on_the_updates_it_is_due() {
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 1,
+            updates: 3,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 2,
+                every: 2,
+            }),
+        };
+        let outcome = run(&spec, &PpoConfig::default());
+        let scored: Vec<usize> = outcome
+            .report
+            .selections
+            .iter()
+            .map(|score| score.update)
+            .collect();
+        assert_eq!(scored, vec![0, 2, 3], "start, every 2nd, and the last update");
+        assert!(outcome.report.selections[0].best, "the start is a candidate");
+        assert_eq!(outcome.report.best_update, Some(outcome.report.selections[0].update));
+        assert_eq!(
+            outcome.report.selections[0].score.episodes, 2,
+            "two selection seeds, not the train seeds"
+        );
+        let best = outcome.best.expect("a scored run reports its best");
+        assert_eq!(best.update, 0);
+        assert_eq!(best.checkpoint.provenance.best_update, Some(0));
+        let record = best
+            .checkpoint
+            .provenance
+            .best_selection
+            .expect("the best file names the band it was measured on");
+        assert_eq!(record.seed_start, 4000);
+        assert_eq!(record.episodes, 2);
+    }
+
+    /// Run #44296388841 lost a policy that cleared 6/20 by overwriting it with a worse last update.
+    /// A run that improves nothing must therefore emit exactly the weights it was handed, and the
+    /// file has to say which update that is.
+    #[test]
+    fn a_run_that_never_improves_keeps_its_starting_weights_as_the_best() {
+        let mut initial = Checkpoint::new(
+            CpuPolicy::fresh().expect("policy").params(),
+            TrainProvenance::now("init"),
+        );
+        initial.provenance.mode = "off".to_owned();
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000],
+            episodes_per_update: 1,
+            updates: 2,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 2,
+                every: 1,
+            }),
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        // Every episode loses on this bandit, so every score ties at 0 clears and 0 wins. A loss is
+        // not a map outcome a policy can be selected on, which is exactly the tie this test needs.
+        struct AlwaysLoses;
+        impl Sim for AlwaysLoses {
+            fn observe(&mut self) -> Observation {
+                Observation::default()
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                vec![ActionId::from("a"), ActionId::from("b")]
+            }
+            fn step(&mut self, _action: ActionId) -> or_ordr_learn::StepResult {
+                or_ordr_learn::StepResult {
+                    reward: -1.0,
+                    done: true,
+                    info: or_ordr_learn::StepInfo {
+                        accepted: true,
+                        won: false,
+                        lost: true,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {}
+        }
+        let outcome = train_ppo(
+            &spec,
+            &PpoConfig::default(),
+            &pool,
+            &ResolvedDevice::Cpu,
+            Some(&initial),
+            |_seed| AlwaysLoses,
+        )
+        .expect("train");
+        let best = outcome.best.expect("a scored run reports its best");
+        assert_eq!(best.update, 0, "a tie keeps the earlier checkpoint");
+        assert_eq!(best.score.clears, 0);
+        assert_eq!(best.checkpoint.params, initial.params, "the start, weight for weight");
+        assert_ne!(
+            outcome.final_checkpoint.params, initial.params,
+            "the last update did move; it simply scored no better"
+        );
+        assert_eq!(outcome.report.best_update, Some(0));
+    }
+
+    /// The KL valve is the second half of the step-size bound: an update that has already moved the
+    /// policy past `1.5 × target_kl` does not go on spending epochs on the same batch.
+    #[test]
+    fn the_kl_valve_stops_an_update_after_the_minibatch_that_passed_it() {
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001, 2002, 2003],
+            episodes_per_update: 4,
+            updates: 1,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let config = PpoConfig {
+            learning_rate: 0.5,
+            clip: 0.2,
+            epochs: 4,
+            minibatch: 1,
+            value_coef: 0.5,
+            entropy_coef: 0.0,
+            seed: 7,
+            target_kl: Some(1.0e-6),
+        };
+        let outcome = run(&spec, &config);
+        let update = &outcome.report.updates[0];
+        assert!(update.early_stop, "a valve this small has to trip: {update:?}");
+        assert!(
+            (1..=4).contains(&update.optimizer_steps),
+            "it stops inside the first epoch's four minibatches: {update:?}"
+        );
+        assert_eq!(update.epochs_run, 1);
+        assert!(update.mean_kl > 1.5e-6, "{update:?}");
+        assert!(update.params_l2.is_finite());
+
+        // Without the valve the same batch spends every epoch it was given.
+        let unvalved = PpoConfig {
+            target_kl: None,
+            ..config
+        };
+        let outcome = run(&spec, &unvalved);
+        let update = &outcome.report.updates[0];
+        assert!(!update.early_stop);
+        assert_eq!(update.epochs_run, 4);
+        assert_eq!(update.optimizer_steps, 16, "4 usable decisions x 4 epochs");
     }
 }
