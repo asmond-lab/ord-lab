@@ -21,6 +21,15 @@ The measurement behind those numbers is `wh-loop/REPORT.md` in the working copy 
 merged PR #77; the eval logs are `prev-cap-argmax.jsonl` (this file, 6/20) and
 `baseline-argmax.jsonl` (the same file before the fix, 3/20).
 
+A `train-mlp` run now writes two more files beside its checkpoint (PR #80): `<out stem>-best.json` is
+the weights that scored best on the model-selection band (`4000..4019`) while the run trained, and
+`<out stem>-final.json` is the last update's, written only when it is not what `<out>` already holds.
+`<out>` itself is the best-scoring policy (a run scores its own starting point first, so it can no
+longer overwrite a 6/20 policy with a 1/20 one and leave the better one nowhere). The file to keep
+here after a run is therefore its `-best` artifact — or `<out>` when the run scored nothing
+(`--best-seeds 0`). `provenance.best_update` says which update it holds (`0` is the starting point it
+was handed) and `provenance.best_selection` says what it scored, so a kept file states its own case.
+
 To continue from it, dispatch the training workflow with:
 
     command=train-mlp
