@@ -228,12 +228,22 @@ pub(crate) fn observation_from_core(env: &EpisodeEnv, core: CoreObservation) -> 
 
 /// `ordr/env.py:1108-1120` `_story_live`: the stage fraction is the current HP over the stage's MAX HP
 /// at this difficulty, and `(0, 0.0)` when the story is not simulated.
+///
+/// The denominator is the **live stage**'s own bar (`story_stage`, `0..=13`), which is the stage
+/// `env.py:1120` means by `k`: its `hp` is the body `story_hp` was spawned with. The observation's
+/// `story_stage` field is the `rv` counter, which is one ahead of the live stage and reaches
+/// `STAGES.len()` once the story is cleared - reading the bar off that number measured the *next*
+/// stage's life and, on the cleared story, indexed past the table (the `train-bc-then-mlp` run
+/// `44212174826` panicked there in `collect_rollouts`).
 fn story_hp_fraction(env: &EpisodeEnv) -> f64 {
     let state = &env.state;
     if !state.story_enabled() {
         return 0.0;
     }
-    let (max_hp, _armor) = state.story_stats(usize::try_from(state.story_rv.max(0)).unwrap_or(0));
+    let Ok(index) = usize::try_from(state.story_stage) else {
+        return 0.0;
+    };
+    let (max_hp, _armor) = state.story_stats(index);
     if max_hp <= 0.0 {
         return 0.0;
     }

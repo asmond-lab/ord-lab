@@ -1,6 +1,7 @@
 # src/ defect: story_stats(14) panics once the Easy story is complete
 
-**Not fixed here.** Reported, per the lane's rule that a `src/` edit stops and reports first.
+**Fixed 2026-11-18** - see [Fixed](#fixed-2026-11-18) at the end. The report below is kept as it
+was written.
 
 ## Symptom
 
@@ -48,3 +49,31 @@ The top-tier route is therefore unmeasurable end-to-end until `story_stats` hand
 `story_stage >= 14`. Which one is right depends on what the map does after stage 12;
 the oracle's `_story_live` (`ordr/env.py:1108-1120`) is the authority and should be
 re-read before choosing.
+
+## Fixed (2026-11-18)
+
+The oracle answers the last question directly, so both halves are now pinned to it:
+
+    k = int(getattr(live, 'story_k', 0))
+    if k >= len(ep.STORY):
+        return k, 0.0                      # ordr/env.py:1113-1115
+    ... float(hp) / ep.story_stats(k, self.difficulty)[0]
+
+`story_k` is the **live stage index**, not the `rv` counter: the episode writes it at the stage
+spawn (`ordr/episode.py:2037 self.story_k = ctx.story_k`, then `:2327
+story_hp, story_arm = story_stats(self.story_k, difficulty)`), and every story site guards with
+`story_k < len(STORY)` (`:2102`, `:2182`, `:2318`). So `k >= len(STORY)` is the cleared story and
+the fraction is `0.0`, and the denominator is the body the HP belongs to.
+
+1. `EpisodeState::story_stats` is total: `index >= STAGES.len()` answers `(0.0, 0.0)`, which is what
+   every caller already reads as "no bar" (`story_threshold_met` returns `false`).
+2. `or-ordr-learn`'s `story_hp_fraction` divides by `story_stage` (the live index) instead of
+   `story_rv`. Besides the panic at the end, `rv` is one ahead of the live stage, so the old code
+   measured the live body's HP against the **next** stage's bar - a wrong denominator from stage 0
+   until the last kill. The observation's `story_stage` field is still `rv` (the counter the map's
+   round-35 deadline compares, `linear.rs`'s `/14.0`), because that is what it has always meant.
+3. `rust/crates/or-ordr-learn/tests/story_observation.rs` pins the cleared story, the live-stage
+   denominator and the `off` track.
+
+Trigger: `train-bc-then-mlp` run `44212174826` (Easy/isekai, first official warm-start) panicked in
+`collect_rollouts -> Sim::observe -> story_hp_fraction` on the observation after its BC epochs.

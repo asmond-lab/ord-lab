@@ -2033,8 +2033,17 @@ impl EpisodeState {
     /// techs are `STORY_SOLO_TECHS = {R02K, R02R, R021}` and easy/normal add `R014/R00Y` or
     /// `R01E/R00Z` (`ordr/episode.py:871-872`, :929-934); `r7F` runs the three solo techs at
     /// `:68388-:68410`.
+    ///
+    /// `index` is a **live stage** ([`Self::story_stage`], `0..=13`). Past the table - the cleared
+    /// story, where `story_stage` and the `rv` counter both read `STAGES.len()`, and no body is
+    /// standing - the call answers the absent body's numbers (`0.0, 0.0`) instead of indexing off
+    /// the end: every caller already treats a non-positive max life as "no bar to measure"
+    /// ([`Self::story_threshold_met`], `or-ordr-learn`'s stage fraction).
     pub fn story_stats(&self, index: usize) -> (f64, f64) {
-        let raw = STAGES[index].unit;
+        let Some(stage) = STAGES.get(index) else {
+            return (0.0, 0.0);
+        };
+        let raw = stage.unit;
         let mut techs: Vec<(&str, f64)> = vec![("R02K", 1.0), ("R02R", 1.0), ("R021", 1.0)];
         match self.config.difficulty {
             Difficulty::Easy => techs.extend([("R014", 1.0), ("R00Y", 1.0)]),
