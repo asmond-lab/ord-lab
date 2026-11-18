@@ -46,6 +46,33 @@ workflow stays reviewable in the pull request that changed it. To update a lane 
 already authored — the case for `train-mlp` — that one `cp` plus a push from your own PC is all it
 takes; the App itself must not be the one pushing a workflow file.
 
+### The 25-input limit
+
+GitHub accepts at most **25** `workflow_dispatch` inputs. A file with more does not load at all: the
+Actions list shows it under its path (`.github/workflows/train.yml`) instead of its `name`, no job is
+created for a push that touches it, and a dispatch from the web UI is refused with
+`maxProperties: got 26, want 25`. Commit `8f90ac1` added two inputs (`bc_ability_orders`,
+`bc_army_orders`) to the 24 the form had and produced exactly that.
+
+So a preference that no run would sensibly turn *off* is a flag in the script, not an input. The two
+that were removed are back as fixed flags on the `train-bc` half:
+
+- `--ability-orders` — the command-card presses the map's own handlers name (`A05D` search, `A09G`/
+  `A0BA`/`A0B8` the three sales, `AG01` dig, `A0KQ` the chest, `A082` the KC trait cast), 2,289 of the
+  corpus' 18,763 presses.
+- `--army-orders` — the player's own unit orders, 3,982 of the corpus' 40,019 numeric records
+  (`holdposition`/`stop` as themselves, a ground `smart` click within 100 units of one of the four army
+  order points as `smart:<region>`). Those are **movement** rows: read only where no purchase, research
+  or ability row is legal, so they can add labels but never change one.
+
+Both stay opt-in in the CLI, so a bare `cargo run … train-bc` still reads the 10,111-order table; this
+workflow is where the wider corpus is what a run is for. The form carries **24** inputs, one of them
+room for the next knob — count them before adding one:
+
+```sh
+grep -c '^      [a-z_]*:$' docs/ci/github-actions-train.yml
+```
+
 ## Installing the runner on a Windows PC
 
 The runner is the machine that actually builds and trains, so it needs the same toolchain a local
@@ -102,9 +129,7 @@ always safe; the next run clones again.
 | `algorithm` | `cem` | `cem` learns from the zero policy; `reinforce` needs a non-zero starting signal and is for diagnosis |
 | `replays` | `../replays/nightmare_isekai_clears` | *train-bc only*: the `.w3g` corpus, as a path inside the checkout |
 | `mode` | `isekai` | the episode mode. `train-bc` records the corpus in it, `train-mlp` replays a `mlp_bc_dataset` in it and trains in it, `eval-mlp` measures in it — keep it equal across the whole run, or a dataset's tokens are no longer legal where they were recorded |
-| `bc_epochs` | `4` | *train-bc only*: passes over the replay corpus |
-| `bc_ability_orders` | `true` | *train-bc only*: feed the command-card presses the map's own handlers name into the corpus (`--ability-orders`) — 2,289 of the 18,763 presses, over the five action families of `ABILITY_ORDERS` (search, the three sales, dig, the `h075` chest, the KC trait cast). Off reads the 10,111-order corpus exactly as before |
-| `bc_army_orders` | `true` | *train-bc only*: feed the player's own unit orders into the corpus (`--army-orders`) — 3,982 of the 40,019 numeric records: `holdposition`/`stop` as themselves, and a ground `smart` click that lands within 100 units of one of the four army order points as `smart:<region>`. Those rows are **movement** rows: they are read only where no purchase, research or ability row is legal, so the run's existing labels cannot change and this can only add. Off reads the corpus without them |
+| `bc_epochs` | `4` | passes over the corpus the lane is cloning from: *train-bc*'s replay corpus (`train-bc --epochs`), and — when the neural lane runs with a warm start, i.e. `train-mlp` with `mlp_bc_dataset` or the second half of `train-bc-then-mlp` — that dataset too (`train-mlp --bc-epochs`, whose CLI default is `3`). One number for both halves, because they are the same act on the same corpus |
 | `allow_open_gates` | `false` | *train-bc and train-mlp*: run as a **diagnostic** although the fidelity families are not all full (`--allow-open-gates`). The run then warns loudly, its summary carries `diagnostic_only: true` (and a `train-mlp` checkpoint records the same flag in its provenance), and the checkpoint is not promotion evidence. Leave it off unless you know you want a diagnostic |
 | `device` | `auto` | *train-mlp only*: `auto` uses the RTX 3080 Ti when WGPU answers and falls back to the CPU; `gpu` **refuses** instead of falling back, which is how you prove the GPU is the thing training; `cpu` never probes. The log prints the resolved device and adapter |
 | `mlp_updates` | `50` | *train-mlp only*: PPO updates; each one collects `mlp_episodes_per_update` fresh episodes |
@@ -123,6 +148,12 @@ always safe; the next run clones again.
 | `prior_log` | empty | **required for any difficulty above `easy`**: a repo-relative path to a passing evaluation log of the previous stage. The promotion gate refuses `normal` and up without it (`PriorStageNotPassed`), by design. `train` and `train-mlp` both read it, and it must be a **linear** `eval` log (`kind: "summary"`, the whole holdout `3000..3019`): the log verifier refuses an `eval-mlp` log, so the neural lane cannot yet serve as its own promotion evidence |
 | `evaluate` | `true` | also score the checkpoint on `eval_seed_start`: `eval --selection argmax` for `train`, `eval-mlp --selection argmax` for `train-mlp` |
 | `eval_seed_start` | `4000` | `4000` is the model-selection split (`4000..4019`). `3000` is the **final holdout** (`3000..3019`): the contract reads it once per promotion decision, so pick it only when this run is that decision |
+
+As a `train-mlp` warm start's pass count, `bc_epochs` is passed explicitly (`--bc-epochs`) and not left
+to the CLI default of `3`: run
+[#44219973651](https://github.com/asmond-lab/ord-lab/actions/runs/44219973651) cloned the corpus 4
+times and then cloned the clone's own dataset 3 times, although the form said 4 for the lane. A
+`train-mlp` run with no warm start does not receive the flag at all.
 
 The promotion gate is not a formality: `easy` trains from nothing, and every stage above it needs
 proof that the stage below cleared its holdout. To train `normal`, first run this workflow on `easy`
@@ -143,6 +174,11 @@ linear lane: a `train-mlp` checkpoint (`kind: "ordr-mlp-policy-value-v1"`) is re
 `eval --policy`, and a linear checkpoint is refused by `eval-mlp`. The PPO knobs the form does not
 expose stay at the CLI defaults — Adam `3e-4`, clip `0.2`, minibatch `64`, value coefficient `0.5`,
 entropy `0.0` — and are changed in `or-ordr-cli` when a run needs different ones.
+
+`eval-mlp` scores the checkpoint's deterministic policy: it takes `--selection argmax` (or `sample`),
+defaults to `argmax`, and the workflow passes it explicitly on both eval paths, as it does for the
+linear `eval`. That is not an input on purpose — the band is a model-selection band, so measuring the
+softmax draw instead would answer a different question, and the `sample` option stays a local choice.
 
 **The gate.** `train-mlp` runs the same `require_family_gaps` as `train`, in the same order. With a
 fidelity family open — `advance`, `story_portal` and `trait`, at every difficulty with 이세계 mode
@@ -202,8 +238,9 @@ produces exactly that. `command: train-bc-then-mlp` produces it and consumes it 
 1. `train-bc --replays … --difficulty … --mode … --epochs … --seed-start … --episodes … --out train-bc-<difficulty>.json --report … --dump-mlp-dataset train-bc-<difficulty>-dataset.jsonl`
    — clone the linear policy from the `.w3g` corpus, then play the train seeds out and write the
    sequences in the neural lane's action-log format.
-2. `train-mlp --bc-dataset train-bc-<difficulty>-dataset.jsonl … --device gpu` — behaviour-clone the
-   MLP on those sequences (the warm start), then run the PPO updates from that checkpoint.
+2. `train-mlp --bc-dataset train-bc-<difficulty>-dataset.jsonl --bc-epochs <bc_epochs> … --device gpu`
+   — behaviour-clone the MLP on those sequences (the warm start, over the same pass count the clone
+   itself used), then run the PPO updates from that checkpoint.
 3. `eval-mlp --policy train-mlp-<difficulty>.json --selection argmax` — score the result on
    `eval_seed_start`, exactly as a plain `train-mlp` run is scored.
 
@@ -220,9 +257,10 @@ cycles.
 
 **Inputs.** `evaluate` behaves as usual. `mlp_bc_dataset` is ignored, and the log says so, because
 the lane has its own warm start; `mlp_dump_actions` still works and writes the trained policy's own
-play-through, so a later run can warm-start from *that*. `allow_open_gates` is passed to both
-halves, so the whole lane can be pre-flighted as a labelled diagnostic while fidelity families are
-open — and the `train-bc` half needs it just as much as the neural half does.
+play-through, so a later run can warm-start from *that*. `bc_epochs` feeds both halves: the clone's
+passes over the replay corpus and the MLP's passes over the clone's dataset. `allow_open_gates` is
+passed to both halves, so the whole lane can be pre-flighted as a labelled diagnostic while fidelity
+families are open — and the `train-bc` half needs it just as much as the neural half does.
 
 **What comes back.** The artifact holds both checkpoints (`train-bc-<difficulty>.json`,
 `train-mlp-<difficulty>.json`), both logs, the BC report, the dataset
