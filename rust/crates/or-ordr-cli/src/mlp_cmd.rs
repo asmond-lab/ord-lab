@@ -161,13 +161,18 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             minibatch,
             ..BcConfig::default()
         };
-        let (checkpoint, report) = train_bc(
+        let (mut checkpoint, report) = train_bc(
             &logs,
             &config,
             &resolved,
             current.as_ref(),
             |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
         )?;
+        // The clone's own record: which mode it replayed and which corpus it replayed. The PPO run
+        // below inherits both, so the saved checkpoint can say where its warm start came from
+        // without a reader having to hold the run's stdout.
+        checkpoint.provenance.mode = mode.to_owned();
+        checkpoint.provenance.bc_dataset = bc_dataset.map(|path| path.display().to_string());
         println!(
             "bc: {} episodes ({} skipped) / {} decision(s) ({} target, {} filler) / {} epochs, \
              ce {:.4} -> {:.4}, accuracy {:.3} -> {:.3} on {}",
@@ -197,6 +202,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
 
     let spec = MlpTrainSpec {
         difficulty,
+        mode: mode.to_owned(),
         seeds: seeds.clone(),
         episodes_per_update,
         updates,
@@ -212,7 +218,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         entropy_coef,
         ..PpoConfig::default()
     };
-    let (checkpoint, report) = train_ppo(
+    let (mut checkpoint, report) = train_ppo(
         &spec,
         &config,
         &pool,
@@ -220,6 +226,9 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         current.as_ref(),
         |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
     )?;
+    // `--init` is the one thing the crate cannot see: the run was handed a file, and the file's own
+    // provenance (its difficulty, its mode, its clone) is not the same as this run's.
+    checkpoint.provenance.init_checkpoint = init.map(|path| path.display().to_string());
     for update in &report.updates {
         println!(
             "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
@@ -402,6 +411,19 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
         }
     };
     let checkpoint = MlpCheckpoint::load(policy)?;
+    if !checkpoint.provenance.mode.is_empty() && !checkpoint.provenance.mode.eq_ignore_ascii_case(mode)
+    {
+        // The mode changes which actions exist, so measuring an `off` policy in `isekai` (or the
+        // reverse) scores a game it never played. Every checkpoint written before the field existed
+        // says nothing, and an empty provenance is not a mismatch.
+        eprintln!(
+            "warning: {} was trained in mode {:?} but this eval runs mode {:?}; the number below \
+             describes a game the policy did not learn",
+            policy.display(),
+            checkpoint.provenance.mode,
+            mode
+        );
+    }
     let pool = training_pool(threads)?;
     eprintln!(
         "threads: {threads} of {available}; device requested {} resolved {}",
@@ -472,8 +494,16 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
                 // The free-action guard replaced this many greedy choices: the measured shape of a
                 // loop the round clock would otherwise have had to end.
                 format!(
-                    ", {} step(s) taken by the free-action guard",
-                    report.guard_steps
+                    ", {} step(s) taken by the free-action guard{}",
+                    report.guard_steps,
+                    if report.reversal_blocks == 0 {
+                        String::new()
+                    } else {
+                        format!(
+                            " ({} of them a 창고 store/take round trip)",
+                            report.reversal_blocks
+                        )
+                    }
                 )
             }
         );

@@ -26,13 +26,42 @@
 //! * the net-zero cycle (`store` at key K, `take` at key K', `store` at K, ...), where each token
 //!   returns to a key it has already seen.
 //!
-//! A third shape is left to the round budget on purpose: the warehouse trades `store:1`, `take:1`,
-//! `store:2`, `take:2` ... through the whole army, so every token in the cycle is distinct and each
-//! is taken only twice. A "this state has answered 17 times" rule was measured against that shape
-//! and rejected: it cut the policy's own shop phase short (argmax clears 5/20 -> 2/20 and rounds
-//! played by the clock 49 -> 492 on run #44219973651's checkpoint), which distorts the measurement
-//! instead of fixing the loop. The cycle now costs at most two passes of the legal list per round,
-//! and the round budget's `advance` ends the round as the map's timer would.
+//! # The 창고 round trip, which needs its own rule
+//!
+//! Run #44262291808 measured a third shape the key counter cannot see, and it became the whole
+//! loop once `story_attack` was closed: `warehouse:store:35` / `warehouse:take:35` traded one body
+//! back and forth 10,305 / 10,304 times, 82.6% of the run's decisions, and the policy walked the
+//! whole army (`store:1`, `take:1`, `store:2`, `take:2`, ...) so every token in the cycle was
+//! distinct and each was taken only twice — invisible to a `(key, token)` counter.
+//!
+//! The pair is provably net-zero, not merely repetitive: `env::subsystems::warehouse` swaps one
+//! body's `A07Y` for `A0TJ` and back, and nothing else in the step reads either ability except the
+//! lane-combat skip, so a `store:N` followed by a `take:N` inside one round leaves the round in the
+//! state it started in. Blocking the second half therefore removes no reachable round-end state —
+//! the body can still be left in the 창고 or left in the lane, it just cannot be both in one round.
+//! The ledger is per round, so a body stored in one round can be taken back in the next, which is
+//! what the map's own `Ao` auto-take does.
+//!
+//! That per-round rule alone leaves the slower version of the same loop, measured on the same
+//! checkpoint with it in place: the policy stores the army in one round and takes it back in the
+//! next, 35.6% of the eval's decisions (79.6% before the rule). So [`MAX_STORES`] also counts each
+//! body's stores across the whole episode and blocks the third. The direction that is never limited
+//! is `take` — the one that returns a body to the lane — so the guard cannot leave an army inside
+//! the 창고, and a body that has been in and out twice has made its shelters.
+//!
+//! `warehouse:ao_toggle` is the same shape at a smaller scale: the flip moves no field the
+//! [`DecisionKey`] carries, so a second flip from the same key returns the flag to the value the
+//! first one found. It is allowed once per key instead of twice; a unit created in between (the
+//! only reader of the flag, `env::step`'s `_stamp_commons`) moves the key, so `Ao` on → buy → `Ao`
+//! off keeps its freedom.
+//!
+//! What is left to the round budget on purpose is the position walk (`move:1:oc`, `move:2:start`,
+//! `stop:3`, ...): a unit order's end state is the *last* order given, so blocking the second order
+//! for a body would make the guard choose the unit's position rather than remove a loop. A "this
+//! state has answered 17 times" rule was measured against that shape and rejected: it cut the
+//! policy's own shop phase short (argmax clears 5/20 -> 2/20 and rounds played by the clock 49 ->
+//! 492 on run #44219973651's checkpoint), which distorts the measurement instead of fixing the
+//! loop.
 //!
 //! The key deliberately leaves out the fields a free action would move without progress - the story
 //! body's HP, the in-round clock, pending casts - for the reason `bc::ObservationKey` records: a key
@@ -51,7 +80,7 @@
 //! action instead, and marks the step as not the policy's (in the MLP lane `StepSample::forced`), so
 //! a step the guard took can never be cloned or trained on.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::linear::Observation;
 
@@ -110,12 +139,73 @@ impl DecisionKey {
 /// speaks - against a budget of 400.
 pub const MAX_TAKES: u32 = 2;
 
-/// The per-round `(key, token)` counter. Generic over the key so a lane that already carries its own
-/// projection can reuse the guard without translating it.
+/// How many times one body may be put into the 창고 in one episode. Two shelters is the most a
+/// single body can plausibly need in one game (each round is 30 s of map time and the army changes
+/// by buying and fusing, not by shuffling), and a third store is the policy passing time: on run
+/// #44262291808's checkpoint the per-round ledger alone still left the army going in for one round
+/// and out the next, 35.6% of the eval's decisions. `take` is deliberately not limited — it is the
+/// direction that puts a body back in the lane.
+pub const MAX_STORES: u32 = 2;
+
+/// How a token may be taken from one key inside a round: `warehouse:ao_toggle` returns the flag to
+/// where it was on the second flip, so one is all a key gets. Every other token keeps [`MAX_TAKES`].
+fn limit(token: &str) -> u32 {
+    if token == "warehouse:ao_toggle" {
+        1
+    } else {
+        MAX_TAKES
+    }
+}
+
+/// The `(direction, body)` of a `warehouse:store:<uid>` / `warehouse:take:<uid>` token.
+///
+/// The parse is on the token text rather than on a number because the guard is generic over the
+/// observation: it must be able to read a token without knowing the environment's id type.
+fn warehouse_move(token: &str) -> Option<(&str, &str)> {
+    let mut parts = token.split(':');
+    if parts.next() != Some("warehouse") {
+        return None;
+    }
+    let direction = parts.next()?;
+    if direction != "store" && direction != "take" {
+        return None;
+    }
+    Some((direction, parts.next()?))
+}
+
+/// Why a token is not the policy's to take from a key, if it is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// The token is the policy's to take.
+    Open,
+    /// This key has already answered this token as often as [`limit`] allows in this round.
+    Repeated,
+    /// The token would undo this round's own move of the same 창고 body, put a body into the 창고
+    /// for the third time in the episode, or flip the `Ao` flag a second time from a key the first
+    /// flip did not move.
+    Reversal,
+}
+
+impl Verdict {
+    pub fn is_open(self) -> bool {
+        matches!(self, Verdict::Open)
+    }
+}
+
+/// The per-round `(key, token)` counter, the per-round 창고 ledger, and the episode's store count.
+/// Generic over the key so a lane that already carries its own projection can reuse the guard
+/// without translating it.
 #[derive(Debug, Clone)]
 pub struct LoopWatch<K> {
     round: u32,
     taken: BTreeMap<K, BTreeMap<String, u32>>,
+    /// Bodies stored in this round and bodies taken out of the 창고 in this round, by id. A `take`
+    /// of a body in `stored` (or a `store` of one in `taken`) is this round's own round trip.
+    stored: BTreeSet<String>,
+    taken_out: BTreeSet<String>,
+    /// How often each body has been put into the 창고 **in this episode**: the round boundary does
+    /// not clear it, because the loop it bounds is the one that crosses rounds ([`MAX_STORES`]).
+    stored_episode: BTreeMap<String, u32>,
 }
 
 impl<K> Default for LoopWatch<K> {
@@ -123,6 +213,9 @@ impl<K> Default for LoopWatch<K> {
         Self {
             round: 0,
             taken: BTreeMap::new(),
+            stored: BTreeSet::new(),
+            taken_out: BTreeSet::new(),
+            stored_episode: BTreeMap::new(),
         }
     }
 }
@@ -133,12 +226,34 @@ impl<K: Ord + Clone> LoopWatch<K> {
         if round != self.round {
             self.round = round;
             self.taken.clear();
+            self.stored.clear();
+            self.taken_out.clear();
         }
     }
 
-    /// True once this token has been taken [`MAX_TAKES`] times from this key in this round.
+    /// True once this token is not the policy's to take from this key any more.
     pub fn blocked(&self, key: &K, token: &str) -> bool {
-        self.takes(key, token) >= MAX_TAKES
+        !self.verdict(key, token).is_open()
+    }
+
+    /// Why the token is blocked, so a caller can report which rule fired.
+    pub fn verdict(&self, key: &K, token: &str) -> Verdict {
+        if let Some((direction, body)) = warehouse_move(token) {
+            let reverses = if direction == "store" {
+                // A body already out this round, or one that has used up its shelters in this game.
+                self.taken_out.contains(body)
+                    || self.stored_episode.get(body).copied().unwrap_or(0) >= MAX_STORES
+            } else {
+                self.stored.contains(body)
+            };
+            if reverses {
+                return Verdict::Reversal;
+            }
+        }
+        if self.takes(key, token) >= limit(token) {
+            return Verdict::Repeated;
+        }
+        Verdict::Open
     }
 
     /// How many times `token` has been taken from `key` in this round.
@@ -158,6 +273,14 @@ impl<K: Ord + Clone> LoopWatch<K> {
             .or_default()
             .entry(token.to_owned())
             .or_insert(0) += 1;
+        if let Some((direction, body)) = warehouse_move(token) {
+            if direction == "store" {
+                self.stored.insert(body.to_owned());
+                *self.stored_episode.entry(body.to_owned()).or_insert(0) += 1;
+            } else {
+                self.taken_out.insert(body.to_owned());
+            }
+        }
     }
 
     /// The decisions this round has taken so far (for a report that wants to show the guard worked).
@@ -169,8 +292,10 @@ impl<K: Ord + Clone> LoopWatch<K> {
             .sum()
     }
 
+    /// Round-scoped: the episode's store counts are not part of it, because a body's shelters are
+    /// not what a round boundary ends.
     pub fn is_empty(&self) -> bool {
-        self.taken.is_empty()
+        self.taken.is_empty() && self.stored.is_empty() && self.taken_out.is_empty()
     }
 }
 
@@ -220,19 +345,139 @@ mod tests {
     }
 
     #[test]
-    fn a_store_take_cycle_returns_to_a_blocked_key() {
+    fn a_store_take_pair_is_one_way_per_round() {
+        let mut watch = LoopWatch::default();
+        watch.begin(7);
+        let stored = key(7, 0, 35);
+        assert!(
+            watch.verdict(&stored, "warehouse:store:35").is_open(),
+            "storing a body is the policy's own choice"
+        );
+        watch.record(&stored, "warehouse:store:35");
+        assert_eq!(
+            watch.verdict(&stored, "warehouse:take:35"),
+            Verdict::Reversal,
+            "taking the same body back is the round trip, at any key and at any count"
+        );
+        // The other bodies keep their freedom: the guard removes a round trip, it does not retire
+        // the 창고 for the round.
+        assert!(watch.verdict(&stored, "warehouse:store:36").is_open());
+        // And the reverse direction reads the same way.
+        let elsewhere = key(7, 40, 35);
+        watch.record(&elsewhere, "warehouse:take:9");
+        assert_eq!(
+            watch.verdict(&elsewhere, "warehouse:store:9"),
+            Verdict::Reversal
+        );
+        assert!(watch.verdict(&elsewhere, "warehouse:store:10").is_open());
+    }
+
+    /// The ledger is this round's: the map's own `Ao` takes a stored body back out on a later round,
+    /// so a round boundary releases the pair. What the boundary does not release is the body's own
+    /// count of shelters ([`MAX_STORES`]).
+    #[test]
+    fn the_next_round_releases_the_round_trip() {
+        let mut watch = LoopWatch::default();
+        watch.begin(7);
+        let k = key(7, 0, 35);
+        watch.record(&k, "warehouse:store:35");
+        assert!(watch.blocked(&k, "warehouse:take:35"));
+        watch.begin(8);
+        assert!(watch.verdict(&k, "warehouse:take:35").is_open());
+    }
+
+    /// The slower loop the per-round rule leaves: store the army in one round, take it back in the
+    /// next. A body gets [`MAX_STORES`] shelters per episode, and `take` is never limited, so the
+    /// guard cannot leave the body inside the 창고.
+    #[test]
+    fn a_body_gets_two_shelters_per_episode_and_takes_are_never_limited() {
+        let mut watch = LoopWatch::default();
+        let mut in_warehouse = false;
+        let mut stores = 0;
+        for round in 5..=11u32 {
+            watch.begin(round);
+            let k = key(round, 0, 12);
+            if in_warehouse {
+                let take = "warehouse:take:4";
+                assert!(
+                    watch.verdict(&k, take).is_open(),
+                    "round {round}: taking a body out is never what the guard blocks"
+                );
+                watch.record(&k, take);
+                in_warehouse = false;
+            } else {
+                let store = "warehouse:store:4";
+                if watch.verdict(&k, store).is_open() {
+                    watch.record(&k, store);
+                    stores += 1;
+                    in_warehouse = true;
+                    assert_eq!(
+                        watch.verdict(&k, "warehouse:take:4"),
+                        Verdict::Reversal,
+                        "round {round}: and it cannot come straight back out"
+                    );
+                }
+            }
+        }
+        assert_eq!(stores, MAX_STORES, "the third shelter is the loop");
+        assert!(!in_warehouse, "a body is never left inside by the guard");
+    }
+
+    /// One flip per key: the flag returns to where it was on the second, and only a unit created in
+    /// between (which moves the key) buys another flip.
+    #[test]
+    fn the_ao_flag_takes_one_flip_per_key() {
+        let mut watch = LoopWatch::default();
+        watch.begin(3);
+        let k = key(3, 100, 5);
+        assert!(watch.verdict(&k, "warehouse:ao_toggle").is_open());
+        watch.record(&k, "warehouse:ao_toggle");
+        assert_eq!(
+            watch.verdict(&k, "warehouse:ao_toggle"),
+            Verdict::Repeated,
+            "a second flip from the same key is the first flip undone"
+        );
+        let after_buy = key(3, 90, 6);
+        assert!(
+            watch.verdict(&after_buy, "warehouse:ao_toggle").is_open(),
+            "a unit created between the flips moved the key"
+        );
+        // A token that does move the key keeps the wider allowance.
+        assert!(watch.verdict(&k, "research:R00F").is_open());
+        watch.record(&k, "research:R00F");
+        assert!(watch.verdict(&k, "research:R00F").is_open());
+    }
+
+    /// The measured shape of run #44262291808: the policy walks the whole army, `store:1`, `take:1`,
+    /// `store:2`, `take:2` ..., so no `(key, token)` pair ever repeats and the counter above stays
+    /// silent. The ledger stops each body's own round trip instead.
+    #[test]
+    fn the_walk_through_the_army_loses_its_return_half() {
         let mut watch = LoopWatch::default();
         watch.begin(7);
         let stored = key(7, 0, 35);
         let taken = key(7, 0, 36);
-        for _ in 0..2 {
-            assert!(!watch.blocked(&stored, "warehouse:store:35"));
-            watch.record(&stored, "warehouse:store:35");
-            assert!(!watch.blocked(&taken, "warehouse:take:35"));
-            watch.record(&taken, "warehouse:take:35");
+        for body in 1..=12 {
+            let store = format!("warehouse:store:{body}");
+            let take = format!("warehouse:take:{body}");
+            assert!(
+                watch.verdict(&stored, &store).is_open(),
+                "the walk's store half is a fresh token: {store}"
+            );
+            watch.record(&stored, &store);
+            assert_eq!(
+                watch.verdict(&taken, &take),
+                Verdict::Reversal,
+                "the walk's return half is a round trip: {take}"
+            );
         }
-        assert!(watch.blocked(&stored, "warehouse:store:35"));
-        assert!(watch.blocked(&taken, "warehouse:take:35"));
+        // On the next round the bodies that are still stored can come back out, one by one.
+        watch.begin(8);
+        for body in 1..=12 {
+            let take = format!("warehouse:take:{body}");
+            assert!(watch.verdict(&taken, &take).is_open(), "round 8: {take}");
+            watch.record(&taken, &take);
+        }
     }
 
     #[test]

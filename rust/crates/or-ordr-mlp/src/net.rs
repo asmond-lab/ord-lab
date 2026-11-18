@@ -303,13 +303,29 @@ pub fn state_summary(rows: &[Vec<f32>]) -> Vec<f32> {
 pub struct TrainProvenance {
     pub command: String,
     pub difficulty: String,
+    /// The episode mode the rollout drove: `off` or `isekai`. The flag changes which actions the
+    /// map offers (`isekai_gamble`, the A0MA exchange), so an `off` checkpoint is not the same
+    /// artefact as an `isekai` one and an eval has to be run in the mode its policy learned.
+    /// `#[serde(default)]` keeps every checkpoint written before the field loadable, and an empty
+    /// value says the run did not record it.
+    #[serde(default)]
+    pub mode: String,
     pub seed_start: u64,
     pub episodes: usize,
     pub updates: usize,
+    /// The clone (behaviour-cloning warm start) this policy began from, when it began from one:
+    /// episodes replayed, and the passes over that corpus. Zero means the policy was learned from
+    /// the reward alone, which is what a `train-mlp` run without `--bc-dataset` is.
     #[serde(default)]
     pub bc_episodes: usize,
     #[serde(default)]
     pub bc_epochs: usize,
+    /// The action-log file the clone replayed, when the run named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bc_dataset: Option<String>,
+    /// The checkpoint this run continued from (`--init`), when it continued from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub init_checkpoint: Option<String>,
     pub device: String,
     pub created_unix_s: u64,
     /// `true` when the run bypassed the fidelity gate (`--allow-open-gates`): the numbers describe
@@ -328,11 +344,14 @@ impl TrainProvenance {
         Self {
             command: command.to_owned(),
             difficulty: String::new(),
+            mode: String::new(),
             seed_start: 0,
             episodes: 0,
             updates: 0,
             bc_episodes: 0,
             bc_epochs: 0,
+            bc_dataset: None,
+            init_checkpoint: None,
             device: "cpu".to_owned(),
             created_unix_s,
             diagnostic_only: false,

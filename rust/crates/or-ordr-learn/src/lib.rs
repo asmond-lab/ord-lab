@@ -58,7 +58,7 @@ pub use reinforce::{
     Transition, DEFAULT_DISCOUNT, LEARNING_RATE, UPDATE_DEFAULT_LEARNING_RATE,
 };
 pub use sim::{BanditSim, Lcg, Sim, StepInfo, StepResult};
-pub use stall::{DecisionKey, LoopWatch, MAX_TAKES};
+pub use stall::{DecisionKey, LoopWatch, Verdict, MAX_TAKES};
 
 /// Errors shared by the learner's components.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
