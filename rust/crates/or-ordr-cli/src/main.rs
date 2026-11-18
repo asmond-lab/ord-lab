@@ -232,6 +232,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             episodes_per_update,
             device,
             lr,
+            target_kl,
             clip,
             epochs,
             minibatch,
@@ -244,6 +245,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             bc_lr,
             init,
             out,
+            best_seeds,
+            best_seed_start,
+            best_every,
+            best_out,
             prior_log,
             dump_actions,
             allow_open_gates,
@@ -256,6 +261,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             episodes_per_update,
             device: &device,
             lr,
+            target_kl,
             clip,
             epochs,
             minibatch,
@@ -268,6 +274,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             bc_lr,
             init: init.as_deref(),
             out: &out,
+            best_seeds,
+            best_seed_start,
+            best_every,
+            best_out: best_out.as_deref(),
             prior_log: prior_log.as_deref(),
             dump_actions: dump_actions.as_deref(),
             allow_open_gates,
@@ -523,6 +533,12 @@ mod mlp_cli_tests {
                 updates,
                 bc_dataset,
                 entropy_coef,
+                lr,
+                target_kl,
+                best_seeds,
+                best_seed_start,
+                best_every,
+                best_out,
                 ..
             } => {
                 assert_eq!(seed_start, 2000);
@@ -531,6 +547,17 @@ mod mlp_cli_tests {
                 assert!(updates >= 1);
                 assert!(bc_dataset.is_none(), "BC must stay opt-in");
                 assert_eq!(entropy_coef, 0.0, "no reward term by default");
+                // The step the measured run asked for: #44296388841 grew `|θ|` by 13% in 20 updates
+                // at 3e-4 and lost the greedy read, so the default is a decade below it, with the
+                // KL valve on.
+                assert_eq!(lr, 1.0e-4);
+                assert_eq!(target_kl, 0.02);
+                // The best-checkpoint measurement is on by default and lands on the model-selection
+                // band, never on the holdout: a run that improves nothing emits what it was handed.
+                assert_eq!(best_seeds, 20);
+                assert_eq!(best_seed_start, or_ordr_learn::curriculum::SELECTION_SPLIT.start);
+                assert!(best_every >= 1);
+                assert!(best_out.is_none(), "the file lands beside --out by default");
             }
             _ => panic!("train-mlp parsed as another command"),
         }

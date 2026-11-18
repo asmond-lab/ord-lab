@@ -333,6 +333,26 @@ pub struct TrainProvenance {
     /// keeps every earlier checkpoint loadable.
     #[serde(default)]
     pub diagnostic_only: bool,
+    /// The update whose weights this file holds, when it is the best-measured checkpoint of its run
+    /// rather than the last one: `0` is the run's starting point (the `--init` policy or the BC warm
+    /// start), `n` is after update `n`. `updates` still describes the whole run, so the file reads as
+    /// "update 5 of a 20-update run". `None` only on a file whose run measured nothing
+    /// (`--best-seeds 0`) and on every checkpoint written before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub best_update: Option<usize>,
+    /// What "best" was measured on, written together with [`Self::best_update`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub best_selection: Option<SelectionRecord>,
+}
+
+/// One selection score, as a checkpoint records it: the band it was measured on and what it found.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SelectionRecord {
+    pub seed_start: u64,
+    pub episodes: usize,
+    pub clears: usize,
+    pub wins: usize,
+    pub mean_rounds: f64,
 }
 
 impl TrainProvenance {
@@ -355,6 +375,8 @@ impl TrainProvenance {
             device: "cpu".to_owned(),
             created_unix_s,
             diagnostic_only: false,
+            best_update: None,
+            best_selection: None,
         }
     }
 }

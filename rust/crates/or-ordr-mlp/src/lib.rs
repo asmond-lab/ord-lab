@@ -54,9 +54,13 @@ pub use bc::{load_action_log, train_bc, write_action_log, ActionLog, BcConfig, B
 pub use device::{resolve_device, DeviceRequest, ResolvedDevice};
 pub use eval::{run_eval, EvalReport, EvalSpec, MlEpisodeReport};
 pub use net::{
-    Checkpoint, CpuPolicy, ParamRow, PolicyValueNet, TrainProvenance, CHECKPOINT_KIND, HIDDEN,
+    Checkpoint, CpuPolicy, ParamRow, PolicyValueNet, SelectionRecord, TrainProvenance,
+    CHECKPOINT_KIND, HIDDEN,
 };
-pub use ppo::{train_ppo, MlpTrainSpec, PpoConfig, PpoReport, PpoUpdateReport};
+pub use ppo::{
+    train_ppo, BestSelection, MlpTrainSpec, PpoConfig, PpoReport, PpoSelectionReport,
+    PpoUpdateReport, SelectionScore, SelectionSpec, TrainOutcome,
+};
 
 /// Errors raised by the MLP lane.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
