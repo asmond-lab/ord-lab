@@ -185,6 +185,13 @@ jobs:
     # custom label set, add or replace the labels here to match it.
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 240
+    # The runner is the 9950X3D box itself, so codegen targets the host CPU (rustc maps `native` to
+    # znver5 here, AVX-512 included) instead of the generic x86-64 baseline. Nothing built in this
+    # job is published: the outputs are logs, checkpoints and eval files, all data, so the binary
+    # never has to run anywhere but on this machine. A runner swapped for a different CPU model
+    # needs a clean `cargo clean` rather than an incremental build.
+    env:
+      RUSTFLAGS: -C target-cpu=native
     steps:
       - uses: actions/checkout@v4
 

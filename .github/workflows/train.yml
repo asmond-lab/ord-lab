@@ -108,7 +108,7 @@ on:
         type: string
         default: ""
       mlp_init:
-        description: "train-mlp only (both neural commands): continue from an MLP checkpoint instead of the zero policy or a fresh start, as a path inside the checkout such as checkpoints/easy-off-44219973651.json. The new checkpoint records it as provenance.init_checkpoint and keeps the BC lineage it inherited; combine it with mlp_bc_dataset only when the clone's dataset is meant to be replayed on top of that starting point"
+        description: "train-mlp only (both neural commands): continue from an MLP checkpoint instead of the zero policy or a fresh start, as a path relative to the `rust/` working directory — the same rule `replays` follows, so the kept starting point is `../checkpoints/easy-off-44219973651.json`. The new checkpoint records it as provenance.init_checkpoint and keeps the BC lineage it inherited; combine it with mlp_bc_dataset only when the clone's dataset is meant to be replayed on top of that starting point"
         type: string
         default: ""
       bc_dump_mlp_dataset:
@@ -185,6 +185,13 @@ jobs:
     # custom label set, add or replace the labels here to match it.
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 240
+    # The runner is the 9950X3D box itself, so codegen targets the host CPU (rustc maps `native` to
+    # znver5 here, AVX-512 included) instead of the generic x86-64 baseline. Nothing built in this
+    # job is published: the outputs are logs, checkpoints and eval files, all data, so the binary
+    # never has to run anywhere but on this machine. A runner swapped for a different CPU model
+    # needs a clean `cargo clean` rather than an incremental build.
+    env:
+      RUSTFLAGS: -C target-cpu=native
     steps:
       - uses: actions/checkout@v4
 
@@ -334,10 +341,13 @@ jobs:
             # Continue from a checkpoint inside the checkout. `train-mlp` loads it before the BC
             # warm start, so `--init` plus a dataset clones on top of that starting point; on its
             # own it is the plain continuation (PPO from a policy that already wins some seeds,
-            # which is the only way this lane's +1/-1 reward carries a signal at all).
+            # which is the only way this lane's +1/-1 reward carries a signal at all). The path is
+            # read from `rust/` like every other path in this step, so `checkpoints/<file>` is
+            # `../checkpoints/<file>` here — the run that first tried `checkpoints/<file>` failed on
+            # the presence check below in under a second, which is what that check is for.
             if ("${{ inputs.mlp_init }}" -ne '') {
               if (-not (Test-Path -LiteralPath "${{ inputs.mlp_init }}")) {
-                throw "mlp_init points at ${{ inputs.mlp_init }}, which is not in the checkout; commit it (checkpoints/README.md) or fix the path"
+                throw "mlp_init points at ${{ inputs.mlp_init }}, which is not in the checkout; commit it (checkpoints/README.md) or fix the path. Paths are read from rust/, so checkpoints/<file> is ../checkpoints/<file>"
               }
               $mlpArgs += @('--init', "${{ inputs.mlp_init }}")
             }
