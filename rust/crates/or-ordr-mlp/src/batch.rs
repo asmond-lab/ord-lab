@@ -216,16 +216,38 @@ pub fn argmax(logits: &[f32]) -> usize {
 /// Only the ordering of *tied* candidates changes: a strictly higher logit always wins, so this
 /// cannot override a trained preference.
 pub fn argmax_with_priority(logits: &[f32], legal: &[ActionId]) -> usize {
-    let mut best = 0usize;
+    argmax_with_priority_allowed(logits, legal, |_| true).unwrap_or(0)
+}
+
+/// [`argmax_with_priority`] over the legal actions `allowed` still permits.
+///
+/// `None` when `allowed` refuses every legal action. The argmax lane uses it for the free-action
+/// guard (`or-ordr-learn/src/stall.rs`): once a token has been taken twice from the same state key
+/// in one round, the policy's own next choice is replaced by its best remaining one, and a step the
+/// guard took is marked `forced` by the caller because no log-probability measured it.
+pub fn argmax_with_priority_allowed(
+    logits: &[f32],
+    legal: &[ActionId],
+    allowed: impl Fn(&str) -> bool,
+) -> Option<usize> {
+    let mut best: Option<usize> = None;
     for (index, logit) in logits.iter().enumerate() {
         if index >= legal.len() {
             break;
         }
-        let current = logits[best];
-        let better = *logit > current
-            || (*logit == current && tie_rank(&legal[index]) < tie_rank(&legal[best]));
+        if !allowed(legal[index].as_str()) {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some(current) => {
+                *logit > logits[current]
+                    || (*logit == logits[current]
+                        && tie_rank(&legal[index]) < tie_rank(&legal[current]))
+            }
+        };
         if better {
-            best = index;
+            best = Some(index);
         }
     }
     best

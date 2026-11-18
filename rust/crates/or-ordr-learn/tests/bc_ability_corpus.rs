@@ -276,8 +276,19 @@ fn ability_orders_label_the_corpus_or_say_why_not() {
     );
     let bare_labelled: usize = bare.labelled();
     let with_labelled: usize = with.labelled();
+    // The share of decisions that found a legal label, not the raw count. Adding the press channel
+    // moves the policy's own argmax at unlabelled decisions, so the two runs walk different
+    // trajectories and their totals are not comparable (measured: 349 decisions / 104 labelled
+    // without the channel, 311 / 99 with it, while the round the clone reached moved 7.21 -> 6.37).
+    // What the claim is about - a press token must not take a shop order's slot - is the rate, and
+    // an ability row that cost a label would lower it.
+    let bare_rate = bare_labelled as f64 / bare.decisions().max(1) as f64;
+    let with_rate = with_labelled as f64 / with.decisions().max(1) as f64;
     assert!(
-        with_labelled >= bare_labelled,
-        "the ability rows must not cost a label: {bare_labelled} -> {with_labelled}"
+        with_rate >= bare_rate,
+        "the ability rows must not cost a label: {bare_labelled} -> {with_labelled} labelled of \
+         {} / {} decisions ({bare_rate:.3} -> {with_rate:.3})",
+        bare.decisions(),
+        with.decisions()
     );
 }

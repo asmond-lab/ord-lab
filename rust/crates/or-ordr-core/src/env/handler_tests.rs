@@ -684,16 +684,30 @@ fn story_env(seed: u64) -> EpisodeEnv {
     env
 }
 
+/// The story family is closed under every profile, and a dispatch changes nothing.
+///
+/// The map has no story-attack input: the stage body takes the army's swings inside the round's
+/// own timer loops (`episode/combat.rs`, gated by `a.ready`/`attack_interval`), and the oracle env
+/// keeps the token UNKNOWN and never executes it (`ordr/action_interface.py`,
+/// `ordr/env.py:10`). What the port used to execute - `sum(unit_dps) * dt` per dispatch, with no
+/// cooldown and no round played - was free damage: run #44219973651 measured a greedy policy
+/// spending 79.7% of 99,855 decisions on it. The pin is that no state, no profile and no stage
+/// reopens it.
 #[test]
-fn story_attack_is_offered_only_while_a_body_lives() {
-    // A simulated story spawns stage 0 with its own HP pool on reset (`story_start`).
+fn story_attack_is_closed_and_deals_no_damage() {
+    // A simulated story spawns stage 0 with its own HP pool on reset (`story_start`) ...
     let mut live = story_env(500);
     assert_eq!(live.state.story_stage, 0);
     assert!(live.state.story_hp > 0.0);
-    assert_eq!(live.mask().status("story_attack"), Some("allowed"));
+    assert_eq!(live.mask().status("story_attack"), Some("unavailable"));
+    // ... and the token is refused there too, without touching the body.
+    let before = live.state.story_hp;
+    let outcome = step(&mut live, "story_attack");
+    assert!(!outcome.accepted, "{}", outcome.info);
+    assert_eq!(live.state.story_hp, before, "a refused token deals no damage");
+    assert_eq!(live.state.story_stage, 0);
 
-    // The golden/compat config runs the story off: stage 14 is `no body`, hp 0, and the
-    // family must stay closed (the oracle's `story_attack` is forbidden there).
+    // The golden/compat config runs the story off: stage 14 is "no body", hp 0.
     let mut off = env(500);
     assert_eq!(off.state.story_stage, 14);
     assert_eq!(off.state.story_hp, 0.0);
@@ -704,106 +718,6 @@ fn story_attack_is_offered_only_while_a_body_lives() {
     live.state.story_stage = 14;
     live.state.story_hp = 0.0;
     assert_eq!(live.mask().status("story_attack"), Some("unavailable"));
-}
-
-#[test]
-fn story_attack_damages_the_body_and_advances_the_stage() {
-    let mut env = story_env(500);
-    assert!(
-        !env.state.army.is_empty(),
-        "the stage damage needs a live army"
-    );
-
-    // One step is one combat tick of the army's DPS (`episode::unit_dps`), so a body with
-    // plenty of HP must lose some and survive: the stage index only moves on a kill.
-    env.state.story_hp = 1.0e9;
-    let before = env.state.story_hp;
-    let outcome = step(&mut env, "story_attack");
-    assert!(outcome.accepted, "{}", outcome.info);
-    assert!(
-        env.state.story_hp < before,
-        "one dispatch must lower the body: {} !< {before}",
-        env.state.story_hp
-    );
-    assert_eq!(env.state.story_stage, 0, "a live body keeps its stage");
-
-    // Force the body to its last point: the kill pays the stage row and spawns stage 1.
-    env.state.story_hp = 1.0;
-    let gold = env.state.gold;
-    let outcome = step(&mut env, "story_attack");
-    assert!(outcome.accepted, "{}", outcome.info);
-    assert_eq!(
-        env.state.story_stage, 1,
-        "killing the body must advance the stage"
-    );
-    assert!(env.state.story_hp > 0.0, "the next stage body spawns live");
-    assert!(
-        env.state.gold > gold,
-        "the n000 row pays gold on the kill: {} !> {gold}",
-        env.state.gold
-    );
-}
-
-/// One dispatch is one combat step (`state.config.dt`), the slice `RoundCombat` walks a round
-/// in, not a whole round. A policy allowed `story_attack` many times per round must not
-/// compound `round_seconds / dt` rounds of army damage into the story body: that would fake
-/// easy-mode progress the map never grants.
-#[test]
-fn story_attack_deals_one_step_of_damage_not_one_round() {
-    let mut env = story_env(500);
-    env.state.story_hp = 1.0e9;
-    // The army's own attack under the run's own weapon policy: a policy run resolves an absent
-    // weapon field through the `w3u` parent, exactly as `env::story_attack` does.
-    let policy = env.state.weapon_policy();
-    let dps: f64 = env
-        .state
-        .army
-        .units
-        .iter()
-        .map(|unit| {
-            crate::episode::unit_dps_with(
-                env.state.map,
-                &unit.raw,
-                &env.state.levels,
-                policy,
-            )
-        })
-        .sum();
-    assert!(dps > 0.0, "the starting army must deal damage");
-    let step_seconds = env.state.config.dt;
-    let round_seconds = f64::from(env.state.config.round_seconds(env.state.round));
-    assert!(
-        (step_seconds - round_seconds).abs() > f64::EPSILON,
-        "one step ({step_seconds}) and one round ({round_seconds}) must be different spans"
-    );
-
-    let before = env.state.story_hp;
-    let outcome = step(&mut env, "story_attack");
-    assert!(outcome.accepted, "{}", outcome.info);
-    let one = before - env.state.story_hp;
-    let outcome = step(&mut env, "story_attack");
-    assert!(outcome.accepted, "{}", outcome.info);
-    let two = before - env.state.story_hp;
-
-    // A04Q's piercing-taken multiplier is exactly 1.0 (Def1), so the HP removed is the amount
-    // handed to `damage_story_at`.
-    let per_step = dps * step_seconds;
-    assert!(
-        (one / per_step - 1.0).abs() < 1e-6,
-        "one dispatch removed {one}, expected one step {per_step}"
-    );
-    assert!(
-        (two / (2.0 * per_step) - 1.0).abs() < 1e-6,
-        "two dispatches removed {two}, expected two steps {}",
-        2.0 * per_step
-    );
-    // The regression pin: the old code charged `dps * round_seconds` per dispatch, which is
-    // `round_seconds / dt` times this step and cannot be what two dispatches remove.
-    let two_rounds = 2.0 * dps * round_seconds;
-    assert!(
-        (two - two_rounds).abs() > per_step,
-        "two dispatches removed {two}, which is the two-round window {two_rounds}"
-    );
 }
 
 /// The `autonomous` profile charges the cited straight-line air travel from the player-0 start

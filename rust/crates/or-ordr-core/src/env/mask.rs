@@ -202,19 +202,18 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     }
     mask.insert("portal_story_entry", "unavailable");
     mask.insert("portal_story_return", "unavailable");
-    // The story body is the only thing a stage kill can damage, so the family is offered exactly
-    // while one is alive and the track is simulated (the autonomous profile is the only one whose
-    // config carries `story_track != off`; compat keeps the key closed, like `hidden:*`).
-    mask.insert(
-        "story_attack",
-        status(
-            !terminated
-                && state.config.profile == "autonomous"
-                && state.story_enabled()
-                && state.story_stage < 14
-                && state.story_hp > 0.0,
-        ),
-    );
+    // The story body is damaged by the army's own swings inside the round's timer loops
+    // (`episode/combat.rs` sizes each swing from `a.ready`/`attack_interval`), and the map gives the
+    // player no input for it: the oracle env keeps the token UNKNOWN and never executes it
+    // (`ordr/action_interface.py` "story_attack = 'UNKNOWN' ... attack on arrival remains user
+    // observation t4u", `ordr/env.py:10` "Portal/story travel actions stay UNKNOWN and are never
+    // executed"). The Rust port had executed it as `sum(unit_dps) * dt` per dispatch, which is free
+    // damage the map's own cooldown clock never grants: measured on run #44219973651, a greedy
+    // policy spent 79,562 of 99,855 decisions (79.7%) on this one token and 15 of its 20 eval
+    // episodes burned all 6,000 steps at round 15 repeating it. The family therefore stays closed
+    // under every profile, exactly as the oracle closes it, and the story track pays only through
+    // `advance`.
+    mask.insert("story_attack", "unavailable");
     mask.insert("attack_in_range_lane", "folded_into_advance");
     mask.insert("available_fuses", status(!terminated));
     mask.insert("available_research", status(!terminated));

@@ -45,6 +45,11 @@ pub struct MlEpisodeReport {
     /// A guard step is why a round moved, so an eval that needed one is telling its reader that the
     /// policy itself could not leave that round — measured, not inferred.
     pub forced_advances: usize,
+    /// Steps the free-action guard took instead of the policy's own greedy choice
+    /// (`or-ordr-learn/src/stall.rs`): the third take of one token at one state key in a round. A
+    /// high count is the measured shape of a greedy loop that is not the round clock's business.
+    #[serde(default)]
+    pub guard_steps: usize,
     /// The actions the run actually took, in order (only written when `--dump-actions` asked).
     pub actions: Vec<String>,
     /// One flag per action in `actions`: true where that step was the clock's, not the policy's.
@@ -71,6 +76,9 @@ pub struct EvalReport {
     pub passes_threshold: bool,
     /// Sum of the rows' clock plays: 0 means every step of every episode was a policy decision.
     pub forced_advances: usize,
+    /// Sum of the rows' free-action guard steps.
+    #[serde(default)]
+    pub guard_steps: usize,
     pub rows: Vec<MlEpisodeReport>,
 }
 
@@ -97,6 +105,7 @@ impl EvalReport {
                 "reward": row.reward,
                 "unit_count_zero": row.unit_count_zero,
                 "forced_advances": row.forced_advances,
+                "guard_steps": row.guard_steps,
                 "actions": row.actions,
                 "forced": row.forced,
             }))?);
@@ -156,7 +165,7 @@ where
             .map(|seed| {
                 let policy = CpuPolicy::from_params(&params)?;
                 let mut sim = make(*seed);
-                let run = run_episode(&mut sim, &policy, *seed, spec.max_steps, spec.selection)?;
+                let run = run_episode(&mut sim, &policy, *seed, spec.max_steps, spec.selection, false)?;
                 let actions = if keep_actions {
                     run.samples
                         .iter()
@@ -181,6 +190,7 @@ where
                     reward: run.terminal_reward,
                     unit_count_zero: run.won && run.line_count == 0.0,
                     forced_advances: run.forced_advances,
+                    guard_steps: run.guard_steps,
                     actions,
                     forced,
                 })
@@ -229,6 +239,7 @@ where
         threshold,
         passes_threshold: clear_rate >= threshold,
         forced_advances: rows.iter().map(|row| row.forced_advances).sum(),
+        guard_steps: rows.iter().map(|row| row.guard_steps).sum(),
         rows,
     })
 }

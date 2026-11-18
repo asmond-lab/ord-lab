@@ -496,7 +496,9 @@ pub(crate) enum Command {
         /// `auto`, `gpu`, or `cpu` (the rollout itself always runs on the CPU).
         #[arg(long, default_value = "auto")]
         device: String,
-        /// `argmax` (the deterministic policy) or `sample`.
+        /// `argmax` (the deterministic policy), `sample`, or `both` (argmax first, then the sampled
+        /// band beside it). `both` is how one call separates a greedy collapse from the policy's
+        /// skill; the argmax band stays the promotion number.
         #[arg(long, default_value = "argmax")]
         selection: String,
         /// Record each episode's action tokens in the log.

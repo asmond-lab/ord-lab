@@ -42,11 +42,14 @@ use or_ordr_core::episode::Difficulty;
 use or_ordr_learn::eval::Selection;
 use or_ordr_learn::reinforce::seed_stream;
 use or_ordr_learn::DifficultyLabel;
-use or_ordr_learn::{compute_state_features, feature_vector_with_state, Lcg, Observation, Sim};
+use or_ordr_learn::{
+    compute_state_features, feature_vector_with_state, DecisionKey, Lcg, LoopWatch, Observation, Sim,
+};
 
 pub use crate::batch::Payload;
 use crate::batch::{
-    argmax_with_priority, build_payload, log_prob_of, sample_index, softmax, StepSample,
+    argmax_with_priority, argmax_with_priority_allowed, build_payload, log_prob_of, sample_index,
+    softmax, StepSample,
 };
 use crate::net::{
     state_summary, Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyValueNet,
@@ -203,6 +206,9 @@ pub(crate) struct EpisodeRun {
     pub terminal_reward: f64,
     /// How many of `steps` were the round clock playing the round (the argmax stall guard).
     pub forced_advances: usize,
+    /// How many of `steps` the free-action guard took instead of the policy: the greedy choice was
+    /// the third take of one token at one state key in a round (see [`LoopWatch`]).
+    pub guard_steps: usize,
 }
 
 /// The per-round decision budget behind the argmax stall guard.
@@ -268,12 +274,29 @@ impl RepeatWatch {
 /// a training episode would be a step the behaviour policy did not take: PPO would be regressing on
 /// an action the log-probability was never measured for. A sampled episode that does stall stays
 /// truncated, and a truncated episode never trains.
+///
+/// # The free-action guard under `argmax`
+///
+/// The round clock alone is too coarse for what run #44219973651 measured: 15 of 20 `eval-mlp`
+/// episodes burned all 6,000 steps at round 15, because the policy spent each round's 400-decision
+/// budget on one non-advancing token (79.7% of the whole action dump) and the clock was the only
+/// thing that ever played a round. So an argmax decision is also checked against
+/// [`LoopWatch`](or_ordr_learn::LoopWatch): a token this state key has already answered with twice
+/// is not chosen a third time, and the replacement is the policy's own best remaining action. A
+/// step the guard takes is recorded with [`StepSample::forced`] as well, for the same reason the
+/// clock's step is - no log-probability measured it, so it can never be cloned or trained on.
 pub(crate) fn run_episode<S: Sim>(
     sim: &mut S,
     policy: &CpuPolicy,
     seed: u64,
     max_steps: usize,
     selection: Selection,
+    // Keep every step's per-action feature rows. Training needs them (the PPO update re-scores
+    // `rows` under the new weights); an evaluation does not, and a 6,000-step episode with a large
+    // legal set kept them for the whole run - measured as an out-of-memory abort on the after-fix
+    // eval, where an episode now reaches round 35+ with a big army. `false` keeps the simulation
+    // identical and only drops the retained copies.
+    collect_rows: bool,
 ) -> Result<EpisodeRun, MlpError> {
     sim.reset(seed);
     let mut draw = seed_stream(seed);
@@ -284,10 +307,18 @@ pub(crate) fn run_episode<S: Sim>(
     let guarded = matches!(selection, Selection::Argmax);
     let mut watch = RepeatWatch::default();
     let mut forced_advances = 0usize;
+    // The free-action guard: a greedy policy that has taken one token twice from the same state key
+    // in this round is in a loop, not deciding (`or-ordr-learn/src/stall.rs`). Only the argmax lane
+    // carries it; a sampled rollout's exploration is what leaves a round.
+    let mut loops: LoopWatch<DecisionKey> = LoopWatch::default();
+    let mut guard_steps = 0usize;
 
     while !done && samples.len() < max_steps {
         let observation = sim.observe();
         let legal = sim.legal_actions();
+        let round = observation.round.max(0.0) as u32;
+        let key = DecisionKey::of(&observation);
+        loops.begin(round);
         if legal.is_empty() {
             return Err(MlpError::EmptyActions);
         }
@@ -306,14 +337,14 @@ pub(crate) fn run_episode<S: Sim>(
                             .collect()
                     })
                     .collect();
-                let round = observation.round.max(0.0) as u32;
                 let token = legal[index].as_str().to_owned();
+                loops.record(&key, &token);
                 let step = sim.step(legal[index].clone());
                 done = step.done;
                 won = step.info.won;
                 lost = step.info.lost;
                 samples.push(StepSample {
-                    rows,
+                    rows: if collect_rows { rows } else { Vec::new() },
                     chosen: index,
                     chosen_token: token,
                     // Nothing measured this decision under the policy: the clock took it.
@@ -343,22 +374,36 @@ pub(crate) fn run_episode<S: Sim>(
             .collect();
         let logits = policy.logits(&rows)?;
         let probabilities = softmax(&logits);
-        let index = match selection {
+        let mut index = match selection {
             // A tie goes to the action that plays a round: `noop` is first in the legal order, so a
             // strict scan would keep an all-tied policy at round 1 (the linear lane's `tie_rank`).
             Selection::Argmax => argmax_with_priority(&logits, &legal),
             Selection::Sample => sample_index(&probabilities, draw()),
         };
+        // The free-action guard. `blocked` is asked of the policy's own choice only, and the
+        // replacement is the best-scoring action the round has not already answered with twice, so
+        // the guard never invents a preference - it removes a loop. A step it takes is marked
+        // `forced`, exactly like the clock's, because no log-probability measured it.
+        let mut guided = false;
+        if guarded && loops.blocked(&key, legal[index].as_str()) {
+            if let Some(alternative) = argmax_with_priority_allowed(&logits, &legal, |token| {
+                !loops.blocked(&key, token)
+            }) {
+                index = alternative;
+                guided = true;
+                guard_steps += 1;
+            }
+        }
         let log_prob = log_prob_of(&probabilities, index);
         let value = policy.value(&state_summary(&rows))?;
-        let round = observation.round.max(0.0) as u32;
         let token = legal[index].as_str().to_owned();
+        loops.record(&key, &token);
         let step = sim.step(legal[index].clone());
         done = step.done;
         won = step.info.won;
         lost = step.info.lost;
         samples.push(StepSample {
-            rows,
+            rows: if collect_rows { rows } else { Vec::new() },
             chosen: index,
             chosen_token: token,
             log_prob,
@@ -368,7 +413,7 @@ pub(crate) fn run_episode<S: Sim>(
             episode_return: 0.0,
             round,
             usable: false,
-            forced: false,
+            forced: guided,
         });
     }
 
@@ -398,6 +443,7 @@ pub(crate) fn run_episode<S: Sim>(
         line_count: observation.line_count,
         terminal_reward,
         forced_advances,
+        guard_steps,
     })
 }
 
@@ -487,7 +533,7 @@ where
                 .map(|seed| {
                     let policy = CpuPolicy::from_params(&params)?;
                     let mut sim = make(*seed);
-                    run_episode(&mut sim, &policy, *seed, spec.max_steps, Selection::Sample)
+                    run_episode(&mut sim, &policy, *seed, spec.max_steps, Selection::Sample, true)
                 })
                 .collect::<Result<Vec<_>, MlpError>>()
         })?;
@@ -860,7 +906,7 @@ mod tests {
     fn one_rollout_keeps_the_terminal_reward_and_drops_a_truncated_episode() {
         let policy = CpuPolicy::fresh().expect("policy");
         let mut sim = ToggleSim { decided: false };
-        let run = run_episode(&mut sim, &policy, 2000, 4, Selection::Sample).expect("episode");
+        let run = run_episode(&mut sim, &policy, 2000, 4, Selection::Sample, true).expect("episode");
         assert_eq!(run.steps, 1);
         assert!(run.won || run.lost);
         assert!(!run.truncated);
@@ -868,7 +914,7 @@ mod tests {
         assert_eq!(run.samples[0].episode_return, run.terminal_reward);
         assert_eq!(run.samples[0].rows.len(), 2);
 
-        let truncated = run_episode(&mut sim, &policy, 2001, 0, Selection::Sample)
+        let truncated = run_episode(&mut sim, &policy, 2001, 0, Selection::Sample, true)
             .expect("an empty cap is not an error");
         assert_eq!(truncated.steps, 0);
         assert!(truncated.truncated);
@@ -981,12 +1027,18 @@ mod tests {
     /// This is the shape `#44072617381` measured — 1200 decisions at round 1, never a round played.
     struct ClockSim {
         round: u32,
+        /// Whether a `noop` moves the gold counter. `false` gives a state that stands still (the
+        /// free-action guard can see the loop); `true` gives one that moves on every decision, so
+        /// no token ever repeats at a key and only the round's own budget can play the round.
+        drift: bool,
+        moves: i64,
     }
 
     impl Sim for ClockSim {
         fn observe(&mut self) -> or_ordr_learn::Observation {
             or_ordr_learn::Observation {
                 round: f64::from(self.round),
+                gold: if self.drift { self.moves as f64 } else { 0.0 },
                 ..or_ordr_learn::Observation::default()
             }
         }
@@ -997,6 +1049,8 @@ mod tests {
         fn step(&mut self, action: ActionId) -> or_ordr_learn::StepResult {
             if action.as_str() == "advance" {
                 self.round += 1;
+            } else if self.drift {
+                self.moves += 1;
             }
             or_ordr_learn::StepResult {
                 reward: 0.0,
@@ -1010,6 +1064,7 @@ mod tests {
         }
         fn reset(&mut self, _seed: u64) {
             self.round = 1;
+            self.moves = 0;
         }
     }
 
@@ -1083,25 +1138,55 @@ mod tests {
         );
     }
 
+    /// A greedy policy that never chooses `advance` still plays its rounds, because the free-action
+    /// guard takes the round's clock when the policy's own choice has answered twice at one state.
     #[test]
-    fn the_round_clock_plays_the_round_an_argmax_policy_cannot() {
+    fn the_free_action_guard_plays_the_round_a_greedy_policy_cannot() {
         let policy = a_policy_that_never_advances();
-        let mut sim = ClockSim { round: 1 };
-        // Two full decision budgets: without the guard this is 1205 decisions at round 1.
-        let steps = 2 * RepeatWatch::MAX_SAME_ROUND + 5;
-        let run = run_episode(&mut sim, &policy, 4000, steps, Selection::Argmax).expect("episode");
-        assert_eq!(
-            run.forced_advances, 2,
-            "one forced round per spent budget, and the policy never advances on its own"
-        );
-        assert_eq!(run.rounds, 3, "the clock played rounds 1 and 2");
+        let mut sim = ClockSim {
+            round: 1,
+            drift: false,
+            moves: 0,
+        };
+        let run = run_episode(&mut sim, &policy, 4000, 12, Selection::Argmax, false)
+            .expect("episode");
+        assert!(run.rounds > 1, "the guard must leave round 1: {run:?}");
+        assert_eq!(run.forced_advances, 0, "the round's budget was never spent");
+        assert!(run.guard_steps > 0, "the guard is what took the round here");
         assert!(
             run.samples
                 .iter()
                 .all(|sample| sample.chosen_token == "noop" || sample.forced),
             "the policy's own choice is `noop` every time"
         );
-        // A forced step is a real step and an advance, and it carries no policy measurement.
+        let forced: Vec<_> = run.samples.iter().filter(|sample| sample.forced).collect();
+        assert_eq!(forced.len(), run.guard_steps);
+        for sample in forced {
+            assert_eq!(sample.chosen_token, "advance");
+            assert!(!sample.usable);
+            assert_eq!(sample.episode_return, 0.0);
+        }
+    }
+
+    /// The round's own decision budget, with the guard unable to help: a state that moves on every
+    /// decision never repeats a `(key, token)` pair, so only the clock can end the round.
+    #[test]
+    fn the_round_clock_plays_the_round_even_when_every_token_is_fresh() {
+        let policy = a_policy_that_never_advances();
+        let mut sim = ClockSim {
+            round: 1,
+            drift: true,
+            moves: 0,
+        };
+        let steps = RepeatWatch::MAX_SAME_ROUND + 3;
+        let run =
+            run_episode(&mut sim, &policy, 4000, steps, Selection::Argmax, false).expect("episode");
+        assert_eq!(
+            run.forced_advances, 1,
+            "the spent budget plays exactly one round"
+        );
+        assert_eq!(run.guard_steps, 0, "nothing repeated, so nothing to guard");
+        assert_eq!(run.rounds, 2);
         for sample in run.samples.iter().filter(|sample| sample.forced) {
             assert_eq!(sample.chosen_token, "advance");
             assert!(!sample.usable);
@@ -1112,13 +1197,18 @@ mod tests {
     #[test]
     fn a_sampled_rollout_never_takes_a_clock_step() {
         let policy = a_policy_that_never_advances();
-        let mut sim = ClockSim { round: 1 };
+        let mut sim = ClockSim {
+            round: 1,
+            drift: false,
+            moves: 0,
+        };
         let run = run_episode(
             &mut sim,
             &policy,
             2000,
             2 * RepeatWatch::MAX_SAME_ROUND + 5,
             Selection::Sample,
+            true,
         )
         .expect("episode");
         // A forced step in a training rollout would be a step the behaviour policy never took, so a
@@ -1137,8 +1227,12 @@ mod tests {
             }
         }
         let policy = CpuPolicy::from_params(&rows).expect("policy");
-        let mut sim = ClockSim { round: 1 };
-        let run = run_episode(&mut sim, &policy, 4000, 1, Selection::Argmax).expect("episode");
+        let mut sim = ClockSim {
+            round: 1,
+            drift: false,
+            moves: 0,
+        };
+        let run = run_episode(&mut sim, &policy, 4000, 1, Selection::Argmax, false).expect("episode");
         assert_eq!(run.samples[0].chosen_token, "advance");
         assert!(
             !run.samples[0].forced,

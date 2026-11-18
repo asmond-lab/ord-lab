@@ -1,7 +1,7 @@
 //! `train-mlp` and `eval-mlp`: the neural lane (PPO on a Burn MLP, GPU updates when one answers).
 
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use or_ordr_core::env::EpisodeEnv;
 use or_ordr_learn::DifficultyLabel;
@@ -356,6 +356,13 @@ pub(crate) struct MlpEvalArgs<'a> {
 }
 
 /// `eval-mlp`: score an MLP checkpoint on one seed band and write a JSON-lines log.
+///
+/// `--selection both` runs the argmax band first and the sampled band second, so one invocation
+/// separates a greedy collapse from the policy's skill: run #44219973651's argmax eval truncated 15
+/// of 20 episodes on a free-action loop while its sampled rollouts were still playing to round 35,
+/// and a lane that logs only one of the two numbers cannot tell those apart. The argmax band keeps
+/// the `--out` path (it is the promotion number); a second band lands beside it with `-sample`
+/// appended to the file stem.
 pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn Error>> {
     let MlpEvalArgs {
         policy,
@@ -380,11 +387,18 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
     require_mode(mode, difficulty)?;
     let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
     or_ordr_learn::validate_eval_seeds(&seeds)?;
-    let selection = match selection {
-        "argmax" => or_ordr_learn::Selection::Argmax,
-        "sample" => or_ordr_learn::Selection::Sample,
+    let selections: Vec<or_ordr_learn::Selection> = match selection {
+        "argmax" => vec![or_ordr_learn::Selection::Argmax],
+        "sample" => vec![or_ordr_learn::Selection::Sample],
+        "both" => vec![
+            or_ordr_learn::Selection::Argmax,
+            or_ordr_learn::Selection::Sample,
+        ],
         other => {
-            return Err(format!("unknown --selection {other:?}; expected argmax or sample").into())
+            return Err(format!(
+                "unknown --selection {other:?}; expected argmax, sample or both"
+            )
+            .into())
         }
     };
     let checkpoint = MlpCheckpoint::load(policy)?;
@@ -399,48 +413,99 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
     if let or_ordr_mlp::ResolvedDevice::Gpu { adapter } = &resolved {
         eprintln!("gpu: {adapter}");
     }
-    let spec = MlpEvalSpec {
-        difficulty,
-        seed_start,
-        episodes,
-        max_steps,
-        selection,
-    };
-    let report = run_eval_mlp(
-        &checkpoint,
-        &spec,
-        &pool,
-        resolved.as_str(),
-        keep_actions,
-        |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
-    )?;
-    let jsonl = report.to_jsonl()?;
-    match out {
-        Some(path) => std::fs::write(path, &jsonl)?,
-        None => print!("{jsonl}"),
-    }
-    eprintln!(
-        "{} {}: {}/{} clear(s) ({:.2}%), {}/{} win(s), mean rounds {:.1}, threshold {:.2} -> {}{}",
-        report.difficulty,
-        report.selection,
-        report.clears,
-        report.episodes,
-        report.clear_rate * 100.0,
-        report.wins,
-        report.episodes,
-        report.mean_rounds,
-        report.threshold,
-        if report.passes_threshold { "PASS" } else { "below" },
-        if report.forced_advances == 0 {
-            String::new()
-        } else {
-            // The round clock had to play rounds the policy could not: say so, because it is the
-            // difference between "the policy played badly" and "the policy never played".
-            format!(
-                ", {} round(s) played by the clock, not the policy",
-                report.forced_advances
-            )
+    let mut reports = Vec::with_capacity(selections.len());
+    for selection in selections {
+        let spec = MlpEvalSpec {
+            difficulty,
+            seed_start,
+            episodes,
+            max_steps,
+            selection,
+        };
+        let report = run_eval_mlp(
+            &checkpoint,
+            &spec,
+            &pool,
+            resolved.as_str(),
+            keep_actions,
+            |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+        )?;
+        let jsonl = report.to_jsonl()?;
+        // The argmax band keeps the caller's path; any later band gets its own file next to it, so a
+        // two-band run never overwrites the promotion log with the diagnostic one.
+        let path = match out {
+            Some(path) if reports.is_empty() => Some(path.to_path_buf()),
+            Some(path) => Some(sibling_path(path, "-sample")),
+            None => None,
+        };
+        match &path {
+            Some(path) => {
+                std::fs::write(path, &jsonl)?;
+            }
+            None => print!("{jsonl}"),
         }
-    );
+        eprintln!(
+            "{} {}: {}/{} clear(s) ({:.2}%), {}/{} win(s), mean rounds {:.1}, threshold {:.2} -> {}{}{}",
+            report.difficulty,
+            report.selection,
+            report.clears,
+            report.episodes,
+            report.clear_rate * 100.0,
+            report.wins,
+            report.episodes,
+            report.mean_rounds,
+            report.threshold,
+            if report.passes_threshold { "PASS" } else { "below" },
+            if report.forced_advances == 0 {
+                String::new()
+            } else {
+                // The round clock had to play rounds the policy could not: say so, because it is the
+                // difference between "the policy played badly" and "the policy never played".
+                format!(
+                    ", {} round(s) played by the clock, not the policy",
+                    report.forced_advances
+                )
+            },
+            if report.guard_steps == 0 {
+                String::new()
+            } else {
+                // The free-action guard replaced this many greedy choices: the measured shape of a
+                // loop the round clock would otherwise have had to end.
+                format!(
+                    ", {} step(s) taken by the free-action guard",
+                    report.guard_steps
+                )
+            }
+        );
+        reports.push(report);
+    }
+    if reports.len() > 1 {
+        // One comparison line, so a reader of a tee'd log does not have to diff two summaries.
+        let (argmax, sample) = (&reports[0], &reports[1]);
+        eprintln!(
+            "argmax vs sample: clear {} vs {}, win {} vs {}, mean rounds {:.1} vs {:.1}, truncated {} vs {}",
+            argmax.clears,
+            sample.clears,
+            argmax.wins,
+            sample.wins,
+            argmax.mean_rounds,
+            sample.mean_rounds,
+            argmax.truncated,
+            sample.truncated
+        );
+    }
     Ok(())
+}
+
+/// `path` with `suffix` appended to its file stem: `eval.jsonl` -> `eval-sample.jsonl`.
+fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "eval".to_owned());
+    let name = match path.extension() {
+        Some(extension) => format!("{stem}{suffix}.{}", extension.to_string_lossy()),
+        None => format!("{stem}{suffix}"),
+    };
+    path.with_file_name(name)
 }

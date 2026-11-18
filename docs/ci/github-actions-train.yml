@@ -382,7 +382,13 @@ jobs:
               '--mode', "${{ inputs.mode }}",
               '--policy', "$env:MLP_CHECKPOINT",
               '--seed-start', "${{ inputs.eval_seed_start }}",
-              '--selection', 'argmax',
+              # `both` = the argmax band (the promotion number, written to `$env:MLP_EVAL`) followed
+              # by the sampled band (written beside it as `eval-mlp-<difficulty>-sample.jsonl`). One
+              # call then separates a greedy collapse from the policy's skill: on run #44219973651
+              # the argmax band truncated 15 of 20 episodes on a free-action loop while the sampled
+              # rollouts were still playing to round 35, and a lane that logs only one of the two
+              # numbers could not tell those apart.
+              '--selection', 'both',
               '--max-steps', "${{ inputs.mlp_max_steps }}",
               '--threads', "${{ inputs.threads }}",
               '--device', "${{ inputs.device }}",
