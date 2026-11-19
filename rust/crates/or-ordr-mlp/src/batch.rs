@@ -4,9 +4,16 @@
 //! padded `[batch, actions, W]` tensor with a `pad` mask. Padding never reaches the softmax: the
 //! masked slots are filled with `-1e9` before `log_softmax`, so the padded rows carry probability
 //! `~0` and contribute `~0` to the entropy sum.
+//!
+//! Padding is therefore free of *meaning* but not of *cost*: the payload is
+//! `batch × max(actions) × 1,043` floats, and a batch whose decisions have very different legal-set
+//! sizes carries rows nothing reads. [`minibatch_chunks`] is what keeps that number near the rows the
+//! batch actually uses.
+
+use std::ops::Range;
 
 use or_ordr_learn::{
-    feature_vector_with_state, ActionId, Observation, StateFeatures, FEATURE_WIDTH,
+    feature_vector_with_state, ActionId, Lcg, Observation, StateFeatures, FEATURE_WIDTH,
 };
 
 use crate::MlpError;
@@ -329,6 +336,43 @@ pub fn build_payload(samples: &[&StepSample]) -> Result<Payload, MlpError> {
     })
 }
 
+/// Cut a sample order into minibatches of decisions with similar legal-set sizes, and return their
+/// ranges over `order` in a shuffled sequence.
+///
+/// [`build_payload`] pads every decision in its batch to the widest legal set in that batch, so a
+/// minibatch built from a random subset pays `max(actions) / mean(actions)` rows for its work. On the
+/// ORDR map that spread is wide — the shop phase, a big army's move list and a quiet round do not
+/// offer the same number of legal actions — and nothing reads the difference: the padding is masked
+/// out of the softmax, so it changes what an update *costs*, not what it optimises.
+///
+/// The order the caller shuffles is kept *inside* each bucket (the sort is stable), and the chunk
+/// sequence is shuffled as well, so (a) two epochs over one batch do not see the same minibatches,
+/// and (b) an update does not always start with the shortest legal sets. The only imprecision left is
+/// one chunk boundary per bucket, where two neighbouring sizes meet.
+///
+/// `action_count(index)` is the legal-set size of the sample at `index`; the caller owns the samples
+/// and so is the one that can answer it.
+pub fn minibatch_chunks(
+    order: &mut [usize],
+    minibatch: usize,
+    action_count: impl Fn(usize) -> usize,
+    rng: &mut Lcg,
+) -> Vec<Range<usize>> {
+    if order.is_empty() || minibatch == 0 {
+        return Vec::new();
+    }
+    order.sort_by_key(|index| action_count(*index));
+    let mut chunks: Vec<Range<usize>> = (0..order.len())
+        .step_by(minibatch)
+        .map(|start| start..(start + minibatch).min(order.len()))
+        .collect();
+    for index in (1..chunks.len()).rev() {
+        let pick = (rng.next_u64() % (index as u64 + 1)) as usize;
+        chunks.swap(index, pick);
+    }
+    chunks
+}
+
 /// Softmax with the linear lane's uniform fallback: a non-finite or zero total yields the uniform
 /// distribution instead of `NaN`.
 pub fn softmax(logits: &[f32]) -> Vec<f32> {
@@ -591,5 +635,72 @@ mod tests {
     #[test]
     fn an_empty_batch_is_refused() {
         assert!(matches!(build_payload(&[]), Err(MlpError::NoSamples(_))));
+    }
+
+    /// What the padding costs a batch, in rows: `batch × max(actions)` against the rows that are
+    /// real. This is the number [`minibatch_chunks`] exists to bring down, and the split it returns
+    /// has to remain a partition (every sample exactly once).
+    fn padded_rows(counts: &[usize], batches: &[std::ops::Range<usize>], order: &[usize]) -> usize {
+        batches
+            .iter()
+            .map(|range| {
+                let widest = order[range.clone()]
+                    .iter()
+                    .map(|index| counts[*index])
+                    .max()
+                    .unwrap_or(0);
+                range.len() * widest
+            })
+            .sum()
+    }
+
+    #[test]
+    fn bucket_chunks_are_a_partition_that_pads_less_than_a_random_split() {
+        // Three populations an order of magnitude apart, interleaved: exactly the shape a random
+        // minibatch pays for, and four samples of each so a bucket fills whole minibatches.
+        let counts: Vec<usize> = vec![6, 60, 300, 6, 60, 300, 6, 60, 300, 6, 60, 300];
+        let mut order: Vec<usize> = (0..counts.len()).collect();
+        let mut rng = Lcg::new(11);
+        let chunks = minibatch_chunks(&mut order, 4, |index| counts[index], &mut rng);
+
+        let mut seen = vec![0usize; counts.len()];
+        for range in &chunks {
+            for index in &order[range.clone()] {
+                seen[*index] += 1;
+            }
+        }
+        assert!(
+            seen.iter().all(|count| *count == 1),
+            "every sample lands in exactly one minibatch: {seen:?}"
+        );
+        assert_eq!(chunks.len(), 3, "twelve decisions in minibatches of four");
+
+        let bucketed = padded_rows(&counts, &chunks, &order);
+        let real: usize = counts.iter().sum();
+        let random: Vec<std::ops::Range<usize>> = (0..counts.len())
+            .step_by(4)
+            .map(|start| start..(start + 4).min(counts.len()))
+            .collect();
+        let interleaved: Vec<usize> = (0..counts.len()).collect();
+        let random_rows = padded_rows(&counts, &random, &interleaved);
+        assert_eq!(
+            bucketed, real,
+            "each minibatch holds one size, so it pads nothing at all"
+        );
+        assert_eq!(random_rows, 3_600, "every interleaved batch pads to 300 rows");
+        assert!(
+            bucketed * 3 < random_rows * 2,
+            "bucketing has to beat the interleaved split by more than a third: {bucketed} vs {random_rows}"
+        );
+    }
+
+    #[test]
+    fn a_minibatch_larger_than_the_batch_is_one_chunk() {
+        let mut order: Vec<usize> = (0..3).collect();
+        let mut rng = Lcg::new(7);
+        let chunks = minibatch_chunks(&mut order, 64, |index| index, &mut rng);
+        assert_eq!(chunks, vec![0..3]);
+        assert!(minibatch_chunks(&mut order, 0, |index| index, &mut rng).is_empty());
+        assert!(minibatch_chunks(&mut [], 4, |index| index, &mut rng).is_empty());
     }
 }

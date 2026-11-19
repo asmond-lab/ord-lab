@@ -207,8 +207,11 @@ WGPU — Vulkan or DX12, no CUDA Toolkit. On the 3080 Ti the run's own `gpu:` li
 it picked, and `device: gpu` refuses rather than dropping to the CPU. Nothing is shared with the
 linear lane: a `train-mlp` checkpoint (`kind: "ordr-mlp-policy-value-v1"`) is refused by
 `eval --policy`, and a linear checkpoint is refused by `eval-mlp`. The PPO knobs the form does not
-expose stay at the CLI defaults — Adam `3e-4`, clip `0.2`, minibatch `64`, value coefficient `0.5`,
-entropy `0.0` — and are changed in `or-ordr-cli` when a run needs different ones.
+expose stay at the CLI defaults — Adam `1e-4` with the `0.02` KL valve, clip `0.2`, minibatch `128`,
+value coefficient `0.5`, entropy `0.0` — and are changed in `or-ordr-cli` when a run needs different
+ones. Each update prints its own line (and the run flushes it) as it finishes, so the log a cancelled
+job leaves behind still holds its history, and each new best is written to
+`train-mlp-<difficulty>-best.json` the moment it is scored rather than at the end of the run.
 
 `eval-mlp` scores the checkpoint's deterministic policy: it takes `--selection argmax` (or `sample`),
 defaults to `argmax`, and the workflow passes it explicitly on both eval paths, as it does for the
