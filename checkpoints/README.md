@@ -21,6 +21,24 @@ The measurement behind those numbers is `wh-loop/REPORT.md` in the working copy 
 merged PR #77; the eval logs are `prev-cap-argmax.jsonl` (this file, 6/20) and
 `baseline-argmax.jsonl` (the same file before the fix, 3/20).
 
+**Re-measured 2026-11-19 (PR #86, `998ac3da`): `4/20` clear, 4/20 win, 37.5 mean rounds.** PR #86
+makes a stage that falls *inside* a tick's army loop end that tick's story phase — the map's own rule
+(`ordr/episode.py:2348-2352`, `:2374`, at most one stage falls per tick), which the loop used to
+apply only to a completion its direct hit reported, so a stage the body's damage event or a stage-side
+proc finished let the rest of the army hit the next stage in the same tick. The old 6/20 is
+reproducible byte for byte on a tree without that guard (run
+[`44471298329`](https://github.com/asmond-lab/ord-lab/actions/runs/44471298329) on `ac0bbe6`: 6/20,
+37.9 rounds, 36,882 free-action steps of which 31,302 are the 창고 store/take round trip), so the two
+clears are the rule, not the rollout and update cost work of PR #83/#84. **4/20 is the number to
+beat**; a `-best` that does not exceed it is not a better starting point.
+
+The first batch from this file on the optimized lane (run
+[`44467378890`](https://github.com/asmond-lab/ord-lab/actions/runs/44467378890): 16 episodes per
+update, 40 updates, 640 episodes in 23 min 12 s on the RTX 3080 Ti) did not beat it: the best-scoring
+weights were update 0 itself, and the selection band slid 4 → 2 → 2 → 2 → 0/20, with the KL valve
+(0.02) never reached (`kl` 0.0007–0.0087). Its `-best` artifact is this file's weights unchanged, so
+nothing was kept from it.
+
 A `train-mlp` run now writes two more files beside its checkpoint (PR #80): `<out stem>-best.json` is
 the weights that scored best on the model-selection band (`4000..4019`) while the run trained, and
 `<out stem>-final.json` is the last update's, written only when it is not what `<out>` already holds.
