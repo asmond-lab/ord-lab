@@ -390,6 +390,11 @@ pub struct PpoUpdateReport {
     pub truncated: usize,
     /// Wins with an empty line (`win and len(line) == 0`), the linear lane's promotion metric.
     pub clears_unit_zero: usize,
+    /// The batch's mean terminal return: `+1` per clear, [`defeat_reward`] per defeat, so a batch of
+    /// defeats reads above `-1.0` in proportion to how deep they got.
+    ///
+    /// It is not the training signal (the update acts on the centred advantage); it is what the run's
+    /// progress line prints.
     pub mean_return: f64,
     pub mean_rounds: f64,
     pub decisions: usize,
@@ -414,6 +419,10 @@ pub struct PpoUpdateReport {
     /// exactly `0.0` — one outcome repeated is no comparison between actions — so the policy does not
     /// move and only the value head trains. Run #44482450381 kept stepping through batches of eight
     /// losses and no win, and every one of them pushed the policy down.
+    ///
+    /// Since defeats pay by depth ([`defeat_reward`]), a batch of nothing but defeats is no longer
+    /// one outcome: it carries the same flag only when its defeats are within [`MIN_CONTRAST_ROUNDS`]
+    /// of each other, i.e. when the batch holds no depth difference worth learning from.
     #[serde(default)]
     pub one_outcome: bool,
     pub mean_ratio: f64,
@@ -482,6 +491,51 @@ impl PpoReport {
             Some(report) if report.episodes > 0 => report.wins as f64 / report.episodes as f64,
             _ => 0.0,
         }
+    }
+}
+
+/// The round the map's own clock stops at (`max_rounds: 66` in every training env): `o0o` ends the
+/// game at the end of round 65, so a defeat can never be deeper than this.
+pub(crate) const FINAL_ROUND: f64 = 66.0;
+
+/// What a clear pays.
+pub(crate) const CLEAR_REWARD: f64 = 1.0;
+
+/// What a defeat pays before the round term: the map's own `-1`.
+pub(crate) const DEFEAT_REWARD: f64 = -1.0;
+
+/// How much of a defeat's `-1` a defeat at [`FINAL_ROUND`] gives back (`-1.0` -> `-0.2`).
+///
+/// 지우 님, 2026-11-19: *"졌어도 길게 갔으면 잘한 거다"*. The map pays one outcome at the end, so a
+/// defeat at round 59 and a defeat at round 7 used to be the same sample: a batch with no win in it
+/// taught the policy nothing about which of the two runs was worth repeating, and once the wins run
+/// out ([`AdvantageNormalisation`]) a lane that cannot tell them apart has no signal left. The
+/// defeats' depth is the only information the map gives about a run that did not clear, so a defeat
+/// is paid by how far it got.
+///
+/// This is still a *terminal* term, not shaping: it is one scalar per episode, written into the
+/// episode's return exactly where the `-1` was, and no step of the episode is paid anything. `0.8`
+/// keeps every defeat strictly below every clear (`-0.2 < 1.0`), so the win/loss order is untouched
+/// and a policy that trades a clear for a long defeat is still moving the wrong way.
+pub(crate) const DEFEAT_ROUND_BONUS: f64 = 0.8;
+
+/// What a defeat pays at a given depth: `-1.0` at round 0 rising to `-0.2` at [`FINAL_ROUND`].
+///
+/// `-0.99` at round 1, `-0.60` at round 33, `-0.27` at round 60, `-0.20` at round 66 and deeper.
+pub(crate) fn defeat_reward(rounds: u32) -> f64 {
+    let progress = (f64::from(rounds) / FINAL_ROUND).clamp(0.0, 1.0);
+    DEFEAT_REWARD + DEFEAT_ROUND_BONUS * progress
+}
+
+/// One episode's terminal return: `+1` for a clear, [`defeat_reward`] for a defeat, `0.0` for a
+/// truncated episode (which never trains).
+pub(crate) fn terminal_reward_of(won: bool, lost: bool, rounds: u32) -> f64 {
+    if won {
+        CLEAR_REWARD
+    } else if lost {
+        defeat_reward(rounds)
+    } else {
+        0.0
     }
 }
 
@@ -724,13 +778,8 @@ pub(crate) fn run_episode<S: Sim>(
     }
 
     let observation = sim.observe();
-    let terminal_reward = if won {
-        1.0
-    } else if lost {
-        -1.0
-    } else {
-        0.0
-    };
+    let rounds = observation.round.max(0.0) as u32;
+    let terminal_reward = terminal_reward_of(won, lost, rounds);
     // A truncated episode has no map outcome, so no step of it may train.
     let usable = done && (won || lost);
     let decisions = samples.len() as u32;
@@ -749,7 +798,7 @@ pub(crate) fn run_episode<S: Sim>(
         won,
         lost,
         truncated: !done,
-        rounds: observation.round.max(0.0) as u32,
+        rounds,
         line_count: observation.line_count,
         terminal_reward,
         forced_advances,
@@ -1215,18 +1264,35 @@ fn shuffle_permutation(order: &mut [usize], rng: &mut Lcg) {
     }
 }
 
+/// How far apart two defeats must be before the batch may compare them, in rounds.
+///
+/// [`DEFEAT_ROUND_BONUS`] pays a defeat by its depth, so two defeats of different depth now carry
+/// different returns and a batch of nothing but defeats can hold a comparison. What it must not hold
+/// is a comparison between two runs that are the same run to within the map's own noise: a 40-round
+/// defeat and a 42-round defeat are two draws from one distribution, and `(A - mean) / deviation`
+/// would turn that two-round difference into a full-scale advantage - the same failure the
+/// two-outcome gate fixed, one level down. Ten rounds is a tenth of the map's 66 and six or seven
+/// minutes of play on the easy lane (rounds run 35-40 s), so the gate lets through "survived to
+/// round 55" against "died at round 15" and refuses "38 against 35".
+pub(crate) const MIN_CONTRAST_ROUNDS: f64 = 10.0;
+
+/// [`MIN_CONTRAST_ROUNDS`] in the units the returns are in.
+pub(crate) const MIN_CONTRAST_SPREAD: f64 = DEFEAT_ROUND_BONUS * MIN_CONTRAST_ROUNDS / FINAL_ROUND;
+
 /// How one update turns its batch's `A = R - V` into a comparison between its actions.
 ///
 /// The update acts on `(A - mean) / deviation` rather than on `A`, so what reaches the policy is which
 /// of its actions did better than the others in this batch and not how the batch as a whole did. The
-/// mean and the deviation are taken over the update's *episodes*; a batch whose episodes all ended the
-/// same way is refused outright ([`Self::has_contrast`]).
+/// mean and the deviation are taken over the update's *episodes*; a batch whose episodes all ended
+/// the same way is refused outright ([`Self::has_contrast`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct AdvantageNormalisation {
     mean: f32,
     deviation: f32,
-    /// False when every episode the update kept ended the same way. The batch then holds one bit of
-    /// information repeated, and there is no comparison between its actions to learn from.
+    /// False when the update's episodes hold no outcome difference worth comparing: every episode
+    /// ended the same way, or the defeats it holds are all within [`MIN_CONTRAST_ROUNDS`] of each
+    /// other. The batch then holds one bit of information repeated, and there is no comparison
+    /// between its actions to learn from.
     contrast: bool,
 }
 
@@ -1261,6 +1327,11 @@ impl AdvantageNormalisation {
         // episode, whatever the value head says about their states. The spread below would still be
         // positive — a value head that varies by state always gives it one — and normalising by it
         // would turn the head's own noise into a direction to move the policy.
+        //
+        // Two defeats now differ by their depth (`defeat_reward`), so a batch of losses can carry a
+        // comparison the batch of `-1`s never could. It counts only once the depth difference is
+        // worth learning from (`MIN_CONTRAST_ROUNDS`): a spread of one or two rounds is the map's own
+        // variance and normalising it would be the same noise, at full scale.
         let (low, high) = samples.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), sample| {
             (low.min(sample.episode_return), high.max(sample.episode_return))
         });
@@ -1274,11 +1345,12 @@ impl AdvantageNormalisation {
         Self {
             mean: mean as f32,
             deviation: (variance / weight_total).sqrt() as f32,
-            contrast: high > low,
+            contrast: high - low >= MIN_CONTRAST_SPREAD,
         }
     }
 
-    /// True when the update's episodes hold at least two different map outcomes.
+    /// True when the update's episodes hold a comparison worth acting on: two different map
+    /// outcomes, or two defeats at least [`MIN_CONTRAST_ROUNDS`] apart.
     fn has_contrast(&self) -> bool {
         self.contrast
     }
@@ -1289,7 +1361,9 @@ impl AdvantageNormalisation {
     /// update — which is the honest answer: `A = R - mean(R)` is exactly zero for every episode when
     /// every `R` is equal, and `or-ordr-learn`'s mean baseline is the same statement. Measured on the
     /// easy/off lane, that is the difference between an update that moved 57,287 of 283,906 weights on
-    /// a batch of five defeats and no win, and one that moved none of the policy's 141,953.
+    /// a batch of five defeats and no win, and one that moved none of the policy's 141,953. Defeats
+    /// pay by depth ([`defeat_reward`]), so a batch of five defeats *does* compare its episodes now -
+    /// but only when they are at least [`MIN_CONTRAST_ROUNDS`] apart.
     fn apply(&self, advantage: f32) -> f32 {
         if !self.contrast || self.deviation <= MIN_ADVANTAGE_DEVIATION {
             return 0.0;
@@ -2509,18 +2583,24 @@ mod tests {
         }
     }
 
-    /// A map that pays only a defeat, however the episode is played: the one-outcome batch this lane
-    /// kept training on when its wins ran out. Its state is not constant — `reset` writes the seed
-    /// into the observation — so the value head has something to differ about, which is exactly the
-    /// case a spread-only rule normalises into a direction.
+    /// A map that pays only a defeat, at the same round (twelve) in every episode however it is
+    /// played: the one-outcome batch this lane kept training on when its wins ran out. Its state is
+    /// not constant — `reset` writes the seed into the observation — so the value head has something
+    /// to differ about, which is exactly the case a spread-only rule normalises into a direction.
+    /// The round is held constant because a defeat now pays by its depth
+    /// ([`defeat_reward`]): episodes that died at different rounds are no longer one outcome.
     struct NeverWins {
         mark: f64,
     }
 
+    /// Where every [`NeverWins`] episode dies: a real easy-lane defeat, deep enough that `-1` and
+    /// `defeat_reward(12)` are clearly different numbers.
+    const NEVER_WINS_ROUND: f64 = 12.0;
+
     impl Sim for NeverWins {
         fn observe(&mut self) -> Observation {
             Observation {
-                round: self.mark,
+                round: NEVER_WINS_ROUND,
                 gold: self.mark * 2.0,
                 ..Observation::default()
             }
@@ -2668,5 +2748,232 @@ mod tests {
             + payload.weights[1] * payload.advantage[1])
             / 2.0;
         assert!(weighted > 0.0, "weighted advantage {weighted}");
+    }
+
+    /// 지우 님, 2026-11-19: *"졌어도 길게 갔으면 잘한 거다"*. A defeat pays by how far it got, and no
+    /// defeat - however deep - ever pays as much as a clear.
+    #[test]
+    fn a_defeat_pays_by_how_long_it_survived() {
+        assert_eq!(defeat_reward(0), DEFEAT_REWARD, "round zero is the unshaped defeat");
+        assert!((defeat_reward(1) + 0.99).abs() < 0.005, "{}", defeat_reward(1));
+        assert!((defeat_reward(33) + 0.60).abs() < 0.005, "{}", defeat_reward(33));
+        assert!((defeat_reward(60) + 0.27).abs() < 0.005, "{}", defeat_reward(60));
+        assert!((defeat_reward(66) + 0.2).abs() < 1e-12, "{}", defeat_reward(66));
+        assert_eq!(defeat_reward(200), defeat_reward(66), "deeper than the clock clamps");
+        let mut previous = f64::NEG_INFINITY;
+        for rounds in 0..=80 {
+            let reward = defeat_reward(rounds);
+            assert!(reward >= previous, "round {rounds}: {reward} < {previous}");
+            assert!(reward < CLEAR_REWARD, "round {rounds}: a defeat outpaid a clear");
+            previous = reward;
+        }
+        assert_eq!(terminal_reward_of(true, false, 65), CLEAR_REWARD);
+        assert_eq!(terminal_reward_of(false, true, 65), defeat_reward(65));
+        assert_eq!(
+            terminal_reward_of(false, false, 65),
+            0.0,
+            "a truncated episode is not a defeat and never trains"
+        );
+    }
+
+    /// One episode's samples: `decisions` of them, all carrying the same terminal return. An update
+    /// weighs each by `1 / T`, so an episode counts once however long it was - a fixture of one
+    /// sample from a 40-decision episode would weigh 1/40 of one.
+    fn episode_samples(legal: usize, returned: f64, decisions: u32) -> Vec<StepSample> {
+        (0..decisions)
+            .map(|step| fixture(legal, step as usize % legal, returned, 0.0, decisions))
+            .collect()
+    }
+
+    /// The point of the depth term: with no win in the batch, two defeats 40 rounds apart are a
+    /// comparison the update can act on - the long one becomes a positive advantage and the short one
+    /// a negative one, exactly as a win against a loss would.
+    #[test]
+    fn defeats_at_different_depths_are_a_comparison() {
+        let deep = defeat_reward(55);
+        let shallow = defeat_reward(15);
+        let mut samples = episode_samples(2, deep, 40);
+        samples.extend(episode_samples(2, deep, 30));
+        samples.extend(episode_samples(2, shallow, 9));
+        samples.extend(episode_samples(2, shallow, 11));
+        let normalisation = AdvantageNormalisation::of(&samples);
+        assert!(normalisation.has_contrast(), "{normalisation:?}");
+        assert!(
+            normalisation.apply(deep as f32) > 0.9,
+            "the round-55 defeat must be the batch's positive sample: {normalisation:?}"
+        );
+        assert!(
+            normalisation.apply(shallow as f32) < -0.9,
+            "the round-15 defeat must be the batch's negative sample: {normalisation:?}"
+        );
+        // And the win/loss ordering still dominates: a clear in the same batch is further above the
+        // mean than the deepest defeat is.
+        let mut mixed = episode_samples(2, CLEAR_REWARD, 900);
+        mixed.extend(episode_samples(2, deep, 600));
+        let mixed = AdvantageNormalisation::of(&mixed);
+        assert!(
+            mixed.apply(CLEAR_REWARD as f32) > mixed.apply(deep as f32),
+            "{mixed:?}"
+        );
+    }
+
+    /// The other side of the same gate: defeats that are the same run to within the map's own noise
+    /// must not become a direction. 35, 38 and 41 rounds are one distribution, not a comparison.
+    #[test]
+    fn defeats_within_noise_of_each_other_are_not_a_comparison() {
+        let mut samples = episode_samples(2, defeat_reward(38), 40);
+        samples.extend(episode_samples(2, defeat_reward(35), 30));
+        samples.extend(episode_samples(2, defeat_reward(41), 44));
+        let normalisation = AdvantageNormalisation::of(&samples);
+        assert!(!normalisation.has_contrast(), "{normalisation:?}");
+        assert_eq!(
+            normalisation.apply(defeat_reward(41) as f32),
+            0.0,
+            "a six-round spread is noise, not a comparison"
+        );
+        // Past the floor it counts: eleven rounds is more than `MIN_CONTRAST_ROUNDS`.
+        let mut wide = episode_samples(2, defeat_reward(15), 9);
+        wide.extend(episode_samples(2, defeat_reward(26), 30));
+        assert!(
+            AdvantageNormalisation::of(&wide).has_contrast(),
+            "eleven rounds apart is a comparison"
+        );
+    }
+
+    /// A map that dies at the depth its seed names: an even seed survives to round 55, an odd one dies
+    /// at round 8. That is the shape of a real easy-lane batch with no win in it, which is the batch
+    /// the lane has to be able to learn from.
+    struct DiesAt {
+        target: u32,
+        round: u32,
+    }
+
+    impl DiesAt {
+        fn target_of(seed: u64) -> u32 {
+            if seed % 2 == 0 { 55 } else { 8 }
+        }
+    }
+
+    impl Sim for DiesAt {
+        fn observe(&mut self) -> Observation {
+            Observation {
+                round: f64::from(self.round),
+                gold: f64::from(self.round) * 7.0,
+                ..Observation::default()
+            }
+        }
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            vec![ActionId::from("advance"), ActionId::from("hold")]
+        }
+        fn step(&mut self, _action: ActionId) -> or_ordr_learn::StepResult {
+            self.round += 1;
+            let done = self.round >= self.target;
+            or_ordr_learn::StepResult {
+                reward: -1.0,
+                done,
+                info: or_ordr_learn::StepInfo {
+                    accepted: true,
+                    won: false,
+                    lost: done,
+                },
+            }
+        }
+        fn reset(&mut self, seed: u64) {
+            self.target = Self::target_of(seed);
+            self.round = 1;
+        }
+    }
+
+    /// Train one update of two episodes on [`DiesAt`].
+    fn train_two_deaths(seeds: [u64; 2]) -> (Checkpoint, TrainOutcome) {
+        let mut initial = Checkpoint::new(
+            CpuPolicy::fresh().expect("policy").params(),
+            TrainProvenance::now("init"),
+        );
+        initial.provenance.mode = "off".to_owned();
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: seeds.to_vec(),
+            episodes_per_update: 2,
+            updates: 1,
+            max_steps: 120,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let outcome = train_ppo(
+            &spec,
+            &PpoConfig::default(),
+            &pool,
+            &ResolvedDevice::Cpu,
+            Some(&initial),
+            &mut TrainHooks::default(),
+            |seed| DiesAt {
+                target: DiesAt::target_of(seed),
+                round: 1,
+            },
+        )
+        .expect("train");
+        (initial, outcome)
+    }
+
+    /// The interaction with the one-outcome gate (PR #92): a batch of two defeats - round 55 and
+    /// round 8 - is not "one outcome" any more, and the update moves the policy toward the run that
+    /// lasted.
+    #[test]
+    fn a_batch_of_defeats_at_different_depths_moves_the_policy() {
+        let (initial, outcome) = train_two_deaths([2000, 2001]);
+        let update = outcome
+            .report
+            .updates
+            .first()
+            .expect("one update was asked for");
+        assert_eq!(update.wins, 0);
+        assert_eq!(update.losses, 2);
+        assert!(!update.one_outcome, "{update:?}");
+        assert!((update.mean_rounds - 31.5).abs() < 0.01, "{update:?}");
+        let expected = (defeat_reward(55) + defeat_reward(8)) / 2.0;
+        assert!(
+            (update.mean_return - expected).abs() < 1e-9,
+            "{update:?} vs {expected}"
+        );
+        let policy_moved = initial
+            .params
+            .iter()
+            .zip(&outcome.final_checkpoint.params)
+            .any(|(before, after)| before.name.starts_with('q') && before.values != after.values);
+        assert!(
+            policy_moved,
+            "two defeats 47 rounds apart are a comparison; the policy head must move"
+        );
+    }
+
+    /// The same two episodes at the same depth stay exactly what PR #92 made them: one outcome, no
+    /// comparison, and a policy head that does not move a single weight.
+    #[test]
+    fn defeats_at_the_same_depth_are_still_one_outcome() {
+        // `2000` and `2002` both survive to round 55; the state still differs by seed.
+        let (initial, outcome) = train_two_deaths([2000, 2002]);
+        let update = outcome
+            .report
+            .updates
+            .first()
+            .expect("one update was asked for");
+        assert_eq!(update.losses, 2);
+        assert!(update.one_outcome, "{update:?}");
+        for (before, after) in initial.params.iter().zip(&outcome.final_checkpoint.params) {
+            assert_eq!(before.shape, after.shape, "{}", before.name);
+            if before.name.starts_with('q') {
+                assert_eq!(
+                    before.values, after.values,
+                    "{} must not move without a depth difference",
+                    before.name
+                );
+            }
+        }
     }
 }

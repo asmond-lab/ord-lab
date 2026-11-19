@@ -38,6 +38,9 @@ pub struct MlEpisodeReport {
     pub rounds: u32,
     pub steps: usize,
     pub line_count: f64,
+    /// The episode's terminal return: `+1` for a clear, a defeat paid by its depth (`-1` at round 0
+    /// to `-0.2` at round 66, `ppo::defeat_reward`; every defeat is still below every clear), and
+    /// `0.0` for a truncated episode.
     pub reward: f64,
     /// `win and len(line) == 0`: the linear lane's promotion unit.
     pub unit_count_zero: bool,

@@ -15,9 +15,11 @@
 //!
 //! The learning contract in `or-ordr-learn/tests/learning_contract.rs` still holds for this lane:
 //!
-//! * the environment reward is the map's terminal `+1` clear / `-1` defeat and nothing else; there is
+//! * the environment reward is the map's terminal `+1` clear / defeat and nothing else; there is
 //!   no shaping term anywhere in the PPO objective (an entropy *regulariser* is available and is
-//!   `0.0` by default, because it is not a reward);
+//!   `0.0` by default, because it is not a reward). Since 2026-11-19 a defeat is paid by its depth
+//!   — `-1.0` at round 0 rising to `-0.2` at round 66 (`ppo::defeat_reward`) — which is still one
+//!   terminal scalar per episode and no per-step term, and keeps every defeat below every clear;
 //! * training and evaluation seeds are the same bands (`2000..3000` train, `3000..3020` holdout), and
 //!   the CLI refuses anything else;
 //! * the difficulty ordering gate is the same one (`require_ordered_start`).
