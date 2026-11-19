@@ -197,8 +197,10 @@ pub struct StepSample {
     pub log_prob: f32,
     /// `V(s)` under the behaviour policy at collection time.
     pub value: f32,
-    /// The episode's terminal map reward (`+1` clear, `-1` defeat), seen from this step. `γ = 1`, so
-    /// every step of an episode carries the same terminal reward. No shaping term exists.
+    /// The episode's terminal map reward (`+1` clear, and a defeat paid by its depth: `-1` at
+    /// round 0 rising to `-0.2` at round 66 — `or_ordr_mlp::ppo::defeat_reward`), seen from this
+    /// step. `γ = 1`, so every step of an episode carries the same terminal return. It is still one
+    /// scalar per episode and no step is paid anything: there is no shaping term.
     pub episode_return: f64,
     /// How many decisions the whole episode took, which is the weight this decision carries in an
     /// update ([`Payload::weights`]): one episode is one observation of the map's win/loss, however
