@@ -839,6 +839,7 @@ where
     base_provenance.seed_start = spec.seeds.first().copied().unwrap_or(0);
     base_provenance.episodes = spec.seeds.len();
     base_provenance.updates = spec.updates;
+    base_provenance.learning_rate = Some(config.learning_rate);
     base_provenance.device = device_label.to_owned();
     base_provenance.diagnostic_only = spec.diagnostic_only;
     // The warm start's own record travels with the weights: a PPO run that began on a clone is a

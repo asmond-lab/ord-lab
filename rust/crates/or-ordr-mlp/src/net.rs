@@ -560,6 +560,14 @@ pub struct TrainProvenance {
     pub seed_start: u64,
     pub episodes: usize,
     pub updates: usize,
+    /// The Adam step size the run trained with, when the file was written by a run that set one
+    /// (`train-mlp`, which always has one). `|θ|` moves by roughly `lr × optimizer steps`, so two
+    /// checkpoints from the same starting point and batch are not the same artefact at `1e-4` and at
+    /// `5e-5`; the field is what lets a kept file say which one it is, the same way `mode` and
+    /// `init_checkpoint` do. `None` on every checkpoint written before the field existed and on the
+    /// clone (`train-mlp --bc`), whose learning rate is a different knob (`--bc-lr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learning_rate: Option<f64>,
     /// The clone (behaviour-cloning warm start) this policy began from, when it began from one:
     /// episodes replayed, and the passes over that corpus. Zero means the policy was learned from
     /// the reward alone, which is what a `train-mlp` run without `--bc-dataset` is.
@@ -618,6 +626,7 @@ impl TrainProvenance {
             bc_episodes: 0,
             bc_epochs: 0,
             bc_dataset: None,
+            learning_rate: None,
             init_checkpoint: None,
             device: "cpu".to_owned(),
             created_unix_s,

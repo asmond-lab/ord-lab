@@ -39,6 +39,25 @@ weights were update 0 itself, and the selection band slid 4 → 2 → 2 → 2 �
 (0.02) never reached (`kl` 0.0007–0.0087). Its `-best` artifact is this file's weights unchanged, so
 nothing was kept from it.
 
+The second batch, twice the size and on the split batch (run
+[`44482450381`](https://github.com/asmond-lab/ord-lab/actions/runs/44482450381), `main` `57a4f69`
+with PR #88/#89): 32 episodes per update × 40 updates = **1,280 episodes in 44 min 52 s** on the same
+card, `--threads 32`, `--lr` at the CLI default `1e-4`. It did not beat it either, and the numbers say
+why better than the score does: the selection band slid **4 → 2 → 3 → 0 → 0/20** (37.5 → 32.7 mean
+rounds), the training rollouts' own win rate fell block by block (30/32 per 10 updates → 27 → 16 →
+13) while their mean rounds fell 35.1 → 26.4, and `|θ|` travelled 20.70 → 24.75 (**+19.6%**) over the
+40 updates. `kl` stayed at 0.001–0.010, a fifth to a half of the valve, so no single update pushed
+hard — the drift is the accumulation of 47,444 optimizer steps, and the policy was reading its own
+start as 4/20 while the batch it collected was mostly losses. `pad=` fell to 0.0046 mean (0.0107 on
+the 640-episode batch, PR #85/#88) and `train_s` scaled with decisions (2.11× for 2.07× the
+decisions), so the optimization work is in the numbers; the learning signal is what is missing. Its
+`-best` artifact is again this file's weights unchanged (provenance `best_update: 0`).
+
+That makes the next step a step size, not a batch: **`--lr 5e-5`** (the workflow's `mlp_lr` input)
+halves the distance the same number of optimizer steps can travel, to roughly +10% over 40 updates.
+The file to keep from that run is its `-best` only if it beats 4/20 — the run emits what it scored,
+so a `-best` at 4/20 means nothing moved.
+
 A `train-mlp` run now writes two more files beside its checkpoint (PR #80): `<out stem>-best.json` is
 the weights that scored best on the model-selection band (`4000..4019`) while the run trained, and
 `<out stem>-final.json` is the last update's, written only when it is not what `<out>` already holds.
