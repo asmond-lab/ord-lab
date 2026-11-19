@@ -337,6 +337,54 @@ pub fn needs(recipe: &Recipe, lumber_inflation: i64) -> (BTreeMap<String, i64>, 
     (units, gold, wood)
 }
 
+/// [`needs`] as a predicate: `(every UNIT row is covered by `have`, gold, wood)`.
+///
+/// The mask asks this for every recipe on every build, and `needs` answers it by building a
+/// `BTreeMap` of rawcodes - 232 recipes, one heap block and one `String` clone each, three times a
+/// decision step (observe, legal list, and `executable`'s own mask). The rows are the same and so
+/// is the arithmetic: `GOLD`/`WOOD`/`IFCT` add to the same two counters, and a rawcode required by
+/// more than one `UNIT` row is summed before it is compared, exactly as the map's own `entry(..)
+/// .or_insert(0) += count` collapses it.
+pub fn requirements_met(
+    recipe: &Recipe,
+    lumber_inflation: i64,
+    have: &BTreeMap<String, i64>,
+) -> (bool, i64, i64) {
+    let mut gold = 0i64;
+    let mut wood = 0i64;
+    for row in &recipe.req {
+        match row.kind.as_str() {
+            "GOLD" => gold += row.count,
+            "WOOD" => wood += row.count,
+            "IFCT" => wood += row.count + lumber_inflation,
+            _ => {}
+        }
+    }
+    let mut units_ok = true;
+    for (index, row) in recipe.req.iter().enumerate() {
+        if row.kind != "UNIT" {
+            continue;
+        }
+        // The first row carrying a rawcode answers for all of its rows; later ones are duplicates.
+        if recipe.req[..index]
+            .iter()
+            .any(|earlier| earlier.kind == "UNIT" && earlier.value == row.value)
+        {
+            continue;
+        }
+        let needed: i64 = recipe.req[index..]
+            .iter()
+            .filter(|later| later.kind == "UNIT" && later.value == row.value)
+            .map(|later| later.count)
+            .sum();
+        if have.get(&row.value).copied().unwrap_or(0) < needed {
+            units_ok = false;
+            break;
+        }
+    }
+    (units_ok, gold, wood)
+}
+
 /// Ability id -> CHCT charges one application spends (only recipes that carry a CHCT row).
 pub fn recipe_charges(recipes: &BTreeMap<String, Recipe>) -> BTreeMap<String, i64> {
     recipes

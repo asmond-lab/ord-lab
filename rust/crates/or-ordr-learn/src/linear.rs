@@ -1361,9 +1361,40 @@ impl StateFeatures {
     /// One action's vector: the state template plus the action slots, on the stack.
     pub fn vector(&self, observation: &Observation, action: &str) -> [f64; FEATURE_WIDTH] {
         let mut out = self.template;
-        let filled = fill::<true>(observation, &self.counts, &self.interactions, action, &mut out);
-        debug_assert_eq!(filled, FEATURE_WIDTH, "the action pass fills every slot");
+        self.fill_action(observation, action, &mut out);
         out
+    }
+
+    /// Writes [`StateFeatures::vector`]'s result into `out` instead of returning it.
+    ///
+    /// The template is copied in first, so `out` may be any buffer: this is the self-contained
+    /// in-place form, no heap block either way.
+    #[inline]
+    pub fn fill_vector(
+        &self,
+        observation: &Observation,
+        action: &str,
+        out: &mut [f64; FEATURE_WIDTH],
+    ) {
+        *out = self.template;
+        self.fill_action(observation, action, out);
+    }
+
+    /// Writes one action's row into `out`, which must already hold [`StateFeatures::template`].
+    ///
+    /// This is the form a scoring loop over a step's legal actions wants: the `FEATURE_WIDTH` state
+    /// slots are identical in every action's row and the action pass never writes them, so one
+    /// buffer seeded from the template serves every action - one `8 KB` copy per decision instead of
+    /// one per action, and no allocation at all.
+    #[inline]
+    pub fn fill_action(
+        &self,
+        observation: &Observation,
+        action: &str,
+        out: &mut [f64; FEATURE_WIDTH],
+    ) {
+        let filled = fill::<true>(observation, &self.counts, &self.interactions, action, out);
+        debug_assert_eq!(filled, FEATURE_WIDTH, "the action pass fills every slot");
     }
 
     /// Every row a policy needs for one decision: one state pass, then one action pass per action.
@@ -1417,6 +1448,42 @@ pub fn feature_vector_with_state_str(
     action: &str,
 ) -> [f64; FEATURE_WIDTH] {
     state.vector(observation, action)
+}
+
+/// [`feature_vector_with_state`] written into a caller-owned buffer: no allocation, no return copy.
+#[inline]
+pub fn fill_feature_vector_with_state(
+    state: &StateFeatures,
+    observation: &Observation,
+    action: &ActionId,
+    out: &mut [f64; FEATURE_WIDTH],
+) {
+    state.fill_vector(observation, action.as_str(), out);
+}
+
+/// [`fill_state_features`]: compute the state block once and write its template into `out`.
+///
+/// `out` then holds what [`StateFeatures::vector`] starts every action's row from, and passing the
+/// same buffer to [`StateFeatures::fill_action`] (or [`fill_action_slots_with_state`]) overwrites
+/// only the action slots, which is what a scoring loop over one step's legal actions needs.
+pub fn fill_state_features(
+    observation: &Observation,
+    out: &mut [f64; FEATURE_WIDTH],
+) -> StateFeatures {
+    let state = compute_state_features(observation);
+    *out = state.template;
+    state
+}
+
+/// [`StateFeatures::fill_action`] for a caller that also holds the action as a string.
+#[inline]
+pub fn fill_action_slots_with_state(
+    state: &StateFeatures,
+    observation: &Observation,
+    action: &str,
+    out: &mut [f64; FEATURE_WIDTH],
+) {
+    state.fill_action(observation, action, out);
 }
 
 /// The exact `ordr.linear_policy.feature_vector`, as a fixed-size array.
@@ -2612,6 +2679,39 @@ mod tests {
             assert_eq!(rows.len(), actions.len());
             for (row, action) in rows.iter().zip(actions.iter()) {
                 assert_eq!(row.as_slice(), feature_vector_str(&observation, action).as_slice());
+            }
+        }
+    }
+
+    /// The in-place forms write exactly the array forms' values, including through one reused
+    /// buffer across a whole step's legal actions.
+    ///
+    /// `fill_action` relies on one property that a reader cannot see from its signature: the action
+    /// pass never writes a state slot. A scoring loop seeds a buffer from the template once and then
+    /// fills every action into it, so if any action slot overlapped a state slot - or the action pass
+    /// skipped a slot - the second action's row would carry the first action's value. These
+    /// assertions are what keeps that true: every action form, against the returned-array path.
+    #[test]
+    fn the_in_place_fills_write_the_same_row_as_the_returning_forms() {
+        let actions = probe_actions();
+        for observation in [
+            Observation::default(),
+            probe_observation(true),
+            rich_observation(),
+        ] {
+            let mut reused = [0.0f64; FEATURE_WIDTH];
+            let state = fill_state_features(&observation, &mut reused);
+            assert_eq!(reused, *state.template(), "the template is what is seeded");
+            for action in &actions {
+                let typed = ActionId::from(action.as_str());
+                let returned = feature_vector_with_state(&state, &observation, &typed);
+                // One buffer, never re-seeded: the action pass must overwrite its own slots only.
+                fill_action_slots_with_state(&state, &observation, action, &mut reused);
+                assert_eq!(reused, returned, "`{action}` through the reused buffer");
+                // The self-contained form starts from whatever the caller's buffer holds.
+                let mut scratch = [f64::NAN; FEATURE_WIDTH];
+                fill_feature_vector_with_state(&state, &observation, &typed, &mut scratch);
+                assert_eq!(scratch, returned, "`{action}` through the self-contained fill");
             }
         }
     }

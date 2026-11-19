@@ -10,18 +10,18 @@ pub fn can_fuse(state: &EpisodeState) -> bool {
         *have.entry(unit.raw.clone()).or_insert(0) += 1;
     }
     for (ability, recipe) in &state.map.recipes {
-        let (needed, gold, wood) = crate::fusion::needs(recipe, 0);
+        let (units_ok, gold, wood) = crate::fusion::requirements_met(recipe, 0, &have);
         let wood_cost = wood_cost(state, ability, wood);
-        if gold > i64::from(state.gold)
+        if !units_ok
+            || gold > i64::from(state.gold)
             || wood_cost > i64::from(state.lumber)
             || state.chct < state.map.recipe_charges.get(ability).copied().unwrap_or(0)
-            || needed
-                .iter()
-                .any(|(raw, count)| have.get(raw).copied().unwrap_or(0) < *count)
-            || king_blocked(state, ability)
+            || king_blocked_recipe(state, recipe)
         {
             continue;
         }
+        // Only a recipe that passed every gate needs its unit map, for the dps gain below.
+        let (needed, _, _) = crate::fusion::needs(recipe, 0);
         let mut gain = 0.0f64;
         for (raw, count) in &recipe.results {
             gain += crate::episode::unit_dps(state.map, raw, &plan_levels) * *count as f64;

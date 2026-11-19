@@ -10,6 +10,70 @@ pub fn build_mask(state: &mut EpisodeState) -> Mask {
 
 /// [`build_mask`] plus the autonomous profile's dealt quest state.
 pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> Mask {
+    let mut mask = Mask::default();
+    build_mask_into(&mut mask, state, dealt);
+    mask
+}
+
+/// Whether `token` is one of the allowed keys of the mask `build_mask_with` would return.
+///
+/// `env._executable` answers "may this token run?" by building `self.mask()` and testing membership
+/// (`ordr/env.py`), and the port copies that literally: every step on a token outside the handful of
+/// scalar gates rebuilt the whole 232-recipe availability list, the per-unit order rows and the
+/// berry/trait sweeps, three mask builds per decision (observe, the legal list, and this check).
+///
+/// This walks the same builder, so a token cannot be allowed here and refused there, and stops as
+/// soon as the key has been written: the sections below the token's own family are never reached.
+/// `MaskSink::done` is constant `false` for a [`Mask`], so the real build is unchanged.
+pub fn mask_allows_with(state: &mut EpisodeState, dealt: Option<&QuestState>, token: &str) -> bool {
+    let mut probe = TokenProbe { token, hit: false };
+    build_mask_into(&mut probe, state, dealt);
+    probe.hit
+}
+
+/// Where a mask build writes its rows.
+///
+/// One builder serves both the real [`Mask`] and the membership probe, so the two cannot drift.
+trait MaskSink {
+    fn insert(&mut self, key: impl AsRef<str>, status: &str);
+    /// True once the sink has everything it was asked for; the builder may stop.
+    fn done(&self) -> bool {
+        false
+    }
+}
+
+impl MaskSink for Mask {
+    fn insert(&mut self, key: impl AsRef<str>, status: &str) {
+        Mask::insert(self, key.as_ref(), status);
+    }
+}
+
+/// The probe sink: keeps only whether `token` was offered as allowed.
+struct TokenProbe<'a> {
+    token: &'a str,
+    hit: bool,
+}
+
+impl MaskSink for TokenProbe<'_> {
+    fn insert(&mut self, key: impl AsRef<str>, status: &str) {
+        if status == "allowed" && key.as_ref() == self.token {
+            self.hit = true;
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.hit
+    }
+}
+
+/// The builder behind [`build_mask_with`] and [`mask_allows_with`].
+///
+/// Every insert goes through `sink`; nothing else about the walk depends on which sink it is.
+fn build_mask_into<S: MaskSink>(
+    sink: &mut S,
+    state: &mut EpisodeState,
+    dealt: Option<&QuestState>,
+) {
     let _ = dealt;
     // `env._mask_impl` -> `_ensure_ids()`: ids are assigned here, not in `Army::add`.
     state.ensure_ids();
@@ -17,21 +81,20 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     let gold = i64::from(state.gold);
     let wood = i64::from(state.lumber);
     let status = |ok: bool| if ok { "allowed" } else { "unavailable" };
-    let mut mask = Mask::default();
 
-    mask.insert("noop", status(!terminated));
-    mask.insert("advance", status(!terminated));
-    mask.insert(
+    sink.insert("noop", status(!terminated));
+    sink.insert("advance", status(!terminated));
+    sink.insert(
         "buy_supply",
         status(!terminated && state.stock_supply > 0 && gold >= 100),
     );
     let gamble = |kind: &str, g: i64, w: i64| {
         !terminated && !state.locked_shops.contains(kind) && gold >= g && wood >= w
     };
-    mask.insert("gamble", status(gamble("h06B", 200, 1)));
-    mask.insert("gamble_h06B", status(gamble("h06B", 200, 1)));
-    mask.insert("gamble_h06C", status(gamble("h06C", 1000, 2)));
-    mask.insert(
+    sink.insert("gamble", status(gamble("h06B", 200, 1)));
+    sink.insert("gamble_h06B", status(gamble("h06B", 200, 1)));
+    sink.insert("gamble_h06C", status(gamble("h06C", 1000, 2)));
+    sink.insert(
         "isekai_gamble",
         status(
             !terminated
@@ -41,29 +104,32 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
                 && wood >= 5,
         ),
     );
-    mask.insert("gamble_h06D", status(gamble("h06D", 2000, 4)));
-    mask.insert(
+    sink.insert("gamble_h06D", status(gamble("h06D", 2000, 4)));
+    sink.insert(
         "gamble_h069",
         status(!terminated && gold >= 500 && wood >= 1),
     );
-    mask.insert(
+    sink.insert(
         "fuse",
         status(!terminated && state.config.control_mode == "legacy" && can_fuse(state)),
     );
     // `env.py:835-837`: autonomous closes the bare token and the player picks one of uv[1..9].
-    mask.insert(
+    sink.insert(
         "select_wisp",
         status(state.config.profile != "autonomous" && !terminated && state.select_wisps > 0),
     );
+    if sink.done() {
+        return;
+    }
     if state.config.profile == "autonomous" {
         for raw in crate::episode::UV_RAWS {
-            mask.insert(
+            sink.insert(
                 format!("select_wisp:{raw}"),
                 status(!terminated && state.select_wisps > 0),
             );
         }
     }
-    mask.insert(
+    sink.insert(
         "sell_ship",
         status(!terminated && state.army.units.iter().any(|unit| unit.raw == "h060")),
     );
@@ -72,7 +138,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     // measured it as a regression on every difficulty (easy seeds 1000-1011: 5/12 wins / 37.92
     // rounds with selling vs 12/12 / 41.0 without), so the default autonomous mask does not offer
     // it until a policy can judge surplus. `EpisodeConfig::sell_units` enables the rows.
-    mask.insert(
+    sink.insert(
         "recycle",
         status(
             state.config.profile != "autonomous"
@@ -83,27 +149,33 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     if state.config.profile == "autonomous" && state.config.sell_units {
         for unit in &state.army.units {
             if unit.has_ability("A09G") {
-                mask.insert(format!("recycle:{}", unit.uid), status(!terminated));
+                sink.insert(format!("recycle:{}", unit.uid), status(!terminated));
             }
         }
     }
     // `move:<uid>:<target>` and `stop:<uid>`: the map issues both as unit orders (`:5204`
     // `IssueImmediateOrder(f9F,"stop")`, `:5234` `IssueTargetOrder(VPt,"attack",HPt)`), and the port
     // can now honour them per unit because every `Attacker` carries its own `position`.
+    if sink.done() {
+        return;
+    }
     if state.config.profile == "autonomous" && !terminated {
         for unit in &state.army.units {
-            mask.insert(
+            sink.insert(
                 format!("stop:{}", unit.uid),
                 status(state.army_order.is_some()),
             );
             for target in MOVE_TARGETS {
-                mask.insert(format!("move:{}:{target}", unit.uid), status(true));
+                sink.insert(format!("move:{}:{target}", unit.uid), status(true));
             }
         }
     }
     // FOUNDATION checkpoint 57: `cast:<uid>` sits behind the same `order_actions` switch the other
     // player-issued orders take (twelve armed slots would otherwise dilute `advance` further), which
     // is a training-config choice, not a capability: the action parses and dispatches either way.
+    if sink.done() {
+        return;
+    }
     if state.config.profile == "autonomous" && !terminated && state.config.order_actions {
         // `cast:<uid>` - the body's own order-only active. The engine runs
         // such an ability from an order and the map's script never orders a player's body, so this
@@ -123,11 +195,11 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
                 .find(|row| row.lands())
                 .or_else(|| rows.first());
             if let Some(row) = default {
-                mask.insert(format!("cast:{}", unit.uid), status(ready(&row.ability)));
+                sink.insert(format!("cast:{}", unit.uid), status(ready(&row.ability)));
             }
             if rows.len() > 1 {
                 for row in rows {
-                    mask.insert(
+                    sink.insert(
                         format!("cast:{}:{}", unit.uid, row.ability),
                         status(ready(&row.ability)),
                     );
@@ -135,11 +207,14 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
             }
         }
     }
-    mask.insert(
+    if sink.done() {
+        return;
+    }
+    sink.insert(
         "buy_wood",
         status(!terminated && state.graduated && state.wood_stock > 0 && gold >= 10_000),
     );
-    mask.insert(
+    sink.insert(
         "buy_rare",
         status(!terminated && state.graduated && gold >= 5000),
     );
@@ -151,15 +226,15 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
         .units
         .iter()
         .any(|unit| unit.has_ability("A0P5"));
-    mask.insert(
+    sink.insert(
         "fortune",
         status(!terminated && state.config.profile == "autonomous" && fortune_caster),
     );
-    mask.insert(
+    sink.insert(
         "buy_h0az",
         status(!terminated && !state.graduated && state.high > 0 && gold >= 500),
     );
-    mask.insert(
+    sink.insert(
         "buy_h0aw",
         status(
             !terminated
@@ -169,7 +244,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
                 && (state.config.profile != "autonomous" || state.config.mode == "isekai"),
         ),
     );
-    mask.insert(
+    sink.insert(
         "search",
         status(
             !terminated
@@ -177,16 +252,16 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
                 && (state.round >= state.search_ready_round || state.search_bonus > 0),
         ),
     );
-    mask.insert("dig", status(!terminated && state.dig_stack > 0));
-    mask.insert(
+    sink.insert("dig", status(!terminated && state.dig_stack > 0));
+    sink.insert(
         "buy_h06f",
         status(!terminated && !state.graduated && state.cheap > 0 && gold >= 10),
     );
-    mask.insert(
+    sink.insert(
         "buy_h0al",
         status(!terminated && state.graduated && state.h0al_stock > 0 && gold >= 15_000),
     );
-    mask.insert(
+    sink.insert(
         "buy_h0ax",
         status(!terminated && !state.graduated && state.h0ax_stock > 0 && gold >= 100),
     );
@@ -194,14 +269,17 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     // of each in stock (`usma=1`) on a 3,600 s replenish (`usrg=3600`), so the only gates are the
     // ticket's `ureq` research, the two `SetPlayerUnitAvailableBJ` retirements (`:62248`, `:62314`)
     // and whether the last purchase has restocked (`EpisodeState::mission_available`).
+    if sink.done() {
+        return;
+    }
     for mission in crate::mission::MISSIONS {
-        mask.insert(
+        sink.insert(
             format!("mission:{}", mission.ticket),
             status(!terminated && state.mission_available(mission.ticket)),
         );
     }
-    mask.insert("portal_story_entry", "unavailable");
-    mask.insert("portal_story_return", "unavailable");
+    sink.insert("portal_story_entry", "unavailable");
+    sink.insert("portal_story_return", "unavailable");
     // The story body is damaged by the army's own swings inside the round's timer loops
     // (`episode/combat.rs` sizes each swing from `a.ready`/`attack_interval`), and the map gives the
     // player no input for it: the oracle env keeps the token UNKNOWN and never executes it
@@ -213,25 +291,31 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     // episodes burned all 6,000 steps at round 15 repeating it. The family therefore stays closed
     // under every profile, exactly as the oracle closes it, and the story track pays only through
     // `advance`.
-    mask.insert("story_attack", "unavailable");
-    mask.insert("attack_in_range_lane", "folded_into_advance");
-    mask.insert("available_fuses", status(!terminated));
-    mask.insert("available_research", status(!terminated));
+    sink.insert("story_attack", "unavailable");
+    sink.insert("attack_in_range_lane", "folded_into_advance");
+    sink.insert("available_fuses", status(!terminated));
+    sink.insert("available_research", status(!terminated));
+    if sink.done() {
+        return;
+    }
     if state.config.profile == "autonomous" {
         for ability in available_fuses(state) {
-            mask.insert(format!("fuse:{ability}"), "allowed");
+            sink.insert(format!("fuse:{ability}"), "allowed");
         }
         for uid in available_research(state) {
-            mask.insert(format!("research:{uid}"), "allowed");
+            sink.insert(format!("research:{uid}"), "allowed");
         }
     }
 
+    if sink.done() {
+        return;
+    }
     for code in QUEST_SPECS.iter().map(|row| row.0) {
         let active = state.quests.values().filter(|s| *s == "active").count();
         // `env.py:848-849`: an accept-any `quest:<code>` is not a map action, so the autonomous
         // mask fail-closes every row (the oracle overwrites the value in place, keeping the key).
         let open = state.config.profile != "autonomous";
-        mask.insert(
+        sink.insert(
             format!("quest:{code}"),
             status(open && !terminated && !state.quests.contains_key(code) && active < 3),
         );
@@ -240,7 +324,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     if state.config.profile == "autonomous" {
         if let Some(dealt) = dealt {
             for slot in 0..crate::quest::SLOTS {
-                mask.insert(
+                sink.insert(
                     format!("quest_swap:{slot}"),
                     status(!terminated && dealt.can_swap(slot, state.round, 0)),
                 );
@@ -248,6 +332,9 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
         }
     }
 
+    if sink.done() {
+        return;
+    }
     let hidden_on = state.config.hidden_track == "cited-air";
     let any_air = state
         .army
@@ -263,7 +350,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
             && !state.hidden_done.contains(*name)
             && state.hidden_hp.get(*name).copied().unwrap_or(0.0) > 0.0
             && deadline.is_none_or(|round| state.round < round);
-        mask.insert(format!("hidden:{name}"), status(allowed));
+        sink.insert(format!("hidden:{name}"), status(allowed));
     }
 
     // `ordr/episode.py:604-608` measured this exact trade and turned it off: selling a ship pays
@@ -272,14 +359,20 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     // the oracle's `SELL_SHIPS = False`, so the default autonomous mask offers no sale. Compat is
     // not part of that policy dial: the oracle's golden replay does sell, so the rows stay in the
     // compat mask exactly as before the gate existed.
+    if sink.done() {
+        return;
+    }
     if !terminated && (state.config.profile != "autonomous" || state.config.sell_units) {
         for unit in &state.army.units {
             if let Some(tag) = sell_tag(state, &unit.raw) {
-                mask.insert(format!("sell:{tag}:{}", unit.uid), "allowed");
+                sink.insert(format!("sell:{tag}:{}", unit.uid), "allowed");
             }
         }
     }
 
+    if sink.done() {
+        return;
+    }
     let navi_open =
         !terminated && state.navigation.is_none() && state.wildcards == 0 && state.round >= 20;
     for key in [
@@ -293,22 +386,25 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
         "navi:CPo:2",
         "navi:CPo:3",
     ] {
-        mask.insert(key, status(navi_open));
+        sink.insert(key, status(navi_open));
     }
     for (index, cap) in [(1, 1), (2, 2), (3, 2)] {
-        mask.insert(
+        sink.insert(
             format!("navi:gPo:{index}"),
             status(navi_open && state.top_tier < cap),
         );
     }
-    mask.insert("navi:random", status(navi_open));
+    sink.insert("navi:random", status(navi_open));
 
+    if sink.done() {
+        return;
+    }
     for (ability, cost) in EXCHANGE {
         let allowed = !terminated
             && state.kompu.is_some_and(|kompu| kompu >= cost)
             && !state.exchange_used.contains(ability)
             && (ability != "A0MA" || state.config.mode == "isekai");
-        mask.insert(format!("exchange:{ability}"), status(allowed));
+        sink.insert(format!("exchange:{ability}"), status(allowed));
     }
 
     if !terminated {
@@ -318,19 +414,24 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
             }
             let can_store = unit.has_ability("A07Y") && !unit.has_ability("A0TJ");
             let can_take = unit.has_ability("A0TJ");
-            mask.insert(format!("warehouse:store:{}", unit.uid), status(can_store));
-            mask.insert(format!("warehouse:take:{}", unit.uid), status(can_take));
+            sink.insert(format!("warehouse:store:{}", unit.uid), status(can_store));
+            sink.insert(format!("warehouse:take:{}", unit.uid), status(can_take));
         }
-        mask.insert("warehouse:ao_toggle", "allowed");
+        sink.insert("warehouse:ao_toggle", "allowed");
     } else {
-        mask.insert("warehouse:ao_toggle", "unavailable");
+        sink.insert("warehouse:ao_toggle", "unavailable");
     }
 
+    if sink.done() {
+        return;
+    }
     if !terminated {
+        // The rawcode list is the same for every skin row, so it is built once, not once per row.
+        let raws = berry_raws(state);
         for (sid, cost) in crate::berry::SKIN_COSTS {
-            for raw in berry_raws(state) {
+            for raw in &raws {
                 let owned = state.berry_unlocks.contains(&(raw.clone(), sid));
-                mask.insert(
+                sink.insert(
                     format!("berry_shop:skin:{raw}:{sid}"),
                     status(state.berries >= cost && !owned),
                 );
@@ -344,7 +445,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
             // titles 39/40/42 (`cet` returns true) are the only purchasable rows.
             let allowed = crate::berry::claim_title(tid, 0, state.berries, 0)
                 .is_some_and(|claim| claim.allowed);
-            mask.insert(format!("berry_shop:title:{tid}"), status(allowed));
+            sink.insert(format!("berry_shop:title:{tid}"), status(allowed));
         }
     }
 
@@ -353,13 +454,16 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     // point is `GetSpellTargetLoc()` at `:9237`, i.e. the PLAYER chooses it, so every candidate aim
     // point is its own key and the policy picks. A07U has the same shape: `Uxt` = `RNF` (`:80595`)
     // reads `GetSpellTargetX/Y` at `:26300-:26301` and creates the stomper there.
+    if sink.done() {
+        return;
+    }
     if state.config.profile == "autonomous" {
         let cost = 500.0;
         let level = state.kc.levels.get("A0BZ").copied().unwrap_or(1);
         let affordable = !terminated && state.kc.mana >= cost && level <= 2;
         for step in 0..8 {
             let place = crate::episode::pos_at(f64::from(step) * 900.0);
-            mask.insert(
+            sink.insert(
                 format!("kc_cast:A0BZ:{:.1}:{:.1}", place.0, place.1),
                 status(affordable),
             );
@@ -367,7 +471,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
         // `Qro` `:25502-:25511`: the mana potion costs 0 (`HELPSHOP_MANA`), so it is always legal
         // while the ability is held. It is the only way to fund the 500-cost nuke from empty.
         if state.kc.levels.contains_key("A0UY") && !state.kc.removed.contains("A0UY") {
-            mask.insert("kc_cast:A0UY", status(!terminated));
+            sink.insert("kc_cast:A0UY", status(!terminated));
         }
         // `gvF` `:53405-:53418` (A07W, 100), `OSt` `:22888-:22901` (A081, 90) and `JHt`
         // `:16879-:16886` (A07T, 320) are point casts, so they take the same aim points as A0BZ.
@@ -384,7 +488,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
                 && (ability != "A07T" || level <= 2);
             for step in 0..8 {
                 let place = crate::episode::pos_at(f64::from(step) * 900.0);
-                mask.insert(
+                sink.insert(
                     format!("kc_cast:{ability}:{:.1}:{:.1}", place.0, place.1),
                     status(ok),
                 );
@@ -397,7 +501,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
             let ok = !terminated && state.kc.mana >= 200.0;
             for step in 0..8 {
                 let place = crate::episode::pos_at(f64::from(step) * 900.0);
-                mask.insert(
+                sink.insert(
                     format!("kc_cast:A07U:{:.1}:{:.1}", place.0, place.1),
                     status(ok),
                 );
@@ -405,19 +509,22 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
         }
         // `dwt` `:49752-:49765`: one trait point (FOOD_USED) buys one 선택위습 (`:49764`); 80 mana.
         if state.kc.levels.contains_key("A082") && !state.kc.removed.contains("A082") {
-            mask.insert(
+            sink.insert(
                 "kc_cast:A082",
                 status(!terminated && state.kc.mana >= 80.0 && state.population > 0),
             );
         }
     }
 
+    if sink.done() {
+        return;
+    }
     // `Uyo` `:30898-:30931`: one stack buys one pool entry, so the key exists only while both last.
     // The `AG20` sentinel is the zero-stack branch (`:30904`), not a legal key: this token is the
     // simulator's name for the rule, since the oracle has no action for it yet. The key is inserted
     // only in the autonomous profile, so the compat mask the golden layers pin is byte-identical.
     if state.config.profile == "autonomous" {
-        mask.insert(
+        sink.insert(
             "unique_dig",
             status(
                 !terminated
@@ -428,7 +535,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
             ),
         );
         // `o9F` `:62547`: the A0KQ interaction is legal exactly while a live h075 body exists.
-        mask.insert(
+        sink.insert(
             "open_chest",
             status(!terminated && state.chest_target_available()),
         );
@@ -439,13 +546,13 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
         // reachable outcome the policy must be able to take.
         if state.army.units.iter().any(|unit| unit.raw == crate::entity::H0BR_RAW) {
             for (cast, _) in crate::berry::BUNDLE_BOX_SPELLS {
-                mask.insert(format!("open_bundle:{cast}"), status(!terminated));
+                sink.insert(format!("open_bundle:{cast}"), status(!terminated));
             }
         }
         // `xao` `:77108-:77160` via `ScF(ei,gNt)` `:83451` with `gNt=function xao` `:80658`:
         // the ritual starts on entering region `ei` (`:81332` `Rect(-8896.,6304.,-8640.,6592.)`)
         // and only when `jj` is already set (`:77111` `if nj or(not jj) then`).
-        mask.insert(
+        sink.insert(
             "parse_glyph",
             status(
                 !terminated
@@ -460,11 +567,14 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
 
     // `oit` :63174 registration `Kdt(12,$41304a32,oit)` :83278: the A0J2 cast is a policy action,
     // so each legal own unit becomes its own key rather than an automatic decomposition.
+    if sink.done() {
+        return;
+    }
     if state.config.profile == "autonomous" && !terminated {
         for unit in &state.army.units {
-            let abilities: Vec<String> = unit.abilities.iter().cloned().collect();
-            if crate::nav::alchemy_target_legal(&unit.raw, &abilities) {
-                mask.insert(format!("alchemy:{}", unit.uid), "allowed");
+            if crate::nav::alchemy_target_legal_any(&unit.raw, unit.abilities.iter().map(String::as_str))
+            {
+                sink.insert(format!("alchemy:{}", unit.uid), "allowed");
             }
         }
     }
@@ -477,19 +587,25 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     // `advance`, the single action that progresses a round, from 1/15 to 1/29, so they stay behind
     // `order_actions` exactly the way `sell_units` mirrors the oracle's `SELL_SHIPS = False`.
     // The engine IDs remain modelled and reachable; `episode::issue_army_order` is unchanged.
+    if sink.done() {
+        return;
+    }
     if state.config.profile == "autonomous" && state.config.order_actions {
         let mobile = !terminated && state.army_speed().is_some();
         for family in ["attack", "patrol", "smart"] {
             for (x, y) in ARMY_ORDER_POINTS {
-                mask.insert(format!("{family}:{x:.1}:{y:.1}"), status(mobile));
+                sink.insert(format!("{family}:{x:.1}:{y:.1}"), status(mobile));
             }
         }
     }
 
+    if sink.done() {
+        return;
+    }
     if !terminated && state.rare_reroll_charges > 0 && (state.pv == 2 || wood >= 2) {
         for unit in &state.army.units {
             if unit.has_ability("A0YE") {
-                mask.insert(format!("reroll:{}", unit.uid), "allowed");
+                sink.insert(format!("reroll:{}", unit.uid), "allowed");
             }
         }
     }
@@ -501,21 +617,24 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     {
         for unit in &state.army.units {
             if unit.has_ability("A0YZ") {
-                mask.insert(format!("isekai_reroll:{}", unit.uid), "allowed");
+                sink.insert(format!("isekai_reroll:{}", unit.uid), "allowed");
             }
         }
     }
     if !terminated && state.wildcard_charges > 0 {
         for unit in &state.army.units {
             if is_special(state, &unit.raw) {
-                mask.insert(format!("wildcard:{}", unit.uid), "allowed");
+                sink.insert(format!("wildcard:{}", unit.uid), "allowed");
             }
         }
         for raw in WILDCARD_BOARD {
-            mask.insert(format!("wildcard_board:{raw}"), "allowed");
+            sink.insert(format!("wildcard_board:{raw}"), "allowed");
         }
     }
-    mask.insert(
+    if sink.done() {
+        return;
+    }
+    sink.insert(
         "trait_engineering",
         status(
             !terminated
@@ -526,7 +645,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     );
     // `EZt` :10343-:10355: four trait points and an unspent `A0VO`. The map spends the ability
     // player-wide (`:10354`), so the latch - not a per-unit removal - is the second gate.
-    mask.insert(
+    sink.insert(
         "ascend",
         status(
             !terminated
@@ -540,32 +659,35 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
                     .any(|unit| unit.has_ability(ASCEND_ABILITY)),
         ),
     );
-    mask.insert(
+    sink.insert(
         "open_wisp",
         status(!terminated && state.config.wisp_track == "held" && state.held_wisps > 0),
     );
     if state.config.profile == "autonomous" {
-        mask.insert("open_e017", status(!terminated && state.held_e017 > 0));
-        mask.insert("open_e019", status(!terminated && state.held_e019 > 0));
-        mask.insert("open_e016", status(!terminated && state.held_e016 > 0));
-        mask.insert("open_e015", status(!terminated && state.held_e015 > 0));
+        sink.insert("open_e017", status(!terminated && state.held_e017 > 0));
+        sink.insert("open_e019", status(!terminated && state.held_e019 > 0));
+        sink.insert("open_e016", status(!terminated && state.held_e016 > 0));
+        sink.insert("open_e015", status(!terminated && state.held_e015 > 0));
         for rect in ["mc", "Gc", "rc"] {
-            mask.insert(
+            sink.insert(
                 format!("open_e01A:{rect}"),
                 status(!terminated && state.held_e01a > 0),
             );
         }
     }
-    mask.insert(
+    sink.insert(
         "open_evolution",
         status(!terminated && state.evolution_wisps > 0),
     );
+    if sink.done() {
+        return;
+    }
     if !terminated {
         if let Some(track) = trait_track(state) {
             for unit in &state.army.units {
                 for spell in traits::spells_for_track(track) {
                     if traits::can_use(unit, spell, state.traits as u32, track) {
-                        mask.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
+                        sink.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
                     }
                 }
             }
@@ -585,7 +707,7 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
                         continue;
                     }
                     if state.map.traits.can_use(unit, spell, points as u32) {
-                        mask.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
+                        sink.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
                     }
                 }
                 for nv in crate::item_flags::NV_TRAITS.iter() {
@@ -597,13 +719,12 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
                         &state.player_disabled_abilities,
                         &unit.removed,
                     ) {
-                        mask.insert(format!("trait:{}@{}", nv.spell, unit.uid), "allowed");
+                        sink.insert(format!("trait:{}@{}", nv.spell, unit.uid), "allowed");
                     }
                 }
             }
         }
     }
-    mask
 }
 
 pub(crate) fn berry_raws(state: &EpisodeState) -> Vec<String> {
@@ -671,19 +792,19 @@ pub fn executable_with(state: &mut EpisodeState, token: &str, dealt: Option<&Que
         "buy_h0ax" => !state.graduated && state.h0ax_stock > 0 && state.gold >= 100,
         "gamble" | "gamble_h06B" => state.gold >= 200 && state.lumber >= 1,
         "fuse" => state.config.control_mode == "legacy" && can_fuse(state),
-        other => build_mask_with(state, dealt).contains(other),
+        other => mask_allows_with(state, dealt, other),
     }
 }
 
 /// `fusion_counters.king_blocked` (`vxo` :74416): a KING recipe is blocked when vv==1, or vv>0
 /// once Ev (top_tier) reaches 1.  Only the two mask paths apply it; greedy `fuse` does not.
-pub(crate) fn king_blocked(state: &EpisodeState, ability: &str) -> bool {
-    let is_king = state
-        .map
-        .recipes
-        .iter()
-        .find(|(id, _)| id == ability)
-        .is_some_and(|(_, recipe)| recipe.req.iter().any(|row| row.kind == "KING"));
+///
+/// The answer depends only on the recipe's own `KING` row, so a caller holding the recipe passes it
+/// straight in. Both mask callers do, and the previous shape searched the 232-entry recipe list for
+/// the id first - once per recipe, per build, i.e. a quadratic scan - to discover a fact it already
+/// had in hand.
+pub(crate) fn king_blocked_recipe(state: &EpisodeState, recipe: &crate::fusion::Recipe) -> bool {
+    let is_king = recipe.req.iter().any(|row| row.kind == "KING");
     is_king && (state.vv == 1 || (state.vv > 0 && state.top_tier >= 1))
 }
 
@@ -741,14 +862,14 @@ pub fn available_fuses(state: &EpisodeState) -> Vec<String> {
     }
     let mut found = Vec::new();
     for (ability, recipe) in &state.map.recipes {
-        let (needed, gold, wood) = crate::fusion::needs(recipe, 0);
-        if gold > i64::from(state.gold)
+        // The cheap gates first, and the unit map is never built: `requirements_met` reads the same
+        // rows `needs` does, without a `BTreeMap` per recipe (232 recipes, three mask builds a step).
+        let (units_ok, gold, wood) = crate::fusion::requirements_met(recipe, 0, &have);
+        if !units_ok
+            || gold > i64::from(state.gold)
             || wood_cost(state, ability, wood) > i64::from(state.lumber)
             || state.chct < state.map.recipe_charges.get(ability).copied().unwrap_or(0)
-            || needed
-                .iter()
-                .any(|(raw, count)| have.get(raw).copied().unwrap_or(0) < *count)
-            || king_blocked(state, ability)
+            || king_blocked_recipe(state, recipe)
         {
             continue;
         }

@@ -48,7 +48,8 @@ pub use linear::{
     action_cost, action_dependent_slots, action_supported, army_demand, army_depth_deep,
     army_depth_max, army_potential, army_power, army_strong, army_top, compute_state_features,
     feature_index, feature_vector, feature_vector_with_state, feature_vector_with_state_str,
-    line_limit, prioritize, python_schema_json, schema_names, schema_sha256, shown_damage, ActionId,
+    fill_action_slots_with_state, fill_feature_vector_with_state, fill_state_features, line_limit,
+    prioritize, python_schema_json, schema_names, schema_sha256, shown_damage, ActionId,
     Checkpoint, FeatureSchema, LinearSoftmaxPolicy, Observation, QuestSlot, StateFeatures, UnitObs,
     FEATURE_WIDTH, SCHEMA_VERSION, STATE_SCALARS,
 };

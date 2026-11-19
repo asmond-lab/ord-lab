@@ -252,7 +252,10 @@ fn story_hp_fraction(env: &EpisodeEnv) -> f64 {
 
 impl Sim for EpisodeEnv {
     fn observe(&mut self) -> Observation {
-        let observation = EpisodeEnv::observe(self);
+        // The mask-shaped fields (`available`, `mask`) are the only part of core's observation this
+        // seam does not read, and `legal_actions` builds the list separately; dropping them here
+        // removes one full mask sweep per decision (see `EpisodeEnv::observe_without_mask`).
+        let observation = EpisodeEnv::observe_without_mask(self);
         observation_from_core(self, observation)
     }
 
