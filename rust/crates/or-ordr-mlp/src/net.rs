@@ -716,6 +716,33 @@ impl Checkpoint {
         Ok(())
     }
 
+    /// [`Checkpoint::save`], but the file at `path` is either the old one or the whole new one:
+    /// the bytes go to a sibling temporary file and are renamed into place.
+    ///
+    /// A `train-mlp` run saves its best weights while it is still training
+    /// ([`crate::ppo::TrainHooks::on_best`]) and can be killed at the workflow's 240-minute cap. A
+    /// plain write interrupted half-way leaves a file no later stage can read — which would turn the
+    /// guarantee this save exists for into a worse failure than not saving at all.
+    pub fn save_atomic(&self, path: &std::path::Path) -> Result<(), MlpError> {
+        let json = self.to_json()?;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "checkpoint.json".to_owned());
+        // A sibling of the target, so the rename stays on one filesystem (a rename across devices is
+        // a copy, and a copy is not atomic).
+        let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+        if let Err(error) = std::fs::write(&temporary, json) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(MlpError::Io(error.to_string()));
+        }
+        if let Err(error) = std::fs::rename(&temporary, path) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(MlpError::Io(error.to_string()));
+        }
+        Ok(())
+    }
+
     pub fn load(path: &std::path::Path) -> Result<Self, MlpError> {
         Self::from_json(&std::fs::read_to_string(path)?)
     }
@@ -908,5 +935,38 @@ mod tests {
         let mean = state_summary(&[a, b]);
         assert!((mean[0] - 3.0).abs() < 1e-6);
         assert!(mean[1..].iter().all(|value| *value == 0.0));
+    }
+
+    /// The save a 240-minute cap depends on: the target is replaced whole, and no temporary file is
+    /// left behind for the next reader to mistake for a checkpoint.
+    #[test]
+    fn an_atomic_save_replaces_the_file_and_leaves_no_temporary() {
+        let path = std::env::temp_dir().join(format!(
+            "ordr-mlp-atomic-{}-best.json",
+            std::process::id()
+        ));
+        let checkpoint = Checkpoint::new(
+            CpuPolicy::fresh().expect("policy").params(),
+            TrainProvenance::now("test"),
+        );
+        checkpoint.save_atomic(&path).expect("saved");
+        let reloaded = Checkpoint::load(&path).expect("reload");
+        assert_eq!(reloaded.params, checkpoint.params);
+
+        // A second save over the first one, which is what a run does every time its score improves.
+        let mut moved = checkpoint.clone();
+        moved.provenance.best_update = Some(7);
+        moved.save_atomic(&path).expect("replaced");
+        assert_eq!(
+            Checkpoint::load(&path).expect("reload").provenance.best_update,
+            Some(7)
+        );
+        let temporary = path.with_file_name(format!(
+            ".{}.{}.tmp",
+            path.file_name().expect("name").to_string_lossy(),
+            std::process::id()
+        ));
+        assert!(!temporary.exists(), "no temporary file survives the rename");
+        let _ = std::fs::remove_file(&path);
     }
 }

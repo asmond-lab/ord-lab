@@ -535,6 +535,7 @@ mod mlp_cli_tests {
                 entropy_coef,
                 lr,
                 target_kl,
+                minibatch,
                 best_seeds,
                 best_seed_start,
                 best_every,
@@ -556,7 +557,14 @@ mod mlp_cli_tests {
                 // band, never on the holdout: a run that improves nothing emits what it was handed.
                 assert_eq!(best_seeds, 20);
                 assert_eq!(best_seed_start, or_ordr_learn::curriculum::SELECTION_SPLIT.start);
-                assert!(best_every >= 1);
+                // Scoring a band costs 20 argmax episodes of the map, on the CPU: once every tenth
+                // update leaves the run's time to learning, and the start and last update are always
+                // scored, so nothing about what gets chosen changes.
+                assert_eq!(best_every, 10);
+                // A 128-decision minibatch is what the 3080 Ti's kernel-launch overhead pays for, and
+                // the batch is built from decisions of similar legal-set size, so it does not carry
+                // twice the padding a 64-decision one did.
+                assert_eq!(minibatch, 128);
                 assert!(best_out.is_none(), "the file lands beside --out by default");
             }
             _ => panic!("train-mlp parsed as another command"),

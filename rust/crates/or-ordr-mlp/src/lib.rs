@@ -50,8 +50,8 @@ pub mod ppo;
 use thiserror::Error;
 
 pub use batch::{
-    argmax, decision_features, log_prob_of, sample_index, softmax, softmax_into, FeatureRows, Payload,
-    StepSample,
+    argmax, decision_features, log_prob_of, minibatch_chunks, sample_index, softmax, softmax_into,
+    FeatureRows, Payload, StepSample,
 };
 pub use bc::{load_action_log, train_bc, write_action_log, ActionLog, BcConfig, BcReport};
 pub use device::{resolve_device, DeviceRequest, ResolvedDevice};
@@ -62,7 +62,7 @@ pub use net::{
 };
 pub use ppo::{
     train_ppo, BestSelection, MlpTrainSpec, PpoConfig, PpoReport, PpoSelectionReport,
-    PpoUpdateReport, SelectionScore, SelectionSpec, TrainOutcome,
+    PpoUpdateReport, SelectionScore, SelectionSpec, TrainHooks, TrainOutcome,
 };
 
 /// Errors raised by the MLP lane.

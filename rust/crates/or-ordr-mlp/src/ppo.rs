@@ -61,6 +61,21 @@
 //! wrote said nothing about it. The score is the promotion unit first (clears), then wins, then mean
 //! rounds, and a tie keeps the earlier checkpoint — so a run that improves nothing emits exactly what
 //! it was handed.
+//!
+//! Keeping the best weights in the returned [`TrainOutcome`] is not enough on the machine this runs on:
+//! a `train-mlp` job is capped at 240 minutes, and a cancelled job returns nothing at all. So a run
+//! also hands each new best to [`TrainHooks::on_best`] *as it happens*, with the weights that scored
+//! it, and the caller writes them where a later stage will look.
+//!
+//! # What a minibatch costs
+//!
+//! Padding is masked out of the softmax, so the width of a minibatch's `actions` axis is a cost and
+//! not a choice of objective — but it is a real cost: the payload is `batch × max(actions) × 1,043`
+//! floats, and a batch drawn at random pays the widest legal set of its members for every one of them.
+//! Each epoch's shuffled samples are therefore sorted by legal-set size before they are cut into
+//! minibatches ([`minibatch_chunks`]), which brings a batch's `max(actions)` down to about its own
+//! mean. What the update optimises does not move: the same samples, the same epochs, the same KL
+//! valve, the same loss — only the rows it uploads to pad them.
 
 use std::time::Instant;
 
@@ -83,7 +98,7 @@ use or_ordr_learn::{
 pub use crate::batch::Payload;
 use crate::batch::{
     argmax_with_priority, argmax_with_priority_allowed, build_payload, decision_features,
-    log_prob_of, sample_index, softmax_into, FeatureRows, StepSample,
+    log_prob_of, minibatch_chunks, sample_index, softmax_into, FeatureRows, StepSample,
 };
 use crate::net::{
     Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyScratch, PolicyValueNet,
@@ -182,6 +197,49 @@ pub struct BestSelection {
     pub checkpoint: Checkpoint,
 }
 
+/// What a run reports while it is still running.
+///
+/// The three things a reader of a long run needs before it ends, each at the moment it happens:
+///
+/// * [`TrainHooks::on_update`] — one line per update, once its rollout and its optimizer steps are
+///   final, with its losses and its k/l numbers. A job that prints nothing until the last update
+///   leaves a cancelled log with no progress in it at all.
+/// * [`TrainHooks::on_selection`] — every selection score, including the run's starting point, so the
+///   band that the best is chosen on is visible as it is measured.
+/// * [`TrainHooks::on_best`] — the new best weights, as they become the best. The caller writes them
+///   to disk (`train-mlp` -> `<stem>-best.json`), which is what makes a 240-minute timeout cost the
+///   run nothing: the best policy it found is already on disk when the process is killed.
+///
+/// The crate writes no files and prints nothing itself; these are the caller's, and the order is the
+/// order the run produces them in (`on_selection` before `on_best` for the same score). A hook gets
+/// the report by reference and is free to record it, print it or ignore it.
+#[derive(Default)]
+pub struct TrainHooks<'a> {
+    pub on_update: Option<&'a mut dyn FnMut(&PpoUpdateReport)>,
+    pub on_selection: Option<&'a mut dyn FnMut(&PpoSelectionReport)>,
+    pub on_best: Option<&'a mut dyn FnMut(&BestSelection)>,
+}
+
+impl TrainHooks<'_> {
+    fn update(&mut self, report: &PpoUpdateReport) {
+        if let Some(hook) = self.on_update.as_mut() {
+            (**hook)(report);
+        }
+    }
+
+    fn selection(&mut self, report: &PpoSelectionReport) {
+        if let Some(hook) = self.on_selection.as_mut() {
+            (**hook)(report);
+        }
+    }
+
+    fn best(&mut self, best: &BestSelection) {
+        if let Some(hook) = self.on_best.as_mut() {
+            (**hook)(best);
+        }
+    }
+}
+
 /// What a training run produced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrainOutcome {
@@ -200,6 +258,12 @@ pub struct PpoConfig {
     pub clip: f64,
     /// Passes over each collected batch.
     pub epochs: usize,
+    /// Samples per optimizer step. `128` by default: a minibatch's payload is
+    /// `batch × max(actions) × 1,043` floats and every step is a burst of Vulkan kernel launches whose
+    /// fixed cost is paid per step, not per sample. The batches are built from decisions with similar
+    /// legal-set sizes ([`minibatch_chunks`]), so doubling the batch does not double the padding it
+    /// carries — measured on the `easy/off` lane, a 128-decision bucketed batch uploads about what a
+    /// 64-decision random one did, for half the steps.
     pub minibatch: usize,
     pub value_coef: f64,
     /// `0.0` by default: the reward stays the map's win/loss only.
@@ -223,7 +287,7 @@ impl Default for PpoConfig {
             learning_rate: 1.0e-4,
             clip: 0.2,
             epochs: 4,
-            minibatch: 64,
+            minibatch: 128,
             value_coef: 0.5,
             entropy_coef: 0.0,
             seed: 0x0d15_ea5e_5bad_5eed,
@@ -313,6 +377,13 @@ pub struct PpoUpdateReport {
     /// usable).
     #[serde(default)]
     pub epochs_run: usize,
+    /// Fraction of the rows this update's minibatches carried that were padding:
+    /// `1 - sum(real rows) / sum(batch × widest legal set)`. `0.0` means no minibatch padded at all
+    /// (one decision per batch, or every decision in a batch with the same legal-set size). It is
+    /// reported because the bucketing is invisible otherwise: the padding is masked out of the loss,
+    /// so the only place its cost shows is here and in `train_s`.
+    #[serde(default)]
+    pub padding_ratio: f64,
     /// Mean KL from the behaviour policy over the minibatches this update measured
     /// (`mean(ratio - 1 - log ratio)`), the number `target_kl` is compared against.
     #[serde(default)]
@@ -625,13 +696,15 @@ pub(crate) fn run_episode<S: Sim>(
 ///
 /// `make` builds a fresh simulator per episode (seeded), so the fan-out owns its simulators. It is
 /// also what builds the simulators of the run's own selection scores ([`SelectionSpec`]), which are
-/// the same map on the model-selection band.
+/// the same map on the model-selection band. `hooks` is what the caller hears about while the run is
+/// still going ([`TrainHooks`]); `&mut TrainHooks::default()` hears nothing.
 pub fn train_ppo<S, F>(
     spec: &MlpTrainSpec,
     config: &PpoConfig,
     pool: &rayon::ThreadPool,
     device: &ResolvedDevice,
     init: Option<&Checkpoint>,
+    hooks: &mut TrainHooks<'_>,
     make: F,
 ) -> Result<TrainOutcome, MlpError>
 where
@@ -667,15 +740,22 @@ where
         }
     }
     match device {
-        ResolvedDevice::Cpu => {
-            train_with::<CpuAutodiff, S, F>(spec, config, pool, "cpu (ndarray)", init, make)
-        }
+        ResolvedDevice::Cpu => train_with::<CpuAutodiff, S, F>(
+            spec,
+            config,
+            pool,
+            "cpu (ndarray)",
+            init,
+            hooks,
+            make,
+        ),
         ResolvedDevice::Gpu { adapter } => train_with::<GpuAutodiff, S, F>(
             spec,
             config,
             pool,
             &format!("gpu (wgpu): {adapter}"),
             init,
+            hooks,
             make,
         ),
     }
@@ -731,6 +811,7 @@ fn train_with<B, S, F>(
     pool: &rayon::ThreadPool,
     device_label: &str,
     init: Option<&Checkpoint>,
+    hooks: &mut TrainHooks<'_>,
     make: F,
 ) -> Result<TrainOutcome, MlpError>
 where
@@ -747,19 +828,44 @@ where
     let mut updates = Vec::with_capacity(spec.updates);
     let mut shuffle = Lcg::new(config.seed);
     let mut selections: Vec<PpoSelectionReport> = Vec::new();
-    // The best score so far, with the weights that took it: `(update, score, params)`. Update `0`
-    // is the run's starting point, so `--init <the kept policy>` can never emit something worse than
-    // the file it was handed.
-    let mut best: Option<(usize, SelectionScore, Vec<ParamRow>)> = None;
+    // Everything the files this run writes have to say about the run is known before the first
+    // update: its difficulty, its mode, its seed band, its device and the clone it started from. It
+    // is assembled once here so a best checkpoint handed over mid-run (`TrainHooks::on_best`) says
+    // exactly what the one the run returns says - a file written under a 240-minute cap has to read
+    // like the file the run would have written, or the cap costs it its provenance.
+    let mut base_provenance = TrainProvenance::now("train-mlp");
+    base_provenance.difficulty = spec.difficulty.stage_label().to_owned();
+    base_provenance.mode = spec.mode.clone();
+    base_provenance.seed_start = spec.seeds.first().copied().unwrap_or(0);
+    base_provenance.episodes = spec.seeds.len();
+    base_provenance.updates = spec.updates;
+    base_provenance.device = device_label.to_owned();
+    base_provenance.diagnostic_only = spec.diagnostic_only;
+    // The warm start's own record travels with the weights: a PPO run that began on a clone is a
+    // different artefact from one that began from nothing, and the run's own report is not what a
+    // reader of the file has. `--init <a PPO checkpoint>` carries its ancestor's clone forward, so
+    // the lineage is never lost by a second stage.
+    if let Some(init) = init {
+        base_provenance.bc_episodes = init.provenance.bc_episodes;
+        base_provenance.bc_epochs = init.provenance.bc_epochs;
+        base_provenance.bc_dataset = init.provenance.bc_dataset.clone();
+    }
+    // The best score so far, with the weights that took it: update `0` is the run's starting point,
+    // so `--init <the kept policy>` can never emit something worse than the file it was handed.
+    let mut best: Option<BestSelection> = None;
     if let Some(selection) = &spec.selection {
         let params: Vec<ParamRow> = model.clone().valid().params();
         let score = score_selection(&params, selection, spec.max_steps, pool, &make)?;
-        selections.push(PpoSelectionReport {
+        let report = PpoSelectionReport {
             update: 0,
             score: score.clone(),
             best: true,
-        });
-        best = Some((0, score, params));
+        };
+        hooks.selection(&report);
+        selections.push(report);
+        let candidate = best_checkpoint(0, &score, params, &base_provenance, selection);
+        hooks.best(&candidate);
+        best = Some(candidate);
     }
 
     for update in 0..spec.updates {
@@ -810,6 +916,11 @@ where
         let mut optimizer_steps = 0usize;
         let mut early_stop = false;
         let mut kl_total = 0.0f64;
+        // The padding this update's minibatches carried, in row slots: `padded_slots` counts
+        // `batch × max(actions)` and `real_rows` the rows the decisions actually have. Reported as
+        // `padding_ratio`, the one place the bucketing is visible.
+        let mut padded_slots = 0usize;
+        let mut real_rows = 0usize;
         if !usable.is_empty() {
             // `target_kl` is the only bound on this update that reads what the update did rather
             // than what it was told: once the mean KL from the behaviour policy passes the valve,
@@ -818,9 +929,28 @@ where
                 epochs_run += 1;
                 let mut order: Vec<usize> = (0..usable.len()).collect();
                 shuffle_permutation(&mut order, &mut shuffle);
-                for chunk in order.chunks(config.minibatch) {
-                    let batch: Vec<&StepSample> =
-                        chunk.iter().map(|index| &usable[*index]).collect();
+                // The shuffle decides what each minibatch is made of; the sort decides how much
+                // padding it pays for it. Both are needed: without the shuffle the same samples
+                // would meet in every epoch, without the sort a batch pads every decision to the
+                // widest legal set among them (`batch::minibatch_chunks`).
+                let chunks = minibatch_chunks(
+                    &mut order,
+                    config.minibatch,
+                    |index| usable[index].features.len(),
+                    &mut shuffle,
+                );
+                for range in chunks {
+                    let batch: Vec<&StepSample> = order[range.clone()]
+                        .iter()
+                        .map(|index| &usable[*index])
+                        .collect();
+                    let widest = batch
+                        .iter()
+                        .map(|sample| sample.features.len())
+                        .max()
+                        .unwrap_or(0);
+                    padded_slots += batch.len() * widest;
+                    real_rows += batch.iter().map(|sample| sample.features.len()).sum::<usize>();
                     let payload = build_payload(&batch)?;
                     let (next_model, metrics) =
                         update_once::<B, _>(model, &mut optimizer, &payload, config, &device)?;
@@ -889,6 +1019,11 @@ where
             elapsed_s: started.elapsed().as_secs_f64(),
             optimizer_steps,
             epochs_run,
+            padding_ratio: if padded_slots == 0 {
+                0.0
+            } else {
+                1.0 - real_rows as f64 / padded_slots as f64
+            },
             mean_kl: if optimizer_steps == 0 {
                 f64::NAN
             } else {
@@ -898,6 +1033,12 @@ where
             forced_advances: runs.iter().map(|run| run.forced_advances).sum(),
             reversal_blocks: runs.iter().map(|run| run.reversal_blocks).sum(),
         });
+        // The update's line, now, not at the end of the run: a 40-update job on the 3080 Ti prints
+        // one line every few minutes, and a plot of `wins`/`kl` while it runs is the only way to see
+        // a divergence before hour four.
+        if let Some(report) = updates.last() {
+            hooks.update(report);
+        }
         if let Some(selection) = &spec.selection {
             // Every `every`-th update, and always the last one: a run has to score the weights it
             // would emit, or "the best" is only the best of the ones it happened to look at.
@@ -912,63 +1053,36 @@ where
                     &make,
                 )?;
                 let improved = match &best {
-                    Some((_, incumbent, _)) => score.better_than(incumbent),
+                    Some(incumbent) => score.better_than(&incumbent.score),
                     None => true,
                 };
-                if improved {
-                    best = Some((scored, score.clone(), current_params));
-                }
-                selections.push(PpoSelectionReport {
+                let report = PpoSelectionReport {
                     update: scored,
-                    score,
+                    score: score.clone(),
                     best: improved,
-                });
+                };
+                hooks.selection(&report);
+                selections.push(report);
+                if improved {
+                    let candidate = best_checkpoint(
+                        scored,
+                        &score,
+                        current_params.clone(),
+                        &base_provenance,
+                        selection,
+                    );
+                    // Handed over before the next rollout starts: this is the file the run would
+                    // otherwise only write after its last update, and the cap does not wait for it.
+                    hooks.best(&candidate);
+                    best = Some(candidate);
+                }
             }
         }
     }
 
     let params: Vec<ParamRow> = model.clone().valid().params();
-    let mut provenance = TrainProvenance::now("train-mlp");
-    provenance.difficulty = spec.difficulty.stage_label().to_owned();
-    provenance.mode = spec.mode.clone();
-    provenance.seed_start = spec.seeds.first().copied().unwrap_or(0);
-    provenance.episodes = spec.seeds.len();
-    provenance.updates = spec.updates;
-    provenance.device = device_label.to_owned();
-    provenance.diagnostic_only = spec.diagnostic_only;
-    // The warm start's own record travels with the weights: a PPO run that began on a clone is a
-    // different artefact from one that began from nothing, and the run's own report is not what a
-    // reader of the file has. `--init <a PPO checkpoint>` carries its ancestor's clone forward, so
-    // the lineage is never lost by a second stage.
-    if let Some(init) = init {
-        provenance.bc_episodes = init.provenance.bc_episodes;
-        provenance.bc_epochs = init.provenance.bc_epochs;
-        provenance.bc_dataset = init.provenance.bc_dataset.clone();
-    }
-    let final_checkpoint = Checkpoint::new(params, provenance.clone());
-    let best_update = best.as_ref().map(|(update, _, _)| *update);
-    let best = match (best, &spec.selection) {
-        (Some((update, score, params)), Some(selection)) => {
-            // The best file says which update it holds and what it scored: `updates` still describes
-            // the run that produced it, so the file alone can be read as "update 5 of a 20-update
-            // run, measured on seeds 4000..4019".
-            let mut best_provenance = provenance;
-            best_provenance.best_update = Some(update);
-            best_provenance.best_selection = Some(SelectionRecord {
-                seed_start: selection.seed_start,
-                episodes: score.episodes,
-                clears: score.clears,
-                wins: score.wins,
-                mean_rounds: score.mean_rounds,
-            });
-            Some(BestSelection {
-                update,
-                score,
-                checkpoint: Checkpoint::new(params, best_provenance),
-            })
-        }
-        _ => None,
-    };
+    let final_checkpoint = Checkpoint::new(params, base_provenance);
+    let best_update = best.as_ref().map(|best| best.update);
     Ok(TrainOutcome {
         final_checkpoint,
         best,
@@ -979,6 +1093,34 @@ where
             best_update,
         },
     })
+}
+
+/// The weights that took `score`, with the provenance that says which update they are and what band
+/// they were measured on.
+///
+/// The file a run's best becomes has to read on its own: `updates` still describes the whole run, so
+/// "update 5 of a 20-update run, measured on seeds 4000..4019" is what its provenance says.
+fn best_checkpoint(
+    update: usize,
+    score: &SelectionScore,
+    params: Vec<ParamRow>,
+    base: &TrainProvenance,
+    selection: &SelectionSpec,
+) -> BestSelection {
+    let mut provenance = base.clone();
+    provenance.best_update = Some(update);
+    provenance.best_selection = Some(SelectionRecord {
+        seed_start: selection.seed_start,
+        episodes: score.episodes,
+        clears: score.clears,
+        wins: score.wins,
+        mean_rounds: score.mean_rounds,
+    });
+    BestSelection {
+        update,
+        score: score.clone(),
+        checkpoint: Checkpoint::new(params, provenance),
+    }
 }
 
 fn shuffle_permutation(order: &mut [usize], rng: &mut Lcg) {
@@ -1246,9 +1388,15 @@ mod tests {
             .num_threads(1)
             .build()
             .expect("pool");
-        train_ppo(spec, config, &pool, &ResolvedDevice::Cpu, None, |_seed| {
-            ToggleSim { decided: false }
-        })
+        train_ppo(
+            spec,
+            config,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut TrainHooks::default(),
+            |_seed| ToggleSim { decided: false },
+        )
         .expect("train")
     }
 
@@ -1340,6 +1488,7 @@ mod tests {
             &pool,
             &ResolvedDevice::Cpu,
             Some(&clone),
+            &mut TrainHooks::default(),
             |_seed| ToggleSim { decided: false },
         )
         .expect("train");
@@ -1435,6 +1584,7 @@ mod tests {
             &pool,
             &ResolvedDevice::Cpu,
             None,
+            &mut TrainHooks::default(),
             |_seed| Loser,
         )
         .expect("train");
@@ -1871,6 +2021,7 @@ mod tests {
             &pool,
             &ResolvedDevice::Cpu,
             Some(&initial),
+            &mut TrainHooks::default(),
             |_seed| AlwaysLoses,
         )
         .expect("train");
@@ -1930,5 +2081,234 @@ mod tests {
         assert!(!update.early_stop);
         assert_eq!(update.epochs_run, 4);
         assert_eq!(update.optimizer_steps, 16, "4 usable decisions x 4 epochs");
+    }
+
+    /// A new best has to reach the caller *when it happens*, not when the run ends: a 240-minute cap
+    /// kills the process, and a file written after the last update is a file that never exists.
+    ///
+    /// The bandit's score is a coin flip, so which updates improve is not asserted here — what is
+    /// asserted is the contract: every score the run marked `best` is handed over, in order, and the
+    /// first one is the run's starting point at the weights it was handed.
+    #[test]
+    fn a_new_best_is_handed_over_as_it_arrives() {
+        let initial = Checkpoint::new(
+            CpuPolicy::fresh().expect("policy").params(),
+            TrainProvenance::now("init"),
+        );
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 1,
+            updates: 3,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 2,
+                every: 1,
+            }),
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let mut handed: Vec<(usize, usize, Vec<ParamRow>)> = Vec::new();
+        let mut record = |best: &BestSelection| {
+            handed.push((best.update, best.score.clears, best.checkpoint.params.clone()));
+        };
+        let mut hooks = TrainHooks {
+            on_update: None,
+            on_selection: None,
+            on_best: Some(&mut record),
+        };
+        let outcome = train_ppo(
+            &spec,
+            &PpoConfig::default(),
+            &pool,
+            &ResolvedDevice::Cpu,
+            Some(&initial),
+            &mut hooks,
+            |_seed| ToggleSim { decided: false },
+        )
+        .expect("train");
+        drop(hooks);
+
+        let marked: Vec<usize> = outcome
+            .report
+            .selections
+            .iter()
+            .filter(|score| score.best)
+            .map(|score| score.update)
+            .collect();
+        let seen: Vec<usize> = handed.iter().map(|(update, _, _)| *update).collect();
+        assert_eq!(
+            seen, marked,
+            "every score marked best is handed over, in the order it was scored"
+        );
+        assert_eq!(seen.first().copied(), Some(0), "the starting point comes first");
+        assert_eq!(
+            handed[0].2, initial.params,
+            "and it is the weights the run was handed, weight for weight"
+        );
+        assert_eq!(
+            handed.last().map(|(update, _, _)| *update),
+            outcome.report.best_update,
+            "the last thing handed over is the best the run reports"
+        );
+        // The file the caller writes carries the same answer as the file the run returns, which is
+        // what makes an interrupted run's best readable: same update, same score, same band.
+        let best = outcome.best.expect("a scored run reports its best");
+        let record = best
+            .checkpoint
+            .provenance
+            .best_selection
+            .expect("the best file names its band");
+        assert_eq!(best.checkpoint.provenance.best_update, Some(best.update));
+        assert_eq!(record.seed_start, 4000);
+        assert_eq!(record.episodes, 2);
+    }
+
+    /// The run's progress is reported update by update, in the order the run makes it, so a tee'd
+    /// log holds the history of a job that never reaches its last update.
+    #[test]
+    fn every_update_and_score_is_reported_once_in_order() {
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 1,
+            updates: 3,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 1,
+                every: 2,
+            }),
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let mut reported_updates: Vec<usize> = Vec::new();
+        let mut reported_scores: Vec<usize> = Vec::new();
+        let mut on_update = |report: &PpoUpdateReport| reported_updates.push(report.update);
+        let mut on_selection = |report: &PpoSelectionReport| reported_scores.push(report.update);
+        let mut hooks = TrainHooks {
+            on_update: Some(&mut on_update),
+            on_selection: Some(&mut on_selection),
+            on_best: None,
+        };
+        let outcome = train_ppo(
+            &spec,
+            &PpoConfig::default(),
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut hooks,
+            |_seed| ToggleSim { decided: false },
+        )
+        .expect("train");
+        drop(hooks);
+        assert_eq!(reported_updates, vec![1, 2, 3], "one line per update, in order");
+        assert_eq!(
+            reported_scores,
+            outcome
+                .report
+                .selections
+                .iter()
+                .map(|score| score.update)
+                .collect::<Vec<_>>(),
+            "every score, including the starting point, as it is measured"
+        );
+    }
+
+    /// The padding a minibatch carries is reported, because it is the only place the bucketing shows:
+    /// the padded rows are masked out of the loss, so the work they cost is invisible in every other
+    /// number. One decision per batch pads nothing by construction, which pins the metric.
+    #[test]
+    fn the_update_reports_the_padding_its_minibatches_carried() {
+        /// Legal sets of 2, 22, 42, 62 and 82 actions, a twelve-step episode: the spread a random
+        /// minibatch would pad every decision to.
+        struct VariedSim {
+            step: usize,
+        }
+        impl Sim for VariedSim {
+            fn observe(&mut self) -> Observation {
+                let mut observation = Observation::default();
+                observation.round = self.step as f64;
+                observation
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                let count = 2 + (self.step % 5) * 20;
+                (0..count)
+                    .map(|index| ActionId::new(format!("a{index:03}")))
+                    .collect()
+            }
+            fn step(&mut self, _action: ActionId) -> or_ordr_learn::StepResult {
+                self.step += 1;
+                let done = self.step >= 12;
+                or_ordr_learn::StepResult {
+                    reward: if done { 1.0 } else { 0.0 },
+                    done,
+                    info: or_ordr_learn::StepInfo {
+                        accepted: true,
+                        won: done,
+                        lost: false,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {
+                self.step = 0;
+            }
+        }
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 2,
+            updates: 1,
+            max_steps: 12,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let train = |minibatch: usize| {
+            let config = PpoConfig {
+                minibatch,
+                epochs: 1,
+                ..PpoConfig::default()
+            };
+            train_ppo(
+                &spec,
+                &config,
+                &pool,
+                &ResolvedDevice::Cpu,
+                None,
+                &mut TrainHooks::default(),
+                |_seed| VariedSim { step: 0 },
+            )
+            .expect("train")
+            .report
+            .updates[0]
+            .clone()
+        };
+        // Each group of twelve decisions shares one legal-set size and a minibatch of two never
+        // straddles two groups, so the bucketed split pads nothing at all.
+        let bucketed = train(2);
+        assert_eq!(bucketed.usable_decisions, 24);
+        assert_eq!(
+            bucketed.padding_ratio, 0.0,
+            "sorted by size, every batch is one size: {bucketed:?}"
+        );
+        let single = train(1);
+        assert_eq!(single.padding_ratio, 0.0, "one decision per batch pads nothing");
+        // The update trains either way: the padding is a cost, never a term.
+        assert!(bucketed.policy_loss.is_finite());
+        assert!(single.policy_loss.is_finite());
     }
 }

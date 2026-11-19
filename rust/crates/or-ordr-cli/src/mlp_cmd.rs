@@ -1,6 +1,7 @@
 //! `train-mlp` and `eval-mlp`: the neural lane (PPO on a Burn MLP, GPU updates when one answers).
 
 use std::error::Error;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use or_ordr_core::env::EpisodeEnv;
@@ -64,6 +65,12 @@ pub(crate) struct MlpTrainArgs<'a> {
 /// * It moves in smaller steps: `--lr` defaults to `1e-4` and `--target-kl` cuts an update short once
 ///   the policy has moved past its valve, because ~150 Adam steps at `3e-4` took `|θ|` 13% further in
 ///   20 updates and broke the greedy read.
+///
+/// And two things it does for the job that runs it: each update's line and each selection score are
+/// printed and flushed as they happen (a four-hour run piped through Windows `Tee-Object` used to
+/// print nothing until the end, so a cancelled job's log held no progress at all), and every new best
+/// is written to `<stem>-best.json` the moment it is scored, so the workflow's timeout can cost the
+/// run its last updates but never the best policy it found.
 pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>> {
     let MlpTrainArgs {
         difficulty,
@@ -271,44 +278,25 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         target_kl,
         ..PpoConfig::default()
     };
-    let TrainOutcome {
-        final_checkpoint,
-        best,
-        report,
-    } = train_ppo(
-        &spec,
-        &config,
-        &pool,
-        &resolved,
-        current.as_ref(),
-        |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
-    )?;
+    // Where a best score goes, decided before the run starts: the run hands each new best over as it
+    // is scored (`TrainHooks::on_best`), so the file exists even when the job is killed at its
+    // timeout. `--best-out` names it when given; otherwise it lands beside `--out` as `-best`.
+    let best_path = match best_out {
+        Some(path) => path.to_path_buf(),
+        None => sibling_path(out, "-best"),
+    };
     // `--init` is the one thing the crate cannot see: the run was handed a file, and the file's own
     // provenance (its difficulty, its mode, its clone) is not the same as this run's. It goes on
-    // both files, because both have that starting point in their lineage.
+    // every file this run writes — the mid-run best included — because all of them have that
+    // starting point in their lineage.
     let init_path = init.map(|path| path.display().to_string());
-    let mut final_checkpoint = final_checkpoint;
-    final_checkpoint.provenance.init_checkpoint = init_path.clone();
-    let best = best.map(|mut best| {
-        best.checkpoint.provenance.init_checkpoint = init_path;
-        best
-    });
-    // The starting point's own score first: it is the number every later score has to beat, and a
-    // reader of the log has to be able to see what the run was handed.
-    if let Some(start) = report.selections.iter().find(|score| score.update == 0) {
+    // The run's own log, written as it happens. `train-mlp` is a four-hour job on a Windows box whose
+    // stdout goes through `Tee-Object`, and a run that printed its updates only at the end left a
+    // cancelled job with nothing in its log at all: no progress line, and no file holding the best
+    // policy it had found. Each line is flushed as it is written so the tee sees it immediately.
+    let mut on_update = |update: &or_ordr_mlp::PpoUpdateReport| {
         println!(
-            "selection {:>4}: argmax clears={}/{} wins={}/{} mean_rounds={:.1} | the run's starting point",
-            0,
-            start.score.clears,
-            start.score.episodes,
-            start.score.wins,
-            start.score.episodes,
-            start.score.mean_rounds
-        );
-    }
-    for update in &report.updates {
-        println!(
-            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
+            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} pad={:.3} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
             update.update,
             update.episodes,
             update.wins,
@@ -327,18 +315,29 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             update.params_l2,
             update.optimizer_steps,
             update.epochs_run,
+            update.padding_ratio,
             update.mean_kl,
             if update.early_stop { " (stopped by --target-kl)" } else { "" },
             update.rollout_s,
             update.train_s,
             update.elapsed_s
         );
-        // Its own selection score, when this update was one the run scored.
-        if let Some(score) = report
-            .selections
-            .iter()
-            .find(|score| score.update == update.update)
-        {
+        let _ = std::io::stdout().flush();
+    };
+    let mut on_selection = |score: &or_ordr_mlp::PpoSelectionReport| {
+        if score.update == 0 {
+            // The starting point's score: the number every later score has to beat, so a reader of
+            // the log can see what the run was handed before its first update.
+            println!(
+                "selection {:>4}: argmax clears={}/{} wins={}/{} mean_rounds={:.1} | the run's starting point",
+                0,
+                score.score.clears,
+                score.score.episodes,
+                score.score.wins,
+                score.score.episodes,
+                score.score.mean_rounds
+            );
+        } else {
             println!(
                 "selection {:>4}: argmax clears={}/{} wins={}/{} mean_rounds={:.1}{}",
                 score.update,
@@ -350,7 +349,58 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
                 if score.best { " | new best" } else { "" }
             );
         }
-    }
+        let _ = std::io::stdout().flush();
+    };
+    let mut on_best = |best: &or_ordr_mlp::BestSelection| {
+        let mut checkpoint = best.checkpoint.clone();
+        checkpoint.provenance.init_checkpoint = init_path.clone();
+        // Atomic on purpose: this file is written while the run is still going, and the reason it is
+        // written is that the run may be killed. A half-written checkpoint would be worse than none.
+        match checkpoint.save_atomic(&best_path) {
+            Ok(()) => println!(
+                "best saved: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} -> {}",
+                best.update,
+                best.score.clears,
+                best.score.episodes,
+                best.score.wins,
+                best.score.episodes,
+                best.score.mean_rounds,
+                best_path.display()
+            ),
+            // Not fatal: the run keeps training and the save at the end tries again with the error
+            // propagated. Losing the mid-run copy is exactly what the end-of-run write is for.
+            Err(error) => eprintln!(
+                "warning: could not write the best checkpoint {} while training: {error}",
+                best_path.display()
+            ),
+        }
+        let _ = std::io::stdout().flush();
+    };
+    let mut hooks = or_ordr_mlp::TrainHooks {
+        on_update: Some(&mut on_update),
+        on_selection: Some(&mut on_selection),
+        on_best: Some(&mut on_best),
+    };
+    let TrainOutcome {
+        final_checkpoint,
+        best,
+        report,
+    } = train_ppo(
+        &spec,
+        &config,
+        &pool,
+        &resolved,
+        current.as_ref(),
+        &mut hooks,
+        |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+    )?;
+    drop(hooks);
+    let mut final_checkpoint = final_checkpoint;
+    final_checkpoint.provenance.init_checkpoint = init_path.clone();
+    let best = best.map(|mut best| {
+        best.checkpoint.provenance.init_checkpoint = init_path.clone();
+        best
+    });
     // Which weights `<out>` holds: the run's best score when it measured one, and the last update's
     // beside it as `-final`. The failure this lane is recovering from is a run that wrote a degraded
     // last update over a policy that still cleared 6/20 (run #44296388841); with the best score
@@ -360,11 +410,11 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         Some(best) => &best.checkpoint,
         None => &final_checkpoint,
     };
-    emitted.save(out)?;
+    emitted.save_atomic(out)?;
     let final_path = match &best {
         Some(best) if best.update != last_update => {
             let path = sibling_path(out, "-final");
-            final_checkpoint.save(&path)?;
+            final_checkpoint.save_atomic(&path)?;
             Some(path)
         }
         _ => None,
@@ -384,13 +434,13 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         ),
         (None, _) => {}
     }
+    let _ = std::io::stdout().flush();
     if let Some(best) = &best {
-        let best_path = match best_out {
-            Some(path) => path.to_path_buf(),
-            None => sibling_path(out, "-best"),
-        };
+        // The same file the run has been keeping current since its first score: written once more so
+        // an I/O failure the hook could only warn about is an error here, and so `<out>` and
+        // `<stem>-best.json` cannot describe different weights when the run ends.
         if best_path != out {
-            best.checkpoint.save(&best_path)?;
+            best.checkpoint.save_atomic(&best_path)?;
         }
         println!(
             "best: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} (seeds {}..={}) -> {}",
@@ -415,6 +465,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     } else {
         println!("best: none measured (--best-seeds 0): the last update's weights are all this run has");
     }
+    let _ = std::io::stdout().flush();
     if let Some(path) = dump_actions {
         // The trained policy's own play-through of the train seeds, in the BC dataset format: a run
         // can warm-start the next one from what it already does.
@@ -544,6 +595,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         .filter(|update| update.early_stop)
         .count());
     println!("summary {summary}");
+    let _ = std::io::stdout().flush();
     Ok(())
 }
 

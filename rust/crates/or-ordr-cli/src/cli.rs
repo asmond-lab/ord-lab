@@ -438,7 +438,9 @@ pub(crate) enum Command {
         /// Passes over each collected batch.
         #[arg(long, default_value_t = 4)]
         epochs: usize,
-        #[arg(long, default_value_t = 64)]
+        /// Samples per optimizer step. The run groups decisions with similar legal-set sizes into a
+        /// batch, so `128` uploads about the rows `64` used to for half the GPU steps.
+        #[arg(long, default_value_t = 128)]
         minibatch: usize,
         #[arg(long, default_value_t = 0.5)]
         value_coef: f64,
@@ -475,8 +477,10 @@ pub(crate) enum Command {
         /// `4000..4020` (the holdout `3000..3020` is read once per promotion, never mid-run).
         #[arg(long, default_value_t = 4000)]
         best_seed_start: u64,
-        /// Score after every Nth update. The start and the last update are always scored.
-        #[arg(long, default_value_t = 5)]
+        /// Score after every Nth update. The start and the last update are always scored. `10`
+        /// because scoring is 20 argmax episodes of the map on the CPU fan-out: at `5` half of a
+        /// run's wall clock could go to choosing between checkpoints rather than to learning.
+        #[arg(long, default_value_t = 10)]
         best_every: usize,
         /// Where to write the best-scoring checkpoint; `<out>` with `-best` on the stem when
         /// omitted. The last update's weights are kept beside it as `-final` when the two differ.
