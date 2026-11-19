@@ -296,7 +296,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     // policy it had found. Each line is flushed as it is written so the tee sees it immediately.
     let mut on_update = |update: &or_ordr_mlp::PpoUpdateReport| {
         println!(
-            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} pad={:.3} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
+            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} adv={:+.3}/{:.3} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} pad={:.3} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
             update.update,
             update.episodes,
             update.wins,
@@ -310,6 +310,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             update.policy_loss,
             update.value_loss,
             update.entropy,
+            update.mean_advantage,
+            update.advantage_std,
             update.mean_ratio,
             update.clip_fraction,
             update.params_l2,
@@ -317,7 +319,11 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             update.epochs_run,
             update.padding_ratio,
             update.mean_kl,
-            if update.early_stop { " (stopped by --target-kl)" } else { "" },
+            match (update.early_stop, update.one_outcome) {
+                (true, _) => " (stopped by --target-kl)",
+                (false, true) => " (one outcome: no comparison, the policy did not move)",
+                (false, false) => "",
+            },
             update.rollout_s,
             update.train_s,
             update.elapsed_s

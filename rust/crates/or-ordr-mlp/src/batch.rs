@@ -200,6 +200,11 @@ pub struct StepSample {
     /// The episode's terminal map reward (`+1` clear, `-1` defeat), seen from this step. `γ = 1`, so
     /// every step of an episode carries the same terminal reward. No shaping term exists.
     pub episode_return: f64,
+    /// How many decisions the whole episode took, which is the weight this decision carries in an
+    /// update ([`Payload::weights`]): one episode is one observation of the map's win/loss, however
+    /// many decisions it spent getting there. `0` on a sample that was never part of a rolled-out
+    /// episode (a hand-built fixture) and on a forced step.
+    pub episode_decisions: u32,
     /// Map round at this decision (`observation.round`), for the run log.
     pub round: u32,
     /// False when the episode was truncated by the step cap: a truncated episode has no map
@@ -240,6 +245,17 @@ pub struct Payload {
     pub advantage: Vec<f32>,
     /// `[batch]` value target (the terminal reward).
     pub returns: Vec<f32>,
+    /// `[batch]` how much each decision counts in the policy loss: `1 / episode_decisions`, scaled so
+    /// the batch's mean weight is exactly `1.0`.
+    ///
+    /// The loss averages over decisions, and a decision's advantage is its *episode's* terminal
+    /// outcome, so without this an episode would be weighted by its length: measured on the easy/off
+    /// lane, one update held episodes of 749 and 6,000 decisions, and the long ones are the losses.
+    /// The linear lane normalises the same way for the same reason (`reinforce.rs`'s per-episode
+    /// `1 / steps_i`, "keeps a 200-step episode from producing a gradient ~200x larger than a
+    /// one-step one"). Scaling the batch to mean `1.0` keeps the surrogate on the scale of the plain
+    /// mean, so `lr`, `target_kl` and the reported losses mean what they meant before.
+    pub weights: Vec<f32>,
     pub batch: usize,
     pub actions: usize,
     pub width: usize,
@@ -264,6 +280,7 @@ impl Payload {
             old_log_prob: Vec::new(),
             advantage: Vec::new(),
             returns: Vec::new(),
+            weights: Vec::new(),
             batch: 0,
             actions: 0,
             width: FEATURE_WIDTH,
@@ -309,6 +326,7 @@ impl Payload {
         self.old_log_prob.clear();
         self.advantage.clear();
         self.returns.clear();
+        self.weights.clear();
         self.batch = batch;
         self.actions = actions;
         self.width = FEATURE_WIDTH;
@@ -400,6 +418,18 @@ pub fn build_payload_into(samples: &[&StepSample], payload: &mut Payload) -> Res
         payload.old_log_prob.push(sample.log_prob);
         payload.advantage.push(sample.advantage());
         payload.returns.push(sample.episode_return as f32);
+        payload.weights.push(episode_weight(sample));
+    }
+    // The decisions of one episode each carry `1 / T_episode`, so a batch drawn from one episode sums
+    // to exactly one episode's worth whatever the minibatch's shape is. Rescaling the batch to a mean
+    // weight of `1.0` keeps the surrogate on the scale of the plain mean it replaces, which is what
+    // lets `lr` and `target_kl` stay the numbers they were measured as.
+    let total: f32 = payload.weights.iter().sum();
+    if total > 0.0 {
+        let scale = payload.weights.len() as f32 / total;
+        for weight in &mut payload.weights {
+            *weight *= scale;
+        }
     }
     Ok(())
 }
@@ -414,6 +444,14 @@ fn fit<T: Clone>(vec: &mut Vec<T>, len: usize, fill: T) {
     } else {
         vec.truncate(len);
     }
+}
+
+/// One decision's weight in the policy loss: `1 / T_episode` (see [`StepSample::episode_decisions`]).
+///
+/// A sample that names no episode (a hand-built fixture) counts once, which is what the `max(1)` is
+/// for: the weight is never infinite and never zero.
+pub fn episode_weight(sample: &StepSample) -> f32 {
+    1.0 / sample.episode_decisions.max(1) as f32
 }
 
 /// The `[batch, actions]` shape a sample batch needs, or why it has none.
@@ -614,6 +652,7 @@ mod tests {
             log_prob: -0.7,
             value: 0.25,
             episode_return,
+            episode_decisions: 1,
             round: 3,
             usable: true,
             forced: false,
@@ -754,6 +793,9 @@ mod tests {
             decision.log_prob = -0.1 - index as f32 * 0.25;
             decision.value = 0.5 - index as f32 * 0.125;
             decision.episode_return = if index % 2 == 0 { 1.0 } else { -1.0 };
+            // Ragged episode lengths as well as ragged legal sets: a weight that came from the wrong
+            // sample is visible in the comparison exactly like the other per-decision fields.
+            decision.episode_decisions = counts.iter().sum::<usize>() as u32 + index as u32;
             decision.round = index as u32 + 2;
             samples.push(decision);
         }
@@ -810,6 +852,7 @@ mod tests {
         let mut old_log_prob = Vec::with_capacity(batch);
         let mut advantage = Vec::with_capacity(batch);
         let mut returns = Vec::with_capacity(batch);
+        let mut weights = Vec::with_capacity(batch);
         let mut mean = vec![0.0f32; FEATURE_WIDTH];
         for (index, sample) in samples.iter().enumerate() {
             let legal = sample.features.len();
@@ -838,6 +881,14 @@ mod tests {
             old_log_prob.push(sample.log_prob);
             advantage.push(sample.advantage());
             returns.push(sample.episode_return as f32);
+            weights.push(episode_weight(sample));
+        }
+        let total: f32 = weights.iter().sum();
+        if total > 0.0 {
+            let scale = weights.len() as f32 / total;
+            for weight in &mut weights {
+                *weight *= scale;
+            }
         }
         Ok(Payload {
             rows,
@@ -848,6 +899,7 @@ mod tests {
             old_log_prob,
             advantage,
             returns,
+            weights,
             batch,
             actions,
             width: FEATURE_WIDTH,

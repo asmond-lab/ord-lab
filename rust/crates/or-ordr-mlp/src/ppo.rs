@@ -52,6 +52,44 @@
 //! Neither is a reward term, and neither chooses between actions: the map's win/loss is still the
 //! only learning signal, and the update bound is a step size, not a heuristic.
 //!
+//! # What the advantage is compared against, and what an episode weighs
+//!
+//! A step size is not enough on its own, and run #44482450381 (32 episodes × 40 updates from
+//! `checkpoints/easy-off-44219973651.json`) measured why. Its `kl` never passed `0.0098` against a
+//! 0.02 valve, yet its rollouts walked from 30 wins per 320 episodes to 13 and its rounds from 35.1
+//! to 26.4, and its own greedy read ended in a 창고 `store`/`take` loop. Two things about the batch
+//! it was learning from, both measured on that checkpoint (`notes/PPO_SIGNAL_20261119.md`):
+//!
+//! * `A = R - V` averaged to **-1.089** over the ten episodes an update could train on, because the
+//!   value head sat at `+0.489` while those episodes' outcomes averaged `-0.60`. A negative mean
+//!   advantage is not a comparison between actions, it is the whole batch saying "what I did lost":
+//!   the clipped surrogate then lowers **every** sampled action, and on that batch the gradient mass
+//!   of the defeats (39,764) outweighed the wins' (494) by **80 to one**. What survives an update
+//!   like that is a drift in the tiny logit differences that are the greedy read — the checkpoint
+//!   samples with a top probability of `0.100` over 102 legal actions.
+//! * the batch mixed episodes of 749 and 6,000 decisions, and every decision carried one vote. A
+//!   loss that spent 6,000 decisions outvoted a win that spent 749 by eight to one, even though both
+//!   are one observation of the map's win or loss.
+//!
+//! So an update now measures its advantage once, over its **episodes** ([`AdvantageNormalisation`]),
+//! subtracts that mean and divides by that spread: `A_t = (R - V(s_t) - mean) / deviation`. The
+//! objective does not move — `R` is still the map's terminal `±1`, and no term was added — but the
+//! comparison the update acts on is now between its actions, and a batch whose episodes all ended the
+//! same way has no comparison in it at all: its advantage is exactly `0.0` and the update leaves the
+//! policy where it is instead of moving it on a direction it cannot know. That case cannot be found
+//! from the spread alone — a value head that varies by state gives an all-loss batch a spread too,
+//! and dividing by it would turn the head's own noise into a direction — so the update tests its
+//! episodes' outcomes for contrast, not its advantages for variance. This is the same statement
+//! as `or-ordr-learn`'s mean baseline at `γ = 1`, where `A_i = R_i - mean(R)` rather than `R_i`, and
+//! the same scaling the linear lane has always had (`reinforce.rs`: "the per-episode `1 / steps_i`
+//! keeps a 200-step episode from producing a gradient ~200x larger than a one-step one").
+//!
+//! A decision therefore weighs `1 / T_episode` ([`crate::batch::Payload::weights`]), rescaled to a
+//! mean of `1.0` per minibatch so the surrogate stays on the scale of the plain mean it replaces and
+//! `lr` keeps meaning what it was measured as. Every update's line reports the batch's uncorrected
+//! `adv=<mean>/<deviation>` beside its losses, so a batch that is mostly offset is legible while the
+//! run is still going rather than from a post-mortem.
+//!
 //! # The best checkpoint
 //!
 //! A run also scores its own greed (`Selection::Argmax`) on the reserved model-selection band at its
@@ -98,7 +136,8 @@ use or_ordr_learn::{
 pub use crate::batch::Payload;
 use crate::batch::{
     argmax_with_priority, argmax_with_priority_allowed, build_payload_into, decision_features,
-    log_prob_of, minibatch_chunks, sample_index, softmax_into, FeatureRows, StepSample,
+    episode_weight, log_prob_of, minibatch_chunks, sample_index, softmax_into, FeatureRows,
+    StepSample,
 };
 use crate::net::{
     Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyScratch, PolicyValueNet,
@@ -358,6 +397,25 @@ pub struct PpoUpdateReport {
     pub policy_loss: f64,
     pub value_loss: f64,
     pub entropy: f64,
+    /// What the update's own `A = R - V` averaged to over the episodes it trained on, *before* it was
+    /// centred: the batch's offset. A value near `0` means the value head already predicted the
+    /// outcomes this policy got, and the advantages are comparisons between its actions. A strongly
+    /// negative value is the head sitting above the outcomes ("nearly everything I did lost"), and
+    /// the update is then mostly a constant downward push: `-1.089` is what
+    /// `checkpoints/easy-off-44219973651.json` measures, with the head at `+0.489` against outcomes
+    /// averaging `-0.60` (`notes/PPO_SIGNAL_20261119.md`).
+    #[serde(default)]
+    pub mean_advantage: f64,
+    /// The spread of those per-episode advantages. `0` means the value head gave the same number to
+    /// every step of every episode it kept.
+    #[serde(default)]
+    pub advantage_std: f64,
+    /// True when every episode this update trained on ended the same way. Its advantage is then
+    /// exactly `0.0` — one outcome repeated is no comparison between actions — so the policy does not
+    /// move and only the value head trains. Run #44482450381 kept stepping through batches of eight
+    /// losses and no win, and every one of them pushed the policy down.
+    #[serde(default)]
+    pub one_outcome: bool,
     pub mean_ratio: f64,
     pub clip_fraction: f64,
     pub params_l2: f64,
@@ -590,6 +648,7 @@ pub(crate) fn run_episode<S: Sim>(
                     log_prob: 0.0,
                     value: 0.0,
                     episode_return: 0.0,
+                    episode_decisions: 0,
                     round,
                     usable: false,
                     forced: true,
@@ -655,6 +714,9 @@ pub(crate) fn run_episode<S: Sim>(
             // Filled in once the episode has an outcome; a truncated episode keeps `0.0` and is
             // marked unusable below, so it can never train.
             episode_return: 0.0,
+            // The episode's length is not known until it ends; the fill below writes it, and an
+            // update weights every decision of the episode by `1 / T_episode`.
+            episode_decisions: 0,
             round,
             usable: false,
             forced: guided,
@@ -671,11 +733,15 @@ pub(crate) fn run_episode<S: Sim>(
     };
     // A truncated episode has no map outcome, so no step of it may train.
     let usable = done && (won || lost);
+    let decisions = samples.len() as u32;
     for sample in &mut samples {
         // A forced step is the clock's, not the policy's: it carries no return and can never train,
         // even in an episode that ended.
         sample.episode_return = if sample.forced { 0.0 } else { terminal_reward };
         sample.usable = usable && !sample.forced;
+        // One episode is one observation of the map's win/loss, however many decisions it took:
+        // `1 / T` is the weight an update gives each of them (`batch::Payload::weights`).
+        sample.episode_decisions = decisions;
     }
     Ok(EpisodeRun {
         steps: samples.len(),
@@ -912,6 +978,11 @@ where
             usable.extend(run.samples.iter().cloned());
         }
         let usable_decisions = usable.len();
+        // How this update's advantage is centred and scaled, measured once over the episodes it
+        // trains on. See [`AdvantageNormalisation`]: an advantage that carries the batch's own
+        // offset ("most of what I did lost") is not a comparison between actions, and an update
+        // built on one pushes every sampled action down.
+        let normalisation = AdvantageNormalisation::of(&usable);
         let mut aggregate = UpdateAggregate::default();
         let mut epochs_run = 0usize;
         let mut optimizer_steps = 0usize;
@@ -956,6 +1027,13 @@ where
                     padded_slots += batch.len() * widest;
                     real_rows += batch.iter().map(|sample| sample.features.len()).sum::<usize>();
                     build_payload_into(&batch, &mut payload)?;
+                    // The payload carries `A = R - V` as measured; the update's comparison is
+                    // between actions, so it reads the same advantage centred and in units of the
+                    // batch's own spread. A batch whose episodes all ended the same way has no
+                    // comparison in it at all and contributes `0.0` here, not a push.
+                    for (slot, sample) in batch.iter().enumerate() {
+                        payload.advantage[slot] = normalisation.apply(sample.advantage());
+                    }
                     let (next_model, metrics) =
                         update_once::<B, _>(model, &mut optimizer, &payload, config, &device)?;
                     model = next_model;
@@ -1015,6 +1093,9 @@ where
             policy_loss: aggregate.policy_loss,
             value_loss: aggregate.value_loss,
             entropy: aggregate.entropy,
+            mean_advantage: f64::from(normalisation.mean),
+            advantage_std: f64::from(normalisation.deviation),
+            one_outcome: !normalisation.has_contrast(),
             mean_ratio: aggregate.mean_ratio,
             clip_fraction: aggregate.clip_fraction,
             params_l2,
@@ -1134,6 +1215,89 @@ fn shuffle_permutation(order: &mut [usize], rng: &mut Lcg) {
     }
 }
 
+/// How one update turns its batch's `A = R - V` into a comparison between its actions.
+///
+/// The update acts on `(A - mean) / deviation` rather than on `A`, so what reaches the policy is which
+/// of its actions did better than the others in this batch and not how the batch as a whole did. The
+/// mean and the deviation are taken over the update's *episodes*; a batch whose episodes all ended the
+/// same way is refused outright ([`Self::has_contrast`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AdvantageNormalisation {
+    mean: f32,
+    deviation: f32,
+    /// False when every episode the update kept ended the same way. The batch then holds one bit of
+    /// information repeated, and there is no comparison between its actions to learn from.
+    contrast: bool,
+}
+
+/// Below this the batch's advantages have no spread at all, so the scaling above is undefined.
+///
+/// The one-outcome case is decided by the outcomes themselves, not by this: a value head that varies
+/// by state gives an all-loss batch a spread too.
+pub(crate) const MIN_ADVANTAGE_DEVIATION: f32 = 1.0e-6;
+
+impl AdvantageNormalisation {
+    /// Measure one update's advantages. Mean and deviation are taken over the update's *episodes*,
+    /// not over its decisions: at `γ = 1` every decision of an episode carries that episode's
+    /// outcome, so a decision-weighted moment would count a 6,000-decision loss eight times a
+    /// 749-decision win — the same length bias [`crate::batch::Payload::weights`] removes from the
+    /// loss itself. `1 / T_episode` is exactly the weight that makes each episode count once.
+    fn of(samples: &[StepSample]) -> Self {
+        let mut weight_total = 0.0f64;
+        let mut weighted = 0.0f64;
+        for sample in samples {
+            let weight = f64::from(episode_weight(sample));
+            weight_total += weight;
+            weighted += weight * f64::from(sample.advantage());
+        }
+        if weight_total <= 0.0 {
+            return Self {
+                mean: 0.0,
+                deviation: 0.0,
+                contrast: false,
+            };
+        }
+        // One outcome in the batch is one bit repeated: `R - mean(R)` is exactly zero for every
+        // episode, whatever the value head says about their states. The spread below would still be
+        // positive — a value head that varies by state always gives it one — and normalising by it
+        // would turn the head's own noise into a direction to move the policy.
+        let (low, high) = samples.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), sample| {
+            (low.min(sample.episode_return), high.max(sample.episode_return))
+        });
+        let mean = weighted / weight_total;
+        let mut variance = 0.0f64;
+        for sample in samples {
+            let weight = f64::from(episode_weight(sample));
+            let delta = f64::from(sample.advantage()) - mean;
+            variance += weight * delta * delta;
+        }
+        Self {
+            mean: mean as f32,
+            deviation: (variance / weight_total).sqrt() as f32,
+            contrast: high > low,
+        }
+    }
+
+    /// True when the update's episodes hold at least two different map outcomes.
+    fn has_contrast(&self) -> bool {
+        self.contrast
+    }
+
+    /// `(A - mean) / deviation`: the same advantage, as a comparison between the batch's actions.
+    ///
+    /// A batch whose episodes all ended the same way normalises to `0.0` — no comparison, no
+    /// update — which is the honest answer: `A = R - mean(R)` is exactly zero for every episode when
+    /// every `R` is equal, and `or-ordr-learn`'s mean baseline is the same statement. Measured on the
+    /// easy/off lane, that is the difference between an update that moved 57,287 of 283,906 weights on
+    /// a batch of five defeats and no win, and one that moved none of the policy's 141,953.
+    fn apply(&self, advantage: f32) -> f32 {
+        if !self.contrast || self.deviation <= MIN_ADVANTAGE_DEVIATION {
+            return 0.0;
+        }
+        (advantage - self.mean) / self.deviation
+    }
+}
+
 #[derive(Debug, Clone)]
 struct UpdateMetrics {
     policy_loss: f64,
@@ -1245,11 +1409,16 @@ where
         Tensor::from_data(TensorData::new(payload.advantage.clone(), [batch]), device);
     let returns: Tensor<B, 1> =
         Tensor::from_data(TensorData::new(payload.returns.clone(), [batch]), device);
+    // One episode is one observation of the map's win/loss, so its decisions weigh `1 / T_episode`
+    // and not one each: `batch::build_payload_into` writes those weights rescaled to a mean of `1.0`,
+    // so the surrogate below is on the scale of the plain mean it replaces.
+    let weights: Tensor<B, 1> =
+        Tensor::from_data(TensorData::new(payload.weights.clone(), [batch]), device);
 
     let ratio = (new_log_prob - old_log_prob).exp();
     let clipped = ratio.clone().clamp(1.0 - config.clip, 1.0 + config.clip);
     let surrogate = (ratio.clone() * advantage.clone()).min_pair(clipped * advantage.clone());
-    let policy_loss = surrogate.mean().neg();
+    let policy_loss = (surrogate * weights).mean().neg();
     let value_loss = (tensors.values.clone() - returns).powi_scalar(2).mean();
     let probabilities = tensors.log_probs.clone().exp();
     let entropy = (probabilities * tensors.log_probs.clone())
@@ -2314,5 +2483,190 @@ mod tests {
         // The update trains either way: the padding is a cost, never a term.
         assert!(bucketed.policy_loss.is_finite());
         assert!(single.policy_loss.is_finite());
+    }
+
+    /// One decision's sample, built by hand: `legal` actions whose rows differ only in their own
+    /// slot, and an advantage of `episode_return - value`.
+    fn fixture(legal: usize, chosen: usize, episode_return: f64, value: f32, decisions: u32) -> StepSample {
+        let rows: Vec<Vec<f32>> = (0..legal)
+            .map(|action| {
+                let mut row = vec![0.0f32; or_ordr_learn::FEATURE_WIDTH];
+                row[1016 + action] = 1.0;
+                row
+            })
+            .collect();
+        StepSample {
+            features: FeatureRows::from_rows(&rows).expect("features"),
+            chosen,
+            chosen_token: "advance".to_owned(),
+            log_prob: -0.7,
+            value,
+            episode_return,
+            episode_decisions: decisions,
+            round: 1,
+            usable: true,
+            forced: false,
+        }
+    }
+
+    /// A map that pays only a defeat, however the episode is played: the one-outcome batch this lane
+    /// kept training on when its wins ran out. Its state is not constant — `reset` writes the seed
+    /// into the observation — so the value head has something to differ about, which is exactly the
+    /// case a spread-only rule normalises into a direction.
+    struct NeverWins {
+        mark: f64,
+    }
+
+    impl Sim for NeverWins {
+        fn observe(&mut self) -> Observation {
+            Observation {
+                round: self.mark,
+                gold: self.mark * 2.0,
+                ..Observation::default()
+            }
+        }
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            vec![ActionId::from("advance"), ActionId::from("hold")]
+        }
+        fn step(&mut self, _action: ActionId) -> or_ordr_learn::StepResult {
+            or_ordr_learn::StepResult {
+                reward: -1.0,
+                done: true,
+                info: or_ordr_learn::StepInfo {
+                    accepted: true,
+                    won: false,
+                    lost: true,
+                },
+            }
+        }
+        fn reset(&mut self, seed: u64) {
+            self.mark = seed as f64;
+        }
+    }
+
+    /// The advantage an update acts on is a comparison between its actions, not the batch's own
+    /// average: mean and spread are taken over the *episodes*, with `1 / T_episode` as the weight, so
+    /// ten decisions of one episode count once and two decisions of another count once as well.
+    #[test]
+    fn the_advantage_is_centred_on_the_episodes_not_on_the_decisions() {
+        let mut samples = Vec::new();
+        for (returned, decisions) in [(1.0, 10u32), (-1.0, 2u32)] {
+            for step in 0..decisions {
+                samples.push(fixture(2, step as usize % 2, returned, 0.0, decisions));
+            }
+        }
+        let normalisation = AdvantageNormalisation::of(&samples);
+        assert!(normalisation.has_contrast());
+        // Ten decisions of a win and two of a loss: a decision-weighted mean would be
+        // (10·1 + 2·-1)/12 = 0.667, the episode-weighted one is exactly zero.
+        assert!(normalisation.mean.abs() < 1e-6, "{normalisation:?}");
+        assert!((normalisation.deviation - 1.0).abs() < 1e-5, "{normalisation:?}");
+        // A win is +1σ from the mean and a loss -1σ, whoever was longer.
+        assert!((normalisation.apply(1.0) - 1.0).abs() < 1e-5);
+        assert!((normalisation.apply(-1.0) + 1.0).abs() < 1e-5);
+    }
+
+    /// A batch whose episodes all ended the same way carries no comparison in it, so it must not move
+    /// the policy at all. Run #44482450381 kept training through batches of eight losses and no win,
+    /// and every one of them lowered every action the policy had taken.
+    #[test]
+    fn a_batch_with_one_outcome_in_it_leaves_the_policy_where_it_is() {
+        let one_outcome = [
+            fixture(2, 0, -1.0, 0.0, 900),
+            fixture(2, 1, -1.0, 0.0, 12),
+            fixture(2, 0, -1.0, 0.0, 3_000),
+        ];
+        let normalisation = AdvantageNormalisation::of(&one_outcome);
+        assert!(!normalisation.has_contrast(), "{normalisation:?}");
+        assert_eq!(normalisation.apply(-1.0), 0.0, "no comparison, no update");
+        // A spread alone is not a signal: give the same losses different values and the deviation is
+        // positive, which is what a value head always does, and the outcome gate is what still holds
+        // the advantage at zero.
+        let varied = [
+            fixture(2, 0, -1.0, 0.0, 900),
+            fixture(2, 1, -1.0, 1.8, 12),
+            fixture(2, 0, -1.0, -1.4, 3_000),
+        ];
+        let varied = AdvantageNormalisation::of(&varied);
+        assert!(varied.deviation > 0.1, "{varied:?}");
+        assert!(!varied.has_contrast());
+        assert_eq!(varied.apply(1.0), 0.0, "one outcome is still no comparison");
+
+        let mut initial = Checkpoint::new(
+            CpuPolicy::fresh().expect("policy").params(),
+            TrainProvenance::now("init"),
+        );
+        initial.provenance.mode = "off".to_owned();
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 2,
+            updates: 2,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let outcome = train_ppo(
+            &spec,
+            &PpoConfig::default(),
+            &pool,
+            &ResolvedDevice::Cpu,
+            Some(&initial),
+            &mut TrainHooks::default(),
+            |seed| NeverWins {
+                mark: seed as f64,
+            },
+        )
+        .expect("train");
+        for update in &outcome.report.updates {
+            assert_eq!(update.wins, 0);
+            assert!(update.one_outcome, "{update:?}");
+            assert!(update.mean_advantage < -0.5, "{update:?}");
+        }
+        // The policy head is untouched, weight for weight; the value head still learns that this map
+        // pays -1 (a separate head, a separate sum).
+        let mut value_moved = false;
+        for (before, after) in initial.params.iter().zip(&outcome.final_checkpoint.params) {
+            assert_eq!(before.shape, after.shape, "{}", before.name);
+            if before.name.starts_with('q') {
+                assert_eq!(
+                    before.values, after.values,
+                    "{} must not move on a batch with no outcome in it",
+                    before.name
+                );
+            } else if before.values != after.values {
+                value_moved = true;
+            }
+        }
+        assert!(value_moved, "the value head still trains on a one-outcome batch");
+    }
+
+    /// One episode is one observation of the map's win/loss, so its decisions weigh `1 / T`, rescaled
+    /// so the minibatch's mean weight is `1.0`.
+    #[test]
+    fn a_long_episode_does_not_outvote_a_short_one_in_the_payload() {
+        let long = fixture(2, 0, -1.0, 0.0, 1_000);
+        let short = fixture(2, 1, 1.0, 0.0, 2);
+        let payload = crate::batch::build_payload(&[&long, &short]).expect("payload");
+        // 1/1,000 against 1/2, rescaled to a mean of 1.0: the short episode weighs 500x the long one,
+        // which is the ratio of their lengths.
+        assert!(
+            payload.weights[1] > 400.0 * payload.weights[0],
+            "{:?}",
+            payload.weights
+        );
+        let mean = (payload.weights[0] + payload.weights[1]) / 2.0;
+        assert!((mean - 1.0).abs() < 1e-6, "the scale is the plain mean's");
+        // And the weighted surrogate of a short win against a long loss is *positive*: the update
+        // learns from the win instead of unlearning a thousand losing decisions.
+        let weighted = (payload.weights[0] * payload.advantage[0]
+            + payload.weights[1] * payload.advantage[1])
+            / 2.0;
+        assert!(weighted > 0.0, "weighted advantage {weighted}");
     }
 }
