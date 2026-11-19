@@ -25,8 +25,10 @@
 //! so they fan out over `rayon` instead, and the GPU is left to the part it is actually good at: the
 //! minibatch forward/backward of the two 1,043-wide MLPs.
 //!
-//! Weights are copied device→host once per update, and each rollout thread builds its own CPU copy of
-//! the network from those parameters, so no tensor is shared across threads.
+//! Weights are copied device→host once per update into one flat [`CpuPolicy`], and every rollout
+//! thread reads that same immutable copy (`&CpuPolicy`), so no tensor is shared across threads and
+//! no episode rebuilds the network. Each thread keeps a [`PolicyScratch`] for its forward passes, so
+//! scoring a decision allocates nothing (`notes/ROLLOUT_MEMORY_20261119.md`).
 //!
 //! # How far one update may move the policy
 //!
@@ -75,17 +77,16 @@ use or_ordr_learn::eval::Selection;
 use or_ordr_learn::reinforce::seed_stream;
 use or_ordr_learn::DifficultyLabel;
 use or_ordr_learn::{
-    compute_state_features, feature_vector_with_state, DecisionKey, Lcg, LoopWatch, Observation, Sim,
-    Verdict,
+    compute_state_features, DecisionKey, Lcg, LoopWatch, Observation, Sim, Verdict,
 };
 
 pub use crate::batch::Payload;
 use crate::batch::{
-    argmax_with_priority, argmax_with_priority_allowed, build_payload, log_prob_of, sample_index,
-    softmax, StepSample,
+    argmax_with_priority, argmax_with_priority_allowed, build_payload, decision_features,
+    log_prob_of, sample_index, softmax_into, FeatureRows, StepSample,
 };
 use crate::net::{
-    state_summary, Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyValueNet,
+    Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyScratch, PolicyValueNet,
     SelectionRecord, TrainProvenance,
 };
 use crate::{MlpError, ResolvedDevice};
@@ -466,6 +467,9 @@ pub(crate) fn run_episode<S: Sim>(
     sim.reset(seed);
     let mut draw = seed_stream(seed);
     let mut samples: Vec<StepSample> = Vec::new();
+    // One set of forward buffers for the whole episode: scoring a decision refills them instead of
+    // building a Burn tensor (and a `Vec` per legal action) for every step.
+    let mut scratch = PolicyScratch::new();
     let mut done = false;
     let mut won = false;
     let mut lost = false;
@@ -496,15 +500,7 @@ pub(crate) fn run_episode<S: Sim>(
         if guarded && watch.observe(&observation) {
             if let Some(index) = legal.iter().position(|action| action.as_str() == "advance") {
                 let state = compute_state_features(&observation);
-                let rows: Vec<Vec<f32>> = legal
-                    .iter()
-                    .map(|action| {
-                        feature_vector_with_state(&state, &observation, action)
-                            .iter()
-                            .map(|value| *value as f32)
-                            .collect()
-                    })
-                    .collect();
+                let features = decision_features(&state, &observation, &legal)?;
                 let token = legal[index].as_str().to_owned();
                 loops.record(&key, &token);
                 let step = sim.step(legal[index].clone());
@@ -512,7 +508,11 @@ pub(crate) fn run_episode<S: Sim>(
                 won = step.info.won;
                 lost = step.info.lost;
                 samples.push(StepSample {
-                    rows: if collect_rows { rows } else { Vec::new() },
+                    features: if collect_rows {
+                        features
+                    } else {
+                        FeatureRows::default()
+                    },
                     chosen: index,
                     chosen_token: token,
                     // Nothing measured this decision under the policy: the clock took it.
@@ -529,24 +529,18 @@ pub(crate) fn run_episode<S: Sim>(
             }
         }
         // The observation-only block is the same in every action's row, so it is measured once per
-        // decision and copied into each row (the `f32` tensor payload is still per action).
+        // decision and each action keeps only the slots it overrides (`FeatureRows`).
         let state = compute_state_features(&observation);
-        let rows: Vec<Vec<f32>> = legal
-            .iter()
-            .map(|action| {
-                feature_vector_with_state(&state, &observation, action)
-                    .iter()
-                    .map(|v| *v as f32)
-                    .collect()
-            })
-            .collect();
-        let logits = policy.logits(&rows)?;
-        let probabilities = softmax(&logits);
+        let features = decision_features(&state, &observation, &legal)?;
+        policy.logits_into(&features, &mut scratch)?;
+        softmax_into(&scratch.logits, &mut scratch.probabilities);
+        let logits = &scratch.logits;
+        let probabilities = &scratch.probabilities;
         let mut index = match selection {
             // A tie goes to the action that plays a round: `noop` is first in the legal order, so a
             // strict scan would keep an all-tied policy at round 1 (the linear lane's `tie_rank`).
-            Selection::Argmax => argmax_with_priority(&logits, &legal),
-            Selection::Sample => sample_index(&probabilities, draw()),
+            Selection::Argmax => argmax_with_priority(logits, &legal),
+            Selection::Sample => sample_index(probabilities, draw()),
         };
         // The free-action guard. `blocked` is asked of the policy's own choice only, and the
         // replacement is the best-scoring action the round has not already answered with twice (or
@@ -557,7 +551,7 @@ pub(crate) fn run_episode<S: Sim>(
         if guarded {
             let verdict = loops.verdict(&key, legal[index].as_str());
             if !verdict.is_open() {
-                if let Some(alternative) = argmax_with_priority_allowed(&logits, &legal, |token| {
+                if let Some(alternative) = argmax_with_priority_allowed(logits, &legal, |token| {
                     !loops.blocked(&key, token)
                 }) {
                     index = alternative;
@@ -569,8 +563,8 @@ pub(crate) fn run_episode<S: Sim>(
                 }
             }
         }
-        let log_prob = log_prob_of(&probabilities, index);
-        let value = policy.value(&state_summary(&rows))?;
+        let log_prob = log_prob_of(probabilities, index);
+        let value = policy.value(&features, &mut scratch)?;
         let token = legal[index].as_str().to_owned();
         loops.record(&key, &token);
         let step = sim.step(legal[index].clone());
@@ -578,7 +572,11 @@ pub(crate) fn run_episode<S: Sim>(
         won = step.info.won;
         lost = step.info.lost;
         samples.push(StepSample {
-            rows: if collect_rows { rows } else { Vec::new() },
+            features: if collect_rows {
+                features
+            } else {
+                FeatureRows::default()
+            },
             chosen: index,
             chosen_token: token,
             log_prob,
@@ -698,11 +696,14 @@ where
 {
     let seeds: Vec<u64> = (selection.seed_start..selection.seed_start + selection.episodes as u64)
         .collect();
+    // Once, outside the fan-out: every rollout thread reads the same immutable policy instead of
+    // each episode rebuilding it from the parameter slabs (`CpuPolicy` holds plain `Vec<f32>`, so
+    // `&CpuPolicy` is `Sync`).
+    let policy = CpuPolicy::from_params(params)?;
     let runs: Vec<EpisodeRun> = pool.install(|| {
         seeds
             .par_iter()
             .map(|seed| {
-                let policy = CpuPolicy::from_params(params)?;
                 let mut sim = make(*seed);
                 run_episode(&mut sim, &policy, *seed, max_steps, Selection::Argmax, false)
             })
@@ -771,16 +772,23 @@ where
                 spec.seeds[(update * spec.episodes_per_update + offset) % spec.seeds.len()]
             })
             .collect();
-        // Device -> host once per update: the rollout threads each build their own CPU copy from
-        // these parameters, so nothing tensor-shaped crosses a thread boundary.
+        // Device -> host once per update: the rollout threads share one flattened CPU copy of the
+        // weights, so nothing tensor-shaped crosses a thread boundary and no episode rebuilds it.
         let params: Vec<ParamRow> = model.clone().valid().params();
+        let policy = CpuPolicy::from_params(&params)?;
         let runs: Vec<EpisodeRun> = pool.install(|| {
             seeds
                 .par_iter()
                 .map(|seed| {
-                    let policy = CpuPolicy::from_params(&params)?;
                     let mut sim = make(*seed);
-                    run_episode(&mut sim, &policy, *seed, spec.max_steps, Selection::Sample, true)
+                    run_episode(
+                        &mut sim,
+                        &policy,
+                        *seed,
+                        spec.max_steps,
+                        Selection::Sample,
+                        true,
+                    )
                 })
                 .collect::<Result<Vec<_>, MlpError>>()
         })?;
@@ -1254,7 +1262,7 @@ mod tests {
         assert!(!run.truncated);
         assert!(run.samples[0].usable);
         assert_eq!(run.samples[0].episode_return, run.terminal_reward);
-        assert_eq!(run.samples[0].rows.len(), 2);
+        assert_eq!(run.samples[0].features.len(), 2);
 
         let truncated = run_episode(&mut sim, &policy, 2001, 0, Selection::Sample, true)
             .expect("an empty cap is not an error");
@@ -1452,7 +1460,7 @@ mod tests {
         let rows = vec![vec![0.25f32; or_ordr_learn::FEATURE_WIDTH]; 3];
         let params: Vec<ParamRow> = policy.params();
         assert_eq!(params.len(), 12);
-        assert_eq!(policy.logits(&rows).expect("logits").len(), 3);
+        assert_eq!(policy.logits_of_rows(&rows).expect("logits").len(), 3);
     }
 
     /// A round clock only `advance` can move: `noop` is legal, is accepted, and changes nothing.
@@ -1510,8 +1518,9 @@ mod tests {
     fn a_policy_that_never_advances() -> CpuPolicy {
         let observation = Observation::default();
         let state = compute_state_features(&observation);
-        let noop = feature_vector_with_state(&state, &observation, &ActionId::from("noop"));
-        let advance = feature_vector_with_state(&state, &observation, &ActionId::from("advance"));
+        let noop = or_ordr_learn::feature_vector_with_state(&state, &observation, &ActionId::from("noop"));
+        let advance =
+            or_ordr_learn::feature_vector_with_state(&state, &observation, &ActionId::from("advance"));
         let slot = (0..or_ordr_learn::FEATURE_WIDTH)
             .find(|slot| advance[*slot] != 0.0 && noop[*slot] == 0.0)
             .expect("a feature slot only the advance row sets");

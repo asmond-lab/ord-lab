@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use or_ordr_learn::{FeatureSchema, FEATURE_WIDTH, SCHEMA_VERSION};
 
+use crate::batch::FeatureRows;
 use crate::MlpError;
 
 /// Hidden widths, `1043 -> 128 -> 64 -> 1`.
@@ -198,22 +199,196 @@ fn host_values<B: Backend, const D: usize>(tensor: Tensor<B, D>) -> Vec<f32> {
         .unwrap_or_default()
 }
 
+/// One dense layer flattened for the CPU policy.
+///
+/// `weight` is row-major `[inputs][outputs]` — the layout Burn's `Linear` keeps
+/// (`weight.dims() == [inputs, outputs]`) — so [`CpuPolicy::params`] hands back exactly the slab it
+/// was given, and a checkpoint round trip cannot change a weight.
+#[derive(Debug, Clone, PartialEq)]
+struct CpuLayer {
+    weight: Vec<f32>,
+    bias: Vec<f32>,
+    inputs: usize,
+    outputs: usize,
+}
+
+impl CpuLayer {
+    fn from_rows(
+        rows: &[ParamRow],
+        prefix: &str,
+        inputs: usize,
+        outputs: usize,
+    ) -> Result<Self, MlpError> {
+        let weight = find(rows, &format!("{prefix}.weight"))?;
+        let bias = find(rows, &format!("{prefix}.bias"))?;
+        let expected = vec![inputs, outputs];
+        if weight.shape != expected || weight.values.len() != inputs * outputs {
+            return Err(MlpError::BadShape {
+                name: format!("{prefix}.weight"),
+                shape: weight.shape.clone(),
+                expected,
+            });
+        }
+        if bias.shape != vec![outputs] || bias.values.len() != outputs {
+            return Err(MlpError::BadShape {
+                name: format!("{prefix}.bias"),
+                shape: bias.shape.clone(),
+                expected: vec![outputs],
+            });
+        }
+        Ok(Self {
+            weight: weight.values.clone(),
+            bias: bias.values.clone(),
+            inputs,
+            outputs,
+        })
+    }
+
+    fn push_rows(&self, prefix: &str, rows: &mut Vec<ParamRow>) {
+        rows.push(ParamRow {
+            name: format!("{prefix}.weight"),
+            shape: vec![self.inputs, self.outputs],
+            values: self.weight.clone(),
+        });
+        rows.push(ParamRow {
+            name: format!("{prefix}.bias"),
+            shape: vec![self.outputs],
+            values: self.bias.clone(),
+        });
+    }
+
+    /// `out = bias + Wᵀ x` for a sparse `x`; `out` is exactly `outputs` long.
+    #[inline]
+    fn matvec_sparse(&self, x: impl Iterator<Item = (usize, f32)>, out: &mut [f32]) {
+        out.copy_from_slice(&self.bias);
+        for (slot, value) in x {
+            if value == 0.0 {
+                continue;
+            }
+            let row = &self.weight[slot * self.outputs..(slot + 1) * self.outputs];
+            for (unit, weight) in out.iter_mut().zip(row) {
+                *unit += value * *weight;
+            }
+        }
+    }
+
+    /// `out = relu(bias + Wᵀ x)` for a dense `x`; `out` is exactly `outputs` long.
+    #[inline]
+    fn relu_forward(&self, input: &[f32], out: &mut [f32]) {
+        out.copy_from_slice(&self.bias);
+        for (index, value) in input.iter().enumerate() {
+            if *value == 0.0 {
+                continue;
+            }
+            let row = &self.weight[index * self.outputs..(index + 1) * self.outputs];
+            for (unit, weight) in out.iter_mut().zip(row) {
+                *unit += value * *weight;
+            }
+        }
+        for unit in out.iter_mut() {
+            if *unit < 0.0 {
+                *unit = 0.0;
+            }
+        }
+    }
+
+    /// `bias + Wᵀ x` for a one-output layer: the scalar head.
+    #[inline]
+    fn scalar(&self, input: &[f32]) -> f32 {
+        let mut total = self.bias[0];
+        for (index, value) in input.iter().enumerate() {
+            if *value == 0.0 {
+                continue;
+            }
+            total += value * self.weight[index];
+        }
+        total
+    }
+}
+
+/// The buffers one rollout thread reuses for every decision.
+///
+/// A 6,000-step episode makes that many decisions, and each used to build a Burn tensor for the rows
+/// and another for the state (`Tensor::from_data`), on top of the `Vec<Vec<f32>>` the rows arrived
+/// in. These buffers are sized once and refilled in place, so scoring a decision allocates nothing.
+#[derive(Debug, Default, Clone)]
+pub struct PolicyScratch {
+    /// `[HIDDEN[0]]`: the state pass's first layer, scored once per decision and copied per action.
+    base: Vec<f32>,
+    h1: Vec<f32>,
+    h2: Vec<f32>,
+    vh1: Vec<f32>,
+    vh2: Vec<f32>,
+    /// `[actions]` the last decision's logits.
+    pub logits: Vec<f32>,
+    /// `[actions]` its softmax, filled by [`crate::batch::softmax_into`].
+    pub probabilities: Vec<f32>,
+    /// `[W]` the value head's state input.
+    summary: Vec<f32>,
+}
+
+impl PolicyScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn prepare_logits(&mut self, actions: usize) {
+        if self.base.len() != HIDDEN[0] {
+            self.base = vec![0.0; HIDDEN[0]];
+            self.h1 = vec![0.0; HIDDEN[0]];
+            self.h2 = vec![0.0; HIDDEN[1]];
+        }
+        if self.logits.len() != actions {
+            self.logits = vec![0.0; actions];
+        }
+    }
+
+    fn prepare_value(&mut self) {
+        if self.vh1.len() != HIDDEN[0] {
+            self.vh1 = vec![0.0; HIDDEN[0]];
+            self.vh2 = vec![0.0; HIDDEN[1]];
+        }
+        if self.summary.len() != FEATURE_WIDTH {
+            self.summary = vec![0.0; FEATURE_WIDTH];
+        }
+    }
+}
+
 /// A CPU copy of the policy, used by rollouts and evaluation.
 ///
 /// Rollouts run on the CPU because the simulator is CPU-bound: one `feature_vector` per legal action
 /// per decision already dominates, so shipping every decision to the GPU and back would only add
-/// round trips. Weights are copied from the device to this network once per update.
+/// round trips. Weights are copied from the device to this network once per update, and one policy is
+/// shared by every rollout thread (`&CpuPolicy`), so an episode no longer rebuilds it.
+///
+/// # Why the weights are flat `f32`
+///
+/// This used to be a `PolicyValueNet<NdArray>` and every decision went through
+/// `Tensor::from_data(..)`: one allocation for the rows, one for the state, and one `Vec<f32>` per
+/// legal action on the way in. The layers here are plain row-major slabs and a decision is scored by
+/// loops over them with [`PolicyScratch`] the caller reuses.
+///
+/// It is the same network, not an approximation: [`CpuPolicy::logits`] and [`CpuPolicy::value`] are
+/// checked against the Burn `PolicyValueNet` on the same parameters to `1e-5`
+/// (`the_flat_cpu_policy_matches_the_burn_net`).
 pub struct CpuPolicy {
-    net: PolicyValueNet<CpuBackend>,
-    device: Device<CpuBackend>,
+    q1: CpuLayer,
+    q2: CpuLayer,
+    q_out: CpuLayer,
+    v1: CpuLayer,
+    v2: CpuLayer,
+    v_out: CpuLayer,
 }
 
 impl CpuPolicy {
     pub fn from_params(rows: &[ParamRow]) -> Result<Self, MlpError> {
-        let device = Device::<CpuBackend>::default();
         Ok(Self {
-            net: PolicyValueNet::<CpuBackend>::from_params(rows, &device)?,
-            device,
+            q1: CpuLayer::from_rows(rows, "q1", FEATURE_WIDTH, HIDDEN[0])?,
+            q2: CpuLayer::from_rows(rows, "q2", HIDDEN[0], HIDDEN[1])?,
+            q_out: CpuLayer::from_rows(rows, "q_out", HIDDEN[1], 1)?,
+            v1: CpuLayer::from_rows(rows, "v1", FEATURE_WIDTH, HIDDEN[0])?,
+            v2: CpuLayer::from_rows(rows, "v2", HIDDEN[0], HIDDEN[1])?,
+            v_out: CpuLayer::from_rows(rows, "v_out", HIDDEN[1], 1)?,
         })
     }
 
@@ -222,60 +397,132 @@ impl CpuPolicy {
     }
 
     /// A freshly initialised CPU policy, for the first update of a run.
+    ///
+    /// The initialisation is the framework's own (small-variance uniform), drawn once on the CPU
+    /// backend and then flattened — a zero init would be dead through `ReLU` (see the crate docs).
     pub fn fresh() -> Result<Self, MlpError> {
         let device = Device::<CpuBackend>::default();
-        Ok(Self {
-            net: PolicyValueNet::<CpuBackend>::new(&device),
-            device,
-        })
+        Self::from_params(&PolicyValueNet::<CpuBackend>::new(&device).params())
     }
 
     pub fn params(&self) -> Vec<ParamRow> {
-        self.net.params()
+        let mut rows = Vec::with_capacity(12);
+        self.q1.push_rows("q1", &mut rows);
+        self.q2.push_rows("q2", &mut rows);
+        self.q_out.push_rows("q_out", &mut rows);
+        self.v1.push_rows("v1", &mut rows);
+        self.v2.push_rows("v2", &mut rows);
+        self.v_out.push_rows("v_out", &mut rows);
+        rows
     }
 
-    /// One logit per legal action, from that action's 1,043-wide feature row.
-    pub fn logits(&self, rows: &[Vec<f32>]) -> Result<Vec<f32>, MlpError> {
+    /// One logit per legal action of the decision in `features`, into `scratch.logits`.
+    ///
+    /// The state pass is shared by every action's row, so its first layer is scored once and each
+    /// action only adds the handful of slots it overrides. That is why the rollout no longer pays
+    /// `actions × FEATURE_WIDTH × HIDDEN[0]` multiplies per decision.
+    pub fn logits_into(
+        &self,
+        features: &FeatureRows,
+        scratch: &mut PolicyScratch,
+    ) -> Result<(), MlpError> {
+        let actions = features.len();
+        if actions == 0 {
+            return Err(MlpError::EmptyActions);
+        }
+        if features.width() != FEATURE_WIDTH {
+            return Err(MlpError::FeatureWidth {
+                found: features.width(),
+                expected: FEATURE_WIDTH,
+            });
+        }
+        scratch.prepare_logits(actions);
+        let PolicyScratch {
+            base,
+            h1,
+            h2,
+            logits,
+            ..
+        } = scratch;
+        self.q1.matvec_sparse(
+            features
+                .template()
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| **value != 0.0)
+                .map(|(slot, value)| (slot, *value)),
+            base,
+        );
+        for (index, logit) in logits.iter_mut().enumerate() {
+            h1.copy_from_slice(base);
+            for (slot, value) in features.overrides(index) {
+                if *value == 0.0 {
+                    continue;
+                }
+                let slot = *slot as usize;
+                let row = &self.q1.weight[slot * self.q1.outputs..(slot + 1) * self.q1.outputs];
+                for (unit, weight) in h1.iter_mut().zip(row) {
+                    *unit += *value * *weight;
+                }
+            }
+            for unit in h1.iter_mut() {
+                if *unit < 0.0 {
+                    *unit = 0.0;
+                }
+            }
+            self.q2.relu_forward(h1, h2);
+            *logit = self.q_out.scalar(h2);
+        }
+        Ok(())
+    }
+
+    /// [`CpuPolicy::logits_into`], returning the buffer.
+    pub fn logits<'a>(
+        &self,
+        features: &FeatureRows,
+        scratch: &'a mut PolicyScratch,
+    ) -> Result<&'a [f32], MlpError> {
+        self.logits_into(features, scratch)?;
+        Ok(scratch.logits.as_slice())
+    }
+
+    /// `V(s)` for the decision: the mean of its legal rows, through the value head.
+    pub fn value(&self, features: &FeatureRows, scratch: &mut PolicyScratch) -> Result<f32, MlpError> {
+        if features.width() != FEATURE_WIDTH {
+            return Err(MlpError::FeatureWidth {
+                found: features.width(),
+                expected: FEATURE_WIDTH,
+            });
+        }
+        scratch.prepare_value();
+        let PolicyScratch {
+            vh1,
+            vh2,
+            summary,
+            ..
+        } = scratch;
+        features.mean_into(summary);
+        self.v1.relu_forward(summary, vh1);
+        self.v2.relu_forward(vh1, vh2);
+        Ok(self.v_out.scalar(vh2))
+    }
+
+    /// [`CpuPolicy::logits_into`] over explicit rows, allocating: for tests and diagnostics.
+    pub fn logits_of_rows(&self, rows: &[Vec<f32>]) -> Result<Vec<f32>, MlpError> {
         if rows.is_empty() {
             return Err(MlpError::EmptyActions);
         }
-        let width = rows[0].len();
-        if width != FEATURE_WIDTH {
-            return Err(MlpError::FeatureWidth {
-                found: width,
-                expected: FEATURE_WIDTH,
-            });
-        }
-        let mut flat = Vec::with_capacity(rows.len() * width);
-        for row in rows {
-            if row.len() != width {
-                return Err(MlpError::FeatureWidth {
-                    found: row.len(),
-                    expected: width,
-                });
-            }
-            flat.extend_from_slice(row);
-        }
-        let tensor: Tensor<CpuBackend, 3> =
-            Tensor::from_data(TensorData::new(flat, [1, rows.len(), width]), &self.device);
-        let logits = self.net.logits(tensor);
-        Ok(host_values(logits.reshape([rows.len()])))
+        let features = FeatureRows::from_rows(rows)?;
+        let mut scratch = PolicyScratch::new();
+        self.logits_into(&features, &mut scratch)?;
+        Ok(scratch.logits.clone())
     }
 
-    /// `V(s)` for one state summary.
-    pub fn value(&self, state: &[f32]) -> Result<f32, MlpError> {
-        if state.len() != FEATURE_WIDTH {
-            return Err(MlpError::FeatureWidth {
-                found: state.len(),
-                expected: FEATURE_WIDTH,
-            });
-        }
-        let tensor: Tensor<CpuBackend, 2> = Tensor::from_data(
-            TensorData::new(state.to_vec(), [1, FEATURE_WIDTH]),
-            &self.device,
-        );
-        let value = host_values(self.net.value(tensor).reshape([1]));
-        Ok(value.first().copied().unwrap_or(0.0))
+    /// `V(s)` of the mean of `rows`, allocating: for tests and diagnostics.
+    pub fn value_of_rows(&self, rows: &[Vec<f32>]) -> Result<f32, MlpError> {
+        let features = FeatureRows::from_rows(rows)?;
+        let mut scratch = PolicyScratch::new();
+        self.value(&features, &mut scratch)
     }
 }
 
@@ -492,24 +739,107 @@ mod tests {
     fn the_net_scores_every_legal_action_and_the_value_head_is_scalar() {
         let policy = CpuPolicy::fresh().expect("fresh");
         let rows = vec![vec![0.0f32; FEATURE_WIDTH]; 4];
-        let logits = policy.logits(&rows).expect("logits");
+        let logits = policy.logits_of_rows(&rows).expect("logits");
         assert_eq!(logits.len(), 4);
         assert!(logits.iter().all(|value| value.is_finite()));
-        let value = policy.value(&vec![0.0f32; FEATURE_WIDTH]).expect("value");
+        let value = policy
+            .value_of_rows(&vec![vec![0.0f32; FEATURE_WIDTH]; 1])
+            .expect("value");
         assert!(value.is_finite());
     }
 
     #[test]
     fn an_empty_legal_set_is_refused() {
         let policy = CpuPolicy::fresh().expect("fresh");
-        assert_eq!(policy.logits(&[]).unwrap_err(), MlpError::EmptyActions);
+        assert_eq!(policy.logits_of_rows(&[]).unwrap_err(), MlpError::EmptyActions);
     }
 
     #[test]
     fn a_row_of_the_wrong_width_is_refused() {
         let policy = CpuPolicy::fresh().expect("fresh");
-        let error = policy.logits(&[vec![0.0f32; 7]]).unwrap_err();
+        let error = policy.logits_of_rows(&[vec![0.0f32; 7]]).unwrap_err();
         assert!(matches!(error, MlpError::FeatureWidth { found: 7, .. }));
+    }
+
+    /// The flat CPU policy is the Burn network, not an approximation of it.
+    ///
+    /// The rollout path no longer builds a tensor per decision, so this is the test that keeps the
+    /// two implementations honest against each other: same parameters, the same 1,043-wide rows (a
+    /// state block plus a handful of action slots, which is the shape a decision really has), and
+    /// both heads compared to `1e-5`.
+    #[test]
+    fn the_flat_cpu_policy_matches_the_burn_net() {
+        let policy = CpuPolicy::fresh().expect("fresh");
+        let params = policy.params();
+        let device = Device::<CpuBackend>::default();
+        let net = PolicyValueNet::<CpuBackend>::from_params(&params, &device).expect("burn net");
+
+        // A template with the ten state scalars plus a few army slots, and five actions that differ
+        // only in their own slots — exactly what `FeatureRows` holds.
+        let mut template = vec![0.0f32; FEATURE_WIDTH];
+        for (slot, value) in [0.42f32, 1.5, -0.7, 3.25, 0.125].into_iter().enumerate() {
+            template[slot] = value;
+        }
+        template[37] = 2.0;
+        template[1016] = 1.0;
+        let mut rows: Vec<Vec<f32>> = Vec::new();
+        for (slot, value) in [(20usize, 1.0f32), (21, 0.5), (22, -1.5), (1017, 0.25), (1030, 2.0)]
+            .into_iter()
+        {
+            let mut row = template.clone();
+            row[slot] = value;
+            rows.push(row);
+        }
+        rows.push(template.clone());
+
+        let flat: Vec<f32> = rows.iter().flatten().copied().collect();
+        let tensor: Tensor<CpuBackend, 3> = Tensor::from_data(
+            TensorData::new(flat, [1, rows.len(), FEATURE_WIDTH]),
+            &device,
+        );
+        let expected = host_values(net.logits(tensor).reshape([rows.len()]));
+        let found = policy.logits_of_rows(&rows).expect("logits");
+        assert_eq!(found.len(), expected.len());
+        for (index, (found, expected)) in found.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                (found - expected).abs() < 1e-5,
+                "logit {index}: {found} vs {expected}"
+            );
+        }
+
+        let mean = state_summary(&rows);
+        let state_tensor: Tensor<CpuBackend, 2> = Tensor::from_data(
+            TensorData::new(mean.clone(), [1, FEATURE_WIDTH]),
+            &device,
+        );
+        let expected_value = host_values(net.value(state_tensor).reshape([1]))[0];
+        let found_value = policy.value_of_rows(&rows).expect("value");
+        assert!(
+            (found_value - expected_value).abs() < 1e-5,
+            "value: {found_value} vs {expected_value}"
+        );
+    }
+
+    /// The scratch path (`logits_into` / `value` on a [`FeatureRows`]) and the allocating one must
+    /// agree: a rollout uses the first and the tests above pin the second to Burn.
+    #[test]
+    fn the_shared_scratch_buffer_gives_the_same_numbers_every_time() {
+        let policy = CpuPolicy::fresh().expect("fresh");
+        let mut rows = vec![vec![0.0f32; FEATURE_WIDTH]; 3];
+        rows[0][3] = 1.0;
+        rows[1][1016] = 2.0;
+        rows[2][1020] = -0.5;
+        let features = FeatureRows::from_rows(&rows).expect("features");
+        let mut scratch = PolicyScratch::new();
+        let first: Vec<f32> = policy.logits(&features, &mut scratch).expect("logits").to_vec();
+        let value = policy.value(&features, &mut scratch).expect("value");
+        // A second decision of a different width through the same scratch: the buffers are resized
+        // and refilled, never grown by accident.
+        let smaller = FeatureRows::from_rows(&rows[..2]).expect("features");
+        let second: Vec<f32> = policy.logits(&smaller, &mut scratch).expect("logits").to_vec();
+        assert_eq!(&first[..2], second.as_slice());
+        assert_eq!(first, policy.logits_of_rows(&rows).expect("logits"));
+        assert!((value - policy.value_of_rows(&rows).expect("value")).abs() < 1e-6);
     }
 
     #[test]
@@ -543,8 +873,8 @@ mod tests {
         let reloaded = CpuPolicy::from_checkpoint(&loaded).expect("cpu policy");
         let rows = vec![vec![1.0f32; FEATURE_WIDTH]; 3];
         assert_eq!(
-            policy.logits(&rows).expect("a"),
-            reloaded.logits(&rows).expect("b"),
+            policy.logits_of_rows(&rows).expect("a"),
+            reloaded.logits_of_rows(&rows).expect("b"),
             "a round trip must not change a single logit"
         );
     }

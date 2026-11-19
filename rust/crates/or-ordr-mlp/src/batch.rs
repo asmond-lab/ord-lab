@@ -5,17 +5,183 @@
 //! masked slots are filled with `-1e9` before `log_softmax`, so the padded rows carry probability
 //! `~0` and contribute `~0` to the entropy sum.
 
-use or_ordr_learn::{ActionId, FEATURE_WIDTH};
+use or_ordr_learn::{
+    feature_vector_with_state, ActionId, Observation, StateFeatures, FEATURE_WIDTH,
+};
 
-use crate::{net::state_summary, MlpError};
+use crate::MlpError;
+
+/// One decision's legal rows, compressed.
+///
+/// Every action's row is the state pass plus that action's own slots: `linear.rs` `fill` is called
+/// twice per decision, once with `ACTION_PASS = false` (the template) and once per action with
+/// `ACTION_PASS = true`, and the two passes write *disjoint* slot sets, so `row = template + the
+/// action's non-zero slots` exactly.
+///
+/// So a decision keeps `FEATURE_WIDTH` floats once plus each action's handful of overrides, instead
+/// of `actions × FEATURE_WIDTH` floats as a `Vec<Vec<f32>>`. On the shape that hurt — a 6,000-step
+/// episode whose late rounds offer ~60 actions of ~40 non-zero slots each — one decision used to hold
+/// ~250 KB of heap in 60+ separate blocks; it now holds ~5 KB in one template and one slot list. The
+/// `폭 32` abort on the after-fix eval was that heap, not the map.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FeatureRows {
+    /// The state pass every row starts from, `FEATURE_WIDTH` wide.
+    state: Vec<f32>,
+    /// Per action: `(start, len)` into `slots`.
+    spans: Vec<(u32, u32)>,
+    /// `(slot, value)` overrides: the slots this action's row does not share with the template.
+    slots: Vec<(u16, f32)>,
+}
+
+impl FeatureRows {
+    /// A decision whose rows all start from `template` (the state pass).
+    pub fn from_template(template: Vec<f32>) -> Result<Self, MlpError> {
+        if template.len() != FEATURE_WIDTH {
+            return Err(MlpError::FeatureWidth {
+                found: template.len(),
+                expected: FEATURE_WIDTH,
+            });
+        }
+        Ok(Self {
+            state: template,
+            spans: Vec::new(),
+            slots: Vec::new(),
+        })
+    }
+
+    /// Keep one more action's row: only the slots it sets beyond the template are stored.
+    ///
+    /// A row that changes a slot the template already fills is refused: the compressed form holds
+    /// one state pass and the action slots that override it, and the two passes are disjoint by
+    /// construction. Silently accepting it would score a different vector than the one measured.
+    pub fn push_row(&mut self, row: &[f32]) -> Result<(), MlpError> {
+        if row.len() != FEATURE_WIDTH {
+            return Err(MlpError::FeatureWidth {
+                found: row.len(),
+                expected: FEATURE_WIDTH,
+            });
+        }
+        let start = self.slots.len() as u32;
+        for (slot, value) in row.iter().enumerate() {
+            let template = self.state[slot];
+            if *value == template {
+                continue;
+            }
+            if template != 0.0 {
+                return Err(MlpError::Config(format!(
+                    "an action row overwrites shared state slot {slot} ({template} -> {value}): a \
+                     decision keeps one state pass and only the action slots it overrides"
+                )));
+            }
+            self.slots.push((slot as u16, *value));
+        }
+        self.spans.push((start, self.slots.len() as u32 - start));
+        Ok(())
+    }
+
+    /// Rows that share nothing (tests, diagnostics, hand-built fixtures): every non-zero slot of
+    /// every row is stored against a zero template.
+    pub fn from_rows(rows: &[Vec<f32>]) -> Result<Self, MlpError> {
+        let mut features = Self::from_template(vec![0.0; FEATURE_WIDTH])?;
+        for row in rows {
+            features.push_row(row)?;
+        }
+        Ok(features)
+    }
+
+    pub fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    /// The shared width (`FEATURE_WIDTH`).
+    pub fn width(&self) -> usize {
+        self.state.len()
+    }
+
+    /// The state pass every row starts from.
+    pub fn template(&self) -> &[f32] {
+        &self.state
+    }
+
+    /// One action's `(slot, value)` overrides.
+    pub fn overrides(&self, index: usize) -> &[(u16, f32)] {
+        let (start, len) = self.spans[index];
+        &self.slots[start as usize..(start + len) as usize]
+    }
+
+    /// One action's full row, written into `out` (`FEATURE_WIDTH` wide).
+    pub fn row_into(&self, index: usize, out: &mut [f32]) {
+        out.copy_from_slice(&self.state);
+        for (slot, value) in self.overrides(index) {
+            out[*slot as usize] = *value;
+        }
+    }
+
+    /// The value head's state input: the mean of the rows (`net::state_summary`), from the template
+    /// and the overrides rather than from `actions × FEATURE_WIDTH` floats.
+    ///
+    /// `mean_a (template + override_a) = template + mean_a override_a`, so only the overrides are
+    /// summed. A decision with no actions yields the template itself.
+    pub fn mean_into(&self, out: &mut [f32]) {
+        if self.spans.is_empty() {
+            out.copy_from_slice(&self.state);
+            return;
+        }
+        out.fill(0.0);
+        for (slot, value) in &self.slots {
+            out[*slot as usize] += *value;
+        }
+        let actions = self.spans.len() as f32;
+        for (slot, template) in out.iter_mut().zip(&self.state) {
+            *slot = template + *slot / actions;
+        }
+    }
+
+    /// Heap bytes this decision holds: the number the compression is measured in.
+    pub fn heap_bytes(&self) -> usize {
+        self.state.len() * std::mem::size_of::<f32>()
+            + self.spans.len() * std::mem::size_of::<(u32, u32)>()
+            + self.slots.len() * std::mem::size_of::<(u16, f32)>()
+    }
+}
+
+/// The compressed rows of one decision: the state pass once, then one row per legal action.
+pub fn decision_features(
+    state: &StateFeatures,
+    observation: &Observation,
+    legal: &[ActionId],
+) -> Result<FeatureRows, MlpError> {
+    let template: Vec<f32> = state
+        .template()
+        .iter()
+        .map(|value| *value as f32)
+        .collect();
+    let mut features = FeatureRows::from_template(template)?;
+    // The same buffer for every action: `StateFeatures::vector` returns its row on the stack, so no
+    // action costs a heap block.
+    let mut row = [0.0f32; FEATURE_WIDTH];
+    for action in legal {
+        let values = feature_vector_with_state(state, observation, action);
+        for (slot, value) in row.iter_mut().zip(values.iter()) {
+            *slot = *value as f32;
+        }
+        features.push_row(&row)?;
+    }
+    Ok(features)
+}
 
 /// One decision kept for an update: the legal rows, the action that was taken, and what the
 /// behaviour policy said about it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepSample {
-    /// One feature row per legal action, in the simulator's order.
-    pub rows: Vec<Vec<f32>>,
-    /// Index into `rows` of the action the behaviour policy took.
+    /// The decision's legal rows, compressed ([`FeatureRows`]): the state pass once and each
+    /// action's overrides. This is what an update re-scores under the new weights.
+    pub features: FeatureRows,
+    /// Index into `features` of the action the behaviour policy took.
     pub chosen: usize,
     /// The token of that action (`"advance"`, `"fuse:A00D"`, ...), kept so an eval log or an
     /// action dump can print the run instead of only its indices.
@@ -99,7 +265,7 @@ pub fn build_payload(samples: &[&StepSample]) -> Result<Payload, MlpError> {
     let batch = samples.len();
     let actions = samples
         .iter()
-        .map(|sample| sample.rows.len())
+        .map(|sample| sample.features.len())
         .max()
         .unwrap_or(0);
     if actions == 0 {
@@ -113,30 +279,34 @@ pub fn build_payload(samples: &[&StepSample]) -> Result<Payload, MlpError> {
     let mut old_log_prob = Vec::with_capacity(batch);
     let mut advantage = Vec::with_capacity(batch);
     let mut returns = Vec::with_capacity(batch);
+    // One buffer for every sample's state summary: the mean is written here and copied out.
+    let mut mean = vec![0.0f32; FEATURE_WIDTH];
 
     for (index, sample) in samples.iter().enumerate() {
-        if sample.rows.is_empty() {
+        let legal = sample.features.len();
+        if legal == 0 {
             return Err(MlpError::EmptyActions);
         }
-        if sample.chosen >= sample.rows.len() {
+        if sample.chosen >= legal {
             return Err(MlpError::Config(format!(
                 "sample {index} chose action {} of {} legal actions",
-                sample.chosen,
-                sample.rows.len()
+                sample.chosen, legal
             )));
         }
-        for (offset, row) in sample.rows.iter().enumerate() {
-            if row.len() != FEATURE_WIDTH {
-                return Err(MlpError::FeatureWidth {
-                    found: row.len(),
-                    expected: FEATURE_WIDTH,
-                });
+        // The compressed decision is expanded here, once per update: the template is one memcpy per
+        // action and the overrides are a handful of writes, so the padding rows stay the only
+        // zero-filled work this function does.
+        for action in 0..legal {
+            let base = (index * actions + action) * FEATURE_WIDTH;
+            let block = &mut rows[base..base + FEATURE_WIDTH];
+            block.copy_from_slice(sample.features.template());
+            for (slot, value) in sample.features.overrides(action) {
+                block[*slot as usize] = *value;
             }
-            let base = (index * actions + offset) * FEATURE_WIDTH;
-            rows[base..base + FEATURE_WIDTH].copy_from_slice(row);
-            pad[index * actions + offset] = false;
+            pad[index * actions + action] = false;
         }
-        state.extend_from_slice(&state_summary(&sample.rows));
+        sample.features.mean_into(&mut mean);
+        state.extend_from_slice(&mean);
         chosen.push(sample.chosen);
         one_hot[index * actions + sample.chosen] = 1.0;
         old_log_prob.push(sample.log_prob);
@@ -162,16 +332,33 @@ pub fn build_payload(samples: &[&StepSample]) -> Result<Payload, MlpError> {
 /// Softmax with the linear lane's uniform fallback: a non-finite or zero total yields the uniform
 /// distribution instead of `NaN`.
 pub fn softmax(logits: &[f32]) -> Vec<f32> {
+    let mut probabilities = Vec::new();
+    softmax_into(logits, &mut probabilities);
+    probabilities
+}
+
+/// [`softmax`] into a caller's buffer, so a rollout does not allocate one `Vec` per decision.
+pub fn softmax_into(logits: &[f32], out: &mut Vec<f32>) {
+    out.clear();
     if logits.is_empty() {
-        return Vec::new();
+        return;
     }
     let maximum = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let exps: Vec<f32> = logits.iter().map(|logit| (logit - maximum).exp()).collect();
-    let total: f32 = exps.iter().sum();
-    if !total.is_finite() || total <= 0.0 {
-        return vec![1.0 / logits.len() as f32; logits.len()];
+    let mut total = 0.0f32;
+    out.reserve(logits.len());
+    for logit in logits {
+        let weight = (logit - maximum).exp();
+        total += weight;
+        out.push(weight);
     }
-    exps.iter().map(|value| value / total).collect()
+    if !total.is_finite() || total <= 0.0 {
+        out.clear();
+        out.resize(logits.len(), 1.0 / logits.len() as f32);
+        return;
+    }
+    for value in out.iter_mut() {
+        *value /= total;
+    }
 }
 
 /// Cumulative-weight bisect on one uniform draw in `[0, 1)`, the same mapping `LinearSoftmaxPolicy`
@@ -276,6 +463,20 @@ pub fn log_prob_of(probabilities: &[f32], index: usize) -> f32 {
 mod tests {
     use super::*;
 
+    fn sample(rows: &[Vec<f32>], chosen: usize, episode_return: f64) -> StepSample {
+        StepSample {
+            features: FeatureRows::from_rows(rows).expect("features"),
+            chosen,
+            chosen_token: "advance".to_owned(),
+            log_prob: -0.7,
+            value: 0.25,
+            episode_return,
+            round: 3,
+            usable: true,
+            forced: false,
+        }
+    }
+
     #[test]
     fn softmax_is_a_distribution_and_handles_a_degenerate_total() {
         let probabilities = softmax(&[1.0, 2.0, 3.0]);
@@ -283,6 +484,76 @@ mod tests {
         assert!(probabilities[2] > probabilities[1] && probabilities[1] > probabilities[0]);
         let uniform = softmax(&[f32::NAN, f32::NAN]);
         assert_eq!(uniform, vec![0.5, 0.5]);
+    }
+
+    /// The compressed form has to rebuild the exact rows it was given: an update re-scores them, so
+    /// a slot that came back one bit different would be a different decision.
+    #[test]
+    fn the_compressed_rows_rebuild_every_row_exactly() {
+        let mut template = vec![0.0f32; FEATURE_WIDTH];
+        template[0] = 0.5;
+        template[7] = -2.25;
+        let mut first = template.clone();
+        first[1016] = 3.0;
+        let mut second = template.clone();
+        second[1016] = 3.0;
+        second[1020] = 1.0;
+        let mut third = template.clone();
+        third[9] = 0.125;
+        let mut features = FeatureRows::from_template(template.clone()).expect("template");
+        for row in [&first, &second, &third] {
+            features.push_row(row).expect("row");
+        }
+        assert_eq!(features.len(), 3);
+        let mut rebuilt = vec![0.0f32; FEATURE_WIDTH];
+        for (index, expected) in [first, second, third].iter().enumerate() {
+            features.row_into(index, &mut rebuilt);
+            assert_eq!(&rebuilt, expected, "row {index} must rebuild bit for bit");
+        }
+        // The shared state pass is stored once, so a decision is a few KB and not `actions × W`.
+        let flat = 3 * FEATURE_WIDTH * std::mem::size_of::<f32>();
+        assert!(
+            features.heap_bytes() < flat / 2,
+            "{} bytes against {} uncompressed",
+            features.heap_bytes(),
+            flat
+        );
+    }
+
+    /// The mean over the rows is the value head's state input; it has to survive the compression.
+    #[test]
+    fn the_mean_of_the_compressed_rows_matches_the_row_mean() {
+        let mut template = vec![0.0f32; FEATURE_WIDTH];
+        template[1] = 2.0;
+        template[2] = 4.0;
+        let mut a = template.clone();
+        a[1016] = 2.0;
+        let mut b = template.clone();
+        b[1016] = 6.0;
+        b[1020] = -1.0;
+        let rows = vec![a, b];
+        let features = FeatureRows::from_rows(&rows).expect("features");
+        let mut mean = vec![0.0f32; FEATURE_WIDTH];
+        features.mean_into(&mut mean);
+        let expected = crate::net::state_summary(&rows);
+        for (slot, (found, wanted)) in mean.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                (found - wanted).abs() < 1e-6,
+                "slot {slot}: {found} vs {wanted}"
+            );
+        }
+    }
+
+    /// A row that rewrites a slot the state pass owns is refused rather than scored as something
+    /// else: the compressed form cannot represent it.
+    #[test]
+    fn a_row_that_overwrites_the_shared_state_pass_is_refused() {
+        let mut template = vec![0.0f32; FEATURE_WIDTH];
+        template[3] = 1.0;
+        let mut features = FeatureRows::from_template(template).expect("template");
+        let mut row = vec![0.0f32; FEATURE_WIDTH];
+        row[3] = 2.0;
+        assert!(matches!(features.push_row(&row), Err(MlpError::Config(_))));
     }
 
     #[test]
@@ -296,28 +567,9 @@ mod tests {
 
     #[test]
     fn the_payload_pads_a_ragged_batch_and_carries_the_advantage() {
-        let two = StepSample {
-            rows: vec![vec![1.0f32; FEATURE_WIDTH]; 2],
-            chosen: 1,
-            chosen_token: "hold".to_owned(),
-            log_prob: -0.7,
-            value: 0.25,
-            episode_return: 1.0,
-            round: 3,
-            usable: true,
-            forced: false,
-        };
-        let four = StepSample {
-            rows: vec![vec![2.0f32; FEATURE_WIDTH]; 4],
-            chosen: 0,
-            chosen_token: "advance".to_owned(),
-            log_prob: -1.4,
-            value: -0.25,
-            episode_return: -1.0,
-            round: 9,
-            usable: true,
-            forced: false,
-        };
+        let two = sample(&vec![vec![1.0f32; FEATURE_WIDTH]; 2], 1, 1.0);
+        let mut four = sample(&vec![vec![2.0f32; FEATURE_WIDTH]; 4], 0, -1.0);
+        four.value = -0.25;
         let payload = build_payload(&[&two, &four]).expect("payload");
         assert_eq!(payload.shape(), [2, 4, FEATURE_WIDTH]);
         assert_eq!(
@@ -331,6 +583,9 @@ mod tests {
         );
         assert!((payload.advantage[0] - 0.75).abs() < 1e-6);
         assert!((payload.advantage[1] + 0.75).abs() < 1e-6);
+        // The state summary of a decision of constant rows is that constant row.
+        assert!((payload.state[0] - 1.0).abs() < 1e-6);
+        assert!((payload.state[FEATURE_WIDTH] - 2.0).abs() < 1e-6);
     }
 
     #[test]

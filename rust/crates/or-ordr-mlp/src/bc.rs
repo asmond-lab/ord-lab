@@ -39,9 +39,9 @@ use burn::tensor::backend::AutodiffBackend;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use or_ordr_learn::{compute_state_features, feature_vector_with_state, Lcg, Sim};
+use or_ordr_learn::{compute_state_features, Lcg, Sim};
 
-use crate::batch::{build_payload, StepSample};
+use crate::batch::{build_payload, decision_features, StepSample};
 use crate::net::{Checkpoint, CpuAutodiff, GpuAutodiff, ParamRow, PolicyValueNet, TrainProvenance};
 use crate::ppo::bc_loss_once;
 use crate::{MlpError, ResolvedDevice};
@@ -212,27 +212,19 @@ impl BcReport {
 ///
 /// Returns `None` when a token is not legal at its step: a partial replay would label the following
 /// decisions with the previous state's actions.
-fn replay<S: Sim>(sim: &mut S, log: &ActionLog) -> (Vec<StepSample>, bool) {
+fn replay<S: Sim>(sim: &mut S, log: &ActionLog) -> Result<(Vec<StepSample>, bool), MlpError> {
     sim.reset(log.seed);
     let mut samples = Vec::with_capacity(log.actions.len());
     for (step, token) in log.actions.iter().enumerate() {
         let observation = sim.observe();
         let legal = sim.legal_actions();
         let Some(index) = legal.iter().position(|action| action.as_str() == token) else {
-            return (Vec::new(), true);
+            return Ok((Vec::new(), true));
         };
         let state = compute_state_features(&observation);
-        let rows: Vec<Vec<f32>> = legal
-            .iter()
-            .map(|action| {
-                feature_vector_with_state(&state, &observation, action)
-                    .iter()
-                    .map(|value| *value as f32)
-                    .collect()
-            })
-            .collect();
+        let features = decision_features(&state, &observation, &legal)?;
         samples.push(StepSample {
-            rows,
+            features,
             chosen: index,
             chosen_token: token.clone(),
             // BC does not use the behaviour policy's numbers: the target is the recorded action.
@@ -255,7 +247,7 @@ fn replay<S: Sim>(sim: &mut S, log: &ActionLog) -> (Vec<StepSample>, bool) {
             break;
         }
     }
-    (samples, false)
+    Ok((samples, false))
 }
 
 /// Train the policy head by cross-entropy on recorded actions.
@@ -277,7 +269,7 @@ where
             let mut sim = make(log.seed);
             replay(&mut sim, log)
         })
-        .collect();
+        .collect::<Result<Vec<_>, MlpError>>()?;
     let mut samples: Vec<StepSample> = Vec::new();
     let mut skipped_episodes = 0usize;
     let mut decisions = 0usize;
