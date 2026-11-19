@@ -168,12 +168,14 @@ where
     }
     checkpoint.validate()?;
     let params: Vec<ParamRow> = checkpoint.params.clone();
+    // One immutable CPU policy for the whole band: an eval no longer rebuilds the network once per
+    // episode (`CpuPolicy` is plain `Vec<f32>`, so `&CpuPolicy` crosses into `par_iter`).
+    let policy = CpuPolicy::from_params(&params)?;
     let seeds: Vec<u64> = (spec.seed_start..spec.seed_start + spec.episodes as u64).collect();
     let rows: Vec<MlEpisodeReport> = pool.install(|| {
         seeds
             .par_iter()
             .map(|seed| {
-                let policy = CpuPolicy::from_params(&params)?;
                 let mut sim = make(*seed);
                 let run = run_episode(&mut sim, &policy, *seed, spec.max_steps, spec.selection, false)?;
                 let actions = if keep_actions {

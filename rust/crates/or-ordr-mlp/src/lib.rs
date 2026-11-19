@@ -49,12 +49,15 @@ pub mod ppo;
 
 use thiserror::Error;
 
-pub use batch::{argmax, log_prob_of, sample_index, softmax, Payload, StepSample};
+pub use batch::{
+    argmax, decision_features, log_prob_of, sample_index, softmax, softmax_into, FeatureRows, Payload,
+    StepSample,
+};
 pub use bc::{load_action_log, train_bc, write_action_log, ActionLog, BcConfig, BcReport};
 pub use device::{resolve_device, DeviceRequest, ResolvedDevice};
 pub use eval::{run_eval, EvalReport, EvalSpec, MlEpisodeReport};
 pub use net::{
-    Checkpoint, CpuPolicy, ParamRow, PolicyValueNet, SelectionRecord, TrainProvenance,
+    Checkpoint, CpuPolicy, ParamRow, PolicyScratch, PolicyValueNet, SelectionRecord, TrainProvenance,
     CHECKPOINT_KIND, HIDDEN,
 };
 pub use ppo::{
