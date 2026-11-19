@@ -231,6 +231,9 @@ fn replay<S: Sim>(sim: &mut S, log: &ActionLog) -> Result<(Vec<StepSample>, bool
             log_prob: 0.0,
             value: 0.0,
             episode_return: 0.0,
+            // A clone weights nothing by episode length: its loss is a cross-entropy over targets,
+            // not an advantage, so every labelled decision is one target.
+            episode_decisions: 0,
             round: observation.round.max(0.0) as u32,
             // `labels: false` marks a decision that only kept the episode moving. It is replayed
             // (the simulator has to get to the next state) but it is not a target.
