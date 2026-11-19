@@ -23,6 +23,15 @@ name: Train (self-hosted)
 # is what the first GPU pre-flights were missing: a fresh MLP puts almost all of its mass on one
 # token (`noop`/`advance`), and the clone's play-through is the demonstration that moves it off.
 #
+# Both neural commands keep their own best checkpoint. `train-mlp` scores its argmax policy on the
+# model-selection band (`4000..4019`) at its starting point, every `--best-every`-th update and after
+# the last one, and writes the best-scoring weights to `--out` when they beat the last update's,
+# keeping the last update's beside it as `train-mlp-<difficulty>-final.json` (and the best as
+# `-best.json`). Nothing here has to pass a flag for that: the defaults are the lane's behaviour, the
+# measurement costs a few seconds per score, and `rust/train-*.json` already uploads both files. It is
+# the answer to run #44296388841, whose 20-update continuation wrote a 1/20 policy over the 6/20 one
+# it started from; the `-best`/`-final` pair makes that impossible to lose silently.
+#
 # This file lives in `docs/ci/` rather than `.github/workflows/` because the GitHub App that
 # commits here does not hold the `workflows` permission (see `docs/ci/README.md`). Copy it into
 # place on the branch or on `main` from an account that does, keeping this copy where it is:
@@ -42,7 +51,11 @@ name: Train (self-hosted)
 # rather than in a new field — the replay clone always reads both label channels
 # (`--ability-orders --army-orders`), and `bc_epochs` feeds both halves of the clone-then-neural
 # lane. `mlp_init` is the last slot spent: the `--init` path names a file per run, so it cannot live
-# in the script. Count before adding:
+# in the script. The one swap so far: `mlp_lr` took the slot `generations` held, because run
+# `44482450381` (1,280 episodes at the CLI's `1e-4`) moved `|θ|` by 19.6% in 40 updates and slid its
+# argmax band 4/20 → 0/20, while no run since the neural lane opened has used CEM. The CEM count is
+# now `30` (the CLI's own default) inside the `train` lane below, so the linear lane behaves as it
+# did unless it was dispatched with a non-default. Count before adding:
 #
 #   grep -c '^      [a-z_]*:$' docs/ci/github-actions-train.yml   # the inputs, 25 of them
 
@@ -103,6 +116,10 @@ on:
         description: "train-mlp only: step cap per episode (the lane's own default; a capped episode is truncated and never trains)"
         type: number
         default: 1200
+      mlp_lr:
+        description: "train-mlp / train-bc-then-mlp only: Adam step size. 0.0001 by default. `|θ|` moves by roughly lr × optimizer steps, so a run that drifts its greedy read away from the policy it started with is made gentler here, not by a smaller batch: 0.00005 is a run that moves half as far"
+        type: number
+        default: 0.0001
       mlp_bc_dataset:
         description: "train-mlp only: optional warm start, a JSON-lines action log written by an earlier train-mlp --dump-actions or by train-bc --dump-mlp-dataset, as a path inside the checkout; it must have been recorded in the same mode. train-bc-then-mlp ignores this input: its warm start is the dataset its own first half writes"
         type: string
@@ -123,10 +140,6 @@ on:
         description: "Episodes per pass (train-mlp: train seeds cycled)"
         type: number
         default: 20
-      generations:
-        description: "CEM generations (ignored by reinforce)"
-        type: number
-        default: 30
       passes:
         description: "Passes over the episode set (reinforce updates once per pass)"
         type: number
@@ -307,6 +320,7 @@ jobs:
               '--mode', "${{ inputs.mode }}",
               '--seed-start', "${{ inputs.seed_start }}",
               '--episodes', "${{ inputs.episodes }}",
+              '--lr', "${{ inputs.mlp_lr }}",
               '--updates', "${{ inputs.mlp_updates }}",
               '--episodes-per-update', "${{ inputs.mlp_episodes_per_update }}",
               '--epochs', "${{ inputs.mlp_epochs }}",
@@ -363,7 +377,10 @@ jobs:
               '--algorithm', "${{ inputs.algorithm }}",
               '--seed-start', "${{ inputs.seed_start }}",
               '--episodes', "${{ inputs.episodes }}",
-              '--generations', "${{ inputs.generations }}",
+              # The CEM generation count is not a form input any more: `mlp_lr` holds that slot, and
+              # no run has dispatched CEM since the neural lane opened. `30` is the CLI's own default,
+              # so this lane is unchanged for every run that did not pass a non-default.
+              '--generations', '30',
               '--passes', "${{ inputs.passes }}",
               '--threads', "${{ inputs.threads }}",
               '--max-steps', "${{ inputs.max_steps }}",
@@ -380,6 +397,10 @@ jobs:
       # promotion decision, so it is not the default here; pass 3000 for eval_seed_start when this
       # run *is* that decision. Above `easy` the promotion gate wants the previous stage's passing
       # eval log, so the same `prior_log` input is passed here.
+      #
+      # For the neural lanes `$env:MLP_CHECKPOINT` is the policy the run *emitted*: `train-mlp`
+      # writes its best-scoring weights there when they beat the last update's (see the header), so
+      # this step scores the same policy the run chose in training instead of a degraded last update.
       #
       # Both learners are scored on that band: `eval` for a linear checkpoint, `eval-mlp` for a
       # neural one — which is both neural commands, `train-mlp` and the second half of
@@ -432,6 +453,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
           path: |
+            # `train-*.json` covers the checkpoint the run emitted, its `-best` (the selection band's
+            # winner) and its `-final` (the last update, when that is not what was emitted).
             rust/train-*.json
             rust/train-*.jsonl
             rust/train-*.log
