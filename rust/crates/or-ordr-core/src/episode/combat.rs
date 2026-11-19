@@ -1933,9 +1933,25 @@ impl RoundCombat {
                 false
             };
             story_contact = story_gate && state.story_stage < 14 && state.story_pending < 0;
-            if story_gate && state.story_stage < 14 && state.story_pending < 0 {
+            if story_contact {
+                // The stage this tick's story phase is fighting. It can fall *inside* this loop
+                // through a route that never sets `killed`: the body's own damage event runs
+                // first (`spell_stage_damaged` below) and may land the stage's last hit itself,
+                // and a stage-side proc's `damage_story_at` return is not read. A completion ends
+                // the tick's story phase (`ordr/episode.py:2348-2352`, `:2374`: at most one stage
+                // falls per tick), so the rest of the army waits for the next tick - and the loop
+                // must not read a stage index that has already moved. Run #44464977752 re-read
+                // `STAGES[14]` here after the last completion and died on `index out of bounds:
+                // the len is 14 but the index is 14`, at update 7 of 40.
+                let tick_stage = state.story_stage;
                 let army_len = state.army.units.len();
                 for army_index in 0..army_len {
+                    if !story_phase_open(state, tick_stage) {
+                        // The stage fell on the swing the previous attacker landed; the army kit
+                        // below reads `story_contact`, and there is no body left to reach.
+                        story_contact = false;
+                        break;
+                    }
                     let uid = state.army.units[army_index].uid;
                     if state.army.units[army_index].ready > t {
                         continue;
@@ -1979,7 +1995,9 @@ impl RoundCombat {
                     // only. `A11S` (lane line units) and `item_dmg` are not applied to the stage.
                     // FOUNDATION checkpoint 11: autonomous uses the map's `DefenseArmor` and the
                     // `DamageBonus*` table against the stage body's own defence type.
-                    let hit = if state.config.profile == "autonomous" && state.story_stage >= 0 {
+                    let hit = if state.config.profile == "autonomous"
+                        && (0..14).contains(&state.story_stage)
+                    {
                         let stage_raw = STAGES[state.story_stage as usize].unit;
                         base * crate::misc::armor_multiplier_with(
                             state.story_armor,
@@ -2006,7 +2024,9 @@ impl RoundCombat {
                     // column and is the first **map-data** source `A04Q`'s `Def5` ever scales at the
                     // stage. The channel itself is `run_spell_dots`' (`RoundCombat::tick`), one tick
                     // per second from one second after this hit.
-                    if state.config.profile == "autonomous" && state.story_stage < 14 {
+                    if state.config.profile == "autonomous"
+                        && (0..14).contains(&state.story_stage)
+                    {
                         let stage_raw = STAGES[state.story_stage as usize].unit;
                         for ability in map.army_abilities.get(&raw).into_iter().flatten() {
                             if !army_ability_allows(map, ability, stage_raw) {
@@ -2197,6 +2217,18 @@ impl RoundCombat {
     pub fn have_r00h(&self) -> bool {
         self.have_r00h
     }
+}
+
+/// Whether this tick's story phase is still fighting the stage it started on (`tick_stage`).
+///
+/// A stage that falls anywhere inside the tick's army loop ends the phase: every completion resets
+/// the walk and the next body is a fresh engagement (`ordr/episode.py:2348-2352`, `:2374`, at most
+/// one stage falls per tick), and the last completion leaves `story_stage` at `STAGES.len()`, an
+/// index nothing may read. Run #44464977752 (2026-11-19, `easy/off`, 16 episodes per update) read
+/// `STAGES[14]` from the loop's armour scaling after the stage fell on a spell-side hit and the
+/// process died with `index out of bounds: the len is 14 but the index is 14`.
+pub(crate) fn story_phase_open(state: &EpisodeState, tick_stage: i64) -> bool {
+    state.story_stage == tick_stage && state.story_pending < 0
 }
 
 pub(crate) fn boss_reward(boss: &str) -> Option<(i64, i64, Option<&'static str>)> {

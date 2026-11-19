@@ -4298,3 +4298,46 @@ fn a_proc_rows_attack_type_multiplies_the_lane_defence_row() {
         );
     }
 }
+
+/// FOUNDATION 2026-11-19: a stage that falls inside the tick's army loop ends the tick's story
+/// phase, so the loop never re-reads the stage table at an index that has moved.
+///
+/// Run #44464977752 (`easy/off`, 16 episodes per update, update 7 of 40) landed the last stage's
+/// killing hit on the *spell* side of an attacker's swing, inside the loop: `story_stage` went to
+/// `STAGES.len()`, `damage_story_at` then refused (it guards the same bound), so the loop's own
+/// `killed` flag stayed false, the next attacker read `STAGES[14]` for its armour scaling, and the
+/// process died with `index out of bounds: the len is 14 but the index is 14`.
+#[test]
+fn a_stage_that_falls_inside_the_army_loop_ends_the_story_phase() {
+    let config = EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        story_track: "cited-route".to_owned(),
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(500);
+    assert!(state.story_enabled() && state.story_pending < 0);
+    let tick_stage = state.story_stage;
+    assert!(
+        story_phase_open(&state, tick_stage),
+        "the stage the tick started on is the one it fights"
+    );
+    // The last completion (`damage_story_at`'s `13` arm): no body remains to index.
+    state.story_stage = crate::story::STAGES.len() as i64;
+    assert!(
+        !story_phase_open(&state, tick_stage),
+        "the last completion closes the phase"
+    );
+    // A mid-track completion on god/nightmare parks the phase on the Egghead timer instead of
+    // advancing the walk, so `story_pending` closes it just the same.
+    state.story_stage = tick_stage;
+    state.story_pending = 13;
+    assert!(
+        !story_phase_open(&state, tick_stage),
+        "a pending completion closes the phase"
+    );
+    // ... and the next tick's walk is the new stage, which opens again.
+    state.story_pending = -1;
+    state.story_stage = tick_stage + 1;
+    assert!(story_phase_open(&state, tick_stage + 1));
+}
