@@ -44,8 +44,9 @@ The second batch, twice the size and on the split batch (run
 with PR #88/#89): 32 episodes per update × 40 updates = **1,280 episodes in 44 min 52 s** on the same
 card, `--threads 32`, `--lr` at the CLI default `1e-4`. It did not beat it either, and the numbers say
 why better than the score does: the selection band slid **4 → 2 → 3 → 0 → 0/20** (37.5 → 32.7 mean
-rounds), the training rollouts' own win rate fell block by block (30/32 per 10 updates → 27 → 16 →
-13) while their mean rounds fell 35.1 → 26.4, and `|θ|` travelled 20.70 → 24.75 (**+19.6%**) over the
+rounds), the rollouts' own wins per 10 updates fell block by block (30 of 320 episodes → 27 → 16 →
+13, i.e. 9.4% down to 4.1%) while their mean rounds fell 35.1 → 26.4, and `|θ|` travelled 20.70 →
+24.75 (**+19.6%**) over the
 40 updates. `kl` stayed at 0.001–0.010, a fifth to a half of the valve, so no single update pushed
 hard — the drift is the accumulation of 47,444 optimizer steps, and the policy was reading its own
 start as 4/20 while the batch it collected was mostly losses. `pad=` fell to 0.0046 mean (0.0107 on
