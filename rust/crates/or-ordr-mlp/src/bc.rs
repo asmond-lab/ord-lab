@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 
 use or_ordr_learn::{compute_state_features, Lcg, Sim};
 
-use crate::batch::{build_payload, decision_features, StepSample};
+use crate::batch::{build_payload_into, decision_features, StepSample};
 use crate::net::{Checkpoint, CpuAutodiff, GpuAutodiff, ParamRow, PolicyValueNet, TrainProvenance};
 use crate::ppo::bc_loss_once;
 use crate::{MlpError, ResolvedDevice};
@@ -341,6 +341,9 @@ fn train_bc_with<B: AutodiffBackend>(
     let mut rng = Lcg::new(config.seed);
     let mut loss_by_epoch = Vec::with_capacity(config.epochs);
     let mut accuracy_by_epoch = Vec::with_capacity(config.epochs);
+    // One payload for every minibatch of every epoch: the host tensors are allocated once
+    // (`batch::build_payload_into`).
+    let mut payload = crate::Payload::empty();
 
     for _epoch in 0..config.epochs {
         let mut order: Vec<usize> = (0..samples.len()).collect();
@@ -353,7 +356,7 @@ fn train_bc_with<B: AutodiffBackend>(
         let mut counted = 0usize;
         for chunk in order.chunks(config.minibatch) {
             let batch: Vec<&StepSample> = chunk.iter().map(|index| &samples[*index]).collect();
-            let payload = build_payload(&batch)?;
+            build_payload_into(&batch, &mut payload)?;
             // The value head is not trained by BC: there is no reward in an action log, and a
             // fabricated one would be exactly the designer signal the learning contract forbids.
             let (next_model, loss) = bc_loss_once(

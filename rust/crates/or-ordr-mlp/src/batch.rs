@@ -246,6 +246,75 @@ pub struct Payload {
 }
 
 impl Payload {
+    /// A payload with no buffers.
+    ///
+    /// The host-side tensors are the largest thing an update allocates, and an update builds one
+    /// payload per minibatch (per epoch): on a 64-decision minibatch of ~40 legal actions that is
+    /// `64 × 40 × 1,043 × 4 B ≈ 10.7 MB` of fresh heap, twice per optimizer step once the boolean
+    /// mask and the one-hot are counted. Keeping one `Payload` for the whole update and giving it
+    /// each minibatch's shape ([`Payload::prepare`], [`build_payload_into`]) allocates that block once
+    /// instead of `epochs × minibatches` times.
+    pub fn empty() -> Self {
+        Self {
+            rows: Vec::new(),
+            pad: Vec::new(),
+            state: Vec::new(),
+            chosen: Vec::new(),
+            chosen_one_hot: Vec::new(),
+            old_log_prob: Vec::new(),
+            advantage: Vec::new(),
+            returns: Vec::new(),
+            batch: 0,
+            actions: 0,
+            width: FEATURE_WIDTH,
+        }
+    }
+
+    /// Give this payload the `[batch, actions, W]` shape it needs, keeping the heap it already owns.
+    ///
+    /// The lengths are cut or extended to what the shape calls for and the capacity stays, so a
+    /// minibatch whose shape fits the capacity never reaches the allocator. A growing length writes
+    /// zeroes into the new tail; a shrinking one writes nothing.
+    ///
+    /// `rows` and `state` are **not** zeroed as a whole, because the only writer of them
+    /// ([`build_payload_into`]) writes every slot it shapes: each decision's legal rows in full, its
+    /// padding rows with an explicit zero, and its state summary with a full overwrite. A caller that
+    /// shapes a payload by hand has to do the same — the guarantee [`build_payload`] gives is that
+    /// every field equals a fresh allocation, and it holds because of the fill, not because of a
+    /// memset here. `pad` and `chosen_one_hot` *are* cleared, since their stale entries are exactly
+    /// the ones the fill relies on being reset.
+    pub fn prepare(&mut self, batch: usize, actions: usize) -> Result<(), MlpError> {
+        let slots = batch.checked_mul(actions).ok_or_else(|| {
+            MlpError::Config(format!("a {batch}×{actions} payload overflows usize"))
+        })?;
+        let values = slots.checked_mul(FEATURE_WIDTH).ok_or_else(|| {
+            MlpError::Config(format!(
+                "a {batch}×{actions} payload of width {FEATURE_WIDTH} overflows usize"
+            ))
+        })?;
+        let states = batch.checked_mul(FEATURE_WIDTH).ok_or_else(|| {
+            MlpError::Config(format!(
+                "a {batch}-decision payload of width {FEATURE_WIDTH} overflows usize"
+            ))
+        })?;
+        // `truncate`/`resize` and not `clear` + `resize`: the latter writes the whole buffer back to
+        // zero every minibatch, which is the cost this type exists to avoid.
+        fit(&mut self.rows, values, 0.0);
+        fit(&mut self.state, states, 0.0);
+        self.pad.clear();
+        self.pad.resize(slots, true);
+        self.chosen.clear();
+        self.chosen_one_hot.clear();
+        self.chosen_one_hot.resize(slots, 0.0);
+        self.old_log_prob.clear();
+        self.advantage.clear();
+        self.returns.clear();
+        self.batch = batch;
+        self.actions = actions;
+        self.width = FEATURE_WIDTH;
+        Ok(())
+    }
+
     pub fn shape(&self) -> [usize; 3] {
         [self.batch, self.actions, self.width]
     }
@@ -263,7 +332,92 @@ impl Payload {
 }
 
 /// Pack the given samples into padded tensors.
+///
+/// The allocating form of [`build_payload_into`], kept as the simple one-shot API for tests,
+/// fixtures and a caller that holds a single batch. An update loop wants the reusable form.
 pub fn build_payload(samples: &[&StepSample]) -> Result<Payload, MlpError> {
+    let mut payload = Payload::empty();
+    build_payload_into(samples, &mut payload)?;
+    Ok(payload)
+}
+
+/// Pack the given samples into `payload`, reusing the buffers it already owns.
+///
+/// The output is bit-for-bit what [`build_payload`] returns — every slot is either written or
+/// explicitly zeroed below — so a caller can swap one for the other without moving a number. What
+/// changes is where the tensors live: an update loop keeps one `Payload` across its minibatches and
+/// epochs, and the heap blocks above are allocated once per run instead of once per optimizer step.
+///
+/// A batch that is refused (empty, no legal actions, a `chosen` index past the legal set) returns
+/// before a slot is written, so the caller's payload still holds its previous batch.
+pub fn build_payload_into(samples: &[&StepSample], payload: &mut Payload) -> Result<(), MlpError> {
+    let (batch, actions) = payload_shape(samples)?;
+    // Every sample is checked before the payload is touched: the buffer is the caller's and a
+    // half-written batch would be read by the next minibatch.
+    for (index, sample) in samples.iter().enumerate() {
+        let legal = sample.features.len();
+        if legal == 0 {
+            return Err(MlpError::EmptyActions);
+        }
+        if sample.chosen >= legal {
+            return Err(MlpError::Config(format!(
+                "sample {index} chose action {} of {} legal actions",
+                sample.chosen, legal
+            )));
+        }
+    }
+    payload.prepare(batch, actions)?;
+
+    for (index, sample) in samples.iter().enumerate() {
+        let legal = sample.features.len();
+        // The rows this decision does not own are padding: the softmax masks them out before it is
+        // taken, so no value here is ever read — but the reused buffer has to look like the
+        // zero-filled fresh one, so those rows are written here. This is the only zeroing a
+        // minibatch does, and on a bucketed batch (`minibatch_chunks`) there is almost none of it:
+        // the minibatch's decisions all offer the same legal-set size.
+        let padded_from = (index * actions + legal) * FEATURE_WIDTH;
+        let padded_to = (index + 1) * actions * FEATURE_WIDTH;
+        payload.rows[padded_from..padded_to].fill(0.0);
+        // The compressed decision is expanded here, once per update: the template is one memcpy per
+        // action and the overrides are a handful of writes. Every one of these rows is written in
+        // full, which is why the rows before `legal` need no zeroing above.
+        for action in 0..legal {
+            let base = (index * actions + action) * FEATURE_WIDTH;
+            let block = &mut payload.rows[base..base + FEATURE_WIDTH];
+            block.copy_from_slice(sample.features.template());
+            for (slot, value) in sample.features.overrides(action) {
+                block[*slot as usize] = *value;
+            }
+            payload.pad[index * actions + action] = false;
+        }
+        // The mean lands directly in the payload's state row: no per-sample scratch buffer.
+        let state_base = index * FEATURE_WIDTH;
+        sample
+            .features
+            .mean_into(&mut payload.state[state_base..state_base + FEATURE_WIDTH]);
+        payload.chosen.push(sample.chosen);
+        payload.chosen_one_hot[index * actions + sample.chosen] = 1.0;
+        payload.old_log_prob.push(sample.log_prob);
+        payload.advantage.push(sample.advantage());
+        payload.returns.push(sample.episode_return as f32);
+    }
+    Ok(())
+}
+
+/// Cut `vec` to `len`, or grow it to `len` with `fill` — without rewriting the elements that stay.
+///
+/// `clear` followed by `resize` writes the whole buffer back to `fill`; on a 10 MB tensor that is
+/// the memset an update would pay per minibatch for nothing.
+fn fit<T: Clone>(vec: &mut Vec<T>, len: usize, fill: T) {
+    if vec.len() < len {
+        vec.resize(len, fill);
+    } else {
+        vec.truncate(len);
+    }
+}
+
+/// The `[batch, actions]` shape a sample batch needs, or why it has none.
+fn payload_shape(samples: &[&StepSample]) -> Result<(usize, usize), MlpError> {
     if samples.is_empty() {
         return Err(MlpError::NoSamples(
             "the update batch holds no usable decision".to_owned(),
@@ -278,62 +432,7 @@ pub fn build_payload(samples: &[&StepSample]) -> Result<Payload, MlpError> {
     if actions == 0 {
         return Err(MlpError::EmptyActions);
     }
-    let mut rows = vec![0.0f32; batch * actions * FEATURE_WIDTH];
-    let mut pad = vec![true; batch * actions];
-    let mut state = Vec::with_capacity(batch * FEATURE_WIDTH);
-    let mut chosen = Vec::with_capacity(batch);
-    let mut one_hot = vec![0.0f32; batch * actions];
-    let mut old_log_prob = Vec::with_capacity(batch);
-    let mut advantage = Vec::with_capacity(batch);
-    let mut returns = Vec::with_capacity(batch);
-    // One buffer for every sample's state summary: the mean is written here and copied out.
-    let mut mean = vec![0.0f32; FEATURE_WIDTH];
-
-    for (index, sample) in samples.iter().enumerate() {
-        let legal = sample.features.len();
-        if legal == 0 {
-            return Err(MlpError::EmptyActions);
-        }
-        if sample.chosen >= legal {
-            return Err(MlpError::Config(format!(
-                "sample {index} chose action {} of {} legal actions",
-                sample.chosen, legal
-            )));
-        }
-        // The compressed decision is expanded here, once per update: the template is one memcpy per
-        // action and the overrides are a handful of writes, so the padding rows stay the only
-        // zero-filled work this function does.
-        for action in 0..legal {
-            let base = (index * actions + action) * FEATURE_WIDTH;
-            let block = &mut rows[base..base + FEATURE_WIDTH];
-            block.copy_from_slice(sample.features.template());
-            for (slot, value) in sample.features.overrides(action) {
-                block[*slot as usize] = *value;
-            }
-            pad[index * actions + action] = false;
-        }
-        sample.features.mean_into(&mut mean);
-        state.extend_from_slice(&mean);
-        chosen.push(sample.chosen);
-        one_hot[index * actions + sample.chosen] = 1.0;
-        old_log_prob.push(sample.log_prob);
-        advantage.push(sample.advantage());
-        returns.push(sample.episode_return as f32);
-    }
-
-    Ok(Payload {
-        rows,
-        pad,
-        state,
-        chosen,
-        chosen_one_hot: one_hot,
-        old_log_prob,
-        advantage,
-        returns,
-        batch,
-        actions,
-        width: FEATURE_WIDTH,
-    })
+    Ok((batch, actions))
 }
 
 /// Cut a sample order into minibatches of decisions with similar legal-set sizes, and return their
@@ -635,6 +734,233 @@ mod tests {
     #[test]
     fn an_empty_batch_is_refused() {
         assert!(matches!(build_payload(&[]), Err(MlpError::NoSamples(_))));
+    }
+
+    /// A batch with ragged legal sets and per-decision values that all differ, so a slot that came
+    /// from the wrong decision (or from the previous batch) is visible in a comparison.
+    fn ragged_samples(counts: &[usize]) -> Vec<StepSample> {
+        let mut samples = Vec::new();
+        for (index, actions) in counts.iter().copied().enumerate() {
+            let mut rows = Vec::new();
+            for action in 0..actions {
+                let mut row = vec![0.0f32; FEATURE_WIDTH];
+                row[0] = index as f32 + 0.25;
+                row[9] = action as f32 * 0.5 - 1.0;
+                row[1016 + (action % 16)] = (index as f32 + 1.0) * (action as f32 + 1.0);
+                rows.push(row);
+            }
+            let mut decision = sample(&rows, (index + 1) % actions, 1.0);
+            decision.chosen_token = format!("step:{index}");
+            decision.log_prob = -0.1 - index as f32 * 0.25;
+            decision.value = 0.5 - index as f32 * 0.125;
+            decision.episode_return = if index % 2 == 0 { 1.0 } else { -1.0 };
+            decision.round = index as u32 + 2;
+            samples.push(decision);
+        }
+        samples
+    }
+
+    /// The reusable payload has to be indistinguishable from the allocating one: an update reads
+    /// these tensors and nothing else, so one slot of residue would be a different decision.
+    #[test]
+    fn a_reused_payload_matches_a_fresh_one_bit_for_bit() {
+        let samples = ragged_samples(&[3, 7, 2, 5, 4]);
+        let refs: Vec<&StepSample> = samples.iter().collect();
+        let fresh = build_payload(&refs).expect("fresh payload");
+
+        // Prime the reusable payload with a batch that is both taller and wider than the one under
+        // test, so a buffer that kept its previous contents cannot come back clean by accident.
+        let priming = ragged_samples(&[12; 12]);
+        let priming_refs: Vec<&StepSample> = priming.iter().collect();
+        let mut reused = Payload::empty();
+        build_payload_into(&priming_refs, &mut reused).expect("priming payload");
+        build_payload_into(&refs, &mut reused).expect("reused payload");
+
+        assert_eq!(
+            fresh, reused,
+            "every field of a reused payload must equal the fresh build"
+        );
+        assert_eq!(reused.shape(), [5, 7, FEATURE_WIDTH]);
+    }
+
+    /// The pre-reuse implementation, kept verbatim as the reference: every buffer a fresh `vec!`,
+    /// every slot zero-filled by the allocation itself. The reusable path is checked against this,
+    /// so "the same numbers" means the numbers an update produced before the buffer was shared —
+    /// not merely two calls of the new code agreeing with each other.
+    fn legacy_build_payload(samples: &[&StepSample]) -> Result<Payload, MlpError> {
+        if samples.is_empty() {
+            return Err(MlpError::NoSamples(
+                "the update batch holds no usable decision".to_owned(),
+            ));
+        }
+        let batch = samples.len();
+        let actions = samples
+            .iter()
+            .map(|sample| sample.features.len())
+            .max()
+            .unwrap_or(0);
+        if actions == 0 {
+            return Err(MlpError::EmptyActions);
+        }
+        let mut rows = vec![0.0f32; batch * actions * FEATURE_WIDTH];
+        let mut pad = vec![true; batch * actions];
+        let mut state = Vec::with_capacity(batch * FEATURE_WIDTH);
+        let mut chosen = Vec::with_capacity(batch);
+        let mut one_hot = vec![0.0f32; batch * actions];
+        let mut old_log_prob = Vec::with_capacity(batch);
+        let mut advantage = Vec::with_capacity(batch);
+        let mut returns = Vec::with_capacity(batch);
+        let mut mean = vec![0.0f32; FEATURE_WIDTH];
+        for (index, sample) in samples.iter().enumerate() {
+            let legal = sample.features.len();
+            if legal == 0 {
+                return Err(MlpError::EmptyActions);
+            }
+            if sample.chosen >= legal {
+                return Err(MlpError::Config(format!(
+                    "sample {index} chose action {} of {} legal actions",
+                    sample.chosen, legal
+                )));
+            }
+            for action in 0..legal {
+                let base = (index * actions + action) * FEATURE_WIDTH;
+                let block = &mut rows[base..base + FEATURE_WIDTH];
+                block.copy_from_slice(sample.features.template());
+                for (slot, value) in sample.features.overrides(action) {
+                    block[*slot as usize] = *value;
+                }
+                pad[index * actions + action] = false;
+            }
+            sample.features.mean_into(&mut mean);
+            state.extend_from_slice(&mean);
+            chosen.push(sample.chosen);
+            one_hot[index * actions + sample.chosen] = 1.0;
+            old_log_prob.push(sample.log_prob);
+            advantage.push(sample.advantage());
+            returns.push(sample.episode_return as f32);
+        }
+        Ok(Payload {
+            rows,
+            pad,
+            state,
+            chosen,
+            chosen_one_hot: one_hot,
+            old_log_prob,
+            advantage,
+            returns,
+            batch,
+            actions,
+            width: FEATURE_WIDTH,
+        })
+    }
+
+    /// The reusable path has to reproduce the pre-reuse function bit for bit, on every field.
+    #[test]
+    fn the_reusable_payload_is_the_one_the_pre_reuse_code_built() {
+        for counts in [
+            vec![3, 7, 2, 5, 4],
+            vec![1],
+            vec![12, 12, 12],
+            vec![2, 40, 5, 40, 1],
+        ] {
+            let samples = ragged_samples(&counts);
+            let refs: Vec<&StepSample> = samples.iter().collect();
+            let legacy = legacy_build_payload(&refs).expect("legacy payload");
+            let fresh = build_payload(&refs).expect("fresh payload");
+            assert_eq!(fresh, legacy, "counts {counts:?}: the allocating form");
+
+            let mut reused = Payload::empty();
+            let priming = ragged_samples(&vec![counts.iter().copied().max().unwrap_or(1); 9]);
+            let priming_refs: Vec<&StepSample> = priming.iter().collect();
+            build_payload_into(&priming_refs, &mut reused).expect("priming payload");
+            build_payload_into(&refs, &mut reused).expect("reused payload");
+            assert_eq!(reused, legacy, "counts {counts:?}: the shared buffer");
+        }
+    }
+
+    /// What an update actually does: one payload, minibatch after minibatch, shrinking and growing.
+    #[test]
+    fn a_payload_reused_across_minibatches_carries_no_residue() {
+        let samples = ragged_samples(&[6, 2, 9, 3, 5]);
+        let splits = [0..5usize, 0..1, 2..5, 1..3, 3..5, 0..4];
+        let mut reused = Payload::empty();
+        for range in splits {
+            let refs: Vec<&StepSample> = samples[range.clone()].iter().collect();
+            let fresh = build_payload(&refs).expect("fresh payload");
+            build_payload_into(&refs, &mut reused).expect("reused payload");
+            assert_eq!(fresh, reused, "minibatch {range:?} of the reuse sequence");
+        }
+    }
+
+    /// The reuse has to be real: the same allocation, not a fresh one that happens to reuse a
+    /// freeing slot. Same-shape minibatches must not reach the allocator at all.
+    #[test]
+    fn a_reused_payload_keeps_its_buffers() {
+        let samples = ragged_samples(&[4, 6, 3]);
+        let refs: Vec<&StepSample> = samples.iter().collect();
+        let mut payload = Payload::empty();
+        build_payload_into(&refs, &mut payload).expect("first");
+        let rows = (payload.rows.as_ptr(), payload.rows.capacity());
+        let pad = payload.pad.as_ptr();
+        let state = payload.state.as_ptr();
+        let one_hot = payload.chosen_one_hot.as_ptr();
+        let vectors = (
+            payload.chosen.capacity(),
+            payload.old_log_prob.capacity(),
+            payload.advantage.capacity(),
+            payload.returns.capacity(),
+        );
+        build_payload_into(&refs, &mut payload).expect("second");
+        assert_eq!(
+            rows,
+            (payload.rows.as_ptr(), payload.rows.capacity()),
+            "the rows buffer is the allocation the previous minibatch used"
+        );
+        assert_eq!(pad, payload.pad.as_ptr(), "pad buffer");
+        assert_eq!(state, payload.state.as_ptr(), "state buffer");
+        assert_eq!(one_hot, payload.chosen_one_hot.as_ptr(), "one-hot buffer");
+        assert_eq!(
+            vectors,
+            (
+                payload.chosen.capacity(),
+                payload.old_log_prob.capacity(),
+                payload.advantage.capacity(),
+                payload.returns.capacity(),
+            ),
+            "the per-decision vectors keep their capacity"
+        );
+    }
+
+    /// A refused batch must not leave the caller's reusable payload half-written: the next minibatch
+    /// would read it.
+    #[test]
+    fn a_refused_batch_leaves_the_reusable_payload_as_it_was() {
+        let samples = ragged_samples(&[4, 6, 3]);
+        let refs: Vec<&StepSample> = samples.iter().collect();
+        let mut payload = Payload::empty();
+        build_payload_into(&refs, &mut payload).expect("first");
+        let before = payload.clone();
+
+        let mut bad = samples.clone();
+        bad[1].chosen = 99;
+        let bad_refs: Vec<&StepSample> = bad.iter().collect();
+        assert!(matches!(
+            build_payload_into(&bad_refs, &mut payload),
+            Err(MlpError::Config(_))
+        ));
+        assert_eq!(
+            payload, before,
+            "a refused batch leaves the buffer untouched"
+        );
+
+        assert!(matches!(
+            build_payload_into(&[], &mut payload),
+            Err(MlpError::NoSamples(_))
+        ));
+        assert_eq!(
+            payload, before,
+            "an empty batch leaves the buffer untouched"
+        );
     }
 
     /// What the padding costs a batch, in rows: `batch × max(actions)` against the rows that are

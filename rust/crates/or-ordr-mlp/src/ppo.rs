@@ -97,7 +97,7 @@ use or_ordr_learn::{
 
 pub use crate::batch::Payload;
 use crate::batch::{
-    argmax_with_priority, argmax_with_priority_allowed, build_payload, decision_features,
+    argmax_with_priority, argmax_with_priority_allowed, build_payload_into, decision_features,
     log_prob_of, minibatch_chunks, sample_index, softmax_into, FeatureRows, StepSample,
 };
 use crate::net::{
@@ -922,6 +922,9 @@ where
         let mut padded_slots = 0usize;
         let mut real_rows = 0usize;
         if !usable.is_empty() {
+            // One payload for the whole update: its host tensors are the largest block this loop
+            // allocates, and every minibatch reuses them (`batch::build_payload_into`).
+            let mut payload = Payload::empty();
             // `target_kl` is the only bound on this update that reads what the update did rather
             // than what it was told: once the mean KL from the behaviour policy passes the valve,
             // the remaining epochs and minibatches are skipped and the weights stand.
@@ -951,7 +954,7 @@ where
                         .unwrap_or(0);
                     padded_slots += batch.len() * widest;
                     real_rows += batch.iter().map(|sample| sample.features.len()).sum::<usize>();
-                    let payload = build_payload(&batch)?;
+                    build_payload_into(&batch, &mut payload)?;
                     let (next_model, metrics) =
                         update_once::<B, _>(model, &mut optimizer, &payload, config, &device)?;
                     model = next_model;
