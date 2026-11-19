@@ -130,9 +130,11 @@ impl RoundCombat {
             }
             units.push(army_unit(index, state.army.units[index].position, 0.0));
         }
-        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        let lane_raw = self.lane_raw;
         for (index, row) in state.line.iter().enumerate() {
-            let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
+            // The row's own raw, borrowed from the line (the lane's is the round's): the
+            // presentation used to build a `String` per row per decision.
+            let raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
             // FOUNDATION checkpoint 52: the row's presented point, the track number plus any offset
             // a script `SetUnitX`/`SetUnitY` wrote ([`EpisodeState::lane_point`]).
             let (x, y) = state.lane_point(index);
@@ -159,7 +161,7 @@ impl RoundCombat {
             units.push(WorldUnit {
                 body: Body::Lane(index),
                 key: lane_key(index, row.sid),
-                type_id: type_id(&raw),
+                type_id: type_id(raw),
                 owner: 6,
                 x: x as f32,
                 y: y as f32,
@@ -168,7 +170,7 @@ impl RoundCombat {
                 life_known: true,
                 max_life: if row.max_hp > 0.0 { row.max_hp } else { row.hp } as f32,
                 abilities,
-                classes: map.spell_classes(&raw),
+                classes: map.spell_classes(raw),
                 mana: None,
                 buffs,
                 hero: None,
@@ -176,10 +178,10 @@ impl RoundCombat {
                 // A lane row walks under the lane model, not under an order: no claim.
                 order: None,
                 order_target: None,
-                move_speed: map.spell_move_speed(&raw),
-                acquire_range: map.spell_acquire_range(&raw),
-                prop_window: state.spell_prop_now(map, lane_key(index, row.sid), &raw),
-                prop_window_default: map.spell_prop_window_degrees(&raw),
+                move_speed: map.spell_move_speed(raw),
+                acquire_range: map.spell_acquire_range(raw),
+                prop_window: state.spell_prop_now(map, lane_key(index, row.sid), raw),
+                prop_window_default: map.spell_prop_window_degrees(raw),
                 // FOUNDATION checkpoint 48: the row's total armour, the same sum every damage site
                 // reduces with and `BlzGetUnitArmor` answers.
                 armor: Some(state.lane_armor(map, index, now)),
@@ -248,13 +250,12 @@ impl RoundCombat {
     pub(crate) fn spell_apply(&self, state: &mut EpisodeState, effects: Vec<crate::spell::Effect>, lane: &mut BTreeMap<usize, f64>, now: f64, label: &str, source: Option<usize>) -> bool {
         use crate::spell::{Body, Effect};
         let map = self.map;
-        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        let lane_raw = self.lane_raw;
         let mut stage_killed = false;
         for effect in effects {
             match effect {
                 Effect::Damage { target: Body::Lane(index), amount, attack, damage } => {
                     if let Some(row) = state.line.get(index) {
-                        let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
                         let key = crate::spell::lane_key(index, row.sid);
                         // FOUNDATION checkpoint 37: the two ladders `lEt` (`:9947`) and `OUt`
                         // (`:8512`) stack on this row when a dispatch writes them. FOUNDATION
@@ -287,7 +288,10 @@ impl RoundCombat {
                         // sleep wake rule (a body that is hit is no longer asleep).
                         let ethereal = state.spell_ethereal_taken(map, key, now, spell_attack_kind(attack), damage);
                         state.note_hit(key);
-                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, &raw, armor) * scale * taken * ethereal;
+                        // The row's own raw, borrowed at the use site (the lane's is the round's)
+                        // so `note_hit` above can take the state mutably.
+                        let raw = state.line[index].boss_raw.as_deref().unwrap_or(lane_raw);
+                        *lane.entry(index).or_insert(0.0) += spell_damage(map, amount, attack, damage, raw, armor) * scale * taken * ethereal;
                     }
                 }
                 Effect::Damage { target: Body::Stage, amount, attack, damage } => {

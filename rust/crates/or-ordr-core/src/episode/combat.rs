@@ -281,6 +281,20 @@ pub struct RoundCombat {
     /// start from the slowest positive `umvs`. `None` when the track is not `cited-route` or no unit
     /// is mobile; the story phase then never engages.
     pub(crate) story_need: Option<f64>,
+    /// `mv[r]` for this round - the lane body's own raw, borrowed from the map table once at round
+    /// start. Every attack site used to re-create it as a `String` (`map.round_unit(r)`) per hit,
+    /// which is a heap allocation on the tick's hottest path for a value fixed for the whole round.
+    pub(crate) lane_raw: &'static str,
+    /// `FidelityConfig.trait_effect_track`, parsed once here instead of on every tick.
+    pub(crate) trait_track: TraitTrack,
+    /// Per-tick scratch (one allocation per round, not one per tick): the lane walk's
+    /// `(scale, spell stun)` row.
+    pub(crate) scales: Vec<(f64, bool)>,
+    /// Per-tick scratch: every lane row's point (`pos_at`), read by the chase and acquisition
+    /// steps.
+    pub(crate) row_positions: Vec<(f64, f64)>,
+    /// Per-tick scratch: every lane row's distance to `LC`.
+    pub(crate) ds: Vec<f64>,
 }
 
 impl RoundCombat {
@@ -337,6 +351,9 @@ impl RoundCombat {
                 )
             })
             .collect();
+        let lane_raw = map.round_unit(r).unwrap_or_default();
+        let trait_track =
+            parse_trait_track(&state.config.trait_effect_track).unwrap_or(TraitTrack::Verified);
         let mut combat = Self {
             map,
             r,
@@ -377,6 +394,11 @@ impl RoundCombat {
             boss_max_hp: 0.0,
             round_game_t0: state.game_time,
             story_need,
+            lane_raw,
+            trait_track,
+            scales: Vec::new(),
+            row_positions: Vec::new(),
+            ds: Vec::new(),
         };
         // Python is `if not (self.t < self.length)`. The NaN guard keeps that exact
         // three-valued behaviour while making the comparison explicit.
@@ -480,6 +502,7 @@ impl RoundCombat {
         }
         let map = self.map;
         let now = self.round_game_t0 + t;
+        let lane_raw = self.lane_raw;
         let mut lane: BTreeMap<usize, f64> = BTreeMap::new();
         let mut stage: f64 = 0.0;
         let mut stage_type: i32 = 0;
@@ -537,10 +560,9 @@ impl RoundCombat {
                             channel.next = f64::INFINITY;
                             break;
                         };
-                        let target_raw = match &row.boss_raw {
-                            Some(boss) => boss.clone(),
-                            None => map.round_unit(self.r).unwrap_or_default(),
-                        };
+                        // The row's own raw, borrowed (the lane's is the round's) rather than a
+                        // `String` rebuilt on every swing of the channel.
+                        let target_raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
                         // FOUNDATION checkpoint 45-48: the row's armour is the one sum every site
                         // reads ([`EpisodeState::lane_armor`]): its own number, the
                         // `A04M`/`A04N`/`A04O`/`A04P` ladders, an `ANab`/`Afae` armour cut, and a
@@ -564,7 +586,7 @@ impl RoundCombat {
                         let ethereal = state.spell_ethereal_taken(map, crate::spell::lane_key(index, row.sid), now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
                         let amount = base
                             * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
-                            * map.type_multiplier(&dummy_raw, &target_raw)
+                            * map.type_multiplier(&dummy_raw, target_raw)
                             * ethereal
                             * damage_scale(effective_a11s_level(row.a11s))
                             // FOUNDATION checkpoint 46: an `ACac` command aura at the dummy's own
@@ -715,7 +737,7 @@ impl RoundCombat {
         }
         let map = self.map;
         let now = self.round_game_t0 + t;
-        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        let lane_raw = self.lane_raw;
         let mut live: Vec<PhoenixFire> = Vec::new();
         let mut lane: BTreeMap<usize, f64> = BTreeMap::new();
         let mut stage: f64 = 0.0;
@@ -735,17 +757,16 @@ impl RoundCombat {
                     if dist((channel.x, channel.y), p) > channel.radius {
                         continue;
                     }
-                    let target_raw = match &row.boss_raw {
-                        Some(boss) => boss.clone(),
-                        None => lane_raw.clone(),
-                    };
+                    // The row's own raw, borrowed (the lane's is the round's) rather than a
+                    // `String` built per volley.
+                    let target_raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
                     let key = crate::spell::lane_key(index, row.sid);
                     // FOUNDATION checkpoint 48: the row's armour, one sum for every site.
                     let armor = state.lane_armor(map, index, now);
                     let ethereal = state.spell_ethereal_taken(map, key, now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
                     let amount = f64::from(channel.amount)
                         * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
-                        * map.type_multiplier(&dummy_raw, &target_raw)
+                        * map.type_multiplier(&dummy_raw, target_raw)
                         * ethereal;
                     *lane.entry(index).or_insert(0.0) += amount;
                     woken.push(key);
@@ -810,7 +831,7 @@ impl RoundCombat {
     pub(crate) fn run_spell_dots(&mut self, state: &mut EpisodeState, t: f64) {
         let map = self.map;
         let now = self.round_game_t0 + t;
-        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        let lane_raw = self.lane_raw;
         let mut live: Vec<SpellDot> = Vec::new();
         for mut dot in std::mem::take(&mut state.spell_dots) {
             let mut alive = true;
@@ -821,15 +842,21 @@ impl RoundCombat {
                             alive = false;
                             break;
                         };
-                        let row = &state.line[index];
-                        let raw = row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
                         // FOUNDATION checkpoint 48: the row's armour, the one helper's number.
                         let armor = state.lane_armor(map, index, now);
                         // FOUNDATION checkpoint 47: the ethereal table and the sleep wake rule.
                         let ethereal = state.spell_ethereal_taken(map, dot.key, now, crate::episode::spell_attack_kind(dot.attack), dot.damage);
                         state.note_hit(dot.key);
-                        let dealt = crate::episode::spell_damage(map, dot.amount, dot.attack, dot.damage, &raw, armor)
-                            * state.line[index].a11y.damage_taken(now)
+                        // The row's own raw, borrowed from the line (the lane's is the round's)
+                        // instead of a `String` per tick of the channel.
+                        let dealt = crate::episode::spell_damage(
+                            map,
+                            dot.amount,
+                            dot.attack,
+                            dot.damage,
+                            state.line[index].boss_raw.as_deref().unwrap_or(lane_raw),
+                            armor,
+                        ) * state.line[index].a11y.damage_taken(now)
                             * ethereal;
                         state.line[index].hp -= dealt;
                         if state.line[index].hp <= 0.0 {
@@ -914,6 +941,7 @@ impl RoundCombat {
     pub(crate) fn run_a11y(&mut self, state: &mut EpisodeState, t: f64) {
         let map = self.map;
         let now = self.round_game_t0 + t;
+        let lane_raw = self.lane_raw;
         let mut casters = std::mem::take(&mut state.a11y_casters);
         casters.retain(|caster| state.army.get(caster.uid).is_some());
         for caster in &mut casters {
@@ -954,10 +982,12 @@ impl RoundCombat {
                     if !target.admitted() {
                         continue;
                     }
-                    let mechanical = map.is_mechanical(&match &state.line[index].boss_raw {
-                        Some(boss) => boss.clone(),
-                        None => map.round_unit(self.r).unwrap_or_default(),
-                    });
+                    let mechanical = map.is_mechanical(
+                        state.line[index]
+                            .boss_raw
+                            .as_deref()
+                            .unwrap_or(lane_raw),
+                    );
                     let row_key = crate::spell::lane_key(index, state.line[index].sid);
                     if phase_one && !target.has_mark_buff {
                         // `UnitRemoveBuffs(s3o,false,true)` (:21005): the row's negative buffs
@@ -989,20 +1019,25 @@ impl RoundCombat {
                 if entry.blast {
                     let mut dead: Vec<usize> = Vec::new();
                     for (&index, blast) in in_range.iter().zip(&entry.blasts) {
-                        let target_raw = match &state.line[index].boss_raw {
-                            Some(boss) => boss.clone(),
-                            None => map.round_unit(self.r).unwrap_or_default(),
-                        };
                         state.line[index].a04m = map.a04m_after_stack(state.line[index].a04m);
+                        // The row's own raw, borrowed (the lane's is the round's), priced here so
+                        // no `String` is built per row of the blast - and before the row itself is
+                        // taken mutably below.
+                        let chaos = {
+                            let target_raw = state.line[index]
+                                .boss_raw
+                                .as_deref()
+                                .unwrap_or(lane_raw);
+                            map.defense_kind(target_raw).map_or(1.0, |defense| {
+                                map.misc
+                                    .damage_bonus(crate::misc::AttackKind::Chaos, defense)
+                            })
+                        };
                         // FOUNDATION checkpoint 48: the row's armour after the stack this blast
                         // lands, from the one helper (the `A04N`/`A04O`/`A04P` ladders and any
                         // covering `AHad` aura included).
                         let armor = state.lane_armor(map, index, at);
                         let row = &mut state.line[index];
-                        let chaos = map.defense_kind(&target_raw).map_or(1.0, |defense| {
-                            map.misc
-                                .damage_bonus(crate::misc::AttackKind::Chaos, defense)
-                        });
                         let amount = blast.damage
                             * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
                             * chaos
@@ -1049,8 +1084,10 @@ impl RoundCombat {
         // charges bodies on (`entity::Spawns::tick`). Bodies created in this tick are charged
         // from the next one.
         state.spawns.tick(dt);
-        let trait_track =
-            parse_trait_track(&state.config.trait_effect_track).unwrap_or(TraitTrack::Verified);
+        // Parsed once at round start ([`Self::new`]): the track is a `FidelityConfig` field, not a
+        // per-tick input, and this loop runs every `dt` of every round of every episode.
+        let trait_track = self.trait_track;
+        let lane_raw = self.lane_raw;
         while !self.spawns.is_empty() && self.next_spawn <= t {
             let (raw, hp, armor, speed) = self.spawns.remove(0);
             let boss = if self.spawn_i == 0 {
@@ -1136,38 +1173,39 @@ impl RoundCombat {
             // table and also carries unit-carried `AOae` rows (h0C8's `A0II` is `Oae1` -0.1 at
             // 850); those are keyed by ability id with no carrier position, so charging them to a
             // lane body near `LC` would be a different aura than the map runs.
-            let scales: Vec<(f64, bool)> = state
-                .line
-                .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    let p = pos_at(row.position);
-                    let d = dist(p, LC);
-                    let mut delta = 0.0;
-                    for (_, extent, radius) in &state.item_aura_extents {
-                        if d <= *radius {
-                            delta += extent.movement_speed;
-                        }
+            // The row's scale and spell stun, written into the round's scratch buffer
+            // ([`Self::scales`]) rather than a fresh `Vec` every tick.
+            self.scales.clear();
+            for (index, row) in state.line.iter().enumerate() {
+                let p = pos_at(row.position);
+                let d = dist(p, LC);
+                let mut delta = 0.0;
+                for (_, extent, radius) in &state.item_aura_extents {
+                    if d <= *radius {
+                        delta += extent.movement_speed;
                     }
-                    // FOUNDATION checkpoint 31: a script dummy's `AOae` aura, at the dummy's own
-                    // point rather than at `LC` - the carrier the map places is what the engine
-                    // measures from.
-                    delta += state.spell_aura_move(p.0, p.1, self.round_game_t0 + t);
-                    // Safety floor, not a map constant: the engine clamps a unit's movespeed at a
-                    // positive minimum, and nothing else advances `row.position`, so a zero-speed
-                    // body would deadlock the line. A stacked slow therefore bottoms out at 10% of
-                    // base instead of stopping or reversing the body.
-                    let key = crate::spell::lane_key(index, row.sid);
-                    let now = self.round_game_t0 + t;
-                    // FOUNDATION checkpoint 55: an `ANsi` speed fraction (`Nsi3`, signed) composes
-                    // with the slows - a positive one is a speedup, so it multiplies the base speed
-                    // instead of cancelling a reduction.
-                    let speed = state.spell_speed_delta(key, now);
-                    (((1.0 + delta - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1), state.spell_stunned(key, now))
-                })
-                .collect();
+                }
+                // FOUNDATION checkpoint 31: a script dummy's `AOae` aura, at the dummy's own
+                // point rather than at `LC` - the carrier the map places is what the engine
+                // measures from.
+                delta += state.spell_aura_move(p.0, p.1, self.round_game_t0 + t);
+                // Safety floor, not a map constant: the engine clamps a unit's movespeed at a
+                // positive minimum, and nothing else advances `row.position`, so a zero-speed
+                // body would deadlock the line. A stacked slow therefore bottoms out at 10% of
+                // base instead of stopping or reversing the body.
+                let key = crate::spell::lane_key(index, row.sid);
+                let now = self.round_game_t0 + t;
+                // FOUNDATION checkpoint 55: an `ANsi` speed fraction (`Nsi3`, signed) composes
+                // with the slows - a positive one is a speedup, so it multiplies the base speed
+                // instead of cancelling a reduction.
+                let speed = state.spell_speed_delta(key, now);
+                self.scales.push((
+                    ((1.0 + delta - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1),
+                    state.spell_stunned(key, now),
+                ));
+            }
             let now = self.round_game_t0 + t;
-            for (row, (scale, spell_stun)) in state.line.iter_mut().zip(scales) {
+            for (row, &(scale, spell_stun)) in state.line.iter_mut().zip(self.scales.iter()) {
                 // FOUNDATION checkpoint 14-D: a `firebolt`-stunned body does not walk (the A11Y
                 // `A0VF` stun, or a dummy cast's since checkpoint 17).
                 if row.a11y.stunned(now) || spell_stun {
@@ -1179,19 +1217,24 @@ impl RoundCombat {
             let now = self.round_game_t0 + t;
             // FOUNDATION checkpoint 17: a dummy `slow` (autonomous only; the buffs exist only
             // there) scales the walk under the same floor as the aura branch.
-            let scales: Vec<(f64, bool)> = (0..state.line.len())
-                .map(|i| match state.spell_buffs.is_empty() {
-                    true => (1.0, false),
-                    false => {
-                        let key = crate::spell::lane_key(i, state.line[i].sid);
-                        // FOUNDATION checkpoint 55: the same `ANsi` fraction in the branch that
-                        // carries no auras.
-                        let speed = state.spell_speed_delta(key, now);
-                        (((1.0 - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1), state.spell_stunned(key, now))
-                    }
-                })
-                .collect();
-            for (row, (scale, spell_stun)) in state.line.iter_mut().zip(scales) {
+            // Same scratch buffer as the aura branch above.
+            self.scales.clear();
+            for i in 0..state.line.len() {
+                let (scale, spell_stun) = if state.spell_buffs.is_empty() {
+                    (1.0, false)
+                } else {
+                    let key = crate::spell::lane_key(i, state.line[i].sid);
+                    // FOUNDATION checkpoint 55: the same `ANsi` fraction in the branch that
+                    // carries no auras.
+                    let speed = state.spell_speed_delta(key, now);
+                    (
+                        ((1.0 - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1),
+                        state.spell_stunned(key, now),
+                    )
+                };
+                self.scales.push((scale, spell_stun));
+            }
+            for (row, &(scale, spell_stun)) in state.line.iter_mut().zip(self.scales.iter()) {
                 if row.a11y.stunned(now) || spell_stun {
                     continue;
                 }
@@ -1225,11 +1268,13 @@ impl RoundCombat {
             self.run_phoenix_fires(state, t);
         }
         if !state.line.is_empty() {
-            let ds_common: Vec<f64> = state
-                .line
-                .iter()
-                .map(|row| dist(pos_at(row.position), LC))
-                .collect();
+            // Both vectors are the round's scratch ([`Self::ds`], [`Self::row_positions`]): the
+            // lane phase removes a row from each as a body dies, so they are taken here, refilled
+            // in place and handed back at the end of the lane phase instead of being re-created
+            // every tick.
+            let mut ds = std::mem::take(&mut self.ds);
+            ds.clear();
+            ds.extend(state.line.iter().map(|row| dist(pos_at(row.position), LC)));
             if self.aura_dirty {
                 self.auras.clear();
                 self.aura_extents.clear();
@@ -1295,7 +1340,9 @@ impl RoundCombat {
             // Checkpoint 56: every row's point once per tick, for the chase step and for each
             // attacker's own acquisition step (the rows do not move inside one tick; a death lands
             // through `lane` at the end of it).
-            let mut row_positions: Vec<(f64, f64)> = state.line.iter().map(|row| pos_at(row.position)).collect();
+            let mut row_positions = std::mem::take(&mut self.row_positions);
+            row_positions.clear();
+            row_positions.extend(state.line.iter().map(|row| pos_at(row.position)));
             let mut boss_index: Option<usize> = if chase {
                 state
                     .line
@@ -1304,7 +1351,6 @@ impl RoundCombat {
             } else {
                 None
             };
-            let mut ds = ds_common;
             let army_len = state.army.units.len();
             for army_index in 0..army_len {
                 if state.line.is_empty() {
@@ -1502,16 +1548,15 @@ impl RoundCombat {
                 // defence-type table. Checkpoint 12 adds the row's `A04M` `Idef` to the armour.
                 // Compat keeps the oracle's stock 0.06, no table and no `A04M`.
                 let (armor_factor, type_factor) = if armed {
-                    let target_raw = match &state.line[target].boss_raw {
-                        Some(boss) => boss.clone(),
-                        None => map.round_unit(r).unwrap_or_default(),
-                    };
+                    // The row's own raw, borrowed from the line (the lane's is the round's): no
+                    // `String` is built per hit.
+                    let target_raw = state.line[target].boss_raw.as_deref().unwrap_or(lane_raw);
                     // FOUNDATION checkpoint 48: the body's own armour is the one helper's number,
                     // and the army-side aura joins it here.
                     let armor = state.lane_armor(map, target, self.round_game_t0 + t) + army_aura_armor;
                     (
                         crate::misc::armor_multiplier_with(armor, map.misc.defense_armor()),
-                        map.type_multiplier(&raw, &target_raw),
+                        map.type_multiplier(&raw, target_raw),
                     )
                 } else {
                     (armor_multiplier(state.line[target].armor + army_aura_armor), 1.0)
@@ -1606,12 +1651,17 @@ impl RoundCombat {
                 // shape becomes a channel on the struck body's key. `armed` is the same profile gate
                 // every post-parity term in this loop carries.
                 if armed {
-                    let target_raw = state.line[target]
-                        .boss_raw
-                        .clone()
-                        .unwrap_or_else(|| map.round_unit(r).unwrap_or_default());
                     for ability in map.army_abilities.get(&raw).into_iter().flatten() {
-                        if !army_ability_allows(map, ability, &target_raw) {
+                        // The row's own raw, borrowed from the line (the lane's is the round's),
+                        // and released before the channel below writes to the state.
+                        let allowed = {
+                            let target_raw = state.line[target]
+                                .boss_raw
+                                .as_deref()
+                                .unwrap_or(lane_raw);
+                            army_ability_allows(map, ability, target_raw)
+                        };
+                        if !allowed {
                             continue;
                         }
                         // Both priced bases are per-second channels (`ARMY_ABILITY_ROWS`); an
@@ -1678,13 +1728,10 @@ impl RoundCombat {
                             // the JASS constant is the object editor's `spells` column
                             // (`AttackKind::from_jass`, `engine-external:ability-damage-type`),
                             // not the melee `normal` row this site used to take.
-                            let raw = row
-                                .boss_raw
-                                .clone()
-                                .unwrap_or_else(|| map.round_unit(self.r).unwrap_or_default());
+                            let raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
                             let typed = map.type_multiplier_kind(
                                 crate::misc::AttackKind::from_jass("ATTACK_TYPE_NORMAL"),
-                                &raw,
+                                raw,
                             );
                             *hits.entry(index).or_insert(0.0) += proc_amount_typed(
                                 damage,
@@ -1712,13 +1759,10 @@ impl RoundCombat {
                                 }
                                 // `sPo` `:69689` pays `IHo(...,ATTACK_TYPE_CHAOS,DAMAGE_TYPE_UNIVERSAL)`:
                                 // the chaos row against the target's own defence type.
-                                let raw = row
-                                    .boss_raw
-                                    .clone()
-                                    .unwrap_or_else(|| map.round_unit(self.r).unwrap_or_default());
+                                let raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
                                 let typed = map.type_multiplier_kind(
                                     Some(crate::misc::AttackKind::Chaos),
-                                    &raw,
+                                    raw,
                                 );
                                 *hits.entry(index).or_insert(0.0) += proc_amount_typed(
                                     damage,
@@ -1745,13 +1789,13 @@ impl RoundCombat {
                                     if !armed {
                                         return 1.0;
                                     }
-                                    let raw = match &state.line[index].boss_raw {
-                                        Some(boss) => boss.clone(),
-                                        None => map.round_unit(r).unwrap_or_default(),
-                                    };
+                                    let raw = state.line[index]
+                                        .boss_raw
+                                        .as_deref()
+                                        .unwrap_or(lane_raw);
                                     map.type_multiplier_kind(
                                         kind.and_then(crate::misc::AttackKind::from_jass),
-                                        &raw,
+                                        raw,
                                     )
                                 })
                                 .collect()
@@ -1901,6 +1945,8 @@ impl RoundCombat {
                     }
                 }
             }
+            self.ds = ds;
+            self.row_positions = row_positions;
         }
 
         // Story track: timers run on game time, then the units whose cooldown is still idle after

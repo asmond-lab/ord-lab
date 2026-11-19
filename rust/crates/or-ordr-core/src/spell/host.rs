@@ -1226,7 +1226,8 @@ impl WorldHost<'_> {
         caster_v: &Value,
         caster: &VmUnit,
         order: &str,
-        spec: &CastSpec,
+        // The purge prices itself from `lv`/`w` only; the row's own spec is unused here.
+        _spec: &CastSpec,
         lv: &CastLevel,
         level: i32,
         w: &WorldUnit,

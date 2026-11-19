@@ -1639,10 +1639,15 @@ fn one_armour_sum_is_what_the_spell_hit_and_the_armour_getter_share() {
     assert_eq!(state.body_armor(map, Body::Lane(0), 10.0), Some(expected));
     assert_eq!(state.body_armor(map, Body::Army(1), 10.0), None, "an army body's defence is unpriced");
     // The one damage site that used to carry its own copy (`spell_bridge`) reads the same number.
-    let raw = state.line[0].boss_raw.clone().unwrap_or_else(|| map.round_unit(1).unwrap_or_default());
+    let expected_hit = {
+        let raw = state.line[0]
+            .boss_raw
+            .as_deref()
+            .unwrap_or_else(|| map.round_unit(1).unwrap_or_default());
+        crate::episode::spell_damage(map, 1000.0, 0, 4, raw, expected)
+    };
     let mut hit = BTreeMap::new();
     combat.spell_apply(&mut state, vec![Effect::Damage { target: Body::Lane(0), amount: 1000.0, attack: 0, damage: 4 }], &mut hit, 10.0, "test", None);
-    let expected_hit = crate::episode::spell_damage(map, 1000.0, 0, 4, &raw, expected);
     assert!((hit[&0] - expected_hit).abs() < 1e-6, "{:?} vs {}", hit, expected_hit);
     // The world snapshot the handlers see carries the same value (`BlzGetUnitArmor`).
     let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
