@@ -11,24 +11,99 @@ pub(crate) type QuestRow = (
     bool,
 );
 
-/// `episode.QUEST_SPECS`: (abilities, types, select wisps, lumber, needs hero).
+/// `episode.QUEST_SPECS`: (code, abilities, types, select wisps, lumber, needs hero).
+///
+/// Map quest handlers (`war3map-recovered.j`):
+/// - `Q001` (`fjF` :51986-:52006, `오늘만산다`): `qt[djF] >= 11` (:51995) -> `XEt(Player(djF), 3)` (:52004).
+/// - `Q002` (`QIo` :24933-:24952, `목재수집`): `EJ[FIo] >= 9` (:24938) -> `Z6F(Player(FIo), 3)` (:24947).
+/// - `Q003` (`pro` :64960-:64976, `도박중독`): `PE[Wro] >= 4 && rE[Wro] >= 4 && EE[Wro] >= 4` (:64966) -> `XEt(Player(Wro), 2)` (:64974).
+/// - `Q004` (`OLo` :22499-:22515, `도박실패(하급)`): `LE[pLo] >= 4` (:22505) -> `mUt(Player(pLo), 1)` (:22513).
+/// - `Q005` (`sXo` :69781-:69797 / `FXo` :69773-:69780, `도박실패(중급)`): `rE[QXo] - RE[QXo] >= 4` (:69787) -> `FXo(QXo)` (:69795, `wW` `A09C` +1).
+/// - `Q006` (`vso` :74358-:74374 / `gUt` :74353-:74357, `도박실패(고급)`): `UE[Aso] >= 4` (:74364) -> `gUt(Player(Aso), 1)` (:74372).
+/// - `Q007` (`SGo` :27388-:27406, `MVP 선정`): `Xv[CGo] >= 4` (:27393) -> `XEt(Player(CGo), 1)` (:27401).
+/// - `Q008` (`GWF` :13876-:13892, `유닛조합(초월)`): `A07O` + hero (:13882) -> `XEt(Player(hWF), 2)` (:13890).
+/// - `Q009` (`vAo` :73535-:73551, `유닛조합(불멸)`): `A905` (:73541) -> `XEt(Player(AAo), 2)` (:73549).
+/// - `Q010` (`WHt` :32010-:32026, `유닛조합(영원)`): `A906` (:32016) -> `XEt(Player(xHt), 2)` (:32024).
+/// - `Q011` (`yUo` :78232-:78248, `유닛조합(제한)`): `A907` (:78238) -> `XEt(Player(KUo), 1)` (:78246).
+/// - `Q012` (`FAo` :11738-:11754, `유닛조합(왜곡)`): `A0QH` (:11744) -> `XEt(Player(tAo), 1)` (:11752).
+/// - `Q013` (`Kpo` :18739-:18755, `유닛조합(아이템)`): `h067`/`h08O`/`H0BK` (:18745) -> `XEt(Player(epo), 3)` (:18753).
+/// - `Q014` (`IVo` :16042-:16058 / `oVo` :16038-:16041, `콰트로`): `Ev[FVo] >= 4` (:16048) -> `oVo(FVo)` (:16056, `wW` `A0X0` level 2).
+/// - `Q015` (`UjF` :30400-:30416 / `CjF` :30397-:30399, `트리플`): `Ev[SjF] >= 3` (:30406) -> `CjF(SjF)` (:30414, +1 trait point).
+/// - `Q016` (`Cdo` :8652-:8671, `리사이클`): `Wo[ndo] >= 9` (:8657) -> `XEt(Player(ndo), 2)` (:8666).
+/// - `Q017` (`ppo` :64846-:64862, `유닛조합(신비)`): `A909` (:64852) -> `Z6F(Player(Wpo), 5)` (:64860).
 pub(crate) const QUEST_SPECS: &[QuestRow] = &[
-    ("Q001", &["A907"], &[], 1, 0, false),
-    ("Q002", &["A0QH"], &[], 1, 0, false),
+    ("Q001", &[], &[], 3, 0, false),
+    ("Q002", &[], &[], 0, 3, false),
     ("Q017", &["A909"], &[], 0, 5, false),
     ("Q008", &["A07O"], &[], 2, 0, true),
     ("Q009", &["A905"], &[], 2, 0, false),
     ("Q010", &["A906"], &[], 2, 0, false),
-    ("Q003", &[], &["h067", "h08O", "H0BK"], 3, 0, false),
+    ("Q003", &[], &[], 2, 0, false),
+    ("Q004", &[], &[], 0, 0, false),
+    ("Q005", &[], &[], 0, 0, false),
+    ("Q006", &[], &[], 0, 0, false),
+    ("Q007", &[], &[], 1, 0, false),
+    ("Q011", &["A907"], &[], 1, 0, false),
+    ("Q012", &["A0QH"], &[], 1, 0, false),
+    ("Q013", &[], &["h067", "h08O", "H0BK"], 3, 0, false),
+    ("Q014", &[], &[], 0, 0, false),
+    ("Q015", &[], &[], 0, 0, false),
+    ("Q016", &[], &[], 2, 0, false),
 ];
 
 pub(crate) fn quest_met(state: &EpisodeState, code: &str) -> bool {
-    // `fjF` :51989-:52005: `Q001` (`오늘만산다`) completes on `qt[djF] >= 11`, the select-wisp use
-    // count. `QIo` :24937-:24960: `Q002` (`목재수집`) completes on `EJ[FIo] >= 9`. Both are counters,
-    // not army abilities, so the table-driven check below can never satisfy them.
     match code {
+        // `pkF` :64631-:64647: `Q000` (`고고학자`) completes on `hv[WkF] >= 2` (:64637).
+        "Q000" => return state.hv[0] >= crate::nav::ARCHAEOLOGIST_UNIQUES,
+        // `fjF` :51986-:52006: `Q001` (`오늘만산다`) completes on `qt[djF] >= 11` (:51995).
         "Q001" => return state.qt >= 11,
+        // `QIo` :24933-:24952: `Q002` (`목재수집`) completes on `EJ[FIo] >= 9` (:24938).
         "Q002" => return state.lumber_gathered >= 9,
+        // `pro` :64960-:64976: `Q003` (`도박중독`) completes on `PE[Wro] >= 4 and rE[Wro] >= 4 and EE[Wro] >= 4` (:64966).
+        // `PE` is incremented on every `h06B` gamble (`dnF` :49516), `rE` on `h06C` (`ICF` :15612), `EE` on `h06D` (`YnF` :33798).
+        "Q003" => {
+            let pe = state
+                .counts
+                .get("PE")
+                .copied()
+                .unwrap_or(0)
+                .max(state.gamble_fails);
+            let re = state
+                .counts
+                .get("rE")
+                .copied()
+                .unwrap_or(0)
+                .max(state.mid_gamble_fails);
+            let ee = state
+                .counts
+                .get("EE")
+                .copied()
+                .unwrap_or(0)
+                .max(state.high_gamble_fails);
+            return pe >= 4 && re >= 4 && ee >= 4;
+        }
+        // `OLo` :22499-:22515: `Q004` (`도박실패(하급)`) completes on `LE[pLo] >= 4` (:22505).
+        "Q004" => return state.gamble_fails >= 4,
+        // `sXo` :69781-:69797: `Q005` (`도박실패(중급)`) completes on `rE[QXo] - RE[QXo] >= 4` (:69787).
+        "Q005" => return state.mid_gamble_fails >= 4,
+        // `vso` :74358-:74374: `Q006` (`도박실패(고급)`) completes on `UE[Aso] >= 4` (:74364).
+        "Q006" => return state.high_gamble_fails >= 4,
+        // `SGo` :27388-:27406: `Q007` (`MVP 선정`) completes on `Xv[CGo] >= 4` (:27393).
+        // `Xv[TY]` is incremented by 1 on each story stage completion (`L7F` :71394, `s1F` :63944, `u1F` :17786, `v5F` :7639, ...).
+        // `story_rv` starts at 1 on stage-0 spawn (:34059) and rises by 1 per stage kill (`story_on_kill`).
+        "Q007" => {
+            let xv = state.counts.get("Xv").copied().unwrap_or(0);
+            return xv >= 4
+                || state.story_rv >= 5
+                || (state.story_stage >= 4
+                    && (state.story_stage as usize) < crate::story::STAGES.len());
+        }
+        // `IVo` :16042-:16058: `Q014` (`콰트로`) completes on `Ev[FVo] >= 4` (:16048).
+        "Q014" => return state.top_tier >= 4,
+        // `UjF` :30400-:30416: `Q015` (`트리플`) completes on `Ev[SjF] >= 3` (:30406).
+        "Q015" => return state.top_tier >= 3,
+        // `Cdo` :8652-:8671: `Q016` (`리사이클`) completes on `Wo[ndo] >= 9` (:8657).
+        "Q016" => return state.recycled >= 9,
         _ => {}
     }
     let Some((_, abilities, types, _, _, needs_hero)) =
@@ -49,6 +124,78 @@ pub(crate) fn quest_met(state: &EpisodeState, code: &str) -> bool {
         }
         false
     })
+}
+
+/// Apply the exact map payout and one-shot latches for a completed quest `code`.
+pub(crate) fn apply_quest_reward(state: &mut EpisodeState, code: &str) {
+    if let Some((_, _, _, wisps, lumber, _)) = QUEST_SPECS.iter().find(|row| row.0 == code) {
+        if *lumber != 0 {
+            state.lumber += *lumber as i32;
+        }
+        if *wisps != 0 {
+            state.select_wisps += *wisps as i32;
+        }
+    }
+    match code {
+        // `NkF` :64627-:64630 (`pkF` :64645): `XEt(2)` + `yEt(1)`, idempotent via `archaeologist_done`.
+        "Q000" => pay_archaeologist(state, 0),
+        // `OLo` :22505-:22514: `set HW[pLo]=false`, `call mUt(Player(pLo),1)` (`e017`).
+        "Q004" => {
+            if !state.gamble_fail_done {
+                state.gamble_fail_done = true;
+                state.missions_done += 1;
+                if state.config.profile == "autonomous" {
+                    state.held_e017 += 1;
+                } else {
+                    let pool = state.map.pool("KE");
+                    let raw = state.rng.choice(&pool);
+                    let unit = state.make_unit(&raw);
+                    state.army.add(unit).expect("gamble consolation");
+                }
+            }
+        }
+        // `sXo` :69787-:69796 / `FXo` :69773-:69780: `set XA[QXo]=false`, add/inc `$41303943` (`A09C`) on `wW[QXo]`.
+        "Q005" => {
+            if !state.mid_fail_done {
+                state.mid_fail_done = true;
+                state.missions_done += 1;
+                state.wildcard_charges += 1;
+                *state
+                    .ww_ability_levels
+                    .entry("A09C".to_owned())
+                    .or_insert(0) += 1;
+            }
+        }
+        // `vso` :74364-:74373 / `gUt` :74353-:74357: `set Lx[Aso]=false`, `call gUt(Player(Aso),1)` (`e019`).
+        "Q006" => {
+            if !state.high_fail_done {
+                state.high_fail_done = true;
+                state.missions_done += 1;
+                if state.config.profile == "autonomous" {
+                    state.held_e019 += 1;
+                } else {
+                    let n_u = state.rng.randint(1, 100) <= 99;
+                    let pool = state.map.pool(if n_u { "nU" } else { "kU" });
+                    let raw = state.rng.choice(&pool);
+                    let unit = state.make_unit(&raw);
+                    state.army.add(unit).expect("h06D fail reward");
+                }
+            }
+        }
+        // `IVo` :16056 / `oVo` :16038-:16041: `mkF(wW[tVo],$41305830,true)` + `SetUnitAbilityLevel(wW[tVo],$41305830,2)`.
+        "Q014" => {
+            state.ww_ability_levels.insert("A0X0".to_owned(), 2);
+        }
+        // `UjF` :30414 / `CjF` :30397-:30399: `+1` `PLAYER_STATE_RESOURCE_FOOD_USED` (trait point).
+        "Q015" => {
+            state.traits += 1;
+        }
+        // `Cdo` :8658: `set zW[ndo]=false` (wisps already paid via `QUEST_SPECS`).
+        "Q016" => {
+            state.recycle_done = true;
+        }
+        _ => {}
+    }
 }
 
 /// Hero predicate. The installed WC3 base data settles this: `upro` is non-empty on exactly 123
@@ -84,12 +231,7 @@ pub(crate) fn quest(state: &mut EpisodeState, code: &str) {
             continue;
         }
         state.quests.insert(code.clone(), "done".to_owned());
-        if let Some((_, _, _, wisps, lumber, _)) = QUEST_SPECS.iter().find(|row| row.0 == code) {
-            if *lumber != 0 {
-                state.lumber += *lumber as i32;
-            }
-            state.select_wisps += *wisps as i32;
-        }
+        apply_quest_reward(state, &code);
         state.quests_done += 1;
         state.quest_log.push(code);
     }

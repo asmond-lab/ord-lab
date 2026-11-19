@@ -807,7 +807,7 @@ fn status_all_six_pass_exits_zero() {
     for row in &report.rows {
         assert_eq!(row.verdict, StatusVerdict::Pass, "{}", row.label);
     }
-    assert_eq!(report.rows[5].threshold, 0.95, "Nightmare uses the 95% bar");
+    assert_eq!(report.rows[5].threshold, 0.99, "Nightmare uses the 99% bar");
     assert!(report.rows[5].is_isekai());
 }
 
@@ -886,16 +886,50 @@ fn nightmare_log_at_92_percent_records_its_own_failure() {
     )
     .expect("eval");
     assert_eq!(summary.difficulty_id, 6);
-    assert_eq!(summary.threshold, 0.95);
+    assert_eq!(summary.threshold, 0.99);
     assert_eq!(summary.clears, 23);
-    assert!(!summary.passes_threshold, "0.92 < 0.95");
+    assert!(!summary.passes_threshold, "0.92 < 0.99");
     if map {
         assert!(verify_log(&sink).is_ok());
     }
     let decoded: serde_json::Value =
         serde_json::from_str(sink.last().expect("summary line")).expect("json");
-    assert_eq!(decoded["threshold"], serde_json::json!(0.95));
+    assert_eq!(decoded["threshold"], serde_json::json!(0.99));
     assert_eq!(decoded["passes_threshold"], serde_json::json!(false));
+}
+
+#[test]
+fn nightmare_100_seed_holdout_enforces_99_percent_bar() {
+    let policy = LinearSoftmaxPolicy::new();
+    let mut uniform_98 = wins_then_losses(98);
+    let mut sink_98 = Vec::new();
+    let summary_98 = run_eval_jsonl(
+        &policy,
+        &spec(Difficulty::Nightmare, 3000, 100, 4),
+        &mut uniform_98,
+        |_seed| BanditSim::new(),
+        &mut sink_98,
+    )
+    .expect("eval 98/100");
+    assert_eq!(summary_98.threshold, 0.99);
+    assert_eq!(summary_98.clears, 98);
+    assert!(!summary_98.passes_threshold, "98/100 (0.98) < 0.99");
+    assert!(or_ordr_learn::eval::summary_is_on_the_holdout(&summary_98));
+
+    let mut uniform_99 = wins_then_losses(99);
+    let mut sink_99 = Vec::new();
+    let summary_99 = run_eval_jsonl(
+        &policy,
+        &spec(Difficulty::Nightmare, 3000, 100, 4),
+        &mut uniform_99,
+        |_seed| BanditSim::new(),
+        &mut sink_99,
+    )
+    .expect("eval 99/100");
+    assert_eq!(summary_99.threshold, 0.99);
+    assert_eq!(summary_99.clears, 99);
+    assert!(summary_99.passes_threshold, "99/100 (0.99) >= 0.99");
+    assert!(or_ordr_learn::eval::summary_is_on_the_holdout(&summary_99));
 }
 
 /// The selection mode must change what is measured, and the summary must say which it was.

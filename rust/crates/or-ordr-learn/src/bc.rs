@@ -319,6 +319,173 @@ impl RoundBucket {
             .iter()
             .any(|(order, _count)| map.lookup(order).is_some())
     }
+
+    /// Soft target distribution over `legal` derived from this bucket's order counts.
+    ///
+    /// Matches [`OrderTier::Primary`] orders first and falls back to [`OrderTier::Movement`] only
+    /// when zero primary orders match any legal action. Each matching order contributes weight
+    /// `(count as f64).powf(power)` split evenly across every legal action that matches its mapped
+    /// pattern (so a wildcard over 20 units does not outweigh a single-slot shop buy). Returns
+    /// `(legal_index, probability)` pairs sorted by index with non-zero probabilities summing to
+    /// `1.0`, or `None` when nothing matches.
+    pub fn soft_distribution(
+        &self,
+        map: &OrderMap,
+        legal: &[ActionId],
+        power: f64,
+    ) -> Option<Vec<(usize, f32)>> {
+        if legal.is_empty() || !power.is_finite() {
+            return None;
+        }
+        let collect = |tier: OrderTier| -> Option<Vec<(usize, f32)>> {
+            let mut weights = vec![0.0f64; legal.len()];
+            let mut matched_any = false;
+            for (order, count) in &self.ranked {
+                if *count == 0 {
+                    continue;
+                }
+                if map.tier(order).unwrap_or(OrderTier::Primary) != tier {
+                    continue;
+                }
+                let Some(mapped) = map.lookup(order) else {
+                    continue;
+                };
+                let matching: Vec<usize> = legal
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, action)| {
+                        token_matches(&mapped, action.as_str()).then_some(index)
+                    })
+                    .collect();
+                if matching.is_empty() {
+                    continue;
+                }
+                let weight = (*count as f64).powf(power);
+                if !weight.is_finite() || weight <= 0.0 {
+                    continue;
+                }
+                let share = weight / (matching.len() as f64);
+                for index in matching {
+                    weights[index] += share;
+                }
+                matched_any = true;
+            }
+            if !matched_any {
+                return None;
+            }
+            let total: f64 = weights.iter().sum();
+            if !total.is_finite() || total <= 0.0 {
+                return None;
+            }
+            let dist: Vec<(usize, f32)> = weights
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, weight)| {
+                    if weight > 0.0 {
+                        let prob = (weight / total) as f32;
+                        (prob > 0.0).then_some((index, prob))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            (!dist.is_empty()).then_some(dist)
+        };
+        collect(OrderTier::Primary).or_else(|| collect(OrderTier::Movement))
+    }
+
+    /// Soft target distribution over `legal` for Replay-DAgger behaviour cloning that matches
+    /// **only** [`OrderTier::Primary`] orders (never [`OrderTier::Movement`] `stop:*` / `move:*`)
+    /// and reserves probability mass for `"advance"`.
+    ///
+    /// * When one or more [`OrderTier::Primary`] orders in this bucket match `legal`, their
+    ///   normalized weights `q_primary` (using `(count as f64).powf(power)` split evenly across
+    ///   matching legal indices) are scaled by `1.0 - advance_reserve` and `"advance"` (if present
+    ///   in `legal` and `advance_reserve > 0.0`) receives `advance_reserve`.
+    /// * When zero [`OrderTier::Primary`] orders match `legal` (the player has finished all
+    ///   affordable/available primary actions for the round), returns
+    ///   `Some(vec![(advance_idx, 1.0)])` if `"advance"` is in `legal`, or `None` otherwise.
+    pub fn soft_primary_or_advance(
+        &self,
+        map: &OrderMap,
+        legal: &[ActionId],
+        power: f64,
+        advance_reserve: f32,
+    ) -> Option<Vec<(usize, f32)>> {
+        if legal.is_empty() || !power.is_finite() || !advance_reserve.is_finite() {
+            return None;
+        }
+        let reserve = advance_reserve.clamp(0.0, 1.0);
+        let advance_idx = legal.iter().position(|action| action.as_str() == "advance");
+
+        let mut weights = vec![0.0f64; legal.len()];
+        let mut matched_any = false;
+        for (order, count) in &self.ranked {
+            if *count == 0 {
+                continue;
+            }
+            if map.tier(order).unwrap_or(OrderTier::Primary) != OrderTier::Primary {
+                continue;
+            }
+            let Some(mapped) = map.lookup(order) else {
+                continue;
+            };
+            let matching: Vec<usize> = legal
+                .iter()
+                .enumerate()
+                .filter_map(|(index, action)| {
+                    token_matches(&mapped, action.as_str()).then_some(index)
+                })
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            let weight = (*count as f64).powf(power);
+            if !weight.is_finite() || weight <= 0.0 {
+                continue;
+            }
+            let share = weight / (matching.len() as f64);
+            for index in matching {
+                weights[index] += share;
+            }
+            matched_any = true;
+        }
+
+        if !matched_any {
+            return advance_idx.map(|idx| vec![(idx, 1.0)]);
+        }
+        let total: f64 = weights.iter().sum();
+        if !total.is_finite() || total <= 0.0 {
+            return advance_idx.map(|idx| vec![(idx, 1.0)]);
+        }
+
+        let primary_scale = if advance_idx.is_some() && reserve > 0.0 {
+            1.0 - f64::from(reserve)
+        } else {
+            1.0
+        };
+        let mut probs: Vec<f32> = weights
+            .into_iter()
+            .map(|weight| {
+                if weight > 0.0 {
+                    ((weight / total) * primary_scale) as f32
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        if let Some(idx) = advance_idx {
+            if reserve > 0.0 {
+                probs[idx] += reserve;
+            }
+        }
+        let dist: Vec<(usize, f32)> = probs
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, prob)| (prob > 0.0).then_some((index, prob)))
+            .collect();
+        (!dist.is_empty()).then_some(dist)
+    }
 }
 
 /// Where a decision's bucket came from.
@@ -551,6 +718,81 @@ impl TimelineBuckets {
         }
         unmapped
     }
+
+    /// Soft target distribution over `legal` for `round`, falling back within `window` and then to
+    /// the corpus-wide bucket ([`Self::target_bucket`]).
+    ///
+    /// Unlike hard top-1 [`label_index`], this preserves probability mass across all legal actions
+    /// that match the round's recorded orders (tempered by `power`), splitting wildcard order
+    /// weights evenly across matching legal indices and keeping [`OrderTier::Primary`] strictly
+    /// ahead of [`OrderTier::Movement`].
+    pub fn soft_distribution(
+        &self,
+        round: u32,
+        map: &OrderMap,
+        legal: &[ActionId],
+        window: u32,
+        power: f64,
+    ) -> Option<Vec<(usize, f32)>> {
+        self.target_bucket(round, window)?
+            .soft_distribution(map, legal, power)
+    }
+
+    /// Soft target distribution over `legal` for `round` that matches **only**
+    /// [`OrderTier::Primary`] orders (never [`OrderTier::Movement`] `stop:*` / `move:*`), reserves
+    /// `advance_reserve` probability mass for `"advance"` during primary decisions, and returns
+    /// `Some(vec![(advance_idx, 1.0)])` when zero primary orders match `legal`.
+    pub fn soft_primary_or_advance(
+        &self,
+        round: u32,
+        map: &OrderMap,
+        legal: &[ActionId],
+        window: u32,
+        power: f64,
+        advance_reserve: f32,
+    ) -> Option<Vec<(usize, f32)>> {
+        self.target_bucket(round, window)?
+            .soft_primary_or_advance(map, legal, power, advance_reserve)
+    }
+
+    /// Summary of how many distinct orders and total events in this corpus map under `map`, broken
+    /// out by total mapped/unmapped plus fusion and trait coverage.
+    pub fn matched_order_stats(&self, map: &OrderMap) -> MatchedOrderStats {
+        let mut stats = MatchedOrderStats::default();
+        for (order, count) in &self.global.ranked {
+            match map.lookup(order) {
+                Some(mapped) => {
+                    stats.mapped_distinct += 1;
+                    stats.mapped_events += *count;
+                    if mapped.starts_with("fuse:") {
+                        stats.fusion_distinct += 1;
+                        stats.fusion_events += *count;
+                    } else if mapped.starts_with("trait:") {
+                        stats.trait_distinct += 1;
+                        stats.trait_events += *count;
+                    }
+                }
+                None => {
+                    stats.unmapped_distinct += 1;
+                    stats.unmapped_events += *count;
+                }
+            }
+        }
+        stats
+    }
+}
+
+/// Coverage breakdown of a [`TimelineBuckets`] corpus under a given [`OrderMap`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct MatchedOrderStats {
+    pub mapped_distinct: usize,
+    pub mapped_events: usize,
+    pub unmapped_distinct: usize,
+    pub unmapped_events: usize,
+    pub fusion_distinct: usize,
+    pub fusion_events: usize,
+    pub trait_distinct: usize,
+    pub trait_events: usize,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -671,6 +913,83 @@ pub const ABILITY_ORDERS: [(&str, &str); 7] = [
     ("AG01", "dig"),
     ("A0KQ", "open_chest"),
     ("A082", "kc_cast:A082"),
+];
+
+/// Additional verified modeled ability buttons beyond [`ABILITY_ORDERS`], read directly from
+/// `or-ordr-core/src/env/mask.rs`, `step.rs`, `events.rs`, `quests.rs`, `subsystems.rs`, `berry.rs`
+/// and `nav.rs`.
+///
+/// Kept separate from [`ABILITY_ORDERS`] so [`OrderMap::simulator_with_abilities`] and all existing
+/// corpus/contract baselines stay byte-identical; opt in via
+/// [`OrderMap::extend_with_fusions_and_traits`] or [`OrderMap::simulator_full`].
+pub const EXTENDED_ABILITY_ORDERS: &[(&str, &str)] = &[
+    // 도움소 (KC) casts (`mask.rs:460-517`, `events.rs:367-480`). `A082` lives in `ABILITY_ORDERS`.
+    ("A081", "kc_cast:A081:*:*"),
+    ("A07W", "kc_cast:A07W:*:*"),
+    ("A07T", "kc_cast:A07T:*:*"),
+    ("A07U", "kc_cast:A07U:*:*"),
+    ("A0BZ", "kc_cast:A0BZ:*:*"),
+    ("A0UY", "kc_cast:A0UY"),
+    // Warehouse store / take (`mask.rs:410-420`, `subsystems.rs:30-61`).
+    ("A07Y", "warehouse:store:"),
+    ("A0TJ", "warehouse:take:"),
+    // Rerolls & wildcard (`mask.rs:605-633`, `step.rs:347-375, 460-473`).
+    ("A0YE", "reroll:"),
+    ("A0YZ", "isekai_reroll:"),
+    ("A09C", "wildcard:"),
+    // Alchemy decomposition (`mask.rs:568-580`, `subsystems.rs:66-90`).
+    ("A0J2", "alchemy:"),
+    // Remaining sell abilities (`mask.rs:133, 366-370, 748-760`, `step.rs:293-301`).
+    ("A0B9", "sell:rare:"),
+    ("A080", "sell:loot:"),
+    ("A0BB", "sell_ship"),
+    // 꾸러미상자 spellbook `A149` and its ten casts `A14A..A14J` (`mask.rs:542-551`, `berry.rs:428`).
+    ("A149", "open_bundle:"),
+    ("A14A", "open_bundle:A14A"),
+    ("A14B", "open_bundle:A14B"),
+    ("A14C", "open_bundle:A14C"),
+    ("A14D", "open_bundle:A14D"),
+    ("A14E", "open_bundle:A14E"),
+    ("A14F", "open_bundle:A14F"),
+    ("A14G", "open_bundle:A14G"),
+    ("A14H", "open_bundle:A14H"),
+    ("A14I", "open_bundle:A14I"),
+    ("A14J", "open_bundle:A14J"),
+    // Ascend (`EZt` :10338), Fortune (`Vso` :31721), TraitEngineering (`Pqt` :24731).
+    ("A0VO", "ascend"),
+    ("A0P5", "fortune"),
+    ("A0VD", "trait_engineering"),
+    // Normal dig stack buttons 2..10 (`jyo` :56151, `:83302-:83310`; `AG01` is in `ABILITY_ORDERS`,
+    // `AG00` is the zero-stack failure sentinel).
+    ("AG02", "dig"),
+    ("AG03", "dig"),
+    ("AG04", "dig"),
+    ("AG05", "dig"),
+    ("AG06", "dig"),
+    ("AG07", "dig"),
+    ("AG08", "dig"),
+    ("AG09", "dig"),
+    ("AG10", "dig"),
+    // Unique dig stack buttons 1..10 (`Uyo` :30898, `nav.rs::UNIQUE_DIG_USES`; `AG20` is the
+    // zero-stack failure sentinel).
+    ("AG21", "unique_dig"),
+    ("AG22", "unique_dig"),
+    ("AG23", "unique_dig"),
+    ("AG24", "unique_dig"),
+    ("AG25", "unique_dig"),
+    ("AG26", "unique_dig"),
+    ("AG27", "unique_dig"),
+    ("AG28", "unique_dig"),
+    ("AG29", "unique_dig"),
+    ("AG30", "unique_dig"),
+    // 콤푸 exchanges (`mask.rs:402-408`, `quests.rs::EXCHANGE`).
+    ("A0CI", "exchange:A0CI"),
+    ("A0EZ", "exchange:A0EZ"),
+    ("A0DB", "exchange:A0DB"),
+    ("A0IY", "exchange:A0IY"),
+    ("A0JR", "exchange:A0JR"),
+    ("A0BV", "exchange:A0BV"),
+    ("A0MA", "exchange:A0MA"),
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -824,8 +1143,10 @@ pub enum OrderTier {
 /// * an exact token matches itself (`buy_h06f`, `search`, `move:*:entry` is **not** one of these);
 /// * a value that ends with `:` is a **family**: it names every token that starts with it
 ///   (`recycle:` covers `recycle:12`, `sell:special:` covers `sell:special:7`);
-/// * a value with a `*` segment matches any one argument in that position (`move:*:entry` covers
-///   `move:12:entry`).
+/// * a value with a `*` segment matches any non-empty argument in that position (`move:*:entry`
+///   covers `move:12:entry`; `kc_cast:A081:*:*` covers `kc_cast:A081:-4960.0:5632.0`); a segment
+///   ending in `*` matches any non-empty suffix after its prefix (`trait:A0BS@*` covers
+///   `trait:A0BS@7`).
 ///
 /// The family and the wildcard are two spellings of the same problem — a replay cannot supply an
 /// argument the token needs. A sale needs the uid of the unit it consumes, which the press does not
@@ -846,7 +1167,15 @@ pub fn token_matches(mapped: &str, action: &str) -> bool {
             loop {
                 match (want.next(), got.next()) {
                     (Some(want), Some(got)) => {
-                        if want != "*" && want != got {
+                        if want == "*" {
+                            if got.is_empty() {
+                                return false;
+                            }
+                        } else if let Some(prefix) = want.strip_suffix('*') {
+                            if !got.starts_with(prefix) || got.len() <= prefix.len() {
+                                return false;
+                            }
+                        } else if want != got {
                             return false;
                         }
                     }
@@ -905,6 +1234,43 @@ impl OrderMap {
         for (label, action) in UNIT_ORDERS {
             map.insert_movement(label, action);
         }
+        map
+    }
+
+    /// Extend this table with [`EXTENDED_ABILITY_ORDERS`], fusion recipe abilities (`ab ->
+    /// fuse:<ab>`), and trait cast abilities (`ab -> trait:<ab>@*`, matching
+    /// `or-ordr-core/src/env/mask.rs`'s `trait:<spell>@<uid>` tokens).
+    ///
+    /// Existing entries (including dedicated rows from [`EXTENDED_ABILITY_ORDERS`] such as
+    /// `A0VO -> ascend`) are preserved if a fusion or trait list also mentions the same id.
+    pub fn extend_with_fusions_and_traits(
+        &mut self,
+        fusion_abilities: impl IntoIterator<Item = String>,
+        trait_abilities: impl IntoIterator<Item = String>,
+    ) {
+        for (ability, action) in EXTENDED_ABILITY_ORDERS {
+            self.insert(*ability, *action);
+        }
+        for ability in fusion_abilities {
+            self.entries
+                .entry(ability.clone())
+                .or_insert_with(|| (format!("fuse:{ability}"), OrderTier::Primary));
+        }
+        for ability in trait_abilities {
+            self.entries
+                .entry(ability.clone())
+                .or_insert_with(|| (format!("trait:{ability}@*"), OrderTier::Primary));
+        }
+    }
+
+    /// Full replay-supervision table: [`Self::simulator_with_all_orders`] extended with
+    /// [`EXTENDED_ABILITY_ORDERS`], every fusion recipe ability, and every trait cast ability.
+    pub fn simulator_full(
+        fusion_abilities: impl IntoIterator<Item = String>,
+        trait_abilities: impl IntoIterator<Item = String>,
+    ) -> Self {
+        let mut map = Self::simulator_with_all_orders();
+        map.extend_with_fusions_and_traits(fusion_abilities, trait_abilities);
         map
     }
 
@@ -3066,5 +3432,551 @@ mod tests {
         };
         assert_eq!(drops.round_summary(), "r5=2/2 r6=1/9");
         assert_eq!(LabelDropReport::default().round_summary(), "");
+    }
+
+    // ---- extended ability orders, fusions, traits, and soft-label distributions ---------------
+
+    #[test]
+    fn extended_ability_orders_are_disjoint_and_supported_by_the_simulator() {
+        let existing = OrderMap::simulator_with_all_orders();
+        for (ability, action) in EXTENDED_ABILITY_ORDERS {
+            assert_eq!(
+                existing.lookup(ability),
+                None,
+                "{ability} in EXTENDED_ABILITY_ORDERS must not duplicate an existing table row"
+            );
+            let probe = if *action == "open_bundle:" {
+                "open_bundle:A14A".to_owned()
+            } else if action.ends_with(':') {
+                format!("{action}1")
+            } else if action.contains('*') {
+                action.replace('*', "0.0")
+            } else {
+                (*action).to_owned()
+            };
+            assert!(
+                crate::action_supported(&probe),
+                "{ability} -> {action} (probe {probe}) is not supported by the learner"
+            );
+            assert!(
+                token_matches(action, &probe),
+                "{ability} -> {action} must match its own probe token {probe}"
+            );
+        }
+    }
+
+    #[test]
+    fn simulator_full_maps_fusions_traits_and_extended_abilities_to_exact_mask_tokens() {
+        let map = OrderMap::simulator_full(
+            vec!["A00D".to_owned(), "A005".to_owned()],
+            vec!["A0BS".to_owned(), "A0RN".to_owned(), "A0VO".to_owned()],
+        );
+        // Existing tables remain untouched.
+        assert_eq!(OrderMap::simulator().len(), SIMULATOR_ORDERS.len());
+        assert_eq!(
+            OrderMap::simulator_with_abilities().len(),
+            SIMULATOR_ORDERS.len() + ABILITY_ORDERS.len()
+        );
+        assert_eq!(
+            OrderMap::simulator_with_unit_orders().len(),
+            SIMULATOR_ORDERS.len() + UNIT_ORDERS.len()
+        );
+        assert_eq!(
+            OrderMap::simulator_with_all_orders().len(),
+            SIMULATOR_ORDERS.len() + ABILITY_ORDERS.len() + UNIT_ORDERS.len()
+        );
+
+        // Fusion ability matches `fuse:<ability>` exactly.
+        assert_eq!(map.lookup("A00D").as_deref(), Some("fuse:A00D"));
+        assert!(map.order_matches("A00D", "fuse:A00D"));
+        assert!(!map.order_matches("A00D", "fuse:A005"));
+        assert!(map.action_is_reachable("fuse:A00D"));
+
+        // Trait ability matches `trait:<spell>@<uid>` (exact `mask.rs` format).
+        assert_eq!(map.lookup("A0BS").as_deref(), Some("trait:A0BS@*"));
+        assert!(map.order_matches("A0BS", "trait:A0BS@7"));
+        assert!(map.order_matches("A0BS", "trait:A0BS@42"));
+        assert!(!map.order_matches("A0BS", "trait:A0BS@"));
+        assert!(!map.order_matches("A0BS", "trait:A0BS"));
+        assert!(!map.order_matches("A0BS", "trait:A0RN@7"));
+        assert!(map.action_is_reachable("trait:A0BS@7"));
+
+        // Dedicated extended ability `A0VO -> ascend` is preserved even when `A0VO` also appears in
+        // `trait_abilities`.
+        assert_eq!(map.lookup("A0VO").as_deref(), Some("ascend"));
+        assert!(map.order_matches("A0VO", "ascend"));
+
+        // Extended abilities match their exact `mask.rs` tokens.
+        assert!(map.order_matches("A081", "kc_cast:A081:-4960.0:5632.0"));
+        assert!(map.order_matches("A07W", "kc_cast:A07W:-4960.0:5632.0"));
+        assert!(map.order_matches("A07T", "kc_cast:A07T:-4960.0:5632.0"));
+        assert!(map.order_matches("A0UY", "kc_cast:A0UY"));
+        assert!(!map.order_matches("A081", "kc_cast:A081"));
+        assert!(map.order_matches("A07Y", "warehouse:store:11"));
+        assert!(map.order_matches("A0TJ", "warehouse:take:11"));
+        assert!(map.order_matches("A0YE", "reroll:3"));
+        assert!(map.order_matches("A0YZ", "isekai_reroll:3"));
+        assert!(map.order_matches("A0J2", "alchemy:5"));
+        assert!(map.order_matches("A149", "open_bundle:A14A"));
+        assert!(map.order_matches("A14A", "open_bundle:A14A"));
+        assert!(map.order_matches("AG21", "unique_dig"));
+        assert!(map.order_matches("A0DB", "exchange:A0DB"));
+    }
+
+    #[test]
+    fn soft_distribution_shares_normalized_mass_across_matching_legal_actions() {
+        // Round 1 has 9 clicks on `h06F` and 1 click on `H0AZ`, plus an unmapped `A0IW`.
+        let mut orders = Vec::new();
+        for i in 0..9 {
+            orders.push((i * 100, 0, "h06F"));
+        }
+        orders.push((1_000, 0, "H0AZ"));
+        orders.push((1_100, 0, "A0IW"));
+        let timelines = corpus(&orders);
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let map = OrderMap::simulator();
+        let legal = vec![
+            ActionId::from("advance"),
+            ActionId::from("buy_h06f"),
+            ActionId::from("buy_h0az"),
+            ActionId::from("noop"),
+        ];
+
+        // power = 1.0 -> 9/10 and 1/10.
+        let dist = buckets
+            .soft_distribution(1, &map, &legal, 3, 1.0)
+            .expect("soft distribution");
+        assert_eq!(dist.len(), 2);
+        assert_eq!(dist[0].0, 1);
+        assert_eq!(dist[1].0, 2);
+        assert!((dist[0].1 - 0.9).abs() < 1e-6, "got {:?}", dist);
+        assert!((dist[1].1 - 0.1).abs() < 1e-6, "got {:?}", dist);
+        let sum: f32 = dist.iter().map(|(_, p)| *p).sum();
+        assert!((sum - 1.0).abs() < 1e-6, "sum={sum}");
+
+        // power = 0.5 -> sqrt(9) = 3 vs sqrt(1) = 1 -> 0.75 and 0.25.
+        let tempered = buckets
+            .soft_distribution(1, &map, &legal, 3, 0.5)
+            .expect("tempered distribution");
+        assert!((tempered[0].1 - 0.75).abs() < 1e-6, "got {:?}", tempered);
+        assert!((tempered[1].1 - 0.25).abs() < 1e-6, "got {:?}", tempered);
+
+        // power = 0.0 -> uniform 0.5 / 0.5 over distinct matching orders.
+        let uniform = buckets
+            .soft_distribution(1, &map, &legal, 3, 0.0)
+            .expect("uniform distribution");
+        assert!((uniform[0].1 - 0.5).abs() < 1e-6, "got {:?}", uniform);
+        assert!((uniform[1].1 - 0.5).abs() < 1e-6, "got {:?}", uniform);
+
+        // Nothing legal -> None.
+        let only_advance = vec![ActionId::from("advance"), ActionId::from("noop")];
+        assert_eq!(
+            buckets.soft_distribution(1, &map, &only_advance, 3, 1.0),
+            None
+        );
+    }
+
+    #[test]
+    fn soft_distribution_splits_wildcard_weight_evenly_across_matching_uids() {
+        // Equal counts (10 each) for `h06F` (1 legal token) and `A07Y` (`warehouse:store:` matching
+        // 5 legal units): `buy_h06f` must get 0.5 and each of the 5 store tokens must get 0.1.
+        let mut orders = Vec::new();
+        for i in 0..10 {
+            orders.push((i * 100, 0, "h06F"));
+        }
+        let abilities: Vec<ReplayOrder> = (0..10)
+            .map(|i| ReplayOrder {
+                time_ms: i * 100 + 50,
+                player_id: 0,
+                order: "A07Y".to_owned(),
+            })
+            .collect();
+        let timelines = vec![corpus(&orders)[0].clone().with_abilities(abilities)];
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let map = OrderMap::simulator_full(Vec::new(), Vec::new());
+
+        let legal = vec![
+            ActionId::from("advance"),
+            ActionId::from("warehouse:store:1"),
+            ActionId::from("warehouse:store:2"),
+            ActionId::from("warehouse:store:3"),
+            ActionId::from("warehouse:store:4"),
+            ActionId::from("warehouse:store:5"),
+            ActionId::from("buy_h06f"),
+        ];
+        let dist = buckets
+            .soft_distribution(1, &map, &legal, 3, 1.0)
+            .expect("wildcard split distribution");
+        assert_eq!(dist.len(), 6);
+        // Sorted by legal index: indices 1..=5 each get 0.1, index 6 gets 0.5.
+        for &(idx, prob) in &dist[..5] {
+            assert!((1..=5).contains(&idx));
+            assert!((prob - 0.1).abs() < 1e-6, "idx {idx} prob {prob}");
+        }
+        assert_eq!(dist[5].0, 6);
+        assert!((dist[5].1 - 0.5).abs() < 1e-6, "shop prob {}", dist[5].1);
+        let sum: f32 = dist.iter().map(|(_, p)| *p).sum();
+        assert!((sum - 1.0).abs() < 1e-6, "sum={sum}");
+    }
+
+    #[test]
+    fn soft_distribution_gives_primary_tier_strict_precedence_over_movement() {
+        // 20 movement clicks (`smart:entry`) vs 1 purchase (`h06F`) in round 1.
+        let timelines = vec![ReplayTimeline::from_orders(
+            "fixture",
+            vec![ReplayOrder {
+                time_ms: 1_000,
+                player_id: 0,
+                order: "h06F".to_owned(),
+            }],
+        )
+        .with_army_orders(
+            (0..20)
+                .map(|i| ReplayOrder {
+                    time_ms: i * 100,
+                    player_id: 0,
+                    order: "smart:entry".to_owned(),
+                })
+                .collect(),
+        )];
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let map = OrderMap::simulator_with_all_orders();
+
+        // When both primary and movement are legal, ONLY primary gets mass.
+        let both = vec![
+            ActionId::from("move:1:entry"),
+            ActionId::from("move:2:entry"),
+            ActionId::from("buy_h06f"),
+        ];
+        let dist_both = buckets
+            .soft_distribution(1, &map, &both, 3, 1.0)
+            .expect("primary wins");
+        assert_eq!(dist_both, vec![(2, 1.0f32)]);
+
+        // When zero primary orders are legal, movement splits evenly across matching units.
+        let move_only = vec![
+            ActionId::from("advance"),
+            ActionId::from("move:1:entry"),
+            ActionId::from("move:2:entry"),
+        ];
+        let dist_move = buckets
+            .soft_distribution(1, &map, &move_only, 3, 1.0)
+            .expect("movement fallback");
+        assert_eq!(dist_move.len(), 2);
+        assert_eq!(dist_move[0].0, 1);
+        assert_eq!(dist_move[1].0, 2);
+        assert!((dist_move[0].1 - 0.5).abs() < 1e-6);
+        assert!((dist_move[1].1 - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn soft_distribution_and_stats_cover_fusions_and_traits() {
+        let timelines = vec![ReplayTimeline::from_orders("fixture", Vec::new()).with_abilities(
+            vec![
+                ReplayOrder {
+                    time_ms: 1_000,
+                    player_id: 0,
+                    order: "A00D".to_owned(),
+                },
+                ReplayOrder {
+                    time_ms: 2_000,
+                    player_id: 0,
+                    order: "A00D".to_owned(),
+                },
+                ReplayOrder {
+                    time_ms: 3_000,
+                    player_id: 0,
+                    order: "A0BS".to_owned(),
+                },
+                ReplayOrder {
+                    time_ms: 4_000,
+                    player_id: 0,
+                    order: "ZZZZ".to_owned(),
+                },
+            ],
+        )];
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let map = OrderMap::simulator_full(vec!["A00D".to_owned()], vec!["A0BS".to_owned()]);
+
+        let stats = buckets.matched_order_stats(&map);
+        assert_eq!(
+            stats,
+            MatchedOrderStats {
+                mapped_distinct: 2,
+                mapped_events: 3,
+                unmapped_distinct: 1,
+                unmapped_events: 1,
+                fusion_distinct: 1,
+                fusion_events: 2,
+                trait_distinct: 1,
+                trait_events: 1,
+            }
+        );
+
+        let legal = vec![
+            ActionId::from("advance"),
+            ActionId::from("fuse:A00D"),
+            ActionId::from("trait:A0BS@3"),
+            ActionId::from("trait:A0BS@9"),
+        ];
+        // A00D has count 2 (weight 2), A0BS has count 1 (weight 1 split across 2 uids = 0.5 each).
+        // Total = 3 -> fuse:A00D = 2/3, trait:A0BS@3 = 1/6, trait:A0BS@9 = 1/6.
+        let dist = buckets
+            .soft_distribution(1, &map, &legal, 3, 1.0)
+            .expect("fusion + trait distribution");
+        assert_eq!(dist.len(), 3);
+        assert_eq!(dist[0].0, 1);
+        assert_eq!(dist[1].0, 2);
+        assert_eq!(dist[2].0, 3);
+        assert!((dist[0].1 - (2.0 / 3.0)).abs() < 1e-6, "got {:?}", dist);
+        assert!((dist[1].1 - (1.0 / 6.0)).abs() < 1e-6, "got {:?}", dist);
+        assert!((dist[2].1 - (1.0 / 6.0)).abs() < 1e-6, "got {:?}", dist);
+        let sum: f32 = dist.iter().map(|(_, p)| *p).sum();
+        assert!((sum - 1.0).abs() < 1e-6, "sum={sum}");
+
+        // Corpus fallback when querying a round far past recorded rounds.
+        let fallback = buckets
+            .soft_distribution(60, &map, &legal, 2, 1.0)
+            .expect("corpus fallback");
+        assert_eq!(fallback, dist);
+    }
+
+    #[test]
+    fn simulator_full_maps_fusions_traits_and_extended_abilities_on_nightmare_corpus() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("replays/nightmare_isekai_clears");
+        if !dir.is_dir() {
+            return;
+        }
+        let Ok(map_data) = or_ordr_core::episode::MapData::global() else {
+            return;
+        };
+        let fusion_abilities: Vec<String> = map_data
+            .recipes
+            .iter()
+            .chain(map_data.gated_recipes.iter())
+            .map(|(ab, _)| ab.clone())
+            .collect();
+        let trait_abilities: Vec<String> = map_data
+            .traits
+            .spells()
+            .map(str::to_owned)
+            .chain(
+                or_ordr_core::item_flags::NV_TRAITS
+                    .iter()
+                    .map(|t| t.spell.to_owned()),
+            )
+            .chain(
+                or_ordr_core::traits::SUPPORTED_TRAITS
+                    .iter()
+                    .map(|t| t.spell.to_owned()),
+            )
+            .collect();
+
+        let base_map = OrderMap::simulator_with_all_orders();
+        let full_map = OrderMap::simulator_full(fusion_abilities, trait_abilities);
+
+        let files = replay_probe::timeline::replay_files(&dir).expect("corpus directory");
+        let mut timelines = Vec::new();
+        for file in files {
+            let Ok(raw) = replay_probe::timeline::parse_file(&file) else {
+                continue;
+            };
+            let orders: Vec<ReplayOrder> = raw
+                .events
+                .iter()
+                .filter(|event| event.is_rawcode())
+                .map(|event| ReplayOrder {
+                    time_ms: event.time_ms,
+                    player_id: event.player_id,
+                    order: event.order.clone(),
+                })
+                .collect();
+            let abilities: Vec<ReplayOrder> = raw
+                .ability_orders()
+                .into_iter()
+                .map(|(time_ms, player_id, order)| ReplayOrder {
+                    time_ms,
+                    player_id,
+                    order,
+                })
+                .collect();
+            timelines.push(
+                ReplayTimeline::from_orders(file.display().to_string(), orders)
+                    .with_abilities(abilities),
+            );
+        }
+        if timelines.is_empty() {
+            return;
+        }
+
+        // Measure across all slots (raw ability channel census) and clearer-slot buckets.
+        let clearer_buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let base_stats = clearer_buckets.matched_order_stats(&base_map);
+        let full_stats = clearer_buckets.matched_order_stats(&full_map);
+
+        let mut ext_distinct = 0usize;
+        let mut ext_events = 0usize;
+        for (order, count) in &clearer_buckets.global.ranked {
+            if EXTENDED_ABILITY_ORDERS
+                .iter()
+                .any(|(ab, _)| ab == &order.as_str())
+            {
+                ext_distinct += 1;
+                ext_events += *count;
+            }
+        }
+        println!(
+            "nightmare corpus (clearer slot, {} replays): base mapped={}/{} -> full mapped={}/{} \
+             (fusions: {} ids / {} events, traits: {} ids / {} events, extended: {} ids / {} events, \
+             unmapped: {} ids / {} events)",
+            clearer_buckets.replays,
+            base_stats.mapped_distinct,
+            base_stats.mapped_events,
+            full_stats.mapped_distinct,
+            full_stats.mapped_events,
+            full_stats.fusion_distinct,
+            full_stats.fusion_events,
+            full_stats.trait_distinct,
+            full_stats.trait_events,
+            ext_distinct,
+            ext_events,
+            full_stats.unmapped_distinct,
+            full_stats.unmapped_events,
+        );
+
+        // Also count across ALL players' ability presses (matching §12.4's all-slot press census).
+        let mut all_press_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for timeline in &timelines {
+            for ab in &timeline.abilities {
+                *all_press_counts.entry(ab.order.clone()).or_insert(0) += 1;
+            }
+        }
+        let (mut all_fusion_ids, mut all_fusion_ev) = (0usize, 0usize);
+        let (mut all_trait_ids, mut all_trait_ev) = (0usize, 0usize);
+        let (mut all_ext_ids, mut all_ext_ev) = (0usize, 0usize);
+        let (mut all_base_ab_ids, mut all_base_ab_ev) = (0usize, 0usize);
+        for (ab, count) in &all_press_counts {
+            if ABILITY_ORDERS.iter().any(|(id, _)| id == &ab.as_str()) {
+                all_base_ab_ids += 1;
+                all_base_ab_ev += *count;
+            } else if EXTENDED_ABILITY_ORDERS
+                .iter()
+                .any(|(id, _)| id == &ab.as_str())
+            {
+                all_ext_ids += 1;
+                all_ext_ev += *count;
+            } else if let Some(mapped) = full_map.lookup(ab) {
+                if mapped.starts_with("fuse:") {
+                    all_fusion_ids += 1;
+                    all_fusion_ev += *count;
+                } else if mapped.starts_with("trait:") {
+                    all_trait_ids += 1;
+                    all_trait_ev += *count;
+                }
+            }
+        }
+        println!(
+            "nightmare corpus (all slots, ability presses): base_ability={} ids/{} presses, \
+             extended={} ids/{} presses, fusions={} ids/{} presses, traits={} ids/{} presses",
+            all_base_ab_ids,
+            all_base_ab_ev,
+            all_ext_ids,
+            all_ext_ev,
+            all_fusion_ids,
+            all_fusion_ev,
+            all_trait_ids,
+            all_trait_ev,
+        );
+
+        assert!(
+            full_stats.mapped_distinct > base_stats.mapped_distinct,
+            "simulator_full must map strictly more distinct orders than simulator_with_all_orders"
+        );
+        assert!(
+            full_stats.mapped_events > base_stats.mapped_events,
+            "simulator_full must map strictly more events than simulator_with_all_orders"
+        );
+        assert!(full_stats.fusion_distinct > 0, "corpus must map fusion abilities");
+        assert!(ext_distinct > 0, "corpus must map extended abilities");
+    }
+
+    #[test]
+    fn soft_primary_or_advance_reserves_advance_mass_and_never_falls_back_to_movement() {
+        let timelines = vec![ReplayTimeline::from_orders(
+            "fixture",
+            vec![
+                ReplayOrder {
+                    time_ms: 1_000,
+                    player_id: 0,
+                    order: "h06F".to_owned(),
+                },
+                ReplayOrder {
+                    time_ms: 1_100,
+                    player_id: 0,
+                    order: "h06F".to_owned(),
+                },
+                ReplayOrder {
+                    time_ms: 1_200,
+                    player_id: 0,
+                    order: "h06F".to_owned(),
+                },
+                ReplayOrder {
+                    time_ms: 1_300,
+                    player_id: 0,
+                    order: "H0AZ".to_owned(),
+                },
+            ],
+        )
+        .with_army_orders(vec![
+            ReplayOrder {
+                time_ms: 1_500,
+                player_id: 0,
+                order: "holdposition".to_owned(),
+            },
+            ReplayOrder {
+                time_ms: 1_600,
+                player_id: 0,
+                order: "smart:entry".to_owned(),
+            },
+        ])];
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let map = OrderMap::simulator_with_all_orders();
+
+        // When primary actions are legal, movement is ignored, primary weights (0.75, 0.25) are
+        // scaled by (1.0 - 0.08) = 0.92, and "advance" receives 0.08.
+        let legal_with_primary = vec![
+            ActionId::from("advance"),
+            ActionId::from("buy_h06f"),
+            ActionId::from("buy_h0az"),
+            ActionId::from("stop:1"),
+            ActionId::from("move:1:entry"),
+        ];
+        let dist = buckets
+            .soft_primary_or_advance(1, &map, &legal_with_primary, 3, 1.0, 0.08)
+            .expect("primary with advance reserve");
+        assert_eq!(dist.len(), 3, "stop:1 and move:1:entry must get zero mass: {dist:?}");
+        assert_eq!(dist[0].0, 0);
+        assert!((dist[0].1 - 0.08).abs() < 1e-6, "got {dist:?}");
+        assert_eq!(dist[1].0, 1);
+        assert!((dist[1].1 - 0.75 * 0.92).abs() < 1e-6, "got {dist:?}");
+        assert_eq!(dist[2].0, 2);
+        assert!((dist[2].1 - 0.25 * 0.92).abs() < 1e-6, "got {dist:?}");
+        let sum: f32 = dist.iter().map(|(_, p)| *p).sum();
+        assert!((sum - 1.0).abs() < 1e-6, "sum={sum}");
+
+        // When zero primary actions are legal (spending is done for the round), it NEVER falls
+        // back to `OrderTier::Movement` (`stop:1` / `move:1:entry`); it labels pure `"advance"`.
+        let exhausted_primary = vec![
+            ActionId::from("noop"),
+            ActionId::from("stop:1"),
+            ActionId::from("move:1:entry"),
+            ActionId::from("advance"),
+        ];
+        let adv_only = buckets
+            .soft_primary_or_advance(1, &map, &exhausted_primary, 3, 1.0, 0.08)
+            .expect("advance when primary exhausted");
+        assert_eq!(adv_only, vec![(3, 1.0f32)]);
     }
 }

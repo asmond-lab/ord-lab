@@ -115,6 +115,7 @@
 //! mean. What the update optimises does not move: the same samples, the same epochs, the same KL
 //! valve, the same loss — only the rows it uploads to pad them.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use burn::module::AutodiffModule;
@@ -130,7 +131,7 @@ use or_ordr_learn::eval::Selection;
 use or_ordr_learn::reinforce::seed_stream;
 use or_ordr_learn::DifficultyLabel;
 use or_ordr_learn::{
-    compute_state_features, DecisionKey, Lcg, LoopWatch, Observation, Sim, Verdict,
+    compute_state_features, ActionId, DecisionKey, Lcg, LoopWatch, Observation, Sim, Verdict,
 };
 
 pub use crate::batch::Payload;
@@ -318,6 +319,23 @@ pub struct PpoConfig {
     /// only thing here that reacts to *how far* the update actually moved the policy, and it is the
     /// reason a batch with one win among three losses cannot spend four epochs pushing that win.
     pub target_kl: Option<f64>,
+    /// GAE decay `λ ∈ (0, 1]` with `γ = 1.0` and pure terminal return (no per-step reward shaping).
+    /// `1.0` recovers exact Monte Carlo `R - V(s_t)`.
+    pub gae_lambda: f64,
+    /// When `true` (default), episodes that hit `max_steps` are graded with
+    /// `defeat_reward(run.rounds)` instead of being silently dropped from training.
+    pub grade_truncated: bool,
+    /// Softmax temperature applied during `Selection::Sample` rollouts (`1.0` = unscaled).
+    /// `old_log_prob` is still recorded from the unscaled `T = 1.0` policy so PPO ratios start at
+    /// `1.0`.
+    pub sample_temp: f32,
+    /// Maximum number of elite completed episodes kept for Self-Imitation Learning (SIL). `0`
+    /// disables SIL.
+    pub sil_top_k: usize,
+    /// Maximum number of SIL cross-entropy minibatches run after each PPO update.
+    pub sil_steps: usize,
+    /// Multiplier on `learning_rate` for SIL steps (`lr_sil = learning_rate * sil_lr_scale`).
+    pub sil_lr_scale: f64,
 }
 
 impl Default for PpoConfig {
@@ -331,6 +349,12 @@ impl Default for PpoConfig {
             entropy_coef: 0.0,
             seed: 0x0d15_ea5e_5bad_5eed,
             target_kl: Some(DEFAULT_TARGET_KL),
+            gae_lambda: 0.95,
+            grade_truncated: true,
+            sample_temp: 1.0,
+            sil_top_k: 8,
+            sil_steps: 2,
+            sil_lr_scale: 0.5,
         }
     }
 }
@@ -375,6 +399,21 @@ impl PpoConfig {
                         .to_owned(),
                 ));
             }
+        }
+        if !(self.gae_lambda.is_finite() && self.gae_lambda > 0.0 && self.gae_lambda <= 1.0) {
+            return Err(MlpError::Config(
+                "--gae-lambda must be a finite number in (0, 1]".to_owned(),
+            ));
+        }
+        if !(self.sample_temp.is_finite() && self.sample_temp > 0.0) {
+            return Err(MlpError::Config(
+                "--sample-temp must be a positive finite number".to_owned(),
+            ));
+        }
+        if !(self.sil_lr_scale.is_finite() && self.sil_lr_scale >= 0.0) {
+            return Err(MlpError::Config(
+                "--sil-lr-scale must be a finite number >= 0".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -465,6 +504,13 @@ pub struct PpoUpdateReport {
     /// flip from one state key) instead of a repeated token.
     #[serde(default)]
     pub reversal_blocks: usize,
+    /// Number of elite episodes from [`EliteBuffer`] whose return exceeded this update's batch mean
+    /// and fed Self-Imitation Learning (SIL) steps.
+    #[serde(default)]
+    pub sil_episodes: usize,
+    /// Mean cross-entropy loss across this update's SIL steps (`0.0` when no SIL step ran).
+    #[serde(default)]
+    pub sil_loss: f64,
 }
 
 /// The whole run's report.
@@ -589,7 +635,7 @@ impl RepeatWatch {
     pub(crate) const MAX_SAME_ROUND: usize = 400;
 
     /// True once this round has spent its decision budget: the caller must play the round.
-    fn observe(&mut self, observation: &Observation) -> bool {
+    pub(crate) fn observe(&mut self, observation: &Observation) -> bool {
         let round = observation.round.max(0.0) as u32;
         if round != self.round {
             self.round = round;
@@ -600,8 +646,178 @@ impl RepeatWatch {
     }
 
     /// Rearm after the clock played the round, so the next round gets its own budget.
-    fn rearm(&mut self) {
+    pub(crate) fn rearm(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// Filter out loop-blocked actions before scoring during sampled / DAgger rollouts.
+///
+/// Never removes `"advance"`, and falls back to the full `legal` slice if filtering would leave
+/// zero actions. Because the filtered list is what the policy scores and stores in
+/// [`StepSample::features`], PPO's `new_log_prob`, `ratio`, and `kl` stay exact on-policy.
+pub(crate) fn filter_allowed_actions<'a>(
+    legal: &'a [ActionId],
+    loops: &LoopWatch<DecisionKey>,
+    key: &DecisionKey,
+) -> Cow<'a, [ActionId]> {
+    let any_blocked = legal
+        .iter()
+        .any(|action| action.as_str() != "advance" && loops.blocked(key, action.as_str()));
+    if !any_blocked {
+        return Cow::Borrowed(legal);
+    }
+    let filtered: Vec<ActionId> = legal
+        .iter()
+        .filter(|action| action.as_str() == "advance" || !loops.blocked(key, action.as_str()))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        Cow::Borrowed(legal)
+    } else {
+        Cow::Owned(filtered)
+    }
+}
+
+/// Compute Generalized Advantage Estimation (GAE) with `γ = 1.0` and pure terminal return `R`
+/// (zero per-step reward shaping) over an episode's chronological non-forced usable samples.
+///
+/// For non-forced usable indices `idx[0..n]`:
+/// - `t = n - 1`: `delta_t = R - V(s_t)`
+/// - `t < n - 1`: `delta_t = V(s_{t+1}) - V(s_t)`
+/// - backward recursion: `gae = delta_t + gae_lambda * gae`
+///
+/// When `gae_lambda == 1.0`, the telescoping sum equals Monte Carlo `R - V(s_t)` exactly.
+pub fn compute_gae(samples: &mut [StepSample], gae_lambda: f64) {
+    let indices: Vec<usize> = samples
+        .iter()
+        .enumerate()
+        .filter(|(_, sample)| !sample.forced && sample.usable)
+        .map(|(index, _)| index)
+        .collect();
+    if indices.is_empty() {
+        return;
+    }
+    let mut gae = 0.0f64;
+    let last = indices.len() - 1;
+    for pos in (0..=last).rev() {
+        let idx = indices[pos];
+        let v_t = f64::from(samples[idx].value);
+        let delta = if pos == last {
+            samples[idx].episode_return - v_t
+        } else {
+            let next_idx = indices[pos + 1];
+            f64::from(samples[next_idx].value) - v_t
+        };
+        gae = delta + gae_lambda * gae;
+        samples[idx].gae_advantage = Some(gae as f32);
+    }
+}
+
+/// One completed, non-truncated high-return episode retained for Self-Imitation Learning (SIL).
+#[derive(Debug, Clone)]
+pub(crate) struct EliteEpisode {
+    pub seed: u64,
+    pub clears_unit_zero: bool,
+    pub won: bool,
+    pub rounds: u32,
+    pub terminal_reward: f64,
+    pub samples: Vec<StepSample>,
+}
+
+impl EliteEpisode {
+    fn cmp_quality(&self, other: &Self) -> std::cmp::Ordering {
+        (self.clears_unit_zero, self.won, self.rounds)
+            .cmp(&(other.clears_unit_zero, other.won, other.rounds))
+            .then_with(|| self.terminal_reward.total_cmp(&other.terminal_reward))
+    }
+}
+
+/// Bounded elite replay buffer for Self-Imitation Learning (SIL).
+///
+/// Keeps up to `capacity` best completed non-truncated episodes seen so far, deduplicated by
+/// `seed` (retaining the highest-ranked run per seed) and ranked by
+/// `(clears_unit_zero, won, rounds, terminal_reward)`.
+#[derive(Debug, Clone)]
+pub(crate) struct EliteBuffer {
+    capacity: usize,
+    episodes: Vec<EliteEpisode>,
+}
+
+impl EliteBuffer {
+    /// Minimum terminal return required for a non-winning episode to qualify (~round 41+ survival).
+    pub(crate) const MIN_ELITE_RETURN: f64 = -0.5;
+
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            episodes: Vec::new(),
+        }
+    }
+
+    /// Consider admitting a completed non-truncated episode.
+    pub(crate) fn consider(&mut self, seed: u64, run: &EpisodeRun) -> bool {
+        if self.capacity == 0 || run.truncated {
+            return false;
+        }
+        if !(run.won || run.terminal_reward > Self::MIN_ELITE_RETURN) {
+            return false;
+        }
+        let samples: Vec<StepSample> = run
+            .samples
+            .iter()
+            .filter(|sample| !sample.forced && sample.usable)
+            .cloned()
+            .collect();
+        if samples.is_empty() {
+            return false;
+        }
+        let candidate = EliteEpisode {
+            seed,
+            clears_unit_zero: run.won && run.line_count == 0.0,
+            won: run.won,
+            rounds: run.rounds,
+            terminal_reward: run.terminal_reward,
+            samples,
+        };
+        if let Some(existing) = self.episodes.iter_mut().find(|ep| ep.seed == seed) {
+            if candidate.cmp_quality(existing).is_gt() {
+                *existing = candidate;
+                self.sort_and_truncate();
+                return true;
+            }
+            return false;
+        }
+        self.episodes.push(candidate);
+        self.sort_and_truncate();
+        self.episodes.iter().any(|ep| ep.seed == seed)
+    }
+
+    fn sort_and_truncate(&mut self) {
+        self.episodes.sort_by(|a, b| {
+            b.cmp_quality(a).then_with(|| a.seed.cmp(&b.seed))
+        });
+        if self.episodes.len() > self.capacity {
+            self.episodes.truncate(self.capacity);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.episodes.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn episodes(&self) -> &[EliteEpisode] {
+        &self.episodes
+    }
+
+    /// Elite episodes whose return is strictly better than `batch_mean_return`.
+    pub(crate) fn better_than(&self, batch_mean_return: f64) -> Vec<&EliteEpisode> {
+        self.episodes
+            .iter()
+            .filter(|ep| ep.terminal_reward > batch_mean_return + 1e-9)
+            .collect()
     }
 }
 
@@ -647,21 +863,41 @@ pub(crate) fn run_episode<S: Sim>(
     // identical and only drops the retained copies.
     collect_rows: bool,
 ) -> Result<EpisodeRun, MlpError> {
+    run_episode_with_temp(sim, policy, seed, max_steps, selection, collect_rows, 1.0)
+}
+
+/// Drive one episode with the CPU copy of the policy and an explicit sampling temperature.
+///
+/// Under `Selection::Sample`, [`LoopWatch`] filters out blocked free-action/창고 loops BEFORE
+/// scoring (never removing `"advance"`), and `StepSample::features` stores that exact filtered
+/// `allowed` action set, keeping PPO's `new_log_prob`, `ratio`, and `kl` exact on-policy with
+/// `forced = false` and `forced_advances = 0`. When `sample_temp != 1.0`, sampling draws from
+/// `softmax(logits / sample_temp)` while `log_prob` is still computed from the unscaled `T = 1.0`
+/// softmax so initial PPO ratios start at `1.0`.
+pub(crate) fn run_episode_with_temp<S: Sim>(
+    sim: &mut S,
+    policy: &CpuPolicy,
+    seed: u64,
+    max_steps: usize,
+    selection: Selection,
+    collect_rows: bool,
+    sample_temp: f32,
+) -> Result<EpisodeRun, MlpError> {
     sim.reset(seed);
     let mut draw = seed_stream(seed);
     let mut samples: Vec<StepSample> = Vec::new();
     // One set of forward buffers for the whole episode: scoring a decision refills them instead of
     // building a Burn tensor (and a `Vec` per legal action) for every step.
     let mut scratch = PolicyScratch::new();
+    let mut scaled_logits: Vec<f32> = Vec::new();
+    let mut sample_probs: Vec<f32> = Vec::new();
     let mut done = false;
     let mut won = false;
     let mut lost = false;
     let guarded = matches!(selection, Selection::Argmax);
+    let use_temp = matches!(selection, Selection::Sample) && (sample_temp - 1.0).abs() > f32::EPSILON;
     let mut watch = RepeatWatch::default();
     let mut forced_advances = 0usize;
-    // The free-action guard: a greedy policy that has taken one token twice from the same state key
-    // in this round is in a loop, not deciding (`or-ordr-learn/src/stall.rs`). Only the argmax lane
-    // carries it; a sampled rollout's exploration is what leaves a round.
     let mut loops: LoopWatch<DecisionKey> = LoopWatch::default();
     let mut guard_steps = 0usize;
     // How many of `guard_steps` removed a 창고 round trip rather than a repeated token, so a report
@@ -706,16 +942,24 @@ pub(crate) fn run_episode<S: Sim>(
                     round,
                     usable: false,
                     forced: true,
+                    gae_advantage: None,
                 });
                 forced_advances += 1;
                 watch.rearm();
                 continue;
             }
         }
+        // Under `Selection::Sample`, mask loop-blocked actions BEFORE feature extraction/scoring so
+        // `StepSample::features` holds the exact allowed action set PPO re-scores.
+        let allowed: Cow<'_, [ActionId]> = if matches!(selection, Selection::Sample) {
+            filter_allowed_actions(&legal, &loops, &key)
+        } else {
+            Cow::Borrowed(&legal)
+        };
         // The observation-only block is the same in every action's row, so it is measured once per
         // decision and each action keeps only the slots it overrides (`FeatureRows`).
         let state = compute_state_features(&observation);
-        let features = decision_features(&state, &observation, &legal)?;
+        let features = decision_features(&state, &observation, &allowed)?;
         policy.logits_into(&features, &mut scratch)?;
         softmax_into(&scratch.logits, &mut scratch.probabilities);
         let logits = &scratch.logits;
@@ -723,19 +967,29 @@ pub(crate) fn run_episode<S: Sim>(
         let mut index = match selection {
             // A tie goes to the action that plays a round: `noop` is first in the legal order, so a
             // strict scan would keep an all-tied policy at round 1 (the linear lane's `tie_rank`).
-            Selection::Argmax => argmax_with_priority(logits, &legal),
-            Selection::Sample => sample_index(probabilities, draw()),
+            Selection::Argmax => argmax_with_priority(logits, &allowed),
+            Selection::Sample => {
+                if use_temp {
+                    let inv_temp = 1.0 / sample_temp;
+                    scaled_logits.clear();
+                    scaled_logits.extend(logits.iter().map(|&logit| logit * inv_temp));
+                    softmax_into(&scaled_logits, &mut sample_probs);
+                    sample_index(&sample_probs, draw())
+                } else {
+                    sample_index(probabilities, draw())
+                }
+            }
         };
-        // The free-action guard. `blocked` is asked of the policy's own choice only, and the
-        // replacement is the best-scoring action the round has not already answered with twice (or
-        // undone a 창고 move with), so the guard never invents a preference - it removes a loop. A
-        // step it takes is marked `forced`, exactly like the clock's, because no log-probability
-        // measured it.
+        // The free-action guard (argmax only). `blocked` is asked of the policy's own choice only,
+        // and the replacement is the best-scoring action the round has not already answered with
+        // twice (or undone a 창고 move with), so the guard never invents a preference - it removes
+        // a loop. A step it takes is marked `forced`, exactly like the clock's, because no
+        // log-probability measured it.
         let mut guided = false;
         if guarded {
-            let verdict = loops.verdict(&key, legal[index].as_str());
+            let verdict = loops.verdict(&key, allowed[index].as_str());
             if !verdict.is_open() {
-                if let Some(alternative) = argmax_with_priority_allowed(logits, &legal, |token| {
+                if let Some(alternative) = argmax_with_priority_allowed(logits, &allowed, |token| {
                     !loops.blocked(&key, token)
                 }) {
                     index = alternative;
@@ -749,9 +1003,9 @@ pub(crate) fn run_episode<S: Sim>(
         }
         let log_prob = log_prob_of(probabilities, index);
         let value = policy.value(&features, &mut scratch)?;
-        let token = legal[index].as_str().to_owned();
+        let token = allowed[index].as_str().to_owned();
         loops.record(&key, &token);
-        let step = sim.step(legal[index].clone());
+        let step = sim.step(allowed[index].clone());
         done = step.done;
         won = step.info.won;
         lost = step.info.lost;
@@ -766,7 +1020,7 @@ pub(crate) fn run_episode<S: Sim>(
             log_prob,
             value,
             // Filled in once the episode has an outcome; a truncated episode keeps `0.0` and is
-            // marked unusable below, so it can never train.
+            // marked unusable below (unless `train_with` grades it via `grade_truncated`).
             episode_return: 0.0,
             // The episode's length is not known until it ends; the fill below writes it, and an
             // update weights every decision of the episode by `1 / T_episode`.
@@ -774,6 +1028,7 @@ pub(crate) fn run_episode<S: Sim>(
             round,
             usable: false,
             forced: guided,
+            gae_advantage: None,
         });
     }
 
@@ -943,6 +1198,9 @@ where
     let mut updates = Vec::with_capacity(spec.updates);
     let mut shuffle = Lcg::new(config.seed);
     let mut selections: Vec<PpoSelectionReport> = Vec::new();
+    let mut elite_buffer = EliteBuffer::new(config.sil_top_k);
+    // One reusable payload across the entire run (PPO and SIL minibatches alike).
+    let mut payload = Payload::empty();
     // Everything the files this run writes have to say about the run is known before the first
     // update: its difficulty, its mode, its seed band, its device and the clone it started from. It
     // is assembled once here so a best checkpoint handed over mid-run (`TrainHooks::on_best`) says
@@ -1003,13 +1261,14 @@ where
                 .par_iter()
                 .map(|seed| {
                     let mut sim = make(*seed);
-                    run_episode(
+                    run_episode_with_temp(
                         &mut sim,
                         &policy,
                         *seed,
                         spec.max_steps,
                         Selection::Sample,
                         true,
+                        config.sample_temp,
                     )
                 })
                 .collect::<Result<Vec<_>, MlpError>>()
@@ -1019,12 +1278,39 @@ where
 
         let mut usable: Vec<StepSample> = Vec::new();
         let mut decisions = 0usize;
+        let mut return_sum = 0.0f64;
         for run in &runs {
             decisions += run.steps;
-            if run.truncated {
+            let (include, episode_return) = if !run.truncated {
+                (true, run.terminal_reward)
+            } else if config.grade_truncated && !run.samples.is_empty() {
+                (true, defeat_reward(run.rounds))
+            } else {
+                (false, run.terminal_reward)
+            };
+            return_sum += episode_return;
+            if !include {
                 continue;
             }
-            usable.extend(run.samples.iter().cloned());
+            let mut ep_samples: Vec<StepSample> = run
+                .samples
+                .iter()
+                .filter(|sample| !sample.forced)
+                .cloned()
+                .collect();
+            if ep_samples.is_empty() {
+                continue;
+            }
+            if run.truncated {
+                let ep_decisions = ep_samples.len() as u32;
+                for sample in &mut ep_samples {
+                    sample.episode_return = episode_return;
+                    sample.usable = true;
+                    sample.episode_decisions = ep_decisions;
+                }
+            }
+            compute_gae(&mut ep_samples, config.gae_lambda);
+            usable.extend(ep_samples);
         }
         let usable_decisions = usable.len();
         // How this update's advantage is centred and scaled, measured once over the episodes it
@@ -1043,9 +1329,6 @@ where
         let mut padded_slots = 0usize;
         let mut real_rows = 0usize;
         if !usable.is_empty() {
-            // One payload for the whole update: its host tensors are the largest block this loop
-            // allocates, and every minibatch reuses them (`batch::build_payload_into`).
-            let mut payload = Payload::empty();
             // `target_kl` is the only bound on this update that reads what the update did rather
             // than what it was told: once the mean KL from the behaviour policy passes the valve,
             // the remaining epochs and minibatches are skipped and the weights stand.
@@ -1076,7 +1359,7 @@ where
                     padded_slots += batch.len() * widest;
                     real_rows += batch.iter().map(|sample| sample.features.len()).sum::<usize>();
                     build_payload_into(&batch, &mut payload)?;
-                    // The payload carries `A = R - V` as measured; the update's comparison is
+                    // The payload carries `A` as measured (GAE or MC); the update's comparison is
                     // between actions, so it reads the same advantage centred and in units of the
                     // batch's own spread. A batch whose episodes all ended the same way has no
                     // comparison in it at all and contributes `0.0` here, not a push.
@@ -1099,9 +1382,56 @@ where
             }
             aggregate.normalise();
         }
-        let train_s = training_started.elapsed().as_secs_f64();
 
         let episodes = runs.len();
+        let mean_return = if episodes == 0 {
+            0.0
+        } else {
+            return_sum / episodes as f64
+        };
+        // Self-Imitation Learning (SIL): admit completed elite episodes and run up to `sil_steps`
+        // cross-entropy minibatches on elites strictly better than this update's batch mean return.
+        for (seed, run) in seeds.iter().zip(&runs) {
+            elite_buffer.consider(*seed, run);
+        }
+        let mut sil_episodes = 0usize;
+        let mut sil_loss = 0.0f64;
+        if config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
+            let elites = elite_buffer.better_than(mean_return);
+            sil_episodes = elites.len();
+            if !elites.is_empty() {
+                let elite_samples: Vec<&StepSample> =
+                    elites.iter().flat_map(|ep| ep.samples.iter()).collect();
+                let mut order: Vec<usize> = (0..elite_samples.len()).collect();
+                shuffle_permutation(&mut order, &mut shuffle);
+                let chunks = minibatch_chunks(
+                    &mut order,
+                    config.minibatch,
+                    |index| elite_samples[index].features.len(),
+                    &mut shuffle,
+                );
+                let sil_lr = config.learning_rate * config.sil_lr_scale;
+                let mut sil_loss_sum = 0.0f64;
+                let mut sil_steps_run = 0usize;
+                for range in chunks.into_iter().take(config.sil_steps) {
+                    let batch: Vec<&StepSample> = order[range]
+                        .iter()
+                        .map(|index| elite_samples[*index])
+                        .collect();
+                    build_payload_into(&batch, &mut payload)?;
+                    let (next_model, loss) =
+                        bc_loss_once(model, &mut optimizer, &payload, sil_lr, &device)?;
+                    model = next_model;
+                    sil_loss_sum += loss;
+                    sil_steps_run += 1;
+                }
+                if sil_steps_run > 0 {
+                    sil_loss = sil_loss_sum / sil_steps_run as f64;
+                }
+            }
+        }
+        let train_s = training_started.elapsed().as_secs_f64();
+
         let wins = runs.iter().filter(|run| run.won).count();
         let losses = runs.iter().filter(|run| run.lost).count();
         let truncated = runs.iter().filter(|run| run.truncated).count();
@@ -1109,11 +1439,6 @@ where
             .iter()
             .filter(|run| run.won && run.line_count == 0.0)
             .count();
-        let mean_return = if episodes == 0 {
-            0.0
-        } else {
-            runs.iter().map(|run| run.terminal_reward).sum::<f64>() / episodes as f64
-        };
         let mean_rounds = if episodes == 0 {
             0.0
         } else {
@@ -1166,6 +1491,8 @@ where
             early_stop,
             forced_advances: runs.iter().map(|run| run.forced_advances).sum(),
             reversal_blocks: runs.iter().map(|run| run.reversal_blocks).sum(),
+            sil_episodes,
+            sil_loss,
         });
         // The update's line, now, not at the end of the run: a 40-update job on the 3080 Ti prints
         // one line every few minutes, and a plot of `wins`/`kl` while it runs is the only way to see
@@ -1881,7 +2208,10 @@ mod tests {
         }
         fn legal_actions(&mut self) -> Vec<ActionId> {
             // `prioritize` puts `noop` first and `advance` second, exactly as the map's mask does.
-            vec![ActionId::from("noop"), ActionId::from("advance")]
+            // When `drift` is true, offer a state-moving action (`buy_supply`) instead of `noop`,
+            // because `noop` is capped per round independent of `DecisionKey`.
+            let non_advance = if self.drift { "buy_supply" } else { "noop" };
+            vec![ActionId::from(non_advance), ActionId::from("advance")]
         }
         fn step(&mut self, action: ActionId) -> or_ordr_learn::StepResult {
             if action.as_str() == "advance" {
@@ -2306,6 +2636,7 @@ mod tests {
             entropy_coef: 0.0,
             seed: 7,
             target_kl: Some(1.0e-6),
+            ..PpoConfig::default()
         };
         let outcome = run(&spec, &config);
         let update = &outcome.report.updates[0];
@@ -2580,6 +2911,7 @@ mod tests {
             round: 1,
             usable: true,
             forced: false,
+            gae_advantage: None,
         }
     }
 
@@ -2975,5 +3307,361 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A simulator that offers a 창고 store/take round-trip alongside `advance` until round 5.
+    struct WarehouseLoopSim {
+        round: u32,
+        stored: bool,
+    }
+
+    impl Sim for WarehouseLoopSim {
+        fn observe(&mut self) -> Observation {
+            Observation {
+                round: f64::from(self.round),
+                army_size: 4.0,
+                ..Observation::default()
+            }
+        }
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            let toggle = if self.stored {
+                "warehouse:take:1"
+            } else {
+                "warehouse:store:1"
+            };
+            vec![
+                ActionId::from(toggle),
+                ActionId::from("noop"),
+                ActionId::from("advance"),
+            ]
+        }
+        fn step(&mut self, action: ActionId) -> or_ordr_learn::StepResult {
+            match action.as_str() {
+                "warehouse:store:1" => self.stored = true,
+                "warehouse:take:1" => self.stored = false,
+                "advance" => self.round += 1,
+                _ => {}
+            }
+            let done = self.round >= 5;
+            or_ordr_learn::StepResult {
+                reward: if done { 1.0 } else { 0.0 },
+                done,
+                info: or_ordr_learn::StepInfo {
+                    accepted: true,
+                    won: done,
+                    lost: false,
+                },
+            }
+        }
+        fn reset(&mut self, _seed: u64) {
+            self.round = 1;
+            self.stored = false;
+        }
+    }
+
+    /// On-policy `LoopWatch` masking prevents sampled rollouts from stalling in warehouse/free-action
+    /// loops while keeping `forced = false`, `forced_advances = 0`, and exact on-policy `log_prob`.
+    #[test]
+    fn sampled_rollout_masks_loops_on_policy_without_forced_clock_steps() {
+        let policy = a_policy_that_never_advances();
+        let mut sim = WarehouseLoopSim {
+            round: 1,
+            stored: false,
+        };
+        let run = run_episode(&mut sim, &policy, 2000, 64, Selection::Sample, true)
+            .expect("episode");
+        assert!(run.won && !run.truncated, "must finish instead of stalling: {run:?}");
+        assert_eq!(run.forced_advances, 0);
+        assert!(run.samples.iter().all(|sample| !sample.forced));
+        assert!(
+            run.steps < 40,
+            "loop masking must keep round decisions bounded, took {} steps",
+            run.steps
+        );
+        // Every recorded `log_prob` must match re-scoring `sample.features` under the same policy:
+        // that is the exact on-policy PPO guarantee.
+        let mut scratch = PolicyScratch::new();
+        for (step, sample) in run.samples.iter().enumerate() {
+            policy
+                .logits_into(&sample.features, &mut scratch)
+                .expect("logits");
+            softmax_into(&scratch.logits, &mut scratch.probabilities);
+            let recomputed = log_prob_of(&scratch.probabilities, sample.chosen);
+            assert!(
+                (recomputed - sample.log_prob).abs() < 1e-6,
+                "step {step}: stored {} vs recomputed {}",
+                sample.log_prob,
+                recomputed
+            );
+        }
+        // Verify the warehouse reversal rule actually fired: no round can store body 1 and then
+        // take body 1 back out in the same round.
+        let mut round_stored = std::collections::BTreeSet::new();
+        for sample in &run.samples {
+            if sample.chosen_token == "warehouse:store:1" {
+                round_stored.insert(sample.round);
+            } else if sample.chosen_token == "warehouse:take:1" {
+                assert!(
+                    !round_stored.contains(&sample.round),
+                    "warehouse round-trip in round {} should have been masked",
+                    sample.round
+                );
+            }
+        }
+    }
+
+    /// Truncated episodes are graded with `defeat_reward(run.rounds)` when `grade_truncated` is
+    /// enabled, and dropped when disabled.
+    #[test]
+    fn grade_truncated_grades_capped_episodes_at_defeat_reward() {
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 2,
+            updates: 1,
+            max_steps: 10,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let graded_cfg = PpoConfig {
+            grade_truncated: true,
+            sil_top_k: 0,
+            epochs: 1,
+            minibatch: 4,
+            ..PpoConfig::default()
+        };
+        let graded = train_ppo(
+            &spec,
+            &graded_cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut TrainHooks::default(),
+            |_seed| ClockSim {
+                round: 1,
+                drift: false,
+                moves: 0,
+            },
+        )
+        .expect("graded train");
+        let u = &graded.report.updates[0];
+        assert_eq!(u.truncated, 2);
+        assert_eq!(u.usable_decisions, u.decisions);
+        assert!(u.usable_decisions > 0);
+        // Graded truncated episodes carry `defeat_reward(rounds)` (< 0), not 0.0.
+        assert!(
+            u.mean_return < -0.5 && u.mean_return >= DEFEAT_REWARD,
+            "expected defeat_reward(rounds), got {}",
+            u.mean_return
+        );
+
+        let dropped_cfg = PpoConfig {
+            grade_truncated: false,
+            ..graded_cfg
+        };
+        let dropped = train_ppo(
+            &spec,
+            &dropped_cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut TrainHooks::default(),
+            |_seed| ClockSim {
+                round: 1,
+                drift: false,
+                moves: 0,
+            },
+        )
+        .expect("dropped train");
+        let u_drop = &dropped.report.updates[0];
+        assert_eq!(u_drop.truncated, 2);
+        assert_eq!(u_drop.usable_decisions, 0);
+        assert_eq!(u_drop.mean_return, 0.0);
+    }
+
+    /// GAE with `λ = 1.0` telescopes identically to Monte Carlo `R - V(s_t)`, while `λ = 0.95`
+    /// blends TD residuals `V(s_{t+1}) - V(s_t)`.
+    #[test]
+    fn compute_gae_telescopes_to_monte_carlo_at_lambda_one_and_uses_next_value_at_095() {
+        let values = [0.1f32, -0.35, 0.6, 0.25];
+        let ret = 1.0f64;
+        let mut mc_samples: Vec<StepSample> = values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| fixture(2, i % 2, ret, v, values.len() as u32))
+            .collect();
+        compute_gae(&mut mc_samples, 1.0);
+        for (i, sample) in mc_samples.iter().enumerate() {
+            let expected = (ret as f32) - values[i];
+            let actual = sample.advantage();
+            assert!(
+                (actual - expected).abs() < 1e-5,
+                "step {i}: lambda=1.0 GAE {actual} must equal MC {expected}"
+            );
+        }
+
+        // Now verify λ = 0.95 against hand-computed backward recursion.
+        let mut gae_samples: Vec<StepSample> = values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| fixture(2, i % 2, ret, v, values.len() as u32))
+            .collect();
+        let lambda = 0.95f64;
+        compute_gae(&mut gae_samples, lambda);
+        let d3 = ret - f64::from(values[3]);
+        let d2 = f64::from(values[3]) - f64::from(values[2]);
+        let d1 = f64::from(values[2]) - f64::from(values[1]);
+        let d0 = f64::from(values[1]) - f64::from(values[0]);
+        let a3 = d3;
+        let a2 = d2 + lambda * a3;
+        let a1 = d1 + lambda * a2;
+        let a0 = d0 + lambda * a1;
+        for (i, expected) in [a0, a1, a2, a3].iter().enumerate() {
+            let actual = f64::from(gae_samples[i].advantage());
+            assert!(
+                (actual - expected).abs() < 1e-5,
+                "step {i}: lambda=0.95 GAE {actual} vs expected {expected}"
+            );
+        }
+        // Forced samples are skipped and do not break the chain between usable steps.
+        let mut with_forced = vec![
+            fixture(2, 0, ret, 0.1, 3),
+            {
+                let mut f = fixture(2, 0, 0.0, 99.0, 3);
+                f.forced = true;
+                f.usable = false;
+                f
+            },
+            fixture(2, 1, ret, 0.4, 3),
+        ];
+        compute_gae(&mut with_forced, 1.0);
+        assert!(with_forced[1].gae_advantage.is_none());
+        assert!((with_forced[0].advantage() - (ret as f32 - 0.1)).abs() < 1e-5);
+        assert!((with_forced[2].advantage() - (ret as f32 - 0.4)).abs() < 1e-5);
+    }
+
+    /// `EliteBuffer` deduplicates by seed, keeps the best clears/rounds, rejects weak or truncated
+    /// runs, and SIL executes cleanly inside `train_ppo`.
+    #[test]
+    fn elite_buffer_deduplicates_ranks_and_drives_sil_in_train_ppo() {
+        let make_run = |won: bool, truncated: bool, rounds: u32, line_count: f64| -> EpisodeRun {
+            let terminal_reward = if truncated {
+                0.0
+            } else {
+                terminal_reward_of(won, !won, rounds)
+            };
+            EpisodeRun {
+                samples: vec![fixture(2, 0, terminal_reward, 0.0, 1)],
+                won,
+                lost: !won && !truncated,
+                truncated,
+                rounds,
+                steps: 1,
+                line_count,
+                terminal_reward,
+                forced_advances: 0,
+                guard_steps: 0,
+                reversal_blocks: 0,
+            }
+        };
+
+        let mut buf = EliteBuffer::new(2);
+        // Truncated and weak defeats (<= -0.5) are rejected.
+        assert!(!buf.consider(2000, &make_run(false, true, 60, 0.0)));
+        assert!(!buf.consider(2000, &make_run(false, false, 20, 0.0)));
+        assert_eq!(buf.len(), 0);
+
+        // Deep defeat (> -0.5, e.g. round 50) is admitted.
+        assert!(buf.consider(2000, &make_run(false, false, 50, 5.0)));
+        assert_eq!(buf.len(), 1);
+        // Better run on the SAME seed replaces it (deduplication by seed).
+        assert!(buf.consider(2000, &make_run(true, false, 66, 2.0)));
+        assert_eq!(buf.len(), 1);
+        assert!(buf.episodes()[0].won);
+        // Worse run on the same seed is ignored.
+        assert!(!buf.consider(2000, &make_run(false, false, 55, 0.0)));
+        assert!(buf.episodes()[0].won);
+
+        // Unit-0 clear outranks a win with line_count > 0.
+        assert!(buf.consider(2001, &make_run(true, false, 66, 0.0)));
+        assert_eq!(buf.len(), 2);
+        assert_eq!(buf.episodes()[0].seed, 2001);
+        assert!(buf.episodes()[0].clears_unit_zero);
+
+        // Capacity = 2 evicts the lowest-ranked seed when a better third seed arrives.
+        assert!(buf.consider(2002, &make_run(true, false, 66, 0.0)));
+        assert_eq!(buf.len(), 2);
+        assert!(buf.episodes().iter().all(|ep| ep.clears_unit_zero));
+        assert_eq!(buf.better_than(0.0).len(), 2);
+        assert_eq!(buf.better_than(1.0).len(), 0);
+
+        // End-to-end SIL inside `train_ppo` on `DiesAt` (seed 2000 survives to 55, 2001 dies at 8).
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 2,
+            updates: 1,
+            max_steps: 120,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let cfg = PpoConfig {
+            sil_top_k: 4,
+            sil_steps: 2,
+            sil_lr_scale: 0.5,
+            minibatch: 16,
+            epochs: 1,
+            ..PpoConfig::default()
+        };
+        let outcome = train_ppo(
+            &spec,
+            &cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut TrainHooks::default(),
+            |seed| DiesAt {
+                target: DiesAt::target_of(seed),
+                round: 1,
+            },
+        )
+        .expect("train with SIL");
+        let u = &outcome.report.updates[0];
+        assert_eq!(u.sil_episodes, 1, "seed 2000 (round 55) beats batch mean");
+        assert!(u.sil_loss.is_finite() && u.sil_loss > 0.0, "{u:?}");
+    }
+
+    #[test]
+    fn invalid_gae_lambda_and_sample_temp_are_refused() {
+        for bad_lambda in [0.0, -0.1, 1.01, f64::NAN] {
+            let cfg = PpoConfig {
+                gae_lambda: bad_lambda,
+                ..PpoConfig::default()
+            };
+            assert!(cfg.validate().is_err(), "lambda {bad_lambda} must fail");
+        }
+        for bad_temp in [0.0f32, -1.0, f32::NAN, f32::INFINITY] {
+            let cfg = PpoConfig {
+                sample_temp: bad_temp,
+                ..PpoConfig::default()
+            };
+            assert!(cfg.validate().is_err(), "temp {bad_temp} must fail");
+        }
+        let ok = PpoConfig {
+            gae_lambda: 1.0,
+            sample_temp: 1.25,
+            ..PpoConfig::default()
+        };
+        assert!(ok.validate().is_ok());
     }
 }

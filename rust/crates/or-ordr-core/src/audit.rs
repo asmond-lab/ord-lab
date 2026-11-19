@@ -1432,20 +1432,20 @@ fn family_blocks(fam: &Family, mode: Mode, evidence_doc: &str) -> bool {
             if all_out_of_episode {
                 return false;
             }
-            if mode == Mode::Off && !fam.remaining_unmodelled.is_empty() {
+            if !fam.remaining_unmodelled.is_empty() {
                 let in_scope = fam
                     .remaining_unmodelled
                     .iter()
                     .filter(|item| !out_of_episode_is_pinned(item))
                     .flat_map(|item| split_items(item))
                     .filter(|part| {
-                        !is_isekai_only(part)
+                        !(mode == Mode::Off && is_isekai_only(part))
                             && !is_compat_only(part)
                             && !out_of_episode_is_pinned(part)
                     })
                     .count();
-                // Every remaining item is isekai-tagged or compat-only: out of scope for a
-                // policy-profile run with dx off.
+                // Every remaining item is compat-only (refused by policy/autonomous preflight in
+                // every mode), out-of-episode, or isekai-only with dx off.
                 if in_scope == 0 {
                     return false;
                 }
@@ -1478,9 +1478,9 @@ fn family_gaps_with(difficulty: Difficulty, mode: Mode, evidence_doc: &str) -> V
 /// Ids of every family that blocks training/evaluation at `difficulty` / `mode`.
 ///
 /// A family blocks unless it is `Full`, or `EngineApprox` and evidenced, or `Partial` whose entire
-/// split remainder is isekai-tagged while `mode` is [`Mode::Off`]. With the checkpoints through
-/// 2026-11-18 (59) this set is empty at every difficulty with dx off; `Mode::Isekai` adds only the
-/// compat-scoped `navi:UPo:1`.
+/// split remainder is out-of-episode / compat-only (plus isekai-tagged while `mode` is
+/// [`Mode::Off`]). With the checkpoints through 2026-11-18 (59) and Step47 closing all four
+/// isekai-only families, this set is empty at every selectable `(difficulty, mode)` pair.
 /// The authoritative list is `fidelity_gate_tests::EXPECTED_OFF_GAPS`.
 ///
 /// The pair must be one the map can produce: [`Mode::Isekai`] below [`ISEKAI_FROM`] has no gap set
@@ -1711,21 +1711,16 @@ mod fidelity_gate_tests {
             .copied()
             .filter(|id| !off.contains(id))
             .collect();
-        // Step47: the four isekai-tagged families are closed on evidence, so the only family the
-        // mode adds is the compat-scoped one whose exemption is itself mode-gated.
+        // Step47 closed all four isekai-tagged families, and `COMPAT_SCOPED_GAPS` (`navi:UPo:1`)
+        // is a legacy compat-only path refused by autonomous preflight in every mode, so Isekai
+        // adds zero policy-profile gaps.
         assert_eq!(ISEKAI_ONLY_GAPS.len(), 0);
-        assert_eq!(added.len(), COMPAT_SCOPED_GAPS.len());
-        for id in COMPAT_SCOPED_GAPS.iter() {
-            assert!(added.contains(id), "{id} must rejoin the Isekai set");
-        }
-        // Removing the isekai-tagged four gives back the Off set plus the compat-scoped family.
-        let mut narrowed = isekai.clone();
-        narrowed.retain(|id| !ISEKAI_ONLY_GAPS.contains(id));
-        let mut expected = off.clone();
-        expected.extend_from_slice(&COMPAT_SCOPED_GAPS);
-        expected.sort_unstable();
-        narrowed.sort_unstable();
-        assert_eq!(narrowed, expected);
+        assert!(
+            added.is_empty(),
+            "isekai must add no gaps once isekai-only residuals are closed; got {added:?}"
+        );
+        assert_eq!(COMPAT_SCOPED_GAPS, ["navi:UPo:1"]);
+        assert_eq!(isekai, off);
     }
 
     #[test]
@@ -1934,12 +1929,11 @@ mod fidelity_gate_tests {
         for difficulty in [Difficulty::Hell, Difficulty::God, Difficulty::Nightmare] {
             assert!(Mode::Isekai.selectable_at(difficulty));
             assert_eq!(Mode::Isekai.require_selectable(difficulty), Ok(()));
-            assert_eq!(family_gaps_for(difficulty, Mode::Isekai), COMPAT_SCOPED_GAPS.to_vec());
-            // The family set is what refuses these, never the mode rule.
-            assert!(matches!(
-                require_eval_ready(difficulty, Mode::Isekai),
-                Err(GateError::FamiliesNotReady { .. })
-            ));
+            assert!(
+                family_gaps_for(difficulty, Mode::Isekai).is_empty(),
+                "{difficulty:?} + isekai has no open policy-profile gaps"
+            );
+            assert_eq!(require_eval_ready(difficulty, Mode::Isekai), Ok(()));
         }
         // `off` is every run's default and is admitted at all six difficulties.
         for difficulty in Difficulty::ALL {

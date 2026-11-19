@@ -241,8 +241,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             max_steps,
             threads,
             bc_dataset,
+            replay_bc,
+            replay_bc_power,
+            replay_bc_tf,
             bc_epochs,
             bc_lr,
+            gae_lambda,
+            sample_temp,
+            sil_top_k,
+            sil_steps,
+            no_grade_truncated,
             init,
             out,
             best_seeds,
@@ -270,8 +278,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             max_steps,
             threads,
             bc_dataset: bc_dataset.as_deref(),
+            replay_bc: replay_bc.as_deref(),
+            replay_bc_power,
+            replay_bc_tf,
             bc_epochs,
             bc_lr,
+            gae_lambda,
+            sample_temp,
+            sil_top_k,
+            sil_steps,
+            no_grade_truncated,
             init: init.as_deref(),
             out: &out,
             best_seeds,
@@ -719,6 +735,84 @@ mod mlp_cli_tests {
                     Some(std::path::Path::new("train-bc-nightmare-dataset.jsonl"))
                 );
                 assert_eq!(out, std::path::PathBuf::from("train-mlp-nightmare.json"));
+            }
+            _ => panic!("train-mlp parsed as another command"),
+        }
+    }
+
+    #[test]
+    fn train_mlp_parses_replay_bc_and_ppo_efficiency_flags() {
+        let cli = Cli::try_parse_from(["or-ordr-cli", "train-mlp", "--out", "mlp.json"])
+            .expect("default train-mlp parses");
+        match cli.command {
+            Command::TrainMlp {
+                replay_bc,
+                replay_bc_power,
+                replay_bc_tf,
+                gae_lambda,
+                sample_temp,
+                sil_top_k,
+                sil_steps,
+                no_grade_truncated,
+                ..
+            } => {
+                assert!(replay_bc.is_none());
+                assert_eq!(replay_bc_power, 0.75);
+                assert_eq!(replay_bc_tf, 0.5);
+                assert_eq!(gae_lambda, 0.95);
+                assert_eq!(sample_temp, 1.0);
+                assert_eq!(sil_top_k, 8);
+                assert_eq!(sil_steps, 2);
+                assert!(!no_grade_truncated);
+            }
+            _ => panic!("train-mlp parsed as another command"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "or-ordr-cli",
+            "train-mlp",
+            "--out",
+            "mlp.json",
+            "--replay-bc",
+            "../replays/nightmare_isekai_clears",
+            "--replay-bc-power",
+            "0.6",
+            "--replay-bc-tf",
+            "0.8",
+            "--gae-lambda",
+            "0.9",
+            "--sample-temp",
+            "1.25",
+            "--sil-top-k",
+            "0",
+            "--sil-steps",
+            "4",
+            "--no-grade-truncated",
+        ])
+        .expect("explicit replay-bc & PPO flags parse");
+        match cli.command {
+            Command::TrainMlp {
+                replay_bc,
+                replay_bc_power,
+                replay_bc_tf,
+                gae_lambda,
+                sample_temp,
+                sil_top_k,
+                sil_steps,
+                no_grade_truncated,
+                ..
+            } => {
+                assert_eq!(
+                    replay_bc.as_deref(),
+                    Some(std::path::Path::new("../replays/nightmare_isekai_clears"))
+                );
+                assert_eq!(replay_bc_power, 0.6);
+                assert_eq!(replay_bc_tf, 0.8);
+                assert_eq!(gae_lambda, 0.9);
+                assert_eq!(sample_temp, 1.25);
+                assert_eq!(sil_top_k, 0);
+                assert_eq!(sil_steps, 4);
+                assert!(no_grade_truncated);
             }
             _ => panic!("train-mlp parsed as another command"),
         }

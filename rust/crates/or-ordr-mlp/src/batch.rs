@@ -218,13 +218,26 @@ pub struct StepSample {
     /// labels do (`bc.rs` `labelled`). Always false in a sampled rollout: a forced step there would
     /// be a step the behaviour policy did not take, and PPO would be training on a lie.
     pub forced: bool,
+    /// Optional GAE advantage computed over the episode (`crate::ppo::compute_gae`). When `None`,
+    /// [`StepSample::advantage`] falls back to Monte Carlo `episode_return - value`.
+    pub gae_advantage: Option<f32>,
 }
 
 impl StepSample {
-    /// `A_t = R - V(s_t)`: PPO's advantage with a terminal-only reward and a learned baseline.
+    /// Advantage for PPO: the GAE advantage when populated, otherwise Monte Carlo `R - V(s_t)`.
     pub fn advantage(&self) -> f32 {
-        (self.episode_return as f32) - self.value
+        self.gae_advantage
+            .unwrap_or_else(|| (self.episode_return as f32) - self.value)
     }
+}
+
+/// One soft-labelled decision for Replay-DAgger behaviour cloning.
+///
+/// `targets` holds `(action_index, probability)` pairs indexing into `features`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoftBcSample {
+    pub features: FeatureRows,
+    pub targets: Vec<(usize, f32)>,
 }
 
 /// The padded tensors an update consumes, in host `f32`.
@@ -432,6 +445,97 @@ pub fn build_payload_into(samples: &[&StepSample], payload: &mut Payload) -> Res
         for weight in &mut payload.weights {
             *weight *= scale;
         }
+    }
+    Ok(())
+}
+
+/// Pack soft-labelled BC samples into `payload`, reusing the buffers it already owns.
+///
+/// Populates `rows`, `pad`, and `state` identically to [`build_payload_into`], and writes the
+/// normalised target distribution into `payload.chosen_one_hot` so `bc_loss_once` optimises exact
+/// soft cross-entropy `H(q, π)`.
+///
+/// A refused batch returns before mutating `payload`.
+pub fn build_soft_payload_into(
+    batch: &[&SoftBcSample],
+    payload: &mut Payload,
+) -> Result<(), MlpError> {
+    if batch.is_empty() {
+        return Err(MlpError::NoSamples(
+            "the soft-BC batch holds no decision".to_owned(),
+        ));
+    }
+    let mut actions = 0usize;
+    let mut sums = Vec::with_capacity(batch.len());
+    for (index, sample) in batch.iter().enumerate() {
+        let legal = sample.features.len();
+        if legal == 0 {
+            return Err(MlpError::EmptyActions);
+        }
+        actions = actions.max(legal);
+        if sample.targets.is_empty() {
+            return Err(MlpError::Config(format!(
+                "soft-BC sample {index} has an empty target distribution"
+            )));
+        }
+        let mut total = 0.0f32;
+        for &(action_idx, prob) in &sample.targets {
+            if action_idx >= legal {
+                return Err(MlpError::Config(format!(
+                    "soft-BC sample {index} targets action {action_idx} of {legal} legal actions"
+                )));
+            }
+            if !prob.is_finite() || prob < 0.0 {
+                return Err(MlpError::Config(format!(
+                    "soft-BC sample {index} has invalid target probability {prob}"
+                )));
+            }
+            total += prob;
+        }
+        if !total.is_finite() || total <= 0.0 {
+            return Err(MlpError::Config(format!(
+                "soft-BC sample {index} target probabilities sum to {total}"
+            )));
+        }
+        sums.push(total);
+    }
+    payload.prepare(batch.len(), actions)?;
+
+    for (index, sample) in batch.iter().enumerate() {
+        let legal = sample.features.len();
+        let padded_from = (index * actions + legal) * FEATURE_WIDTH;
+        let padded_to = (index + 1) * actions * FEATURE_WIDTH;
+        payload.rows[padded_from..padded_to].fill(0.0);
+        for action in 0..legal {
+            let base = (index * actions + action) * FEATURE_WIDTH;
+            let block = &mut payload.rows[base..base + FEATURE_WIDTH];
+            block.copy_from_slice(sample.features.template());
+            for (slot, value) in sample.features.overrides(action) {
+                block[*slot as usize] = *value;
+            }
+            payload.pad[index * actions + action] = false;
+        }
+        let state_base = index * FEATURE_WIDTH;
+        sample
+            .features
+            .mean_into(&mut payload.state[state_base..state_base + FEATURE_WIDTH]);
+        let total = sums[index];
+        let mut best_action = sample.targets[0].0;
+        let mut best_prob = -1.0f32;
+        for &(action_idx, prob) in &sample.targets {
+            let norm = prob / total;
+            let slot = index * actions + action_idx;
+            payload.chosen_one_hot[slot] += norm;
+            if payload.chosen_one_hot[slot] > best_prob {
+                best_prob = payload.chosen_one_hot[slot];
+                best_action = action_idx;
+            }
+        }
+        payload.chosen.push(best_action);
+        payload.old_log_prob.push(0.0);
+        payload.advantage.push(0.0);
+        payload.returns.push(0.0);
+        payload.weights.push(1.0);
     }
     Ok(())
 }
@@ -658,6 +762,7 @@ mod tests {
             round: 3,
             usable: true,
             forced: false,
+            gae_advantage: None,
         }
     }
 
@@ -1082,5 +1187,53 @@ mod tests {
         assert_eq!(chunks, vec![0..3]);
         assert!(minibatch_chunks(&mut order, 0, |index| index, &mut rng).is_empty());
         assert!(minibatch_chunks(&mut [], 4, |index| index, &mut rng).is_empty());
+    }
+
+    #[test]
+    fn soft_payload_packs_soft_targets_and_refuses_invalid_batches() {
+        let s1 = SoftBcSample {
+            features: FeatureRows::from_rows(&vec![vec![1.0f32; FEATURE_WIDTH]; 2])
+                .expect("features"),
+            targets: vec![(0, 0.25), (1, 0.75)],
+        };
+        let s2 = SoftBcSample {
+            features: FeatureRows::from_rows(&vec![vec![2.0f32; FEATURE_WIDTH]; 4])
+                .expect("features"),
+            // Unnormalised weights: should normalise to [0.0, 0.2, 0.0, 0.8].
+            targets: vec![(1, 2.0), (3, 8.0)],
+        };
+        let mut payload = Payload::empty();
+        build_soft_payload_into(&[&s1, &s2], &mut payload).expect("soft payload");
+        assert_eq!(payload.shape(), [2, 4, FEATURE_WIDTH]);
+        assert_eq!(payload.pad, vec![false, false, true, true, false, false, false, false]);
+        assert!((payload.chosen_one_hot[0] - 0.25).abs() < 1e-6);
+        assert!((payload.chosen_one_hot[1] - 0.75).abs() < 1e-6);
+        assert_eq!(payload.chosen_one_hot[2], 0.0);
+        assert_eq!(payload.chosen_one_hot[3], 0.0);
+        assert_eq!(payload.chosen_one_hot[4], 0.0);
+        assert!((payload.chosen_one_hot[5] - 0.2).abs() < 1e-6);
+        assert_eq!(payload.chosen_one_hot[6], 0.0);
+        assert!((payload.chosen_one_hot[7] - 0.8).abs() < 1e-6);
+        assert_eq!(payload.chosen, vec![1, 3]);
+
+        // A refused batch leaves `payload` untouched.
+        let before = payload.clone();
+        let bad = SoftBcSample {
+            features: s1.features.clone(),
+            targets: vec![(2, 1.0)],
+        };
+        assert!(matches!(
+            build_soft_payload_into(&[&bad], &mut payload),
+            Err(MlpError::Config(_))
+        ));
+        assert_eq!(payload, before);
+    }
+
+    #[test]
+    fn step_sample_advantage_uses_gae_when_present_and_mc_otherwise() {
+        let mut s = sample(&vec![vec![1.0f32; FEATURE_WIDTH]; 2], 0, 1.0);
+        assert!((s.advantage() - 0.75).abs() < 1e-6);
+        s.gae_advantage = Some(-0.42);
+        assert!((s.advantage() + 0.42).abs() < 1e-6);
     }
 }
