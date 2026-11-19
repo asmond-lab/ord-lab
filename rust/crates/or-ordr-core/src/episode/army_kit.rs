@@ -524,9 +524,9 @@ pub(crate) fn army_orb_splash(
 ) -> Vec<(usize, f64)> {
     let raw = state.line[target]
         .boss_raw
-        .clone()
+        .as_deref()
         .unwrap_or_else(|| map.round_unit(round).unwrap_or_default());
-    let rows = match map.army_orb_fires.get(&raw) {
+    let rows = match map.army_orb_fires.get(raw) {
         Some(rows) => rows,
         None => return Vec::new(),
     };
@@ -539,12 +539,12 @@ pub(crate) fn army_orb_splash(
             }
             let neighbour_raw = lane_row
                 .boss_raw
-                .clone()
+                .as_deref()
                 .unwrap_or_else(|| map.round_unit(round).unwrap_or_default());
             if dist(pos_at(lane_row.position), point) > row.radius {
                 continue;
             }
-            if !army_targets_allow(map, &row.targets, &neighbour_raw) {
+            if !army_targets_allow(map, &row.targets, neighbour_raw) {
                 continue;
             }
             let armor = state.lane_armor(map, index, now);
@@ -553,7 +553,7 @@ pub(crate) fn army_orb_splash(
                 row.bonus as f32,
                 crate::spell::ATTACK_TYPE_SPELLS,
                 crate::spell::DAMAGE_TYPE_UNIVERSAL,
-                &neighbour_raw,
+                neighbour_raw,
                 armor,
             );
             out.push((index, amount));
@@ -631,7 +631,7 @@ impl RoundCombat {
         }
         let map = self.map;
         let now = self.round_game_t0 + t;
-        let lane_raw = map.round_unit(self.r).unwrap_or_default();
+        let lane_raw = self.lane_raw;
         let stage = if (0..14).contains(&state.story_stage) && state.story_pending < 0 {
             let index = state.story_stage as usize;
             Some((index, STAGES[index].unit))
@@ -696,17 +696,14 @@ impl RoundCombat {
                         if dist(position, pos_at(lane_row.position)) > row.radius {
                             continue;
                         }
-                        let target_raw = lane_row
-                            .boss_raw
-                            .clone()
-                            .unwrap_or_else(|| lane_raw.clone());
-                        if !army_targets_allow(map, &row.targets, &target_raw) {
+                        let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
+                        if !army_targets_allow(map, &row.targets, target_raw) {
                             continue;
                         }
                         let armor = state.lane_armor(map, row_index, now);
                         let amount = row.damage
                             * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
-                            * map.type_multiplier(&raw, &target_raw);
+                            * map.type_multiplier(&raw, target_raw);
                         *hits.entry(row_index).or_insert(0.0) += amount;
                     }
                     if let (Some((stage_index, stage_unit)), true) = (stage, story_gate) {
@@ -747,17 +744,14 @@ impl RoundCombat {
                         now + TORNADO_PULSE_SECONDS,
                     );
                     for (row_index, lane_row) in state.line.iter().enumerate() {
-                        let target_raw = lane_row
-                            .boss_raw
-                            .clone()
-                            .unwrap_or_else(|| lane_raw.clone());
-                        if !body_is_structure(map, &target_raw) {
+                        let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
+                        if !body_is_structure(map, target_raw) {
                             continue;
                         }
                         if dist(position, pos_at(lane_row.position)) > row.radius {
                             continue;
                         }
-                        if !army_targets_allow(map, &row.targets, &target_raw) {
+                        if !army_targets_allow(map, &row.targets, target_raw) {
                             continue;
                         }
                         let armor = state.lane_armor(map, row_index, now);
@@ -766,7 +760,7 @@ impl RoundCombat {
                             row.dps as f32,
                             crate::spell::ATTACK_TYPE_SPELLS,
                             crate::spell::DAMAGE_TYPE_FORCE,
-                            &target_raw,
+                            target_raw,
                             armor,
                         );
                         *hits.entry(row_index).or_insert(0.0) += amount;
@@ -888,8 +882,8 @@ fn army_cast_target(
     }
     let mut best: Option<(f64, usize)> = None;
     for (index, lane_row) in state.line.iter().enumerate() {
-        let target_raw = lane_row.boss_raw.clone().unwrap_or_else(|| lane_raw.clone());
-        if !army_targets_allow(map, &row.targets, &target_raw) {
+        let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
+        if !army_targets_allow(map, &row.targets, target_raw) {
             continue;
         }
         let distance = dist(position, pos_at(lane_row.position));

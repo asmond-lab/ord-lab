@@ -1160,7 +1160,7 @@ impl MapData {
         let mut raws: Vec<String> = if round <= 50 && round.is_multiple_of(10) {
             vec![self.boss_id(round)?]
         } else {
-            let unit = self.round_unit(round)?;
+            let unit = self.round_unit(round)?.to_owned();
             let mut wave = vec![unit; 35];
             if round > 50 && round.is_multiple_of(5) {
                 wave.insert(0, self.boss_id(round)?);
@@ -1218,10 +1218,12 @@ impl MapData {
             .collect())
     }
 
-    pub(crate) fn round_unit(&self, round: u32) -> Result<String, EpisodeError> {
+    /// The lane body's raw for a round (`mv[r]`), borrowed from the table rather than copied:
+    /// the round loop reads it at every attack site and the answer never changes for a round.
+    pub(crate) fn round_unit(&self, round: u32) -> Result<&str, EpisodeError> {
         self.round_ids
             .get(&round)
-            .cloned()
+            .map(String::as_str)
             .ok_or_else(|| EpisodeError::Script(format!("no mv[{round}] row")))
     }
 
