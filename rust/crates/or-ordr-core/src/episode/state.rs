@@ -1621,8 +1621,28 @@ impl EpisodeState {
     }
 
     /// FOUNDATION checkpoint 17: the dummy-cast buffs on world key `key` still active at `now`.
+    ///
+    /// This copies them into a fresh `BTreeMap`. Callers that only read one field use
+    /// [`Self::spell_buffs_at`], which borrows instead: the combat tick reads a row's buffs two or
+    /// three times per tick (stun, slow, speed, ethereal), so the copy was one heap block per row
+    /// per tick per reader, on the round's innermost loop.
     pub fn spell_buffs_now(&self, key: u64, now: f64) -> BTreeMap<i32, crate::spell::Buff> {
-        self.spell_buffs.get(&key).map(|m| m.iter().filter(|(_, b)| b.active(now)).map(|(id, b)| (*id, *b)).collect()).unwrap_or_default()
+        self.spell_buffs_at(key, now).map(|(id, b)| (*id, *b)).collect()
+    }
+
+    /// The buffs on world key `key` still active at `now`, borrowed, in buff-id order.
+    ///
+    /// The same rows and the same order [`Self::spell_buffs_now`] returns, without the map.
+    pub fn spell_buffs_at(
+        &self,
+        key: u64,
+        now: f64,
+    ) -> impl Iterator<Item = (&i32, &crate::spell::Buff)> {
+        self.spell_buffs
+            .get(&key)
+            .into_iter()
+            .flat_map(|buffs| buffs.iter())
+            .filter(move |(_, buff)| buff.active(now))
     }
 
     /// Whether world key `key` carries an active dummy-cast stun at `now`. A **sleep** is a stun
@@ -1631,9 +1651,8 @@ impl EpisodeState {
     pub fn spell_stunned(&self, key: u64, now: f64) -> bool {
         !self.spell_buffs.is_empty()
             && self
-                .spell_buffs_now(key, now)
-                .values()
-                .any(|b| matches!(b.kind, crate::spell::BuffKind::Stun | crate::spell::BuffKind::Sleep))
+                .spell_buffs_at(key, now)
+                .any(|(_, b)| matches!(b.kind, crate::spell::BuffKind::Stun | crate::spell::BuffKind::Sleep))
     }
 
     /// FOUNDATION checkpoint 47: world key `key` took a hit. The engine's sleep ends the moment its
@@ -1655,7 +1674,7 @@ impl EpisodeState {
         if self.spell_buffs.is_empty() {
             return None;
         }
-        self.spell_buffs_now(key, now).values().find_map(|b| match b.kind {
+        self.spell_buffs_at(key, now).find_map(|(_, b)| match b.kind {
             crate::spell::BuffKind::Ethereal { move_speed } => Some(move_speed),
             _ => None,
         })
@@ -1701,9 +1720,8 @@ impl EpisodeState {
         if self.spell_buffs.is_empty() {
             return 0.0;
         }
-        self.spell_buffs_now(key, now)
-            .values()
-            .map(|b| match b.kind {
+        self.spell_buffs_at(key, now)
+            .map(|(_, b)| match b.kind {
                 // FOUNDATION checkpoint 47: an ethereal body moves at `1 - Hbn1` - the same
                 // fraction channel the `Aslo` slow uses, so one reader covers both.
                 crate::spell::BuffKind::Slow { move_speed, .. } => f64::from(move_speed),
@@ -1734,9 +1752,8 @@ impl EpisodeState {
         if self.spell_buffs.is_empty() {
             return 0.0;
         }
-        self.spell_buffs_now(key, now)
-            .values()
-            .map(|b| match b.kind {
+        self.spell_buffs_at(key, now)
+            .map(|(_, b)| match b.kind {
                 crate::spell::BuffKind::Berserk { damage_taken } => f64::from(damage_taken),
                 _ => 0.0,
             })
@@ -1751,9 +1768,8 @@ impl EpisodeState {
         if self.spell_buffs.is_empty() {
             return 0.0;
         }
-        self.spell_buffs_now(key, now)
-            .values()
-            .map(|b| match b.kind {
+        self.spell_buffs_at(key, now)
+            .map(|(_, b)| match b.kind {
                 crate::spell::BuffKind::Armor { delta } => f64::from(delta),
                 _ => 0.0,
             })
@@ -1771,9 +1787,8 @@ impl EpisodeState {
         if self.spell_buffs.is_empty() {
             return 0.0;
         }
-        self.spell_buffs_now(key, now)
-            .values()
-            .map(|b| match b.kind {
+        self.spell_buffs_at(key, now)
+            .map(|(_, b)| match b.kind {
                 crate::spell::BuffKind::Damage { fraction } => f64::from(fraction),
                 _ => 0.0,
             })
@@ -1790,9 +1805,8 @@ impl EpisodeState {
         if self.spell_buffs.is_empty() {
             return 0.0;
         }
-        self.spell_buffs_now(key, now)
-            .values()
-            .map(|b| match b.kind {
+        self.spell_buffs_at(key, now)
+            .map(|(_, b)| match b.kind {
                 crate::spell::BuffKind::Speed { move_speed, .. } => f64::from(move_speed),
                 _ => 0.0,
             })
@@ -1807,9 +1821,8 @@ impl EpisodeState {
         if self.spell_buffs.is_empty() {
             return 0.0;
         }
-        self.spell_buffs_now(key, now)
-            .values()
-            .map(|b| match b.kind {
+        self.spell_buffs_at(key, now)
+            .map(|(_, b)| match b.kind {
                 crate::spell::BuffKind::FlatDamage { amount } => f64::from(amount),
                 _ => 0.0,
             })
@@ -1995,9 +2008,8 @@ impl EpisodeState {
     /// The attack speed bonus of army unit `uid`'s active `Ablo` buffs at `now` (distinct buff
     /// ids add; one id holds one cast).
     pub fn spell_attack_speed(&self, uid: u32, now: f64) -> f64 {
-        self.spell_buffs_now(crate::spell::body_key(crate::spell::Body::Army(uid)), now)
-            .values()
-            .map(|b| match b.kind {
+        self.spell_buffs_at(crate::spell::body_key(crate::spell::Body::Army(uid)), now)
+            .map(|(_, b)| match b.kind {
                 crate::spell::BuffKind::Bloodlust { attack_speed } => f64::from(attack_speed),
                 // FOUNDATION checkpoint 55: an `ANsi` row's `Nsi4` - the signed attack-speed
                 // fraction beside the movement one (`A0YU` writes both 0/0.2, so this term is 0 on

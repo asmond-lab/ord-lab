@@ -134,7 +134,33 @@ impl EpisodeEnv {
     }
 
     pub fn observe(&mut self) -> Observation {
+        // The mask first: `_mask_impl` is where `_ensure_ids()` runs, so the `units` below carry
+        // their assigned ids. `observe_without_mask` does the same call for itself.
         let mask = self.mask();
+        let mut observation = self.observation_fields();
+        observation.available = mask.actions;
+        observation.mask = mask.entries;
+        observation
+    }
+
+    /// [`observe`] without the two mask-shaped fields (`available`, `mask`), which are left empty.
+    ///
+    /// The learner reads the typed scalars and the unit list and takes its action list from
+    /// [`EpisodeEnv::mask`] separately, so the mask `observe` used to build was thrown away: two
+    /// full builds per decision (this one and `mask()`), a whole 232-recipe availability sweep and
+    /// the per-unit order/berry/trait rows each time, for two fields no consumer reads.
+    ///
+    /// `_ensure_ids()` still runs first, exactly as `mask()` does it, so the uids in `units` are the
+    /// same ones the mask would have assigned: this is the same observation minus the key list, not
+    /// an earlier or later view of the state.
+    pub fn observe_without_mask(&mut self) -> Observation {
+        self.state.ensure_ids();
+        self.observation_fields()
+    }
+
+    /// The state-derived fields of an observation. No mask, no id assignment: the caller has done
+    /// both.
+    fn observation_fields(&self) -> Observation {
         Observation {
             round: self.state.round,
             gold: self.state.gold,
@@ -169,8 +195,8 @@ impl EpisodeEnv {
                     order_move: false,
                 })
                 .collect(),
-            available: mask.actions.clone(),
-            mask: mask.entries,
+            available: Vec::new(),
+            mask: Vec::new(),
         }
     }
 

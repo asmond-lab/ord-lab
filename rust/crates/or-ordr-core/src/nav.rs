@@ -355,10 +355,17 @@ pub fn timeout_default(
 /// (`$41304241`) or `A0B9` (`$41304239`), or be one of the two exception raws `h01C`/`h015`.
 /// Ownership lives in the caller, which holds the army.
 pub fn alchemy_target_legal(raw: &str, abilities: &[String]) -> bool {
+    alchemy_target_legal_any(raw, abilities.iter().map(String::as_str))
+}
+
+/// [`alchemy_target_legal`] over a borrowed ability set, so a caller holding the unit's own
+/// `BTreeSet<String>` does not have to clone it into a `Vec` first (the mask used to, once per unit
+/// per build, for a predicate that only ever needs `A0BA`/`A0B9`).
+pub fn alchemy_target_legal_any<'a>(raw: &str, abilities: impl Iterator<Item = &'a str>) -> bool {
     ALCHEMY_TARGET_RAWS.contains(&raw)
-        || ALCHEMY_TARGET_ABILITIES
-            .iter()
-            .any(|spell| abilities.iter().any(|have| have == spell))
+        || abilities
+            .into_iter()
+            .any(|have| ALCHEMY_TARGET_ABILITIES.contains(&have))
 }
 
 /// `navigation.alchemy_ingredients`: the UNIT rows of every 조합 recipe that produces `raw`.
