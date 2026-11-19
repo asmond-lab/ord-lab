@@ -187,14 +187,17 @@ pub fn apply_action_with(
             state.lumber -= wood;
             match kind {
                 "h06B" => {
-                    // dnF :49515-:49560
+                    // dnF :49515-:49560 (`:49516 set PE[DnF]=PE[DnF]+1`).
+                    *state.counts.entry("PE".to_owned()).or_insert(0) += 1;
                     let picked = gamble_pick(&mut state.rng, state.map);
                     if let Some(raw) = picked {
                         let unit = state.make_unit(&raw);
                         state.army.add(unit).expect("gamble unit");
                     } else {
                         state.gamble_fails += 1;
-                        if state.gamble_fails >= 4 && !state.gamble_fail_done {
+                        // `OLo` :22502 gates `Q004` on `opo($51303034, pLo, vLo)` when quests are
+                        // dealt; the un-dealt compat fallback runs only when `dealt.is_none()`.
+                        if dealt.is_none() && state.gamble_fails >= 4 && !state.gamble_fail_done {
                             state.gamble_fail_done = true;
                             state.missions_done += 1;
                             let pool = state.map.pool("KE");
@@ -205,7 +208,8 @@ pub fn apply_action_with(
                     }
                 }
                 "h06C" => {
-                    // ICF :15613-:15614: +1 콤푸 on every h06C train under PPo:3, before the fail roll.
+                    // ICF :15612 `set rE[qnF]=rE[qnF]+1`; :15613-:15614: +1 콤푸 on every h06C train under PPo:3, before the fail roll.
+                    *state.counts.entry("rE".to_owned()).or_insert(0) += 1;
                     if state.pv == 3 {
                         state.kompu = Some(state.kompu.unwrap_or(0) + 1);
                     }
@@ -213,7 +217,8 @@ pub fn apply_action_with(
                     let mut picked = None;
                     if state.rng.randint(1, 100) <= 30 {
                         state.mid_gamble_fails += 1;
-                        if state.mid_gamble_fails >= 4 && !state.mid_fail_done {
+                        // `sXo` :69784 gates `Q005` on `opo($51303035, QXo, IXo)` when quests are dealt.
+                        if dealt.is_none() && state.mid_gamble_fails >= 4 && !state.mid_fail_done {
                             state.mid_fail_done = true;
                             state.missions_done += 1;
                         }
@@ -229,7 +234,8 @@ pub fn apply_action_with(
                     }
                 }
                 "h06D" => {
-                    // YnF :33799-:33840
+                    // YnF :33798 `set EE[GnF]=EE[GnF]+1`; :33799-:33840
+                    *state.counts.entry("EE".to_owned()).or_insert(0) += 1;
                     let pv = state.pv;
                     let mut branch = "fail";
                     let mut picked = None;
@@ -266,7 +272,9 @@ pub fn apply_action_with(
                             let bonus = state.make_unit("h06G");
                             state.army.add(bonus).expect("h06G bonus token");
                         }
-                        if state.high_gamble_fails >= 4 && !state.high_fail_done {
+                        // `vso` :74361 gates `Q006` on `opo($51303036, Aso, pso)` when quests are dealt.
+                        if dealt.is_none() && state.high_gamble_fails >= 4 && !state.high_fail_done
+                        {
                             state.high_fail_done = true;
                             state.missions_done += 1;
                             let n_u = state.rng.randint(1, 100) <= 99;
@@ -495,6 +503,8 @@ pub fn apply_action_with(
                 if let Ok(slot) = slot.parse::<usize>() {
                     dealt.swap(&mut state.shared, slot, state.round, 0);
                 }
+                state.archaeologist_assigned[0] = (0..crate::quest::SLOTS)
+                    .any(|s| dealt.slot(0, s) == Some(crate::nav::ARCHAEOLOGIST_QUEST));
                 state.oi = state.shared.state();
             }
         }
@@ -584,17 +594,12 @@ pub fn apply_action_with(
             };
             if !dealt.opo(code, 0, slot) || !quest_met(state, code) {
                 continue;
-            }
+            };
             if dealt.complete(code, 0) {
-                if let Some((_, _, _, wisps, lumber, _)) =
-                    QUEST_SPECS.iter().find(|row| row.0 == code)
-                {
-                    state.lumber += *lumber as i32;
-                    if *wisps != 0 {
-                        state.select_wisps += *wisps as i32;
-                    }
-                }
+                apply_quest_reward(state, code);
                 state.quests.insert(code.to_owned(), "done".to_owned());
+                state.quests_done += 1;
+                state.quest_log.push(code.to_owned());
             }
         }
     }

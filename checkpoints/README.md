@@ -59,6 +59,17 @@ halves the distance the same number of optimizer steps can travel, to roughly +1
 The file to keep from that run is its `-best` only if it beats 4/20 — the run emits what it scored,
 so a `-best` at 4/20 means nothing moved.
 
+**Updated 2026-11-20 (`6/20` clear, `8/20` win, `38.1` mean rounds under both the PR #86 story-phase
+guard and the `Q000..Q017` quest-parity fix):** With on-policy `LoopWatch` action filtering during
+sampled rollouts (plus per-round positioning caps `MAX_ROUND_POSITION_ORDERS = 8`), truncated-episode
+depth grading, GAE (`γ = 1.0`, `λ = 0.95`), and Self-Imitation Learning (`EliteBuffer`, `--sil-top-k 16
+--sil-steps 4`), truncations fell from 85–97% to **0.0%** (`0/400` across 25 updates on the RTX 3080 Ti)
+and the selection-band score climbed from `2/20` (the old file re-measured under `Q004..Q006` `dealt.opo`
+quest parity) → `4/20` (after 10 updates at `--lr 3e-5` on seeds `2000..2031`) → **`6/20` clear,
+`8/20` win, `38.1` mean rounds** (update 5 of 15 on seeds `2032..2095`), with sampled rollout batches
+reaching `7/16` wins (`43.75%`, `5/16` unit-count-0 clears, `mean_return = +0.12`). `checkpoints/easy-off-44219973651.json`
+now holds those `6/20` weights (`provenance.best_update: 5`).
+
 A `train-mlp` run now writes two more files beside its checkpoint (PR #80): `<out stem>-best.json` is
 the weights that scored best on the model-selection band (`4000..4019`) while the run trained, and
 `<out stem>-final.json` is the last update's, written only when it is not what `<out>` already holds.

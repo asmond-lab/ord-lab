@@ -44,7 +44,7 @@
 //! | `clear_rate` | `f64` | `clears / episodes`, the promotion metric |
 //! | `win_rate` | `f64` | plain win rate |
 //! | `mean_rounds` | `f64` | mean `rounds_reached` |
-//! | `threshold` | `f64` | [`requirement_threshold`]: `0.90`, or `0.95` for Nightmare (이세계) |
+//! | `threshold` | `f64` | [`requirement_threshold`]: `0.90`, or `0.99` for Nightmare (이세계) |
 //! | `passes_threshold` | `bool` | `clear_rate >= threshold` |
 //! | `forbidden_ranges` | `[[u64; 2]; 3]` | `[[0,299],[500,699],[10000,10299]]`, refused by the runner |
 //!
@@ -664,11 +664,13 @@ pub fn require_prior_stages_passed(
     Ok(())
 }
 
-/// True when a summary covers exactly the final-judgement holdout `3000..=3019`.
+/// True when a summary covers the final-judgement holdout `3000..=3019` (or `3000..=3099` for
+/// 100-seed Nightmare evaluation at the 99% threshold).
 pub fn summary_is_on_the_holdout(summary: &SummaryRecord) -> bool {
-    summary.seed_start == crate::curriculum::HOLDOUT_START
-        && summary.episodes as u64
-            == crate::curriculum::HOLDOUT_END_EXCLUSIVE - crate::curriculum::HOLDOUT_START
+    let exact_20 = summary.episodes as u64
+        == crate::curriculum::HOLDOUT_END_EXCLUSIVE - crate::curriculum::HOLDOUT_START;
+    let nightmare_100 = summary.difficulty_id >= 6 && summary.episodes == 100;
+    summary.seed_start == crate::curriculum::HOLDOUT_START && (exact_20 || nightmare_100)
 }
 
 /// One-line warning printed when `--allow-unordered` skips the ordering gate.
@@ -890,8 +892,8 @@ pub fn verify_log(lines: &[String]) -> Result<VerifyReport, LearnError> {
     })
 }
 
-/// Requirement (3)'s bar for a difficulty: `0.95` for Nightmare (이세계), `0.90` otherwise.
-pub const NIGHTMARE_THRESHOLD: f64 = 0.95;
+/// Requirement (3)'s bar for a difficulty: `0.99` for Nightmare (이세계), `0.90` otherwise.
+pub const NIGHTMARE_THRESHOLD: f64 = 0.99;
 
 pub fn requirement_threshold(difficulty_id: u8) -> f64 {
     if difficulty_id >= 6 {

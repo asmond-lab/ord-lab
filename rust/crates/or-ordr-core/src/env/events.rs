@@ -329,9 +329,10 @@ pub(crate) fn unique_dig(state: &mut EpisodeState) {
     let taken = crate::nav::unique_pool_take(&mut state.item_pool_unique, index);
     state.unique_dig_stack -= 1;
     if let Some(spell) = taken {
-        // `:30921` `set hv[Cyo]=hv[Cyo]+1`; the port is single-player, so the grant is player 0.
+        // `:30921` `set hv[Cyo]=hv[Cyo]+1`; `:30926` `call evo(Jyo,Eyo)` -> `Gvo` (`:15228`).
         state.hv[0] += 1;
-        state.item_flags.insert(spell);
+        state.item_flags.insert(spell.clone());
+        apply_item_effect(state, &spell);
         pay_archaeologist(state, 0);
     }
 }
@@ -577,6 +578,34 @@ pub(crate) fn open_treasure_box(state: &mut EpisodeState, player: usize) -> Opti
     Some(branch)
 }
 
+/// `myo` :15230-:15267: claim a specific item rawcode from `oN` (`item_pool_normal`, :15235-:15245)
+/// or `nN` (`item_pool_unique`, :15246-:15259, incrementing `hv[p]` at :15254), then run `evo`
+/// (:15225-:15229: record flag + `Gvo` effect) and `TriggerEvaluate(sQ)` (:15263: archaeologist).
+/// Callers such as `mmt` (:68729-:68736) and `RPF` (:19611-:19618) guard against duplicate claims in
+/// `vN` before calling `myo`, so `item_flags.contains(item)` returns `false` early.
+pub(crate) fn claim_myo(state: &mut EpisodeState, item: &str) -> bool {
+    if state.item_flags.contains(item) {
+        return false;
+    }
+    let claimed = if let Some(pos) = state.item_pool_normal.iter().position(|entry| entry == item) {
+        crate::nav::unique_pool_take(&mut state.item_pool_normal, pos);
+        true
+    } else if let Some(pos) = state.item_pool_unique.iter().position(|entry| entry == item) {
+        crate::nav::unique_pool_take(&mut state.item_pool_unique, pos);
+        // `:15254` `set hv[pyo]=hv[pyo]+1`
+        state.hv[0] += 1;
+        true
+    } else {
+        false
+    };
+    if claimed {
+        state.item_flags.insert(item.to_owned());
+        apply_item_effect(state, item);
+        pay_archaeologist(state, 0);
+    }
+    claimed
+}
+
 /// `episode.apply_item_effect`: only the decoded magnitudes are applied.
 ///
 /// Shared with the story reward rolls (`story.rs::pay_story_roll`), which call the same `Gvo`
@@ -584,6 +613,9 @@ pub(crate) fn open_treasure_box(state: &mut EpisodeState, player: usize) -> Opti
 pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
     match item {
         "AI00" => state.item_as += 0.10,
+        // `Gvo` :15180-:15181: `elseif Lvo==$41493031 then call UnitAddAbility(y[mvo],$41304e58)`
+        // (`war3map.w3a` `A0NX`, base `ACac`, `Cac1@1 = 0.14`, `aare@1 = 99999`).
+        "AI01" if state.config.profile == "autonomous" => state.item_dmg += 0.14,
         "AI02" => state.item_dmg += 0.14,
         "AI03" => {
             state.item_auras.push(DataAura {

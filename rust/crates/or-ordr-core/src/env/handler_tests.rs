@@ -2326,3 +2326,264 @@ fn oi_state_rolling_at_least(min: i32) -> crate::rng::SharedOi {
     }
     panic!("no shared OI seed rolls {min}+");
 }
+
+/// A shared `OI` whose first `Mto(1,100)` draw lands at or below `max`.
+fn oi_state_rolling_at_most(max: i32) -> crate::rng::SharedOi {
+    for seed in 1..100_000i32 {
+        let mut probe = crate::rng::SharedOi::new(seed);
+        if probe.mto(1, 100) <= max {
+            return crate::rng::SharedOi::new(seed);
+        }
+    }
+    panic!("no shared OI seed rolls <={max}");
+}
+
+/// `yUo` :78235 (`Q011`, `A907` 제한 -> 1 select wisp :78246), `FAo` :11741 (`Q012`, `A0QH` 왜곡 ->
+/// 1 select wisp :11752), and `Kpo` :18742 (`Q013`, `h067`/`h08O`/`H0BK` 아이템 -> 3 select wisps
+/// :18753) complete on their real map codes without colliding with `Q001`/`Q002`/`Q003`.
+#[test]
+fn q011_q012_q013_complete_on_real_map_codes_without_colliding_with_q001_q002_q003() {
+    let mut env = autonomous_env(500);
+    env.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut env.state.shared,
+        crate::quest::PLAYERS,
+        &["Q011", "Q012", "Q013"],
+    ));
+    let a907_raw = raw_with(&env.state, "A907").expect("A907 unit");
+    let a0qh_raw = raw_with(&env.state, "A0QH").expect("A0QH unit");
+    push(&mut env, &a907_raw);
+    push(&mut env, &a0qh_raw);
+    push(&mut env, "h067");
+
+    // `Q001`, `Q002`, and `Q003` must not be satisfied by `A907`, `A0QH`, or `h067`.
+    assert!(!quest_met(&env.state, "Q001"));
+    assert!(!quest_met(&env.state, "Q002"));
+    assert!(!quest_met(&env.state, "Q003"));
+    assert!(quest_met(&env.state, "Q011"));
+    assert!(quest_met(&env.state, "Q012"));
+    assert!(quest_met(&env.state, "Q013"));
+
+    let wisps_before = env.state.select_wisps;
+    let outcome = step(&mut env, "noop");
+    assert!(outcome.accepted, "{}", outcome.info);
+    let dealt = env.quest.as_ref().expect("dealt");
+    assert!(dealt.is_done(0, 0), "Q011 completed");
+    assert!(dealt.is_done(0, 1), "Q012 completed");
+    assert!(dealt.is_done(0, 2), "Q013 completed");
+    assert_eq!(
+        env.state.select_wisps,
+        wisps_before + 1 + 1 + 3,
+        "Q011 (:78246) pays 1, Q012 (:11752) pays 1, Q013 (:18753) pays 3 select wisps"
+    );
+}
+
+/// `pro` :64960-:64976 (`Q003` 도박중독): requires `PE >= 4 && rE >= 4 && EE >= 4` (:64966) and
+/// pays 2 select wisps (`call XEt(Player(Wro),2)` :64974).
+#[test]
+fn q003_gamble_addiction_requires_four_gambles_each_and_pays_two_select_wisps() {
+    let mut env = autonomous_env(500);
+    env.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut env.state.shared,
+        crate::quest::PLAYERS,
+        &["Q003"],
+    ));
+    env.state.gold = 500_000;
+    env.state.lumber = 500;
+    push(&mut env, "H0BK");
+    assert!(
+        !quest_met(&env.state, "Q003"),
+        "H0BK is Q013 (:18745), never Q003"
+    );
+
+    for _ in 0..4 {
+        assert!(step(&mut env, "gamble").accepted);
+        assert!(step(&mut env, "gamble_h06C").accepted);
+    }
+    for _ in 0..3 {
+        assert!(step(&mut env, "gamble_h06D").accepted);
+    }
+    assert!(
+        !env.quest.as_ref().unwrap().is_done(0, 0),
+        "PE=4, rE=4, EE=3 is below :64966"
+    );
+
+    let wisps_before = env.state.select_wisps;
+    assert!(step(&mut env, "gamble_h06D").accepted);
+    assert!(
+        env.quest.as_ref().unwrap().is_done(0, 0),
+        "fourth h06D gamble crosses PE>=4 && rE>=4 && EE>=4 (:64966)"
+    );
+    assert_eq!(
+        env.state.select_wisps,
+        wisps_before + 2,
+        "pro :64974 pays 2 select wisps"
+    );
+}
+
+/// `OLo` :22502 (`Q004`), `sXo` :69784 (`Q005`), and `vso` :74361 (`Q006`) gate on `dealt.opo` in
+/// autonomous mode, and `Q005` grants the `FXo` (:69773-:69780, :69795) `A09C` wildcard charge.
+#[test]
+fn q004_q005_q006_gate_on_dealt_opo_in_autonomous_and_q005_grants_fxo_wildcard_charge() {
+    // 1. When Q004/Q005/Q006 are NOT dealt to player 0, 4+ fails do not fire their payouts.
+    let mut undealt = autonomous_env(500);
+    undealt.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut undealt.state.shared,
+        crate::quest::PLAYERS,
+        &["Q001", "Q002", "Q003"],
+    ));
+    undealt.state.gamble_fails = 4;
+    undealt.state.mid_gamble_fails = 4;
+    undealt.state.high_gamble_fails = 4;
+    let e017_before = undealt.state.held_e017;
+    let wc_before = undealt.state.wildcard_charges;
+    let e019_before = undealt.state.held_e019;
+    assert!(step(&mut undealt, "noop").accepted);
+    assert!(!undealt.state.gamble_fail_done);
+    assert!(!undealt.state.mid_fail_done);
+    assert!(!undealt.state.high_fail_done);
+    assert_eq!(undealt.state.held_e017, e017_before);
+    assert_eq!(undealt.state.wildcard_charges, wc_before);
+    assert_eq!(undealt.state.held_e019, e019_before);
+
+    // 2. When Q004, Q005, Q006 ARE dealt to player 0, reaching 4 fails completes each slot once.
+    let mut dealt_env = autonomous_env(500);
+    dealt_env.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut dealt_env.state.shared,
+        crate::quest::PLAYERS,
+        &["Q004", "Q005", "Q006"],
+    ));
+    dealt_env.state.gamble_fails = 4;
+    dealt_env.state.mid_gamble_fails = 4;
+    dealt_env.state.high_gamble_fails = 4;
+    let e017_before = dealt_env.state.held_e017;
+    let wc_before = dealt_env.state.wildcard_charges;
+    let e019_before = dealt_env.state.held_e019;
+    assert!(step(&mut dealt_env, "noop").accepted);
+    let dealt = dealt_env.quest.as_ref().unwrap();
+    assert!(dealt.is_done(0, 0), "Q004 completed");
+    assert!(dealt.is_done(0, 1), "Q005 completed");
+    assert!(dealt.is_done(0, 2), "Q006 completed");
+    assert!(dealt_env.state.gamble_fail_done);
+    assert!(dealt_env.state.mid_fail_done);
+    assert!(dealt_env.state.high_fail_done);
+    assert_eq!(
+        dealt_env.state.held_e017,
+        e017_before + 1,
+        "OLo :22513 mUt grants 1 e017"
+    );
+    assert_eq!(
+        dealt_env.state.wildcard_charges,
+        wc_before + 1,
+        "sXo :69795 FXo grants +1 A09C wildcard charge"
+    );
+    assert_eq!(
+        dealt_env.state.ww_ability_levels.get("A09C"),
+        Some(&1),
+        "FXo :69776-:69778 adds A09C on wW"
+    );
+    assert_eq!(
+        dealt_env.state.held_e019,
+        e019_before + 1,
+        "vso :74372 gUt grants 1 e019"
+    );
+}
+
+/// `SGo` :27392 (`Q007` MVP 선정: `Xv >= 4` -> 1 select wisp :27401), `IVo` :16045 (`Q014` 콰트로:
+/// `Ev >= 4` -> `oVo` `wW` `A0X0` level 2 :16039-:16040), `UjF` :30403 (`Q015` 트리플: `Ev >= 3` ->
+/// `CjF` +1 trait point :30398), and `Cdo` :8656 (`Q016` 리사이클: `Wo >= 9` -> 2 select wisps :8666).
+#[test]
+fn q007_q014_q015_q016_complete_on_map_counters_and_pay_cited_rewards() {
+    let mut env = autonomous_env(500);
+    env.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut env.state.shared,
+        crate::quest::PLAYERS,
+        &["Q007", "Q014", "Q015"],
+    ));
+    // Below thresholds: story_rv=4 (3 boss kills -> Xv=3) and top_tier=2 (Ev=2).
+    env.state.story_rv = 4;
+    env.state.top_tier = 2;
+    assert!(step(&mut env, "noop").accepted);
+    assert!(!env.quest.as_ref().unwrap().is_done(0, 0));
+    assert!(!env.quest.as_ref().unwrap().is_done(0, 1));
+    assert!(!env.quest.as_ref().unwrap().is_done(0, 2));
+
+    // Cross Ev >= 3 (Q015) and Xv >= 4 (Q007), while Ev=3 is still below Q014's Ev >= 4.
+    let wisps_before = env.state.select_wisps;
+    let traits_before = env.state.traits;
+    env.state.story_rv = 5;
+    env.state.top_tier = 3;
+    assert!(step(&mut env, "noop").accepted);
+    assert!(env.quest.as_ref().unwrap().is_done(0, 0), "Q007 done at Xv=4");
+    assert!(!env.quest.as_ref().unwrap().is_done(0, 1), "Q014 needs Ev>=4");
+    assert!(env.quest.as_ref().unwrap().is_done(0, 2), "Q015 done at Ev=3");
+    assert_eq!(env.state.select_wisps, wisps_before + 1, "SGo :27401 +1 select wisp");
+    assert_eq!(env.state.traits, traits_before + 1, "CjF :30398 +1 trait point");
+
+    // Cross Ev >= 4 (Q014).
+    env.state.top_tier = 4;
+    assert!(step(&mut env, "noop").accepted);
+    assert!(env.quest.as_ref().unwrap().is_done(0, 1), "Q014 done at Ev=4");
+    assert_eq!(
+        env.state.ww_ability_levels.get("A0X0"),
+        Some(&2),
+        "oVo :16039-:16040 sets wW A0X0 to level 2"
+    );
+
+    // Check Q016 (`Cdo` :8656-:8666): `Wo >= 9` (`recycled >= 9`) -> +2 select wisps.
+    let mut env16 = autonomous_env(500);
+    env16.quest = Some(crate::quest::QuestState::deal_codes(
+        &mut env16.state.shared,
+        crate::quest::PLAYERS,
+        &["Q016"],
+    ));
+    env16.state.recycled = 8;
+    assert!(step(&mut env16, "noop").accepted);
+    assert!(!env16.quest.as_ref().unwrap().is_done(0, 0));
+    let wisps_before = env16.state.select_wisps;
+    env16.state.recycled = 9;
+    assert!(step(&mut env16, "noop").accepted);
+    assert!(env16.quest.as_ref().unwrap().is_done(0, 0));
+    assert!(env16.state.recycle_done, "Cdo :8658 latches zW=false");
+    assert_eq!(env16.state.select_wisps, wisps_before + 2, "Cdo :8666 +2 select wisps");
+}
+
+/// `rmt` :68755 -> `mmt` :68724-:68738: killing `bell` grants `+1` normal dig stack (`DAo(p,1,0)`
+/// :68726, capped at 10 :5448) and rolls `Mto(1,100) <= 5` (:68727) for `myo(p, "AI01")` (:68735).
+/// `myo` :15246-:15263 removes `AI01` from `item_pool_unique`, bumps `hv[0]`, and runs `Gvo`
+/// :15180-:15181 (`A0NX` `Cac1@1 = 0.14` -> `item_dmg += 0.14`).
+#[test]
+fn bell_hidden_reward_grants_dig_stack_and_rolls_five_percent_myo_ai01_in_autonomous() {
+    // 1. Roll > 5: grants +3000 gold, +1 select wisp, +1 dig_stack, and does not claim AI01.
+    let mut miss = autonomous_env(500);
+    miss.state.shared = oi_state_rolling_at_least(6);
+    let gold_before = miss.state.gold;
+    let wisps_before = miss.state.select_wisps;
+    let dig_before = miss.state.dig_stack;
+    hidden_reward(&mut miss.state, "bell");
+    assert_eq!(miss.state.gold, gold_before + 3000);
+    assert_eq!(miss.state.select_wisps, wisps_before + 1);
+    assert_eq!(miss.state.dig_stack, dig_before + 1, "mmt :68726 DAo(p,1,0)");
+    assert!(!miss.state.item_flags.contains("AI01"));
+
+    // 2. Roll <= 5: claims AI01 from unique pool, bumps hv[0], and applies +0.14 item_dmg.
+    let mut hit = autonomous_env(500);
+    hit.state.shared = oi_state_rolling_at_most(5);
+    hit.state.dig_stack = 10;
+    let hv_before = hit.state.hv[0];
+    let dmg_before = hit.state.item_dmg;
+    assert!(hit.state.item_pool_unique.iter().any(|item| item == "AI01"));
+    hidden_reward(&mut hit.state, "bell");
+    assert_eq!(hit.state.dig_stack, 10, "DAo :5448 caps Ov at 10");
+    assert!(hit.state.item_flags.contains("AI01"), "myo :15230 claims AI01");
+    assert!(!hit.state.item_pool_unique.iter().any(|item| item == "AI01"));
+    assert_eq!(hit.state.hv[0], hv_before + 1, "myo :15254 increments hv");
+    assert!(
+        (hit.state.item_dmg - (dmg_before + 0.14)).abs() < 1e-12,
+        "Gvo :15180-:15181 adds A0NX (+0.14 item_dmg)"
+    );
+
+    // Duplicate guard (`mmt` :68729-:68736): a second claim when AI01 is already held is a no-op.
+    assert!(!claim_myo(&mut hit.state, "AI01"));
+    assert_eq!(hit.state.hv[0], hv_before + 1);
+    assert!((hit.state.item_dmg - (dmg_before + 0.14)).abs() < 1e-12);
+}

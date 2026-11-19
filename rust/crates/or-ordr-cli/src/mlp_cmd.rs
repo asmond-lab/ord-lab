@@ -5,11 +5,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use or_ordr_core::env::EpisodeEnv;
+use or_ordr_learn::bc::{
+    army_order_label, OrderMap, ReplayOrder, ReplayTimeline, TimelineBuckets, DEFAULT_BUCKET_WINDOW,
+};
 use or_ordr_learn::DifficultyLabel;
 use or_ordr_mlp::{
-    load_action_log, resolve_device, run_eval as run_eval_mlp, train_bc, train_ppo, write_action_log,
-    ActionLog, BcConfig, Checkpoint as MlpCheckpoint, DeviceRequest, EvalSpec as MlpEvalSpec,
-    MlpTrainSpec, PpoConfig, SelectionSpec, TrainOutcome,
+    load_action_log, resolve_device, run_eval as run_eval_mlp, train_bc, train_ppo,
+    train_replay_dagger, write_action_log, ActionLog, BcConfig, Checkpoint as MlpCheckpoint,
+    DeviceRequest, EvalSpec as MlpEvalSpec, MlpTrainSpec, PpoConfig, ReplayDaggerConfig,
+    SelectionSpec, TrainOutcome,
 };
 
 use crate::common::{
@@ -36,8 +40,16 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) max_steps: usize,
     pub(crate) threads: usize,
     pub(crate) bc_dataset: Option<&'a Path>,
+    pub(crate) replay_bc: Option<&'a Path>,
+    pub(crate) replay_bc_power: f64,
+    pub(crate) replay_bc_tf: f64,
     pub(crate) bc_epochs: usize,
     pub(crate) bc_lr: f64,
+    pub(crate) gae_lambda: f64,
+    pub(crate) sample_temp: f32,
+    pub(crate) sil_top_k: usize,
+    pub(crate) sil_steps: usize,
+    pub(crate) no_grade_truncated: bool,
     pub(crate) init: Option<&'a Path>,
     pub(crate) out: &'a Path,
     pub(crate) best_seeds: usize,
@@ -90,8 +102,16 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         max_steps,
         threads,
         bc_dataset,
+        replay_bc,
+        replay_bc_power,
+        replay_bc_tf,
         bc_epochs,
         bc_lr,
+        gae_lambda,
+        sample_temp,
+        sil_top_k,
+        sil_steps,
+        no_grade_truncated,
         init,
         out,
         best_seeds,
@@ -104,6 +124,9 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     } = args;
     if episodes == 0 {
         return Err("--episodes must be greater than zero".into());
+    }
+    if !(replay_bc_power.is_finite() && replay_bc_power >= 0.0) {
+        return Err("--replay-bc-power must be a finite number >= 0".into());
     }
     if best_seeds > 0 && best_every == 0 {
         return Err("--best-every must be at least 1 update".into());
@@ -258,6 +281,149 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         bc_report = Some(report);
     }
 
+    // Direct MLP Soft-Label Replay-DAgger warm start from `.w3g` replays (mutually compatible with
+    // `--init` and `--bc-dataset`, runs before PPO).
+    let mut replay_bc_report = None;
+    if let Some(replay_path) = replay_bc {
+        let order_map = build_full_order_map()?;
+        let timelines = load_replay_timelines(replay_path, &order_map)?;
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let stats = buckets.matched_order_stats(&order_map);
+        println!(
+            "replay-bc corpus: {} replay(s), {} orders ({} abilities, {} army), {} round(s); \
+             mapped={} ({} events), fusions={} ({} events), traits={} ({} events), \
+             unmapped={} ({} events)",
+            buckets.replays,
+            buckets.orders,
+            buckets.ability_orders,
+            buckets.army_orders,
+            buckets.buckets.len(),
+            stats.mapped_distinct,
+            stats.mapped_events,
+            stats.fusion_distinct,
+            stats.fusion_events,
+            stats.trait_distinct,
+            stats.trait_events,
+            stats.unmapped_distinct,
+            stats.unmapped_events,
+        );
+        let _ = std::io::stdout().flush();
+        let dagger_config = ReplayDaggerConfig {
+            epochs: bc_epochs,
+            minibatch,
+            learning_rate: bc_lr,
+            max_steps,
+            teacher_force_prob: replay_bc_tf,
+            ..ReplayDaggerConfig::default()
+        };
+        let (mut checkpoint, report) = train_replay_dagger(
+            &seeds,
+            &dagger_config,
+            &pool,
+            &resolved,
+            current.as_ref(),
+            |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+            |observation, legal| {
+                let round = observation.round.max(0.0) as u32;
+                buckets.soft_primary_or_advance(
+                    round,
+                    &order_map,
+                    legal,
+                    DEFAULT_BUCKET_WINDOW,
+                    replay_bc_power,
+                    0.08,
+                )
+            },
+        )?;
+        checkpoint.provenance.difficulty = difficulty.stage_label().to_owned();
+        checkpoint.provenance.mode = mode.to_owned();
+        checkpoint.provenance.seed_start = seed_start;
+        checkpoint.provenance.bc_dataset = Some(replay_path.display().to_string());
+        checkpoint.provenance.init_checkpoint = init.map(|path| path.display().to_string());
+        checkpoint.provenance.diagnostic_only = !open_gaps.is_empty();
+        for ep in &report.epochs {
+            println!(
+                "replay-bc epoch {:>2}: decisions={} labelled={} mean_rounds={:.1} wins={} clears0={} mean_loss={:.4}",
+                ep.epoch,
+                ep.decisions,
+                ep.labelled,
+                ep.mean_rounds,
+                ep.wins,
+                ep.clears0,
+                ep.mean_loss
+            );
+        }
+        let _ = std::io::stdout().flush();
+        current = Some(checkpoint);
+        replay_bc_report = Some(report);
+    }
+
+    // Allow saving a pure BC / Replay-DAgger warm-start checkpoint without PPO when `--updates 0`
+    // is requested alongside a warm start; without a warm start, `train_ppo` still enforces
+    // `--updates >= 1`.
+    if updates == 0 && (replay_bc_report.is_some() || bc_report.is_some()) {
+        let emitted = current
+            .as_ref()
+            .expect("warm start produced a checkpoint");
+        emitted.save_atomic(out)?;
+        let device_label = replay_bc_report
+            .as_ref()
+            .map(|r| r.device.as_str())
+            .or_else(|| bc_report.as_ref().map(|r| r.device.as_str()))
+            .unwrap_or_else(|| resolved.as_str());
+        if let Some(path) = dump_actions {
+            dump_policy_actions(
+                emitted,
+                difficulty,
+                mode,
+                seed_start,
+                episodes,
+                max_steps,
+                &pool,
+                device_label,
+                path,
+            )?;
+        }
+        println!(
+            "saved warm-start mlp checkpoint (0 PPO updates) -> {}",
+            out.display()
+        );
+        let mut summary = serde_json::json!({
+            "command": "train-mlp",
+            "difficulty_id": difficulty as u8,
+            "device": device_label,
+            "updates": 0,
+            "unordered": decision.unordered,
+            "diagnostic_only": !open_gaps.is_empty(),
+            "open_gates": open_gaps,
+        });
+        if let Some(bc) = &bc_report {
+            summary["bc_warm_start"] = serde_json::json!({
+                "dataset": bc_dataset.map(|path| path.display().to_string()),
+                "episodes": bc.episodes,
+                "skipped_episodes": bc.skipped_episodes,
+                "target_decisions": bc.samples,
+                "filler_decisions": bc.filler,
+                "epochs": bc.epochs,
+                "ce_first": bc.first_loss(),
+                "ce_last": bc.last_loss(),
+            });
+        }
+        if let Some(rbc) = &replay_bc_report {
+            summary["replay_bc_warm_start"] = serde_json::json!({
+                "replays": replay_bc.map(|path| path.display().to_string()),
+                "power": replay_bc_power,
+                "teacher_force_prob": replay_bc_tf,
+                "epochs": rbc.epochs.len(),
+                "loss_first": rbc.first_loss(),
+                "loss_last": rbc.last_loss(),
+            });
+        }
+        println!("summary {summary}");
+        let _ = std::io::stdout().flush();
+        return Ok(());
+    }
+
     let spec = MlpTrainSpec {
         difficulty,
         mode: mode.to_owned(),
@@ -276,6 +442,11 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         value_coef,
         entropy_coef,
         target_kl,
+        gae_lambda,
+        grade_truncated: !no_grade_truncated,
+        sample_temp,
+        sil_top_k,
+        sil_steps,
         ..PpoConfig::default()
     };
     // Where a best score goes, decided before the run starts: the run hands each new best over as it
@@ -295,8 +466,13 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     // cancelled job with nothing in its log at all: no progress line, and no file holding the best
     // policy it had found. Each line is flushed as it is written so the tee sees it immediately.
     let mut on_update = |update: &or_ordr_mlp::PpoUpdateReport| {
+        let sil_suffix = if update.sil_episodes > 0 {
+            format!(" sil={}/{:.4}", update.sil_episodes, update.sil_loss)
+        } else {
+            String::new()
+        };
         println!(
-            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} adv={:+.3}/{:.3} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} pad={:.3} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}",
+            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} adv={:+.3}/{:.3} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} pad={:.3} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}{}",
             update.update,
             update.episodes,
             update.wins,
@@ -326,7 +502,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             },
             update.rollout_s,
             update.train_s,
-            update.elapsed_s
+            update.elapsed_s,
+            sil_suffix
         );
         let _ = std::io::stdout().flush();
     };
@@ -473,51 +650,17 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     }
     let _ = std::io::stdout().flush();
     if let Some(path) = dump_actions {
-        // The trained policy's own play-through of the train seeds, in the BC dataset format: a run
-        // can warm-start the next one from what it already does.
-        let spec = MlpEvalSpec {
+        dump_policy_actions(
+            emitted,
             difficulty,
+            mode,
             seed_start,
             episodes,
             max_steps,
-            selection: or_ordr_learn::Selection::Argmax,
-        };
-        let eval = run_eval_mlp(
-            emitted,
-            &spec,
             &pool,
             report.device.as_str(),
-            true,
-            |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+            path,
         )?;
-        // The same writer the replay bridge uses, so `--dump-actions` and `train-bc
-        // --dump-mlp-dataset` cannot drift apart. A step the round clock played (the argmax stall
-        // guard) is marked `false` in `labels`, exactly as the replay bridge marks its filler: the
-        // token has to stay in the sequence for the replay to reconstruct the states, but it is not
-        // a demonstration of the policy.
-        let logs: Vec<ActionLog> = eval
-            .rows
-            .iter()
-            .filter(|row| !row.actions.is_empty())
-            .map(|row| ActionLog {
-                difficulty: difficulty.stage_label().to_owned(),
-                mode: mode.to_owned(),
-                seed: row.seed,
-                actions: row.actions.clone(),
-                labels: if row.forced.iter().any(|forced| *forced) {
-                    Some(row.forced.iter().map(|forced| !forced).collect())
-                } else {
-                    None
-                },
-            })
-            .collect();
-        write_action_log(path, &logs)?;
-        println!(
-            "actions: {} episode(s) -> {} ({} clock-played step(s) marked as filler)",
-            logs.len(),
-            path.display(),
-            eval.forced_advances
-        );
     }
     println!(
         "trained mlp on {} train seeds ({} updates, {} episode(s)/update, step cap {}) -> {}",
@@ -537,6 +680,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             bc.skipped_episodes,
             bc.first_loss(),
             bc.last_loss()
+        );
+    }
+    if let Some(rbc) = &replay_bc_report {
+        println!(
+            "replay-bc warm start: {} epoch(s), soft ce {:.4} -> {:.4}",
+            rbc.epochs.len(),
+            rbc.first_loss(),
+            rbc.last_loss()
         );
     }
     // How the checkpoint came to be is part of the run's evidence: a summary that says nothing about
@@ -562,6 +713,16 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             "epochs": bc.epochs,
             "ce_first": bc.first_loss(),
             "ce_last": bc.last_loss(),
+        });
+    }
+    if let Some(rbc) = &replay_bc_report {
+        summary["replay_bc_warm_start"] = serde_json::json!({
+            "replays": replay_bc.map(|path| path.display().to_string()),
+            "power": replay_bc_power,
+            "teacher_force_prob": replay_bc_tf,
+            "epochs": rbc.epochs.len(),
+            "loss_first": rbc.first_loss(),
+            "loss_last": rbc.last_loss(),
         });
     }
     // The two numbers a reader of this run needs and cannot get from the file names alone: what the
@@ -793,4 +954,153 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
         None => format!("{stem}{suffix}"),
     };
     path.with_file_name(name)
+}
+
+/// Build the full replay supervision `OrderMap` from `MapData::global()`:
+/// shops, researches, missions, all modeled ability buttons, all fusion recipe abilities
+/// (`recipes` + `gated_recipes`), all trait cast abilities (`traits.spells()` + `NV_TRAITS` +
+/// `SUPPORTED_TRAITS`), and army movement orders.
+fn build_full_order_map() -> Result<OrderMap, Box<dyn Error>> {
+    let map = or_ordr_core::episode::MapData::global()?;
+    let fusion_abilities: Vec<String> = map
+        .recipes
+        .iter()
+        .chain(map.gated_recipes.iter())
+        .map(|(ability, _)| ability.clone())
+        .collect();
+    let trait_abilities: Vec<String> = map
+        .traits
+        .spells()
+        .chain(or_ordr_core::item_flags::NV_TRAITS.iter().map(|row| row.spell))
+        .chain(or_ordr_core::traits::SUPPORTED_TRAITS.iter().map(|row| row.spell))
+        .map(str::to_owned)
+        .collect();
+    Ok(OrderMap::simulator_full(fusion_abilities, trait_abilities))
+}
+
+/// Load `.w3g` replay files into `ReplayTimeline`s with all three channels (`orders`, `abilities`
+/// filtered by `order_map`, and `army` orders labelled via `army_order_label` and filtered by
+/// `order_map`), matching `bc_cmd::load_replay_corpus`.
+fn load_replay_timelines(
+    path: &Path,
+    order_map: &OrderMap,
+) -> Result<Vec<ReplayTimeline>, Box<dyn Error>> {
+    let files = replay_probe::timeline::replay_files(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if files.is_empty() {
+        return Err(format!("no .w3g replay under {}", path.display()).into());
+    }
+    let mut timelines = Vec::with_capacity(files.len());
+    for file in files {
+        match replay_probe::timeline::parse_file(&file) {
+            Ok(raw) => {
+                let orders: Vec<ReplayOrder> = raw
+                    .events
+                    .iter()
+                    .filter(|event| event.is_rawcode())
+                    .map(|event| ReplayOrder {
+                        time_ms: event.time_ms,
+                        player_id: event.player_id,
+                        order: event.order.clone(),
+                    })
+                    .collect();
+                let abilities: Vec<ReplayOrder> = raw
+                    .ability_orders()
+                    .into_iter()
+                    .filter(|(_, _, ability)| order_map.lookup(ability).is_some())
+                    .map(|(time_ms, player_id, ability)| ReplayOrder {
+                        time_ms,
+                        player_id,
+                        order: ability,
+                    })
+                    .collect();
+                let mut army: Vec<ReplayOrder> = Vec::new();
+                for event in raw.numeric_orders() {
+                    let Some(label) =
+                        army_order_label(&event.order, event.target, event.object)
+                    else {
+                        continue;
+                    };
+                    if order_map.lookup(&label).is_none() {
+                        continue;
+                    }
+                    army.push(ReplayOrder {
+                        time_ms: event.time_ms,
+                        player_id: event.player_id,
+                        order: label,
+                    });
+                }
+                timelines.push(
+                    ReplayTimeline::from_orders(file.display().to_string(), orders)
+                        .with_abilities(abilities)
+                        .with_army_orders(army),
+                );
+            }
+            Err(error) => eprintln!("skip {}: {error}", file.display()),
+        }
+    }
+    if timelines.is_empty() {
+        return Err("no replay could be parsed: nothing to clone".into());
+    }
+    Ok(timelines)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dump_policy_actions(
+    emitted: &MlpCheckpoint,
+    difficulty: or_ordr_core::episode::Difficulty,
+    mode: &str,
+    seed_start: u64,
+    episodes: usize,
+    max_steps: usize,
+    pool: &rayon::ThreadPool,
+    device_label: &str,
+    path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    // The trained policy's own play-through of the train seeds, in the BC dataset format: a run
+    // can warm-start the next one from what it already does.
+    let spec = MlpEvalSpec {
+        difficulty,
+        seed_start,
+        episodes,
+        max_steps,
+        selection: or_ordr_learn::Selection::Argmax,
+    };
+    let eval = run_eval_mlp(
+        emitted,
+        &spec,
+        pool,
+        device_label,
+        true,
+        |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+    )?;
+    // The same writer the replay bridge uses, so `--dump-actions` and `train-bc
+    // --dump-mlp-dataset` cannot drift apart. A step the round clock played (the argmax stall
+    // guard) is marked `false` in `labels`, exactly as the replay bridge marks its filler: the
+    // token has to stay in the sequence for the replay to reconstruct the states, but it is not
+    // a demonstration of the policy.
+    let logs: Vec<ActionLog> = eval
+        .rows
+        .iter()
+        .filter(|row| !row.actions.is_empty())
+        .map(|row| ActionLog {
+            difficulty: difficulty.stage_label().to_owned(),
+            mode: mode.to_owned(),
+            seed: row.seed,
+            actions: row.actions.clone(),
+            labels: if row.forced.iter().any(|forced| *forced) {
+                Some(row.forced.iter().map(|forced| !forced).collect())
+            } else {
+                None
+            },
+        })
+        .collect();
+    write_action_log(path, &logs)?;
+    println!(
+        "actions: {} episode(s) -> {} ({} clock-played step(s) marked as filler)",
+        logs.len(),
+        path.display(),
+        eval.forced_advances
+    );
+    Ok(())
 }

@@ -147,6 +147,14 @@ pub const MAX_TAKES: u32 = 2;
 /// direction that puts a body back in the lane.
 pub const MAX_STORES: u32 = 2;
 
+/// Maximum total unit positioning orders (`move:*`, `stop:*`, `attack:*`, `patrol:*`, `smart:*`)
+/// allowed across the whole army inside one round, independent of [`DecisionKey`].
+///
+/// Only a unit's final position/stop before `advance` affects combat, and changing `gold` or
+/// `army_size` via a shop purchase or fusion must not reset positioning allowances across a 20-unit
+/// army.
+pub const MAX_ROUND_POSITION_ORDERS: u32 = 8;
+
 /// How a token may be taken from one key inside a round: `warehouse:ao_toggle` returns the flag to
 /// where it was on the second flip, so one is all a key gets. Every other token keeps [`MAX_TAKES`].
 fn limit(token: &str) -> u32 {
@@ -155,6 +163,49 @@ fn limit(token: &str) -> u32 {
     } else {
         MAX_TAKES
     }
+}
+
+/// Parsed unit positioning order, tracked per round independent of the state key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PositionOrder<'a> {
+    Move(&'a str),
+    Stop(&'a str),
+    Point,
+}
+
+fn position_order(token: &str) -> Option<PositionOrder<'_>> {
+    let mut parts = token.split(':');
+    match parts.next()? {
+        "move" => {
+            let uid = parts.next()?;
+            let _region = parts.next()?;
+            if uid.is_empty() {
+                None
+            } else {
+                Some(PositionOrder::Move(uid))
+            }
+        }
+        "stop" => {
+            let uid = parts.next()?;
+            if uid.is_empty() || parts.next().is_some() {
+                None
+            } else {
+                Some(PositionOrder::Stop(uid))
+            }
+        }
+        "attack" | "patrol" | "smart" => {
+            let _x = parts.next()?;
+            let _y = parts.next()?;
+            Some(PositionOrder::Point)
+        }
+        _ => None,
+    }
+}
+
+/// Free actions capped at [`MAX_TAKES`] per round independent of [`DecisionKey`], so spending gold
+/// mid-round does not re-open them.
+fn is_round_capped_free_action(token: &str) -> bool {
+    matches!(token, "noop" | "story_attack")
 }
 
 /// The `(direction, body)` of a `warehouse:store:<uid>` / `warehouse:take:<uid>` token.
@@ -206,6 +257,15 @@ pub struct LoopWatch<K> {
     /// How often each body has been put into the 창고 **in this episode**: the round boundary does
     /// not clear it, because the loop it bounds is the one that crosses rounds ([`MAX_STORES`]).
     stored_episode: BTreeMap<String, u32>,
+    /// Units that have already been given a `move:<uid>:*` order in this round (independent of `K`).
+    moved_units: BTreeSet<String>,
+    /// Units that have already been given a `stop:<uid>` order in this round (independent of `K`).
+    stopped_units: BTreeSet<String>,
+    /// Total positioning orders (`move:*`, `stop:*`, `attack:*`, `patrol:*`, `smart:*`) taken in
+    /// this round across the whole army (independent of `K`), capped at [`MAX_ROUND_POSITION_ORDERS`].
+    position_orders: u32,
+    /// Per-round takes of free non-state-moving actions (`noop`, `story_attack`) independent of `K`.
+    round_free_takes: BTreeMap<String, u32>,
 }
 
 impl<K> Default for LoopWatch<K> {
@@ -216,6 +276,10 @@ impl<K> Default for LoopWatch<K> {
             stored: BTreeSet::new(),
             taken_out: BTreeSet::new(),
             stored_episode: BTreeMap::new(),
+            moved_units: BTreeSet::new(),
+            stopped_units: BTreeSet::new(),
+            position_orders: 0,
+            round_free_takes: BTreeMap::new(),
         }
     }
 }
@@ -228,6 +292,10 @@ impl<K: Ord + Clone> LoopWatch<K> {
             self.taken.clear();
             self.stored.clear();
             self.taken_out.clear();
+            self.moved_units.clear();
+            self.stopped_units.clear();
+            self.position_orders = 0;
+            self.round_free_takes.clear();
         }
     }
 
@@ -249,6 +317,25 @@ impl<K: Ord + Clone> LoopWatch<K> {
             if reverses {
                 return Verdict::Reversal;
             }
+        }
+        if let Some(order) = position_order(token) {
+            if self.position_orders >= MAX_ROUND_POSITION_ORDERS {
+                return Verdict::Repeated;
+            }
+            match order {
+                PositionOrder::Move(uid) if self.moved_units.contains(uid) => {
+                    return Verdict::Repeated;
+                }
+                PositionOrder::Stop(uid) if self.stopped_units.contains(uid) => {
+                    return Verdict::Repeated;
+                }
+                _ => {}
+            }
+        }
+        if is_round_capped_free_action(token)
+            && self.round_free_takes.get(token).copied().unwrap_or(0) >= MAX_TAKES
+        {
+            return Verdict::Repeated;
         }
         if self.takes(key, token) >= limit(token) {
             return Verdict::Repeated;
@@ -281,6 +368,21 @@ impl<K: Ord + Clone> LoopWatch<K> {
                 self.taken_out.insert(body.to_owned());
             }
         }
+        if let Some(order) = position_order(token) {
+            self.position_orders += 1;
+            match order {
+                PositionOrder::Move(uid) => {
+                    self.moved_units.insert(uid.to_owned());
+                }
+                PositionOrder::Stop(uid) => {
+                    self.stopped_units.insert(uid.to_owned());
+                }
+                PositionOrder::Point => {}
+            }
+        }
+        if is_round_capped_free_action(token) {
+            *self.round_free_takes.entry(token.to_owned()).or_insert(0) += 1;
+        }
     }
 
     /// The decisions this round has taken so far (for a report that wants to show the guard worked).
@@ -295,7 +397,13 @@ impl<K: Ord + Clone> LoopWatch<K> {
     /// Round-scoped: the episode's store counts are not part of it, because a body's shelters are
     /// not what a round boundary ends.
     pub fn is_empty(&self) -> bool {
-        self.taken.is_empty() && self.stored.is_empty() && self.taken_out.is_empty()
+        self.taken.is_empty()
+            && self.stored.is_empty()
+            && self.taken_out.is_empty()
+            && self.moved_units.is_empty()
+            && self.stopped_units.is_empty()
+            && self.position_orders == 0
+            && self.round_free_takes.is_empty()
     }
 }
 
@@ -519,5 +627,109 @@ mod tests {
         observation.story_hp_frac = 0.2;
         observation.combat_time = 12.0;
         assert_eq!(DecisionKey::of(&observation), before);
+    }
+
+    /// Changing `DecisionKey` mid-round (e.g. via a shop purchase or fusion that moves `gold` and
+    /// `army_size`) must not re-open `move:<uid>:*` or `stop:<uid>` beyond 1 move and 1 stop per
+    /// unit per round, must cap total army positioning orders at [`MAX_ROUND_POSITION_ORDERS`],
+    /// and must cap `noop` and `story_attack` at [`MAX_TAKES`] per round.
+    #[test]
+    fn changing_decision_key_mid_round_does_not_reopen_positioning_or_free_actions() {
+        let mut watch = LoopWatch::default();
+        watch.begin(5);
+
+        let k1 = key(5, 500, 10);
+        let k2 = key(5, 400, 11);
+        let k3 = key(5, 300, 12);
+
+        // Unit 1 takes 1 move and 1 stop at key k1.
+        assert_eq!(watch.verdict(&k1, "move:1:oc"), Verdict::Open);
+        watch.record(&k1, "move:1:oc");
+        assert_eq!(
+            watch.verdict(&k1, "move:1:entry"),
+            Verdict::Repeated,
+            "second move for unit 1 in the same round is blocked even to another region"
+        );
+        // Even after gold and army_size change (k2), unit 1 still cannot move again in round 5.
+        assert_eq!(
+            watch.verdict(&k2, "move:1:oc"),
+            Verdict::Repeated,
+            "changing DecisionKey must not re-open move:1:*"
+        );
+        assert_eq!(
+            watch.verdict(&k2, "move:1:start"),
+            Verdict::Repeated,
+            "changing DecisionKey must not re-open move:1:* to a new region"
+        );
+
+        // Unit 1 can still take its 1 stop in round 5, and then stop:1 is locked for the round.
+        assert_eq!(watch.verdict(&k2, "stop:1"), Verdict::Open);
+        watch.record(&k2, "stop:1");
+        assert_eq!(watch.verdict(&k2, "stop:1"), Verdict::Repeated);
+        assert_eq!(
+            watch.verdict(&k3, "stop:1"),
+            Verdict::Repeated,
+            "changing DecisionKey must not re-open stop:1"
+        );
+
+        // Free actions `noop` and `story_attack` are capped at MAX_TAKES per round across keys.
+        watch.record(&k1, "noop");
+        watch.record(&k2, "noop");
+        assert_eq!(
+            watch.verdict(&k3, "noop"),
+            Verdict::Repeated,
+            "changing DecisionKey must not re-open noop past MAX_TAKES in the same round"
+        );
+        watch.record(&k1, "story_attack");
+        watch.record(&k2, "story_attack");
+        assert_eq!(
+            watch.verdict(&k3, "story_attack"),
+            Verdict::Repeated,
+            "changing DecisionKey must not re-open story_attack past MAX_TAKES in the same round"
+        );
+
+        // We have already used 2 positioning orders (`move:1:oc` and `stop:1`). Spend the
+        // remaining `MAX_ROUND_POSITION_ORDERS - 2` across distinct units and fresh keys.
+        for unit in 2..=(MAX_ROUND_POSITION_ORDERS - 1) {
+            let fresh_key = key(5, 500 - i64::from(unit) * 10, 10 + i64::from(unit));
+            let token = format!("stop:{unit}");
+            assert_eq!(
+                watch.verdict(&fresh_key, &token),
+                Verdict::Open,
+                "positioning order for unit {unit} is within MAX_ROUND_POSITION_ORDERS"
+            );
+            watch.record(&fresh_key, &token);
+        }
+        // Now `position_orders == MAX_ROUND_POSITION_ORDERS` (8): any further positioning order
+        // (`stop:*`, `move:*`, `attack:*`, `patrol:*`, `smart:*`) is blocked even on a brand-new
+        // unit and brand-new key.
+        let k_after = key(5, 10, 20);
+        assert_eq!(watch.verdict(&k_after, "stop:20"), Verdict::Repeated);
+        assert_eq!(watch.verdict(&k_after, "move:20:entry"), Verdict::Repeated);
+        assert_eq!(
+            watch.verdict(&k_after, "attack:-4960.0:5632.0"),
+            Verdict::Repeated
+        );
+        assert_eq!(
+            watch.verdict(&k_after, "patrol:-4960.0:5632.0"),
+            Verdict::Repeated
+        );
+        assert_eq!(
+            watch.verdict(&k_after, "smart:-4960.0:5632.0"),
+            Verdict::Repeated
+        );
+
+        // Productive actions remain open at the new key.
+        assert_eq!(watch.verdict(&k_after, "buy_h06f"), Verdict::Open);
+
+        // Advancing to round 6 clears the per-unit, per-round positioning, and free-action caps.
+        watch.begin(6);
+        assert!(watch.is_empty());
+        let k_next = key(6, 10, 20);
+        assert_eq!(watch.verdict(&k_next, "move:1:oc"), Verdict::Open);
+        assert_eq!(watch.verdict(&k_next, "stop:1"), Verdict::Open);
+        assert_eq!(watch.verdict(&k_next, "stop:20"), Verdict::Open);
+        assert_eq!(watch.verdict(&k_next, "noop"), Verdict::Open);
+        assert_eq!(watch.verdict(&k_next, "story_attack"), Verdict::Open);
     }
 }

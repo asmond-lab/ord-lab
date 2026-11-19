@@ -456,10 +456,36 @@ pub(crate) enum Command {
         /// JSON-lines action log to behaviour-clone before PPO (opt-in warm start).
         #[arg(long)]
         bc_dataset: Option<PathBuf>,
+        /// `.w3g` replay file or directory for direct MLP soft-label Replay-DAgger warm start
+        /// before PPO (mutually compatible with `--init`).
+        #[arg(long)]
+        replay_bc: Option<PathBuf>,
+        /// Exponent applied to replay order counts in `TimelineBuckets::soft_distribution`.
+        #[arg(long, default_value_t = 0.75)]
+        replay_bc_power: f64,
+        /// Initial teacher-forcing probability for `ReplayDaggerConfig::teacher_force_prob`.
+        #[arg(long, default_value_t = 0.5)]
+        replay_bc_tf: f64,
         #[arg(long, default_value_t = 3)]
         bc_epochs: usize,
         #[arg(long, default_value_t = 0.001)]
         bc_lr: f64,
+        /// GAE decay λ ∈ (0, 1] (`PpoConfig::gae_lambda`).
+        #[arg(long, default_value_t = 0.95)]
+        gae_lambda: f64,
+        /// Softmax temperature for sampled training rollouts (`PpoConfig::sample_temp`).
+        #[arg(long, default_value_t = 1.0)]
+        sample_temp: f32,
+        /// Self-Imitation Learning elite buffer capacity (`PpoConfig::sil_top_k`; `0` disables).
+        #[arg(long, default_value_t = 8)]
+        sil_top_k: usize,
+        /// Self-Imitation Learning minibatches per PPO update (`PpoConfig::sil_steps`).
+        #[arg(long, default_value_t = 2)]
+        sil_steps: usize,
+        /// Drop truncated episodes instead of grading them by survival depth
+        /// (`PpoConfig::grade_truncated = false`).
+        #[arg(long)]
+        no_grade_truncated: bool,
         /// Continue from an MLP checkpoint instead of a fresh initialisation.
         #[arg(long)]
         init: Option<PathBuf>,

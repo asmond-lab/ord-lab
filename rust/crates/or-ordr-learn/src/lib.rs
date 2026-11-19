@@ -27,8 +27,9 @@ use thiserror::Error;
 pub use backend::{backend_status, BackendStatus, Stub as BackendStub};
 pub use bc::{
     collect_rollouts, estimated_round, train_bc, BcConfig, BcEpochReport, BcReport, BcRollout,
-    OrderMap, ReplayOrder, ReplayTimeline, RoundBucket, TimelineBuckets, DEFAULT_BC_DECISIONS,
-    DEFAULT_BC_EPOCHS, DEFAULT_BC_LEARNING_RATE, DEFAULT_BUCKET_WINDOW,
+    MatchedOrderStats, OrderMap, ReplayOrder, ReplayTimeline, RoundBucket, TimelineBuckets,
+    DEFAULT_BC_DECISIONS, DEFAULT_BC_EPOCHS, DEFAULT_BC_LEARNING_RATE, DEFAULT_BUCKET_WINDOW,
+    EXTENDED_ABILITY_ORDERS,
 };
 pub use curriculum::{
     can_promote, default_preflight, evaluate_stage, frontier, frontier_with, require_stage_ready,

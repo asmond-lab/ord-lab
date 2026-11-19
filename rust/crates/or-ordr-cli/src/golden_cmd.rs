@@ -150,8 +150,6 @@ pub(crate) fn result_json(result: &or_ordr_core::episode::EpisodeResult) -> serd
     };
     serde_json::json!({
         "boss_timeout": result.boss_timeout,
-        "boss_auto_damage": result.boss_damage_split.0,
-        "boss_proc_damage": result.boss_damage_split.1,
         "deaths_left": result.deaths_left,
         "difficulty": difficulty,
         "final_count": result.final_count,

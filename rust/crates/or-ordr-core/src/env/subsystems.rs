@@ -288,6 +288,14 @@ pub(crate) fn hidden_reward(state: &mut EpisodeState, reward: &str) {
         "bell" => {
             state.gold += 3000;
             state.select_wisps += 1;
+            // `rmt` :68755 -> `mmt` :68726 `call DAo(Player(imt),1,0)` (:5446-:5458 caps `Ov` at 10)
+            // and :68727-:68738 `if Mto(1,$64)<=5 then ... call myo(Player(imt),$41493031) endif`.
+            if state.config.profile == "autonomous" {
+                state.dig_stack = (state.dig_stack + 1).min(10);
+                if mto(state, 1, 100) <= 5 {
+                    let _ = claim_myo(state, "AI01");
+                }
+            }
         }
         "door" => {
             state.gold += 20_000;

@@ -39,11 +39,19 @@ use burn::tensor::backend::AutodiffBackend;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use or_ordr_learn::{compute_state_features, Lcg, Sim};
+use or_ordr_learn::{
+    compute_state_features, ActionId, DecisionKey, Lcg, LoopWatch, Observation, Sim,
+};
 
-use crate::batch::{build_payload_into, decision_features, StepSample};
-use crate::net::{Checkpoint, CpuAutodiff, GpuAutodiff, ParamRow, PolicyValueNet, TrainProvenance};
-use crate::ppo::bc_loss_once;
+use crate::batch::{
+    build_payload_into, build_soft_payload_into, decision_features, minibatch_chunks, sample_index,
+    softmax_into, SoftBcSample, StepSample,
+};
+use crate::net::{
+    Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyScratch, PolicyValueNet,
+    TrainProvenance,
+};
+use crate::ppo::{bc_loss_once, filter_allowed_actions, RepeatWatch};
 use crate::{MlpError, ResolvedDevice};
 
 /// One recorded episode.
@@ -244,6 +252,7 @@ fn replay<S: Sim>(sim: &mut S, log: &ActionLog) -> Result<(Vec<StepSample>, bool
                 .unwrap_or(true),
             // A replay carries no clock play: every token in the log is a step the simulator took.
             forced: false,
+            gae_advantage: None,
         });
         let outcome = sim.step(legal[index].clone());
         if outcome.done {
@@ -443,6 +452,498 @@ fn batch_accuracy<B: Backend>(model: &PolicyValueNet<B>, payload: &crate::Payloa
         }
     }
     Some(correct as f64 / batch as f64)
+}
+
+/// Hyper-parameters for direct MLP soft-label Replay-DAgger behaviour cloning.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplayDaggerConfig {
+    pub epochs: usize,
+    pub minibatch: usize,
+    pub learning_rate: f64,
+    pub max_steps: usize,
+    /// Probability of sampling from the teacher's soft target distribution at epoch 0; decays
+    /// linearly as `teacher_force_prob * (1.0 - epoch / epochs)` so later epochs roll out mostly
+    /// under the student MLP.
+    pub teacher_force_prob: f64,
+    pub seed: u64,
+}
+
+impl Default for ReplayDaggerConfig {
+    fn default() -> Self {
+        Self {
+            epochs: 4,
+            minibatch: 128,
+            learning_rate: 1.0e-3,
+            max_steps: 6_000,
+            teacher_force_prob: 0.5,
+            seed: 0x0d_a6_6e_20_5eed,
+        }
+    }
+}
+
+impl ReplayDaggerConfig {
+    pub fn validate(&self) -> Result<(), MlpError> {
+        if self.epochs == 0 {
+            return Err(MlpError::Config(
+                "replay-dagger epochs must be >= 1".to_owned(),
+            ));
+        }
+        if self.minibatch == 0 {
+            return Err(MlpError::Config(
+                "replay-dagger minibatch must be >= 1".to_owned(),
+            ));
+        }
+        if !(self.learning_rate.is_finite() && self.learning_rate > 0.0) {
+            return Err(MlpError::Config(
+                "replay-dagger learning_rate must be a positive finite number".to_owned(),
+            ));
+        }
+        if self.max_steps == 0 {
+            return Err(MlpError::Config(
+                "replay-dagger max_steps must be >= 1".to_owned(),
+            ));
+        }
+        if !(self.teacher_force_prob.is_finite()
+            && (0.0..=1.0).contains(&self.teacher_force_prob))
+        {
+            return Err(MlpError::Config(
+                "replay-dagger teacher_force_prob must be in [0, 1]".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Metrics measured during one Replay-DAgger epoch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayDaggerEpoch {
+    pub epoch: usize,
+    pub decisions: usize,
+    pub labelled: usize,
+    pub mean_rounds: f64,
+    pub wins: usize,
+    pub clears0: usize,
+    pub mean_loss: f64,
+}
+
+/// Summary of a Replay-DAgger training run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayDaggerReport {
+    pub device: String,
+    pub epochs: Vec<ReplayDaggerEpoch>,
+}
+
+impl ReplayDaggerReport {
+    pub fn first_loss(&self) -> f64 {
+        self.epochs
+            .first()
+            .map(|epoch| epoch.mean_loss)
+            .unwrap_or(f64::NAN)
+    }
+
+    pub fn last_loss(&self) -> f64 {
+        self.epochs
+            .last()
+            .map(|epoch| epoch.mean_loss)
+            .unwrap_or(f64::NAN)
+    }
+}
+
+struct DaggerEpisode {
+    samples: Vec<SoftBcSample>,
+    decisions: usize,
+    rounds: u32,
+    won: bool,
+    clears0: bool,
+}
+
+fn normalise_targets(raw: Vec<(usize, f32)>, legal_len: usize) -> Option<Vec<(usize, f32)>> {
+    let mut kept: Vec<(usize, f32)> = raw
+        .into_iter()
+        .filter(|&(idx, prob)| idx < legal_len && prob.is_finite() && prob > 0.0)
+        .collect();
+    let total: f32 = kept.iter().map(|(_, prob)| *prob).sum();
+    if !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    for (_, prob) in &mut kept {
+        *prob /= total;
+    }
+    Some(kept)
+}
+
+fn is_pure_advance(targets: &[(usize, f32)], allowed: &[ActionId]) -> bool {
+    targets.len() == 1
+        && allowed
+            .get(targets[0].0)
+            .is_some_and(|action| action.as_str() == "advance")
+}
+
+fn is_primary_action(token: &str) -> bool {
+    !matches!(token, "advance" | "noop" | "story_attack")
+        && !token.starts_with("stop:")
+        && !token.starts_with("move:")
+        && !token.starts_with("attack:")
+        && !token.starts_with("patrol:")
+        && !token.starts_with("smart:")
+}
+
+fn sample_target(targets: &[(usize, f32)], allowed: &[ActionId], uniform: f64) -> usize {
+    let primary_total: f32 = targets
+        .iter()
+        .filter(|&&(idx, _)| {
+            allowed
+                .get(idx)
+                .is_none_or(|action| action.as_str() != "advance")
+        })
+        .map(|(_, prob)| *prob)
+        .sum();
+    if primary_total > 0.0 {
+        let threshold = (uniform.clamp(0.0, 1.0) as f32) * primary_total;
+        let mut cumulative = 0.0f32;
+        let mut last_primary = targets[0].0;
+        for &(action_idx, prob) in targets {
+            if allowed
+                .get(action_idx)
+                .is_some_and(|action| action.as_str() == "advance")
+            {
+                continue;
+            }
+            last_primary = action_idx;
+            cumulative += prob;
+            if cumulative > threshold {
+                return action_idx;
+            }
+        }
+        return last_primary;
+    }
+    let total: f32 = targets.iter().map(|(_, prob)| *prob).sum();
+    let threshold = (uniform.clamp(0.0, 1.0) as f32) * total;
+    let mut cumulative = 0.0f32;
+    for &(action_idx, prob) in targets {
+        cumulative += prob;
+        if cumulative > threshold {
+            return action_idx;
+        }
+    }
+    targets.last().map(|&(idx, _)| idx).unwrap_or(0)
+}
+
+fn rollout_dagger_episode<S, L>(
+    sim: &mut S,
+    policy: &CpuPolicy,
+    seed: u64,
+    epoch: usize,
+    config: &ReplayDaggerConfig,
+    effective_teacher_prob: f64,
+    labeler: &L,
+) -> Result<DaggerEpisode, MlpError>
+where
+    S: Sim,
+    L: Fn(&Observation, &[ActionId]) -> Option<Vec<(usize, f32)>>,
+{
+    sim.reset(seed);
+    let stream_seed = config
+        .seed
+        .wrapping_add(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+        ^ ((epoch as u64 + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9));
+    let mut rng = Lcg::new(stream_seed);
+    let mut scratch = PolicyScratch::new();
+    let mut watch = RepeatWatch::default();
+    let mut loops: LoopWatch<DecisionKey> = LoopWatch::default();
+    let mut samples: Vec<SoftBcSample> = Vec::new();
+    let mut decisions = 0usize;
+    let mut done = false;
+    let mut won = false;
+    let mut current_round = u32::MAX;
+    let mut round_primary_taken = 0usize;
+    let mut round_advance_labelled = false;
+
+    while !done && decisions < config.max_steps {
+        let observation = sim.observe();
+        let legal = sim.legal_actions();
+        if legal.is_empty() {
+            return Err(MlpError::EmptyActions);
+        }
+        let round = observation.round.max(0.0) as u32;
+        if round != current_round {
+            current_round = round;
+            round_primary_taken = 0;
+            round_advance_labelled = false;
+        }
+        let key = DecisionKey::of(&observation);
+        loops.begin(round);
+        // Round clock prevents a student policy from parking inside one round while rolling out.
+        if watch.observe(&observation) {
+            if let Some(index) = legal.iter().position(|action| action.as_str() == "advance") {
+                loops.record(&key, "advance");
+                let step = sim.step(legal[index].clone());
+                done = step.done;
+                won = step.info.won;
+                decisions += 1;
+                watch.rearm();
+                continue;
+            }
+        }
+        // On-policy LoopWatch masking keeps rollouts out of warehouse/free-action loops.
+        let allowed = filter_allowed_actions(&legal, &loops, &key);
+        let state = compute_state_features(&observation);
+        let features = decision_features(&state, &observation, &allowed)?;
+        let targets = labeler(&observation, &allowed)
+            .and_then(|raw| normalise_targets(raw, allowed.len()));
+        let pure_advance = targets
+            .as_ref()
+            .is_some_and(|dist| is_pure_advance(dist, &allowed));
+        let any_primary_legal = allowed
+            .iter()
+            .any(|action| is_primary_action(action.as_str()));
+        let can_force_advance = round_primary_taken > 0 || !any_primary_legal;
+        let chosen = if let Some(ref target_dist) = targets {
+            if pure_advance {
+                if can_force_advance && effective_teacher_prob > 0.0 {
+                    target_dist[0].0
+                } else {
+                    policy.logits_into(&features, &mut scratch)?;
+                    softmax_into(&scratch.logits, &mut scratch.probabilities);
+                    sample_index(&scratch.probabilities, rng.next_f64())
+                }
+            } else if effective_teacher_prob > 0.0 && rng.next_f64() < effective_teacher_prob {
+                sample_target(target_dist, &allowed, rng.next_f64())
+            } else {
+                policy.logits_into(&features, &mut scratch)?;
+                softmax_into(&scratch.logits, &mut scratch.probabilities);
+                sample_index(&scratch.probabilities, rng.next_f64())
+            }
+        } else {
+            policy.logits_into(&features, &mut scratch)?;
+            softmax_into(&scratch.logits, &mut scratch.probabilities);
+            sample_index(&scratch.probabilities, rng.next_f64())
+        };
+        if let Some(target_dist) = targets {
+            // Keep all primary-matched samples and cap pure-"advance" samples to at most 1 per
+            // round per episode.
+            if !pure_advance || !round_advance_labelled {
+                if pure_advance {
+                    round_advance_labelled = true;
+                }
+                samples.push(SoftBcSample {
+                    features,
+                    targets: target_dist,
+                });
+            }
+        }
+        let chosen_token = allowed[chosen].as_str();
+        if is_primary_action(chosen_token) {
+            round_primary_taken += 1;
+        }
+        loops.record(&key, chosen_token);
+        let step = sim.step(allowed[chosen].clone());
+        done = step.done;
+        won = step.info.won;
+        decisions += 1;
+    }
+
+    let final_obs = sim.observe();
+    let rounds = final_obs.round.max(0.0) as u32;
+    let clears0 = won && final_obs.line_count == 0.0;
+    Ok(DaggerEpisode {
+        samples,
+        decisions,
+        rounds,
+        won,
+        clears0,
+    })
+}
+
+/// Train the MLP directly on soft target distributions collected along student/teacher-mixed
+/// rollouts (Replay-DAgger).
+///
+/// In each epoch:
+/// 1. Roll out the current MLP in parallel across `seeds` on `pool` with on-policy `LoopWatch`
+///    masking and the `RepeatWatch` round clock.
+/// 2. Query `labeler(&observation, &allowed_legal)` for a soft distribution over `allowed_legal`.
+/// 3. Mix teacher forcing (`teacher_force_prob * (1 - epoch / epochs)`) with student sampling.
+/// 4. Minimise exact soft cross-entropy `H(q, π)` via [`build_soft_payload_into`] + `bc_loss_once`.
+pub fn train_replay_dagger<S, F, L>(
+    seeds: &[u64],
+    config: &ReplayDaggerConfig,
+    pool: &rayon::ThreadPool,
+    device: &ResolvedDevice,
+    init: Option<&Checkpoint>,
+    make: F,
+    labeler: L,
+) -> Result<(Checkpoint, ReplayDaggerReport), MlpError>
+where
+    S: Sim + Send,
+    F: Fn(u64) -> S + Sync,
+    L: Fn(&Observation, &[ActionId]) -> Option<Vec<(usize, f32)>> + Sync,
+{
+    config.validate()?;
+    if seeds.is_empty() {
+        return Err(MlpError::Config(
+            "replay-dagger seed list is empty".to_owned(),
+        ));
+    }
+    match device {
+        ResolvedDevice::Cpu => train_replay_dagger_with::<CpuAutodiff, S, F, L>(
+            seeds,
+            config,
+            pool,
+            "cpu (ndarray)",
+            init,
+            make,
+            labeler,
+        ),
+        ResolvedDevice::Gpu { adapter } => train_replay_dagger_with::<GpuAutodiff, S, F, L>(
+            seeds,
+            config,
+            pool,
+            &format!("gpu (wgpu): {adapter}"),
+            init,
+            make,
+            labeler,
+        ),
+    }
+}
+
+fn train_replay_dagger_with<B, S, F, L>(
+    seeds: &[u64],
+    config: &ReplayDaggerConfig,
+    pool: &rayon::ThreadPool,
+    device_label: &str,
+    init: Option<&Checkpoint>,
+    make: F,
+    labeler: L,
+) -> Result<(Checkpoint, ReplayDaggerReport), MlpError>
+where
+    B: AutodiffBackend,
+    S: Sim + Send,
+    F: Fn(u64) -> S + Sync,
+    L: Fn(&Observation, &[ActionId]) -> Option<Vec<(usize, f32)>> + Sync,
+{
+    let device = Device::<B>::default();
+    let mut model: PolicyValueNet<B> = match init {
+        Some(checkpoint) => PolicyValueNet::from_params(&checkpoint.params, &device)?,
+        None => PolicyValueNet::new(&device),
+    };
+    let mut optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
+    let mut shuffle = Lcg::new(config.seed);
+    let mut payload = crate::Payload::empty();
+    let mut epoch_reports = Vec::with_capacity(config.epochs);
+    let mut total_labelled = 0usize;
+
+    for epoch in 0..config.epochs {
+        let params: Vec<ParamRow> = model.clone().valid().params();
+        let policy = CpuPolicy::from_params(&params)?;
+        let effective_teacher_prob =
+            config.teacher_force_prob * (1.0 - epoch as f64 / config.epochs as f64);
+        let episodes: Vec<DaggerEpisode> = pool.install(|| {
+            seeds
+                .par_iter()
+                .map(|seed| {
+                    let mut sim = make(*seed);
+                    rollout_dagger_episode(
+                        &mut sim,
+                        &policy,
+                        *seed,
+                        epoch,
+                        config,
+                        effective_teacher_prob,
+                        &labeler,
+                    )
+                })
+                .collect::<Result<Vec<_>, MlpError>>()
+        })?;
+
+        let mut decisions = 0usize;
+        let mut wins = 0usize;
+        let mut clears0 = 0usize;
+        let mut rounds_sum = 0.0f64;
+        let mut samples: Vec<SoftBcSample> = Vec::new();
+        for mut ep in episodes {
+            decisions += ep.decisions;
+            rounds_sum += f64::from(ep.rounds);
+            if ep.won {
+                wins += 1;
+            }
+            if ep.clears0 {
+                clears0 += 1;
+            }
+            samples.append(&mut ep.samples);
+        }
+        let labelled = samples.len();
+        total_labelled += labelled;
+
+        let mut loss_sum = 0.0f64;
+        let mut loss_steps = 0usize;
+        if !samples.is_empty() {
+            let mut order: Vec<usize> = (0..samples.len()).collect();
+            for index in (1..order.len()).rev() {
+                let pick = (shuffle.next_u64() % (index as u64 + 1)) as usize;
+                order.swap(index, pick);
+            }
+            let chunks = minibatch_chunks(
+                &mut order,
+                config.minibatch,
+                |index| samples[index].features.len(),
+                &mut shuffle,
+            );
+            for range in chunks {
+                let batch: Vec<&SoftBcSample> = order[range]
+                    .iter()
+                    .map(|index| &samples[*index])
+                    .collect();
+                build_soft_payload_into(&batch, &mut payload)?;
+                let (next_model, loss) = bc_loss_once(
+                    model,
+                    &mut optimizer,
+                    &payload,
+                    config.learning_rate,
+                    &device,
+                )?;
+                model = next_model;
+                loss_sum += loss;
+                loss_steps += 1;
+            }
+        }
+        let mean_loss = if loss_steps == 0 {
+            f64::NAN
+        } else {
+            loss_sum / loss_steps as f64
+        };
+        let mean_rounds = rounds_sum / seeds.len() as f64;
+        epoch_reports.push(ReplayDaggerEpoch {
+            epoch: epoch + 1,
+            decisions,
+            labelled,
+            mean_rounds,
+            wins,
+            clears0,
+            mean_loss,
+        });
+    }
+
+    if total_labelled == 0 {
+        return Err(MlpError::NoSamples(
+            "replay DAgger collected no labelled decision across all epochs".to_owned(),
+        ));
+    }
+
+    let params: Vec<ParamRow> = model.clone().valid().params();
+    let mut provenance = TrainProvenance::now("train-mlp --replay-dagger");
+    provenance.episodes = seeds.len();
+    provenance.bc_episodes = seeds.len();
+    provenance.bc_epochs = config.epochs;
+    provenance.learning_rate = Some(config.learning_rate);
+    provenance.device = device_label.to_owned();
+    let checkpoint = Checkpoint::new(params, provenance);
+    Ok((
+        checkpoint,
+        ReplayDaggerReport {
+            device: device_label.to_owned(),
+            epochs: epoch_reports,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -688,5 +1189,342 @@ mod tests {
             }
             other => panic!("expected Config, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn replay_dagger_reduces_soft_cross_entropy_loss_on_fixture_sim() {
+        /// A three-round sim with two real action kinds (`advance` and `buy_supply`) so the
+        /// feature rows are distinct and soft cross-entropy can genuinely decrease.
+        struct DaggerFixture {
+            round: u32,
+            gold: f64,
+            steps: usize,
+        }
+
+        impl Sim for DaggerFixture {
+            fn observe(&mut self) -> Observation {
+                Observation {
+                    gold: self.gold,
+                    wood: 4.0,
+                    round: f64::from(self.round),
+                    ..Observation::default()
+                }
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                vec![ActionId::from("advance"), ActionId::from("buy_supply")]
+            }
+            fn step(&mut self, action: ActionId) -> StepResult {
+                self.steps += 1;
+                if action.as_str() == "advance" {
+                    self.round += 1;
+                } else {
+                    // Spending gold moves `DecisionKey`, so `buy_supply` stays productive and is
+                    // not masked as a free-action loop.
+                    self.gold = (self.gold - 10.0).max(0.0);
+                }
+                let done = self.round >= 4 || self.steps >= 6;
+                StepResult {
+                    reward: if done { 1.0 } else { 0.0 },
+                    done,
+                    info: StepInfo {
+                        accepted: true,
+                        won: self.round >= 4,
+                        lost: done && self.round < 4,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {
+                self.round = 1;
+                self.gold = 250.0;
+                self.steps = 0;
+            }
+        }
+
+        let seeds: Vec<u64> = (2000..2012).collect();
+        let config = ReplayDaggerConfig {
+            epochs: 6,
+            minibatch: 8,
+            learning_rate: 1.0e-2,
+            max_steps: 16,
+            teacher_force_prob: 0.5,
+            seed: 42,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("pool");
+        let (checkpoint, report) = train_replay_dagger(
+            &seeds,
+            &config,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            |_seed| DaggerFixture {
+                round: 1,
+                gold: 250.0,
+                steps: 0,
+            },
+            |_obs, legal| {
+                // Soft target: 0.85 on `buy_supply`, 0.15 on `advance` when both are legal.
+                let mut dist = Vec::new();
+                for (idx, action) in legal.iter().enumerate() {
+                    if action.as_str() == "buy_supply" {
+                        dist.push((idx, 0.85));
+                    } else if action.as_str() == "advance" {
+                        dist.push((idx, 0.15));
+                    }
+                }
+                if dist.is_empty() { None } else { Some(dist) }
+            },
+        )
+        .expect("replay dagger");
+
+        assert_eq!(report.epochs.len(), 6);
+        assert!(
+            report.epochs.iter().all(|ep| ep.labelled > 0 && ep.decisions >= ep.labelled),
+            "{:?}",
+            report.epochs
+        );
+        assert!(
+            report.last_loss() < report.first_loss(),
+            "soft cross-entropy must fall: {:?}",
+            report.epochs
+        );
+        // The soft target's own entropy H([0.85, 0.15]) ≈ 0.4227 is the theoretical floor;
+        // cross-entropy must approach it closely without going negative.
+        assert!(report.last_loss() > 0.40 && report.last_loss() < 0.60, "{:?}", report.epochs);
+        assert_eq!(checkpoint.provenance.bc_episodes, seeds.len());
+        assert_eq!(checkpoint.provenance.bc_epochs, config.epochs);
+    }
+
+    #[test]
+    fn replay_dagger_refuses_empty_seeds_or_unlabelled_runs() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let cfg = ReplayDaggerConfig {
+            epochs: 1,
+            max_steps: 4,
+            ..ReplayDaggerConfig::default()
+        };
+        assert!(matches!(
+            train_replay_dagger(
+                &[],
+                &cfg,
+                &pool,
+                &ResolvedDevice::Cpu,
+                None,
+                |_seed| TwoWay,
+                |_obs, _legal| Some(vec![(0, 1.0)]),
+            ),
+            Err(MlpError::Config(_))
+        ));
+        assert!(matches!(
+            train_replay_dagger(
+                &[2000],
+                &cfg,
+                &pool,
+                &ResolvedDevice::Cpu,
+                None,
+                |_seed| TwoWay,
+                |_obs, _legal| None,
+            ),
+            Err(MlpError::NoSamples(_))
+        ));
+    }
+
+    #[test]
+    fn replay_dagger_advances_cleanly_when_primary_exhausted_and_caps_pure_advance_samples() {
+        use or_ordr_learn::bc::{OrderMap, ReplayOrder, ReplayTimeline, TimelineBuckets};
+
+        /// A simulator where each round starts with 100 gold (`buy_h06f` costs 100 gold) and
+        /// always offers 20 `stop:<uid>` positioning actions plus `advance` and `noop`.
+        struct SpendThenAdvanceSim {
+            round: u32,
+            gold: f64,
+            steps: usize,
+        }
+
+        impl Sim for SpendThenAdvanceSim {
+            fn observe(&mut self) -> Observation {
+                Observation {
+                    round: f64::from(self.round),
+                    gold: self.gold,
+                    army_size: 20.0,
+                    ..Observation::default()
+                }
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                let mut actions = vec![ActionId::from("noop"), ActionId::from("advance")];
+                if self.gold >= 100.0 {
+                    actions.push(ActionId::from("buy_h06f"));
+                }
+                for uid in 1..=20 {
+                    actions.push(ActionId::new(format!("stop:{uid}")));
+                }
+                actions
+            }
+            fn step(&mut self, action: ActionId) -> StepResult {
+                self.steps += 1;
+                if action.as_str() == "buy_h06f" {
+                    self.gold = (self.gold - 100.0).max(0.0);
+                } else if action.as_str() == "advance" {
+                    self.round += 1;
+                    self.gold = 100.0;
+                }
+                let done = self.round >= 5 || self.steps >= 32;
+                StepResult {
+                    reward: if self.round >= 5 { 1.0 } else { 0.0 },
+                    done,
+                    info: StepInfo {
+                        accepted: true,
+                        won: self.round >= 5,
+                        lost: done && self.round < 5,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {
+                self.round = 1;
+                self.gold = 100.0;
+                self.steps = 0;
+            }
+        }
+
+        let timelines = vec![ReplayTimeline::from_orders(
+            "fixture",
+            vec![ReplayOrder {
+                time_ms: 500,
+                player_id: 0,
+                order: "h06F".to_owned(),
+            }],
+        )
+        .with_army_orders(
+            (0..50)
+                .map(|i| ReplayOrder {
+                    time_ms: 1_000 + i * 50,
+                    player_id: 0,
+                    order: "holdposition".to_owned(),
+                })
+                .collect(),
+        )];
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let map = OrderMap::simulator_with_all_orders();
+        let seeds: Vec<u64> = (2000..2004).collect();
+        let config = ReplayDaggerConfig {
+            epochs: 4,
+            minibatch: 4,
+            learning_rate: 1.0e-2,
+            max_steps: 32,
+            teacher_force_prob: 0.5,
+            seed: 99,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("pool");
+        let (_checkpoint, report) = train_replay_dagger(
+            &seeds,
+            &config,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            |_seed| SpendThenAdvanceSim {
+                round: 1,
+                gold: 100.0,
+                steps: 0,
+            },
+            |obs, legal| {
+                let round = obs.round.max(0.0) as u32;
+                buckets.soft_primary_or_advance(round, &map, legal, 3, 0.5, 0.08)
+            },
+        )
+        .expect("replay dagger with soft_primary_or_advance");
+
+        // Every epoch must reach round 5 across all 4 seeds without collapsing into `stop:*` loops!
+        for ep in &report.epochs {
+            assert!(
+                ep.mean_rounds >= 4.5,
+                "mean_rounds must stay high instead of collapsing into stop:*: {ep:?}"
+            );
+            assert_eq!(ep.wins, seeds.len(), "all episodes must reach round 5: {ep:?}");
+        }
+        assert!(
+            report.last_loss() < report.first_loss(),
+            "soft cross-entropy must fall: {:?}",
+            report.epochs
+        );
+
+        // Now verify the per-round pure-"advance" cap when multiple pure-"advance" decisions occur
+        // in the same round (e.g. `round_primary_taken == 0` while an unmapped primary action and
+        // `noop` are legal).
+        struct MultiStepAdvanceSim {
+            steps_in_round: usize,
+            round: u32,
+        }
+        impl Sim for MultiStepAdvanceSim {
+            fn observe(&mut self) -> Observation {
+                Observation {
+                    round: f64::from(self.round),
+                    gold: 0.0,
+                    ..Observation::default()
+                }
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                // `select_wisp:h06A` keeps `any_primary_legal == true` while `round_primary_taken == 0`.
+                vec![
+                    ActionId::from("noop"),
+                    ActionId::from("select_wisp:h06A"),
+                    ActionId::from("advance"),
+                ]
+            }
+            fn step(&mut self, _action: ActionId) -> StepResult {
+                self.steps_in_round += 1;
+                let done = self.steps_in_round >= 4;
+                StepResult {
+                    reward: 0.0,
+                    done,
+                    info: StepInfo {
+                        accepted: true,
+                        won: false,
+                        lost: done,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {
+                self.steps_in_round = 0;
+                self.round = 1;
+            }
+        }
+
+        let single_cfg = ReplayDaggerConfig {
+            epochs: 1,
+            minibatch: 2,
+            learning_rate: 1.0e-3,
+            max_steps: 8,
+            teacher_force_prob: 1.0,
+            seed: 7,
+        };
+        let (_ckpt, cap_report) = train_replay_dagger(
+            &[2000],
+            &single_cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            |_seed| MultiStepAdvanceSim {
+                steps_in_round: 0,
+                round: 1,
+            },
+            |_obs, legal| {
+                let adv_idx = legal.iter().position(|a| a.as_str() == "advance")?;
+                Some(vec![(adv_idx, 1.0)])
+            },
+        )
+        .expect("pure advance cap");
+        assert_eq!(cap_report.epochs[0].decisions, 4);
+        assert_eq!(
+            cap_report.epochs[0].labelled, 1,
+            "pure advance samples must be capped at 1 per round per episode"
+        );
     }
 }
