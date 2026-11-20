@@ -615,8 +615,236 @@ where
     Ok(summary)
 }
 
-/// Decode the `summary` lines of a JSONL eval log.
+/// One JSONL line of an `eval-mlp` log (`kind: "mlp-episode"` or `"mlp-summary"`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind")]
+enum MlpEvalLine {
+    #[serde(rename = "mlp-episode")]
+    Episode(MlpEpisodeRecord),
+    #[serde(rename = "mlp-summary")]
+    Summary(MlpSummaryRecord),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct MlpEpisodeRecord {
+    schema: u32,
+    backend: String,
+    difficulty: String,
+    difficulty_id: u8,
+    seed: u64,
+    win: bool,
+    lost: bool,
+    truncated: bool,
+    rounds: u32,
+    line_count: f64,
+    unit_count_zero: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct MlpSummaryRecord {
+    schema: u32,
+    backend: String,
+    difficulty: String,
+    difficulty_id: u8,
+    selection: String,
+    seed_start: u64,
+    episodes: usize,
+    wins: usize,
+    clears: usize,
+    clear_rate: f64,
+    win_rate: f64,
+    mean_rounds: f64,
+    threshold: f64,
+    passes_threshold: bool,
+}
+
+impl MlpSummaryRecord {
+    fn into_summary_record(self) -> SummaryRecord {
+        SummaryRecord {
+            schema: LOG_SCHEMA_VERSION,
+            backend: self.backend,
+            profile_requested: "autonomous".to_owned(),
+            profile_ran: "autonomous".to_owned(),
+            difficulty: self.difficulty,
+            difficulty_id: self.difficulty_id,
+            seed_start: self.seed_start,
+            episodes: self.episodes,
+            clears: self.clears,
+            clear_rate: self.clear_rate,
+            win_rate: self.win_rate,
+            mean_rounds: self.mean_rounds,
+            threshold: self.threshold,
+            passes_threshold: self.passes_threshold,
+            forbidden_ranges: [[0, 299], [500, 699], [10000, 10299]],
+            golden_sha256: String::new(),
+            map_sha256: String::new(),
+            evidence_sha256: String::new(),
+            catalog_census: [0; 4],
+            unordered: false,
+            selection: self.selection,
+            created_unix_s: 0,
+        }
+    }
+}
+
+fn is_mlp_log(lines: &[String]) -> bool {
+    lines.first().is_some_and(|line| {
+        serde_json::from_str::<serde_json::Value>(line)
+            .ok()
+            .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(|k| k == "mlp-episode" || k == "mlp-summary"))
+            .unwrap_or(false)
+    })
+}
+
+fn is_summary_line(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line)
+        .ok()
+        .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(|k| k == "summary" || k == "mlp-summary"))
+        .unwrap_or(false)
+}
+
+fn verify_mlp_log(lines: &[String]) -> Result<VerifyReport, LearnError> {
+    let mut decoded = Vec::with_capacity(lines.len());
+    for (index, line) in lines.iter().enumerate() {
+        decoded.push(serde_json::from_str::<MlpEvalLine>(line).map_err(|error| {
+            log_bad(format!(
+                "line {} is not a valid mlp log record: {error}",
+                index + 1
+            ))
+        })?);
+    }
+    if decoded
+        .iter()
+        .filter(|line| matches!(line, MlpEvalLine::Summary(_)))
+        .count()
+        != 1
+    {
+        return Err(log_bad("the log must contain exactly one summary line"));
+    }
+    let Some(MlpEvalLine::Summary(summary)) = decoded.last() else {
+        return Err(log_bad("the last line must be the summary"));
+    };
+    let summary = summary.clone();
+    let mut rows: Vec<&MlpEpisodeRecord> = Vec::with_capacity(decoded.len().saturating_sub(1));
+    for line in &decoded[..decoded.len() - 1] {
+        match line {
+            MlpEvalLine::Episode(row) => rows.push(row),
+            MlpEvalLine::Summary(_) => return Err(log_bad("the summary must be the last line")),
+        }
+    }
+    if rows.is_empty() {
+        return Err(log_bad("the log has no episode rows"));
+    }
+    if summary.schema != 1 {
+        return Err(log_bad(format!("mlp summary schema {} != 1", summary.schema)));
+    }
+    if summary.episodes != rows.len() {
+        return Err(log_bad(format!(
+            "summary episodes {} != {} rows",
+            summary.episodes,
+            rows.len()
+        )));
+    }
+    let required = requirement_threshold(summary.difficulty_id);
+    if summary.threshold != required {
+        return Err(log_bad(format!(
+            "threshold {} != {required} for difficulty {}",
+            summary.threshold, summary.difficulty_id
+        )));
+    }
+    for (index, row) in rows.iter().enumerate() {
+        if row.schema != 1 {
+            return Err(log_bad(format!("row {index} schema {} != 1", row.schema)));
+        }
+        if row.backend != summary.backend || row.difficulty != summary.difficulty {
+            return Err(log_bad(format!(
+                "row {index} backend/difficulty disagrees with summary"
+            )));
+        }
+        validate_eval_seeds(&[row.seed])?;
+        if row.seed != summary.seed_start + index as u64 {
+            return Err(log_bad(format!(
+                "row {index} seed {} != {}",
+                row.seed,
+                summary.seed_start + index as u64
+            )));
+        }
+        if row.difficulty_id != summary.difficulty_id {
+            return Err(log_bad(format!(
+                "row {index} difficulty_id {} != {}",
+                row.difficulty_id, summary.difficulty_id
+            )));
+        }
+        if row.unit_count_zero != (row.win && row.line_count == 0.0) {
+            return Err(log_bad(format!(
+                "row {index} unit_count_zero disagrees with win && line_count == 0"
+            )));
+        }
+        let _ = (row.lost, row.truncated);
+    }
+    let clears = rows.iter().filter(|row| row.unit_count_zero).count();
+    let wins = rows.iter().filter(|row| row.win).count();
+    let mean_rounds = rows
+        .iter()
+        .map(|row| f64::from(row.rounds))
+        .sum::<f64>()
+        / rows.len() as f64;
+    if summary.clears != clears {
+        return Err(log_bad(format!(
+            "summary clears {} != {clears} rows",
+            summary.clears
+        )));
+    }
+    if summary.wins != wins {
+        return Err(log_bad(format!(
+            "summary wins {} != {wins} rows",
+            summary.wins
+        )));
+    }
+    if (summary.clear_rate - clears as f64 / rows.len() as f64).abs() > 1e-12 {
+        return Err(log_bad(format!(
+            "summary clear_rate {} != {}",
+            summary.clear_rate,
+            clears as f64 / rows.len() as f64
+        )));
+    }
+    if (summary.win_rate - wins as f64 / rows.len() as f64).abs() > 1e-12 {
+        return Err(log_bad(format!(
+            "summary win_rate {} != {}",
+            summary.win_rate,
+            wins as f64 / rows.len() as f64
+        )));
+    }
+    if (summary.mean_rounds - mean_rounds).abs() > 1e-9 {
+        return Err(log_bad(format!(
+            "summary mean_rounds {} != {mean_rounds}",
+            summary.mean_rounds
+        )));
+    }
+    if summary.passes_threshold != (summary.clear_rate >= summary.threshold) {
+        return Err(log_bad("passes_threshold is not clear_rate >= threshold"));
+    }
+    Ok(VerifyReport {
+        episodes: rows.len(),
+        clears,
+        difficulty_id: summary.difficulty_id,
+        unordered: false,
+    })
+}
+
+/// Decode the `summary` (or `mlp-summary`) lines of a JSONL eval log.
 pub fn summaries_from_log(lines: &[String]) -> Result<Vec<SummaryRecord>, LearnError> {
+    if is_mlp_log(lines) {
+        let mut summaries = Vec::new();
+        for line in lines {
+            let decoded: MlpEvalLine = serde_json::from_str(line)
+                .map_err(|error| LearnError::Serialization(error.to_string()))?;
+            if let MlpEvalLine::Summary(summary) = decoded {
+                summaries.push(summary.into_summary_record());
+            }
+        }
+        return Ok(summaries);
+    }
     let mut summaries = Vec::new();
     for line in lines {
         let decoded: EvalLine = serde_json::from_str(line)
@@ -694,8 +922,24 @@ pub fn require_ordered_start(
 ) -> Result<OrderDecision, LearnError> {
     let prior_summaries = match prior_log {
         Some(lines) => {
-            verify_log(lines)?;
-            summaries_from_log(lines)?
+            if lines.is_empty() {
+                return Err(log_bad("the log is empty"));
+            }
+            let mut all = Vec::new();
+            let mut start = 0usize;
+            for (idx, line) in lines.iter().enumerate() {
+                if is_summary_line(line) {
+                    let segment = &lines[start..=idx];
+                    verify_log(segment)?;
+                    all.extend(summaries_from_log(segment)?);
+                    start = idx + 1;
+                }
+            }
+            if start < lines.len() {
+                verify_log(&lines[start..])?;
+                all.extend(summaries_from_log(&lines[start..])?);
+            }
+            all
         }
         None => Vec::new(),
     };
@@ -753,6 +997,9 @@ fn is_placeholder_hash(hash: &str) -> bool {
 pub fn verify_log(lines: &[String]) -> Result<VerifyReport, LearnError> {
     if lines.is_empty() {
         return Err(log_bad("the log is empty"));
+    }
+    if is_mlp_log(lines) {
+        return verify_mlp_log(lines);
     }
     let mut decoded = Vec::with_capacity(lines.len());
     for (index, line) in lines.iter().enumerate() {
@@ -2676,5 +2923,118 @@ mod tests {
             strict_score > plain_score,
             "one strict clear must outrank six plain wins: {strict_score} vs {plain_score}"
         );
+    }
+
+    fn make_mlp_log(
+        difficulty: &str,
+        difficulty_id: u8,
+        seed_start: u64,
+        episodes: usize,
+        clears: usize,
+    ) -> Vec<String> {
+        let mut lines = Vec::with_capacity(episodes + 1);
+        for i in 0..episodes {
+            let win = i < clears;
+            lines.push(
+                serde_json::json!({
+                    "kind": "mlp-episode",
+                    "schema": 1,
+                    "backend": "ordr",
+                    "difficulty": difficulty,
+                    "difficulty_id": difficulty_id,
+                    "selection": "argmax",
+                    "device": "gpu",
+                    "seed": seed_start + i as u64,
+                    "win": win,
+                    "lost": !win,
+                    "truncated": false,
+                    "rounds": if win { 41 } else { 30 },
+                    "steps": 400,
+                    "line_count": if win { 0.0 } else { 101.0 },
+                    "reward": if win { 1.0 } else { -0.5 },
+                    "unit_count_zero": win,
+                    "forced_advances": 0,
+                    "guard_steps": 0,
+                    "reversal_blocks": 0,
+                    "actions": [],
+                    "forced": [],
+                })
+                .to_string(),
+            );
+        }
+        let clear_rate = clears as f64 / episodes as f64;
+        let threshold = requirement_threshold(difficulty_id);
+        let mean_rounds = (clears * 41 + (episodes - clears) * 30) as f64 / episodes as f64;
+        lines.push(
+            serde_json::json!({
+                "kind": "mlp-summary",
+                "schema": 1,
+                "backend": "ordr",
+                "difficulty": difficulty,
+                "difficulty_id": difficulty_id,
+                "selection": "argmax",
+                "device": "gpu",
+                "seed_start": seed_start,
+                "episodes": episodes,
+                "wins": clears,
+                "losses": episodes - clears,
+                "truncated": 0,
+                "clears": clears,
+                "clear_rate": clear_rate,
+                "win_rate": clear_rate,
+                "mean_rounds": mean_rounds,
+                "threshold": threshold,
+                "passes_threshold": clear_rate >= threshold,
+                "forced_advances": 0,
+                "guard_steps": 0,
+                "reversal_blocks": 0,
+            })
+            .to_string(),
+        );
+        lines
+    }
+
+    #[test]
+    fn mlp_holdout_prior_log_verifies_and_enforces_contract() {
+        // 1) Valid 18/20 Easy holdout log unlocks Normal.
+        let easy_pass = make_mlp_log("쉬움", 1, 3000, 20, 18);
+        let report = verify_log(&easy_pass).expect("valid mlp holdout log must verify");
+        assert_eq!(report.episodes, 20);
+        assert_eq!(report.clears, 18);
+        assert_eq!(report.difficulty_id, 1);
+        require_ordered_start(Difficulty::Normal, Some(&easy_pass), false)
+            .expect("18/20 Easy holdout must unlock Normal");
+
+        // 2) Non-holdout 20/20 Easy log (train band 2000..=2019) is REFUSED.
+        let easy_train = make_mlp_log("쉬움", 1, 2000, 20, 20);
+        assert!(
+            require_ordered_start(Difficulty::Normal, Some(&easy_train), false).is_err(),
+            "non-holdout mlp log must NOT unlock Normal"
+        );
+
+        // 3) Failing 17/20 Easy holdout log is REFUSED.
+        let easy_fail = make_mlp_log("쉬움", 1, 3000, 20, 17);
+        assert!(
+            require_ordered_start(Difficulty::Normal, Some(&easy_fail), false).is_err(),
+            "17/20 Easy holdout must NOT unlock Normal"
+        );
+
+        // 4) Tampered mlp-summary (claiming 18 clears on 17 cleared rows) is REFUSED.
+        let mut tampered = make_mlp_log("쉬움", 1, 3000, 20, 17);
+        let summary_line = tampered.last_mut().unwrap();
+        *summary_line = summary_line
+            .replace("\"clears\":17", "\"clears\":18")
+            .replace("\"clear_rate\":0.85", "\"clear_rate\":0.9")
+            .replace("\"passes_threshold\":false", "\"passes_threshold\":true");
+        assert!(
+            verify_log(&tampered).is_err(),
+            "tampered mlp-summary must be refused"
+        );
+
+        // 5) Multi-stage concatenated MLP holdout logs (Easy + Normal) unlock Hard!
+        let mut combined = easy_pass;
+        combined.extend(make_mlp_log("보통", 2, 3000, 20, 19));
+        require_ordered_start(Difficulty::Hard, Some(&combined), false)
+            .expect("verified Easy + Normal holdout logs must unlock Hard");
     }
 }
