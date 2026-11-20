@@ -1741,10 +1741,11 @@ fn derive_unit_card_spec(
             if ext.movement_speed < 0.0 {
                 slow = slow.max((-ext.movement_speed / 0.50).clamp(0.0, 1.0));
             }
-            if w3a_meta.enemy_auras.contains(ab) {
+            if ext.targets_enemies || w3a_meta.enemy_auras.contains(ab) {
                 continue;
             }
-            let is_self_only = w3a_meta.self_only_auras.contains(ab) || *radius <= 50.0;
+            let is_self_only =
+                ext.self_only || w3a_meta.self_only_auras.contains(ab) || *radius <= 50.0;
             if ext.attack_speed > 0.0 && *radius > 0.0 {
                 if is_self_only {
                     as_buff = as_buff.max((ext.attack_speed / 0.60).clamp(0.0, 1.0));
@@ -1752,8 +1753,9 @@ fn derive_unit_card_spec(
                     push_aura_entry(&mut auras.as_auras, ab, ext.attack_speed);
                 }
             }
-            let is_flat_cmd = w3a_meta.flat_cmd_auras.contains(ab) || ext.damage_taken >= 100.0;
-            if is_flat_cmd && ext.damage_taken > 0.0 {
+            let is_flat_cmd =
+                ext.flat_damage > 0.0 || w3a_meta.flat_cmd_auras.contains(ab) || ext.damage_taken >= 100.0;
+            if is_flat_cmd && (ext.flat_damage > 0.0 || ext.damage_taken > 0.0) {
                 // Flat `Ear4=1` Command Aura (e.g. H098 A0AY +20k, h05A A0NL +10k).
                 dmg_buff = dmg_buff.max(0.35);
             } else if ext.damage_taken > 0.0 && *radius > 0.0 {
@@ -7501,6 +7503,26 @@ mod tests {
                     "self-only AOae/ACac {self_aura} must be classified as self_only_auras"
                 );
             }
+            // Flat `Ear4=1` ACac (H098 A0AY +20k, h05A A0NL +10k) grants dmg_buff_credit >= 0.35
+            // and never pollutes team dmg_auras with 20,000x %.
+            let h098_spec = tables()
+                .unit_card_specs
+                .get("H098")
+                .expect("H098 unit_card_spec");
+            assert!(
+                h098_spec.dmg_buff_credit >= 0.35,
+                "H098 flat A0AY must report dmg_buff_credit >= 0.35, got {}",
+                h098_spec.dmg_buff_credit
+            );
+            let h05a_spec = tables()
+                .unit_card_specs
+                .get("h05A")
+                .expect("h05A unit_card_spec");
+            assert!(
+                h05a_spec.dmg_buff_credit >= 0.35,
+                "h05A flat A0NL must report dmg_buff_credit >= 0.35, got {}",
+                h05a_spec.dmg_buff_credit
+            );
             // Finding #16: non-fuse acquisition actions (`select_wisp:<raw>`, `wildcard_board:<raw>`)
             // score v6_spec on the acquired unit!
             let v_sw_h001 = fv(&empty, "select_wisp:h001");

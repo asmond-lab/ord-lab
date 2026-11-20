@@ -79,6 +79,7 @@ fn unkillable_leftover(state: &EpisodeState) -> LaneRow {
         a11y: Default::default(),
         max_hp: 0.0,
         sid: 0,
+        ..Default::default()
     }
 }
 
