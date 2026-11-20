@@ -31,8 +31,8 @@ use or_ordr_learn::{
 /// Pinned `FeatureSchema::v28().fingerprint()`. The list it hashes is written out in
 /// `rust/notes/OBSERVATION_FEATURES_20261115.md`. Changing an observation feature is a contract
 /// change: update the note, this pin and the width together, and re-audit for leaks.
-const PINNED_FEATURE_FINGERPRINT: &str = "9a18846c1b1d81ed7680bc459984904edadc29a3bcf0d8738123ff9b965a7729";
-const PINNED_FEATURE_COUNT: usize = 1049;
+const PINNED_FEATURE_FINGERPRINT: &str = "4f459a1fbd72f732cb87043e4e2913e505d286b03c0e6333d08ca4c414ee9aa9";
+const PINNED_FEATURE_COUNT: usize = 1073;
 
 fn train_spec(seeds: Vec<u64>, initial_mean: Option<Vec<f64>>) -> TrainSpec {
     TrainSpec {

@@ -88,7 +88,9 @@ use crate::linear::Observation;
 ///
 /// Every field is a map-side resource or counter a legal action can change: gold and lumber (the
 /// shops, the gambles, the digs), deaths and the line (combat), the army (buy/fuse/recycle/store),
-/// held wisps and trait points. Untracked on purpose:
+/// held wisps and trait points, total research upgrade levels, held special wisps
+/// (`e016`/`e017`/`e019`/`e01a`), `kompu`, and rare-reroll / wildcard charges. Untracked on
+/// purpose:
 ///
 /// * the in-round clock, pending casts and the story body's HP - the fields a free action moves by
 ///   itself (`bc::ObservationKey` records the same reasoning), and
@@ -110,6 +112,14 @@ pub struct DecisionKey {
     trait_points: i64,
     high_stock: i64,
     dig_stack: i64,
+    upgrades_total: u32,
+    held_e017: i64,
+    held_e019: i64,
+    held_e016: i64,
+    held_e01a: i64,
+    kompu: i64,
+    rare_reroll_charges: i64,
+    wildcard_charges: i64,
 }
 
 impl DecisionKey {
@@ -125,6 +135,14 @@ impl DecisionKey {
             trait_points: observation.trait_points as i64,
             high_stock: observation.high_stock as i64,
             dig_stack: observation.unique_dig_stack as i64,
+            upgrades_total: observation.upgrades.values().copied().sum::<u32>(),
+            held_e017: observation.held_e017 as i64,
+            held_e019: observation.held_e019 as i64,
+            held_e016: observation.held_e016 as i64,
+            held_e01a: observation.held_e01a as i64,
+            kompu: observation.kompu as i64,
+            rare_reroll_charges: observation.rare_reroll_charges as i64,
+            wildcard_charges: observation.wildcard_charges as i64,
         }
     }
 }
@@ -176,8 +194,10 @@ pub const MAX_ROUND_POSITION_ORDERS: u32 = 8;
 /// raid against a high-HP target (`hidden:door` at 300,000,000 HP) that does not kill the target
 /// otherwise repeats at step 1 of every subsequent round (`R11..R35`), skipping `open_wisp` and
 /// `fuse:*` for the rest of the episode while `LoopWatch::begin` clears the round table on each
-/// forced round advance.
-pub const MAX_HIDDEN_RAIDS_PER_TARGET: u32 = 1;
+/// forced round advance. Allowing `2` raids per target supports 2-round kills of `hidden:seaking`
+/// (36M HP -> pays an `h0aw` ticket) and `hidden:admiral` (33.7M HP) on Hell/God/Nightmare while
+/// still blocking indefinite multi-round `hidden:door` loops.
+pub const MAX_HIDDEN_RAIDS_PER_TARGET: u32 = 2;
 
 /// How a token may be taken from one key inside a round: `warehouse:ao_toggle` returns the flag to
 /// where it was on the second flip, so one is all a key gets. Every other token keeps [`MAX_TAKES`].
@@ -468,6 +488,14 @@ mod tests {
             trait_points: 0,
             high_stock: 0,
             dig_stack: 0,
+            upgrades_total: 0,
+            held_e017: 0,
+            held_e019: 0,
+            held_e016: 0,
+            held_e01a: 0,
+            kompu: 0,
+            rare_reroll_charges: 0,
+            wildcard_charges: 0,
         }
     }
 
@@ -651,9 +679,11 @@ mod tests {
     /// look like a new decision just because the fusion counter moved.
     #[test]
     fn the_key_ignores_the_cumulative_fusion_counter() {
-        let mut observation = Observation::default();
-        observation.round = 5.0;
-        observation.army_size = 16.0;
+        let mut observation = Observation {
+            round: 5.0,
+            army_size: 16.0,
+            ..Observation::default()
+        };
         let before = DecisionKey::of(&observation);
         observation.fusions_total = 2_800.0;
         assert_eq!(DecisionKey::of(&observation), before);
@@ -664,13 +694,15 @@ mod tests {
         let before = DecisionKey {
             ..key(3, 100, 5)
         };
-        let mut observation = Observation::default();
-        observation.round = 3.0;
-        observation.gold = 100.0;
-        observation.army_size = 5.0;
-        observation.story_stage = 4.0;
-        observation.story_hp_frac = 0.2;
-        observation.combat_time = 12.0;
+        let observation = Observation {
+            round: 3.0,
+            gold: 100.0,
+            army_size: 5.0,
+            story_stage: 4.0,
+            story_hp_frac: 0.2,
+            combat_time: 12.0,
+            ..Observation::default()
+        };
         assert_eq!(DecisionKey::of(&observation), before);
     }
 
@@ -792,14 +824,77 @@ mod tests {
         let no_wisps = key(11, 500, 14);
         assert_eq!(watch.verdict(&no_wisps, "hidden:door"), Verdict::Open);
         watch.record(&no_wisps, "hidden:door");
-        // Even on the next round, hidden:door stays capped at MAX_HIDDEN_RAIDS_PER_TARGET (1)
-        // for the rest of the episode, while a different target remains open once wisps are opened.
+        // A second raid on the next round is allowed (supporting 2-round kills of
+        // `hidden:seaking` / `hidden:admiral`), after which `hidden:door` stays capped at
+        // `MAX_HIDDEN_RAIDS_PER_TARGET` (2) for the rest of the episode while other targets
+        // remain open once wisps are opened.
         watch.begin(12);
         let r12_no_wisps = key(12, 500, 14);
+        assert_eq!(watch.verdict(&r12_no_wisps, "hidden:door"), Verdict::Open);
+        watch.record(&r12_no_wisps, "hidden:door");
+        watch.begin(13);
+        let r13_no_wisps = key(13, 500, 14);
         assert_eq!(
-            watch.verdict(&r12_no_wisps, "hidden:door"),
+            watch.verdict(&r13_no_wisps, "hidden:door"),
             Verdict::Repeated
         );
-        assert_eq!(watch.verdict(&r12_no_wisps, "hidden:ghosts"), Verdict::Open);
+        assert_eq!(watch.verdict(&r13_no_wisps, "hidden:ghosts"), Verdict::Open);
+    }
+
+    #[test]
+    fn decision_key_tracks_zero_cost_progress_counters() {
+        let base = Observation {
+            round: 4.0,
+            gold: 100.0,
+            army_size: 8.0,
+            ..Observation::default()
+        };
+        let base_key = DecisionKey::of(&base);
+
+        // Free lv0 research (`upgrades`), held special wisps (`e016`/`e017`/`e019`/`e01a`),
+        // `kompu` exchanges, and reroll/wildcard charges must each advance `DecisionKey` so
+        // productive 0-cost or same-army-size actions do not falsely trip `MAX_TAKES`.
+        let mut with_upgrade = base.clone();
+        with_upgrade.upgrades.insert("R002".to_owned(), 1);
+        assert_ne!(DecisionKey::of(&with_upgrade), base_key);
+
+        let mut with_e017 = base.clone();
+        with_e017.held_e017 = 1.0;
+        assert_ne!(DecisionKey::of(&with_e017), base_key);
+
+        let mut with_e019 = base.clone();
+        with_e019.held_e019 = 1.0;
+        assert_ne!(DecisionKey::of(&with_e019), base_key);
+
+        let mut with_e016 = base.clone();
+        with_e016.held_e016 = 1.0;
+        assert_ne!(DecisionKey::of(&with_e016), base_key);
+
+        let mut with_e01a = base.clone();
+        with_e01a.held_e01a = 1.0;
+        assert_ne!(DecisionKey::of(&with_e01a), base_key);
+
+        let mut with_kompu = base.clone();
+        with_kompu.kompu = 2.0;
+        assert_ne!(DecisionKey::of(&with_kompu), base_key);
+
+        let mut with_reroll = base.clone();
+        with_reroll.rare_reroll_charges = 1.0;
+        assert_ne!(DecisionKey::of(&with_reroll), base_key);
+
+        let mut with_wildcard = base.clone();
+        with_wildcard.wildcard_charges = 1.0;
+        assert_ne!(DecisionKey::of(&with_wildcard), base_key);
+
+        // Verify a 3-step chain of 0-cost upgrades stays open because each step moves `DecisionKey`.
+        let mut watch = LoopWatch::default();
+        watch.begin(4);
+        let mut obs = base;
+        for lv in 0..3u32 {
+            let k = DecisionKey::of(&obs);
+            assert_eq!(watch.verdict(&k, "research:R002"), Verdict::Open);
+            watch.record(&k, "research:R002");
+            obs.upgrades.insert("R002".to_owned(), lv + 1);
+        }
     }
 }

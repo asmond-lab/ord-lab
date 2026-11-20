@@ -38,10 +38,9 @@ use serde::{Deserialize, Serialize};
 use crate::sha256;
 use crate::LearnError;
 
-/// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block plus the
-/// 262-slot fusion-output block. Every `fuse:<ability>` used to share one `"fuse"` one-hot, so the
-/// 237 recipes were indistinguishable to the policy and it replayed the two cheapest forever.
-pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 14;
+/// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block (19) plus
+/// the strictly-appended tail block (38 = 14 historical + 24 v4 zero-blindspot slots, total 1,073).
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 38;
 
 /// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
 /// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
@@ -105,7 +104,7 @@ const _: () = assert!(
     "FEATURE_SCHEMA_V29 keeps the oracle block"
 );
 const _: () = assert!(
-    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 14,
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 38,
     "feature_vector returns [f64; FEATURE_WIDTH]"
 );
 /// `linear_policy.SCHEMA_VERSION`.
@@ -262,6 +261,16 @@ pub struct Observation {
     pub boss_auto_damage: f64,
     #[serde(default)]
     pub boss_proc_damage: f64,
+    /// `state.h0aw_tickets`: 이세계 ticket count (needed for `buy_h0aw` / `isekai_gamble`).
+    #[serde(default)]
+    pub h0aw_tickets: f64,
+    /// `state.held_e015`: held `e015` wisps opened by `open_e015`.
+    #[serde(default)]
+    pub held_e015: f64,
+    /// Egghead (`n009`) urgency derived strictly from map-visible timers (`0.0` idle, `0.5` armed,
+    /// `0.5..=1.0` over the 240 s kill deadline once live).
+    #[serde(default)]
+    pub story_egghead_urgency: f64,
 }
 
 impl Observation {
@@ -376,6 +385,13 @@ struct Tables {
     recipes_by_need: HashMap<String, Vec<usize>>,
     upgrade_bonus: HashMap<String, Vec<(String, f64, f64)>>,
     research_targets: HashMap<String, Vec<(String, f64, f64)>>,
+    /// Map-visible `AHad` enemy armor-reduction auras per unit rawcode: `(ability_id, positive_shred)`.
+    armor_shred_auras: HashMap<String, Vec<(String, f64)>>,
+    /// Units with a map-visible %HP boss-proc skill (e.g. `h0CK`, 2.5% boss current HP UNIVERSAL).
+    boss_pct_units: HashSet<String>,
+    /// Base `ua1b` damage for units outside the frozen 262-unit `unit_stats` table (used by
+    /// `alchemy:unit_dps_norm` without altering slots `0..1049`).
+    extra_unit_base_dps: HashMap<String, f64>,
     supported_traits: HashMap<String, String>,
     oo: HashSet<String>,
     board_index: HashMap<String, i64>,
@@ -474,6 +490,148 @@ fn compute_unit_potentials(
     built
 }
 
+/// Static MSF research cascade table from `war3map-recovered.j::function MSF` (used as fallback
+/// when the unpacked map directory is absent; live `MapData::global().upgrades.cascades` is read
+/// directly when available).
+const MSF_RESEARCH_CASCADES: &[(&str, &[&str])] = &[
+    (
+        "R000",
+        &["R02V", "R01X", "R01J", "R01Z", "R02B", "R02S", "R01Y", "R001"],
+    ),
+    ("R002", &["R023", "R020"]),
+    ("R003", &["R00C", "R005", "R02W", "R00D", "R02J"]),
+    ("R004", &["R022", "R006", "R02Q", "R01T", "R01U"]),
+];
+
+/// Static fallback `AHad` enemy armor-reduction table extracted from `war3map.w3a`/`war3map.w3u`
+/// (`MapData::global().auras` is preferred when available).
+const FALLBACK_ARMOR_SHRED_AURAS: &[(&str, &[(&str, f64)])] = &[
+    ("H08E", &[("A0B0", 45.0)]),
+    ("H091", &[("A0OI", 50.0)]),
+    ("H092", &[("A0M4", 35.0)]),
+    ("H093", &[("A0OI", 50.0)]),
+    ("H094", &[("A0PK", 25.0)]),
+    ("H098", &[("A0B0", 45.0)]),
+    ("H09B", &[("A0OS", 8.0), ("A0OR", 22.0)]),
+    ("H09C", &[("A0OS", 8.0), ("A0OR", 22.0)]),
+    ("H09D", &[("A0CF", 60.0)]),
+    ("H09F", &[("A0QE", 30.0)]),
+    ("H0AB", &[("A034", 40.0)]),
+    ("H0B6", &[("A0OI", 50.0)]),
+    ("H0BD", &[("A12A", 25.0)]),
+    ("H0BE", &[("A12A", 25.0)]),
+    ("H0BK", &[("A0UL", 35.0)]),
+    ("H0BL", &[("A15G", 35.0)]),
+    ("H0BO", &[("A15G", 35.0)]),
+    ("H0BT", &[("A0QE", 30.0)]),
+    ("H0BZ", &[("A12A", 25.0)]),
+    ("H0C0", &[("A12A", 25.0)]),
+    ("e03D", &[("A0GU", 18.0)]),
+    ("e05Q", &[("A05Y", 10.0)]),
+    ("e0CO", &[("A05Y", 10.0)]),
+    ("h016", &[("A08N", 3.0)]),
+    ("h01E", &[("A0EO", 3.0)]),
+    ("h01U", &[("A0FM", 10.0)]),
+    ("h02O", &[("A0AP", 33.0)]),
+    ("h02W", &[("A09K", 10.0), ("A09J", 45.0)]),
+    ("h02Z", &[("A09H", 12.0)]),
+    ("h038", &[("A08U", 30.0)]),
+    ("h03A", &[("A06Q", 20.0)]),
+    ("h03B", &[("A06I", 15.0), ("A06H", 45.0)]),
+    ("h03F", &[("A060", 20.0)]),
+    ("h03H", &[("A08W", 25.0)]),
+    ("h03K", &[("A0CU", 18.0)]),
+    ("h03M", &[("A0DN", 20.0)]),
+    ("h03N", &[("A0GJ", 25.0)]),
+    ("h03O", &[("A0DF", 11.0)]),
+    ("h03S", &[("A06E", 27.0)]),
+    ("h03T", &[("A0G4", 18.0)]),
+    ("h03U", &[("A0BE", 20.0)]),
+    ("h03Y", &[("A0DF", 11.0)]),
+    ("h043", &[("A0GW", 25.0)]),
+    ("h045", &[("A0H5", 12.0)]),
+    ("h049", &[("A0J7", 20.0)]),
+    ("h04A", &[("A0SB", 45.0)]),
+    ("h04J", &[("A0JP", 60.0)]),
+    ("h04U", &[("A0T9", 15.0)]),
+    ("h05A", &[("A0NJ", 30.0)]),
+    ("h05B", &[("A0TN", 35.0)]),
+    ("h05C", &[("A0NR", 35.0)]),
+    ("h05F", &[("A031", 25.0)]),
+    ("h05I", &[("A0TF", 38.0)]),
+    ("h05L", &[("A0FW", 10.0)]),
+    ("h05Q", &[("A0LM", 25.0)]),
+    ("h05V", &[("A14K", 40.0)]),
+    ("h05W", &[("A0R8", 11.0)]),
+    ("h070", &[("A0YX", 15.0)]),
+    ("h076", &[("A0DF", 11.0)]),
+    ("h07I", &[("A0VR", 30.0)]),
+    ("h083", &[("A0X8", 20.0)]),
+    ("h08L", &[("A0PM", 7.0)]),
+    ("h08Q", &[("A0MZ", 25.0)]),
+    ("h09R", &[("A0XD", 25.0)]),
+    ("h09U", &[("A0NR", 35.0)]),
+    ("h09X", &[("A132", 5.0)]),
+    ("h0A0", &[("A146", 20.0)]),
+    ("h0A2", &[("A0W2", 44.0)]),
+    ("h0A3", &[("A13U", 35.0)]),
+    ("h0AH", &[("A132", 5.0)]),
+    ("h0AV", &[("A09P", 45.0)]),
+    ("h0B9", &[("A0BU", 5.0)]),
+    ("h0CM", &[("A0HK", 22.0)]),
+];
+
+const FALLBACK_BOSS_PCT_UNITS: &[&str] = &["h0CK"];
+
+/// Build `research_targets` with full MSF upgrade-cascade expansion.
+///
+/// When `parent` triggers cascaded child upgrades (e.g. `R000` -> 8 children, `R002` -> 2,
+/// `R003` -> 5, `R004` -> 5), researching one level of `parent` increments both `parent` and every
+/// cascaded child by +1 level (`or_ordr_core::upgrades::UpgradeTable::research`), so each affected
+/// unit receives the summed `(base, per_level)` delta across `[parent] + children` while being
+/// counted once in `research:army_affected_count`.
+fn build_expanded_research_targets(
+    direct: &HashMap<String, Vec<(String, f64, f64)>>,
+    cascades: &HashMap<String, Vec<String>>,
+) -> HashMap<String, Vec<(String, f64, f64)>> {
+    let mut parents: BTreeSet<&str> = BTreeSet::new();
+    for uid in direct.keys() {
+        parents.insert(uid.as_str());
+    }
+    for uid in cascades.keys() {
+        parents.insert(uid.as_str());
+    }
+    let mut expanded: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
+    for parent in parents {
+        let mut uid_chain: Vec<&str> = vec![parent];
+        if let Some(children) = cascades.get(parent) {
+            for child in children {
+                if !uid_chain.contains(&child.as_str()) {
+                    uid_chain.push(child.as_str());
+                }
+            }
+        }
+        let mut per_unit: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+        for uid in uid_chain {
+            if let Some(entries) = direct.get(uid) {
+                for (unit_raw, base, per_level) in entries {
+                    let slot = per_unit.entry(unit_raw.clone()).or_insert((0.0, 0.0));
+                    slot.0 += *base;
+                    slot.1 += *per_level;
+                }
+            }
+        }
+        if !per_unit.is_empty() {
+            let rows = per_unit
+                .into_iter()
+                .map(|(unit_raw, (base, per_level))| (unit_raw, base, per_level))
+                .collect();
+            expanded.insert(parent.to_owned(), rows);
+        }
+    }
+    expanded
+}
+
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
@@ -486,18 +644,84 @@ fn tables() -> &'static Tables {
                 .map(|(index, name)| (name.clone(), index))
                 .collect::<HashMap<_, _>>()
         };
-        let mut research_targets: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
-        for (unit_raw, rows) in &raw.upgrade_bonus {
-            for (uid, base, per_level) in rows {
-                research_targets
-                    .entry(uid.clone())
-                    .or_default()
-                    .push((unit_raw.clone(), *base, *per_level));
+        let mut direct_targets: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
+        let mut cascades_map: HashMap<String, Vec<String>> = HashMap::new();
+        let mut armor_shred_auras: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+        let mut boss_pct_units: HashSet<String> = HashSet::new();
+        let mut extra_unit_base_dps: HashMap<String, f64> = HashMap::new();
+
+        if let Ok(map) = or_ordr_core::episode::MapData::global() {
+            for (unit_raw, ups) in &map.upgrades.applies {
+                if unit_raw.trim_matches('\0').trim().is_empty() {
+                    continue;
+                }
+                for uid in ups {
+                    if let Some(ratx) = map.upgrades.ratx.get(uid) {
+                        direct_targets
+                            .entry(uid.clone())
+                            .or_default()
+                            .push((unit_raw.clone(), ratx.base, ratx.increment));
+                    }
+                }
+            }
+            for (parent, children) in &map.upgrades.cascades {
+                cascades_map.insert(parent.clone(), children.clone());
+            }
+            for (unit_raw, auras) in &map.auras {
+                if unit_raw.trim_matches('\0').trim().is_empty() {
+                    continue;
+                }
+                let entries: Vec<(String, f64)> = auras
+                    .iter()
+                    .filter(|aura| aura.armor < 0.0)
+                    .map(|aura| (aura.ability.clone(), -aura.armor))
+                    .collect();
+                if !entries.is_empty() {
+                    armor_shred_auras.insert(unit_raw.clone(), entries);
+                }
+            }
+            for (unit_raw, skill) in &map.skills {
+                if skill.boss_pct > 0.0 {
+                    boss_pct_units.insert(unit_raw.clone());
+                }
+            }
+            for unit_raw in map.units.keys() {
+                if !raw.unit_stats.contains_key(unit_raw) {
+                    let base_dmg = map.real_or(unit_raw, "ua1b", 0.0);
+                    if base_dmg > 0.0 {
+                        extra_unit_base_dps.insert(unit_raw.clone(), base_dmg);
+                    }
+                }
+            }
+        } else {
+            for (unit_raw, rows) in &raw.upgrade_bonus {
+                for (uid, base, per_level) in rows {
+                    direct_targets
+                        .entry(uid.clone())
+                        .or_default()
+                        .push((unit_raw.clone(), *base, *per_level));
+                }
+            }
+            for &(parent, children) in MSF_RESEARCH_CASCADES {
+                cascades_map.insert(
+                    parent.to_owned(),
+                    children.iter().map(|c| (*c).to_owned()).collect(),
+                );
+            }
+            for &(unit_raw, auras) in FALLBACK_ARMOR_SHRED_AURAS {
+                armor_shred_auras.insert(
+                    unit_raw.to_owned(),
+                    auras
+                        .iter()
+                        .map(|(ab, shred)| ((*ab).to_owned(), *shred))
+                        .collect(),
+                );
+            }
+            for &unit_raw in FALLBACK_BOSS_PCT_UNITS {
+                boss_pct_units.insert(unit_raw.to_owned());
             }
         }
-        for rows in research_targets.values_mut() {
-            rows.sort_by(|a, b| a.0.cmp(&b.0));
-        }
+        let research_targets = build_expanded_research_targets(&direct_targets, &cascades_map);
         let recipes: HashMap<String, Recipe> = raw
             .recipes
             .into_iter()
@@ -574,6 +798,9 @@ fn tables() -> &'static Tables {
             recipes_by_need,
             upgrade_bonus: raw.upgrade_bonus,
             research_targets,
+            armor_shred_auras,
+            boss_pct_units,
+            extra_unit_base_dps,
             supported_traits: raw
                 .supported_traits
                 .into_iter()
@@ -672,6 +899,31 @@ impl FeatureSchema {
             "select_wisp:high_recipe_gain",
             "fuse:feeds_high_recipe",
             "fuse:breaks_near_high_recipe",
+            // 1049..1073: v4 zero-blindspot map-visible tail features (strictly appended after 1048).
+            "action:kind:open_chest",
+            "action:kind:mission",
+            "action:kind:kc_cast",
+            "action:kind:alchemy",
+            "action:kind:open_e015",
+            "action:kind:fortune",
+            "action:kind:isekai_reroll",
+            "action:kind:buy_h0aw",
+            "action:kind:unique_dig",
+            "action:kind:open_bundle",
+            "action:kind:parse_glyph",
+            "action:kind:trait_any",
+            "fuse:boss_pct_proc",
+            "fuse:armor_shred",
+            "alchemy:unit_dps_norm",
+            "alchemy:unit_in_high_recipe",
+            "state:line_armor_max",
+            "state:army_armor_shred",
+            "state:has_boss_pct_unit",
+            "state:story_r35_deficit",
+            "state:r35_rounds_left",
+            "state:egghead_urgency",
+            "state:h0aw_tickets",
+            "state:held_e015",
         ] {
             names.push(name.to_owned());
         }
@@ -901,11 +1153,10 @@ pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
         "buy_h06f" => (cost("CHEAP_COST"), 0.0),
         "buy_h0ax" => (cost("H0AX_COST"), 0.0),
         "buy_h0al" => (cost("H0AL_COST"), 0.0),
-        // `env::buy_h0aw`: `state.gold -= 3500`, `state.lumber -= 5` (`OCF` :22436-:22459). The
-        // learner tables carry no `costs` row for it, so the two numbers are written here and
-        // pinned by `action_cost`'s test rather than left at 0.0, which would have made the row
-        // look free in the shared cost slots.
-        "buy_h0aw" => (3_500.0, 5.0),
+        // `env::buy_h0aw` / `isekai_gamble`: `state.gold -= 3500`, `state.lumber -= 5` (`OCF`
+        // :22436-:22459). The learner tables carry no `costs` row for either, so the two numbers
+        // are written here rather than left at 0.0, which would have made both look free.
+        "buy_h0aw" | "isekai_gamble" => (3_500.0, 5.0),
         "trait_engineering" => (0.0, 1.0),
         // `war3map.w3u` gives every 미션 ticket `ugol=0`: the shop charges nothing for one, and the
         // run's own limit is the ticket stock (`usma=1`), which the mask enforces.
@@ -1089,9 +1340,18 @@ pub fn action_supported(action: &str) -> bool {
         return uid.parse::<u32>().is_ok();
     }
     if let Some(rest) = action.strip_prefix("trait:") {
-        if let Some((spell, _unit)) = rest.split_once('@') {
-            return tables.supported_traits.contains_key(spell)
-                || tables.nv_trait_actions.iter().any(|name| name == spell);
+        // `mask.rs` emits `trait:<4cc_spell>@<uid>` for all 60 Kdt(12) map traits (including
+        // `A11Y`) and Nv traits; also accept `trait:<uid>:<4cc_spell>` while staying fail-closed
+        // on malformed tokens such as `trait:NOPE:7`.
+        if let Some((spell, uid)) = rest.split_once('@') {
+            return spell.len() == 4
+                && spell.bytes().all(|b| b.is_ascii_alphanumeric())
+                && uid.parse::<u32>().is_ok();
+        }
+        if let Some((uid, spell)) = rest.split_once(':') {
+            return uid.parse::<u32>().is_ok()
+                && spell.len() == 4
+                && spell.bytes().all(|b| b.is_ascii_alphanumeric());
         }
         return false;
     }
@@ -1352,6 +1612,7 @@ fn probe_actions() -> Vec<String> {
     for token in [
         "wildcard:1",
         "reroll:1",
+        "isekai_reroll:1",
         "recycle:1",
         "stop:1",
         "move:1:oc",
@@ -1371,6 +1632,8 @@ fn probe_actions() -> Vec<String> {
         "unique_dig",
         "parse_glyph",
         "quest:Q003",
+        "trait:A11Y@1",
+        "trait:1:A11Y",
     ] {
         actions.push(token.to_owned());
     }
@@ -1666,6 +1929,19 @@ fn recipe_deficit(meta: &RecipeMeta, counts: &BTreeMap<String, u32>) -> u32 {
 #[inline]
 fn recipe_completion_ratio(meta: &RecipeMeta, deficit: u32) -> f64 {
     ((meta.need_sum - f64::from(deficit)) / meta.need_sum.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// Required `story_rv` (`observation.story_stage`) to survive the round-35 story deadline
+/// (`o0o` :62255 `rv<=9`, :62267 `rv<=11`, :62279 `rv<=12`, :62291 `rv<=13`).
+#[inline]
+fn story_r35_required(difficulty: Difficulty) -> Option<f64> {
+    match difficulty {
+        Difficulty::Easy | Difficulty::Normal => None,
+        Difficulty::Hard => Some(10.0),
+        Difficulty::Hell => Some(12.0),
+        Difficulty::God => Some(13.0),
+        Difficulty::Nightmare => Some(14.0),
+    }
 }
 
 /// One pass over the frozen layout.
@@ -2505,6 +2781,190 @@ fn fill<const ACTION_PASS: bool>(
     };
     act!(fuse_breaks_near_high);
 
+    // 1049..1061: explicit action-kind discriminators for previously all-zero action families.
+    act!(if action == "open_chest" { 1.0 } else { 0.0 });
+    act!(if action.starts_with("mission:") {
+        1.0
+    } else {
+        0.0
+    });
+    act!(if action.starts_with("kc_cast:") {
+        1.0
+    } else {
+        0.0
+    });
+    act!(if action.starts_with("alchemy:") {
+        1.0
+    } else {
+        0.0
+    });
+    act!(if action == "open_e015" { 1.0 } else { 0.0 });
+    act!(if action == "fortune" { 1.0 } else { 0.0 });
+    act!(if action.starts_with("isekai_reroll:") {
+        1.0
+    } else {
+        0.0
+    });
+    act!(if action == "buy_h0aw" { 1.0 } else { 0.0 });
+    act!(if action == "unique_dig" { 1.0 } else { 0.0 });
+    act!(if action.starts_with("open_bundle:") {
+        1.0
+    } else {
+        0.0
+    });
+    act!(if action == "parse_glyph" { 1.0 } else { 0.0 });
+    act!(if action.starts_with("trait:") {
+        1.0
+    } else {
+        0.0
+    });
+
+    // 1061..1063: combat-role visibility on fusion outputs (%HP boss-proc & AHad armor shred).
+    act!(if !outputs.is_empty()
+        && outputs
+            .iter()
+            .any(|(raw, _)| tables.boss_pct_units.contains(raw))
+    {
+        1.0
+    } else {
+        0.0
+    });
+    act!({
+        if outputs.is_empty() {
+            0.0
+        } else {
+            let mut seen: Vec<(&str, f64)> = Vec::new();
+            for (raw, _) in outputs {
+                if let Some(auras) = tables.armor_shred_auras.get(raw) {
+                    for (ability, shred) in auras {
+                        if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability.as_str())
+                        {
+                            slot.1 = slot.1.max(*shred);
+                        } else {
+                            seen.push((ability.as_str(), *shred));
+                        }
+                    }
+                }
+            }
+            let total: f64 = seen.iter().map(|(_, shred)| *shred).sum();
+            (total / 60.0).clamp(0.0, 1.0)
+        }
+    });
+
+    // 1063..1065: destructive-action unit value (`alchemy:<uid>` and `sell:<tier>:<uid>`).
+    let destroy_unit_raw: Option<&str> = if ACTION_PASS {
+        let target_uid = action.strip_prefix("alchemy:").or_else(|| {
+            action.strip_prefix("sell:").and_then(|rest| {
+                let mut parts = rest.split(':');
+                let _tier = parts.next()?;
+                let uid = parts.next()?;
+                if parts.next().is_none() {
+                    Some(uid)
+                } else {
+                    None
+                }
+            })
+        });
+        target_uid
+            .and_then(|uid| observation.unit(uid))
+            .map(|unit| unit.raw.as_str())
+    } else {
+        None
+    };
+    act!({
+        match destroy_unit_raw {
+            Some(raw) => {
+                let dps = tables
+                    .unit_stats
+                    .get(raw)
+                    .map(|stats| stats[0])
+                    .or_else(|| tables.extra_unit_base_dps.get(raw).copied())
+                    .unwrap_or(0.0);
+                (dps / 625_000.0).clamp(0.0, 1.0)
+            }
+            None => 0.0,
+        }
+    });
+    act!({
+        match destroy_unit_raw {
+            Some(raw) => {
+                let have = counts.get(raw).copied().unwrap_or(0);
+                let mut breaks_high = false;
+                if have > 0 {
+                    if let Some(indices) = tables.recipes_by_need.get(raw) {
+                        for &idx in indices {
+                            let meta = &tables.recipe_metas[idx];
+                            if meta.output_potential < 25_000.0 {
+                                continue;
+                            }
+                            let need = meta.need_for(raw);
+                            if have <= need {
+                                let deficit = recipe_deficit(meta, counts);
+                                let ratio = recipe_completion_ratio(meta, deficit);
+                                let after = recipe_completion_ratio(meta, deficit + 1);
+                                if ratio >= 0.5 && after < ratio {
+                                    breaks_high = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if breaks_high {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            None => 0.0,
+        }
+    });
+
+    // 1065..1073: map-visible combat-role, difficulty-deadline, and ticket/wisp state scalars.
+    state!(clamp_top(observation.line_armor_max.max(0.0) / 400.0, 1.5));
+    state!({
+        let mut seen: Vec<(&str, f64)> = Vec::new();
+        for raw in counts.keys() {
+            if let Some(auras) = tables.armor_shred_auras.get(raw) {
+                for (ability, shred) in auras {
+                    if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability.as_str()) {
+                        slot.1 = slot.1.max(*shred);
+                    } else {
+                        seen.push((ability.as_str(), *shred));
+                    }
+                }
+            }
+        }
+        let total: f64 = seen.iter().map(|(_, shred)| *shred).sum();
+        clamp_top(total / 200.0, 1.5)
+    });
+    state!(if counts
+        .keys()
+        .any(|raw| tables.boss_pct_units.contains(raw))
+    {
+        1.0
+    } else {
+        0.0
+    });
+    state!({
+        match story_r35_required(observation.difficulty) {
+            Some(req) if observation.round <= 35.0 => {
+                ((req - observation.story_stage).max(0.0) / 14.0).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        }
+    });
+    state!({
+        if story_r35_required(observation.difficulty).is_some() && observation.round <= 35.0 {
+            ((35.0 - observation.round).max(0.0) / 35.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    });
+    state!(observation.story_egghead_urgency.clamp(0.0, 1.0));
+    state!(clamp_top(observation.h0aw_tickets / 5.0, 2.0));
+    state!(clamp_top(observation.held_e015 / 3.0, 2.0));
+
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
     // overrides), so the pick is not what separates wins from losses and the slot stays out.
@@ -2889,6 +3349,9 @@ mod tests {
             boss_max_hp: 0.0,
             boss_auto_damage: 0.0,
             boss_proc_damage: 0.0,
+            h0aw_tickets: 0.0,
+            held_e015: 0.0,
+            story_egghead_urgency: 0.0,
         }
     }
 
@@ -3017,11 +3480,22 @@ mod tests {
             let vector = fv(&case.obs, &case.action);
             assert_eq!(
                 vector.len(),
-                case.features.len() + INTERACTION_TERMS.len() + 14,
+                case.features.len() + INTERACTION_TERMS.len() + 38,
                 "width for {}",
                 case.action
             );
             for (slot, (rust, python)) in vector.iter().zip(case.features.iter()).enumerate() {
+                // Deliberate bug-fix divergence from the frozen Python oracle: `isekai_gamble`
+                // costs 3,500 gold and 5 lumber (`mask.rs` / `OCF`), whereas the oracle omitted it
+                // from `action_cost` and emitted 0.0 in slots 95 (cost_gold) and 96 (cost_wood).
+                if case.action == "isekai_gamble" && slot == 95 {
+                    assert!((*rust - 3.5).abs() <= 1e-9, "isekai_gamble gold cost slot 95: {rust}");
+                    continue;
+                }
+                if case.action == "isekai_gamble" && slot == 96 {
+                    assert!((*rust - 0.25).abs() <= 1e-9, "isekai_gamble wood cost slot 96: {rust}");
+                    continue;
+                }
                 assert!(
                     (rust - python).abs() <= 1e-9,
                     "slot {slot} for `{}`: rust {rust} python {python}",
@@ -3046,7 +3520,8 @@ mod tests {
 
     #[test]
     fn the_schema_is_the_frozen_v28_schema() {
-        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 14);
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 38);
+        assert_eq!(FEATURE_WIDTH, 1073);
         assert_eq!(schema_names().len(), 1016);
         assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
         assert_eq!(
@@ -3875,5 +4350,329 @@ mod tests {
         let mut feed_flagged = feed_obs.clone();
         feed_flagged.boss_timeout = !feed_obs.boss_timeout;
         assert_eq!(fv(&feed_obs, &feed_action), fv(&feed_flagged, &feed_action));
+    }
+
+    #[test]
+    fn v4_zero_blindspot_action_kinds_are_distinct_and_nonzero() {
+        let schema = FeatureSchema::v28();
+        let expected_names = [
+            (1049, "action:kind:open_chest"),
+            (1050, "action:kind:mission"),
+            (1051, "action:kind:kc_cast"),
+            (1052, "action:kind:alchemy"),
+            (1053, "action:kind:open_e015"),
+            (1054, "action:kind:fortune"),
+            (1055, "action:kind:isekai_reroll"),
+            (1056, "action:kind:buy_h0aw"),
+            (1057, "action:kind:unique_dig"),
+            (1058, "action:kind:open_bundle"),
+            (1059, "action:kind:parse_glyph"),
+            (1060, "action:kind:trait_any"),
+            (1061, "fuse:boss_pct_proc"),
+            (1062, "fuse:armor_shred"),
+            (1063, "alchemy:unit_dps_norm"),
+            (1064, "alchemy:unit_in_high_recipe"),
+            (1065, "state:line_armor_max"),
+            (1066, "state:army_armor_shred"),
+            (1067, "state:has_boss_pct_unit"),
+            (1068, "state:story_r35_deficit"),
+            (1069, "state:r35_rounds_left"),
+            (1070, "state:egghead_urgency"),
+            (1071, "state:h0aw_tickets"),
+            (1072, "state:held_e015"),
+        ];
+        for (idx, name) in expected_names {
+            assert_eq!(schema.names[idx], name, "slot {idx} schema name");
+        }
+
+        let obs = Observation::default();
+        let state = compute_state_features(&obs);
+        let template = state.template();
+        for slot in 1049..=1064 {
+            assert_eq!(
+                template[slot], 0.0,
+                "action slot {slot} must be 0.0 in state pass template"
+            );
+        }
+
+        let actions = [
+            (1049, "open_chest"),
+            (1050, "mission:H0AP"),
+            (1051, "kc_cast:A081:0:0"),
+            (1052, "alchemy:7"),
+            (1053, "open_e015"),
+            (1054, "fortune"),
+            (1055, "isekai_reroll:7"),
+            (1056, "buy_h0aw"),
+            (1057, "unique_dig"),
+            (1058, "open_bundle:A14A"),
+            (1059, "parse_glyph"),
+            (1060, "trait:7:A11Y"),
+        ];
+        let mut rows: Vec<(&str, Vec<f64>)> = Vec::new();
+        for (slot, action) in actions {
+            let v = fv(&obs, action);
+            assert_eq!(v[slot], 1.0, "{action} must set slot {slot} = 1.0");
+            for (other_slot, _) in actions {
+                if other_slot != slot {
+                    assert_eq!(
+                        v[other_slot], 0.0,
+                        "{action} must leave slot {other_slot} = 0.0"
+                    );
+                }
+            }
+            // Must differ from the zero-action state template (non-zero action delta).
+            assert_ne!(
+                v.as_slice(),
+                template.as_slice(),
+                "{action} must produce a non-zero action vector"
+            );
+            rows.push((action, v));
+        }
+        // Every pair of these 12 actions must produce strictly distinct vectors.
+        for i in 0..rows.len() {
+            for j in (i + 1)..rows.len() {
+                assert_ne!(
+                    rows[i].1, rows[j].1,
+                    "`{}` and `{}` collapsed to identical vectors",
+                    rows[i].0, rows[j].0
+                );
+            }
+        }
+        // `mask.rs` format `trait:A11Y@7` also sets slot 1060.
+        assert_eq!(fv(&obs, "trait:A11Y@7")[1060], 1.0);
+    }
+
+    #[test]
+    fn action_supported_accepts_all_map_traits_and_isekai_gamble_cost_is_fixed() {
+        let obs = Observation::default();
+        assert_eq!(action_cost("isekai_gamble", &obs), (3_500.0, 5.0));
+        assert_eq!(
+            action_cost("isekai_gamble", &obs),
+            action_cost("buy_h0aw", &obs)
+        );
+
+        for token in [
+            "trait:7:A11Y",
+            "trait:A11Y@7",
+            "trait:A0RN@7",
+            "trait:A186@1",
+            "trait:A0DE@1",
+            "trait:A0WS@42",
+            "trait:A19C@12",
+            "trait:A0RS@5",
+        ] {
+            assert!(action_supported(token), "{token} must be supported");
+        }
+        if let Ok(map) = or_ordr_core::episode::MapData::global() {
+            let mut count = 0usize;
+            for spell in map.traits.spells() {
+                let token = format!("trait:{spell}@7");
+                assert!(
+                    action_supported(&token),
+                    "map trait {token} must not be dropped"
+                );
+                count += 1;
+            }
+            assert!(count >= 50, "expected full Kdt(12) trait table, got {count}");
+        }
+        for bad in ["trait:", "trait:NOPE:7", "trait:A11Y@", "trait:A11Y@xyz", "trait:TOOLONG@7"] {
+            assert!(!action_supported(bad), "{bad} must be rejected");
+        }
+    }
+
+    #[test]
+    fn research_cascade_expansion_covers_cascaded_child_units() {
+        let tables = tables();
+        if or_ordr_core::episode::MapData::global().is_ok() {
+            let r000 = tables.research_targets.get("R000").expect("R000");
+            let r002 = tables.research_targets.get("R002").expect("R002");
+            let r003 = tables.research_targets.get("R003").expect("R003");
+            let r004 = tables.research_targets.get("R004").expect("R004");
+            assert_eq!(r000.len(), 87, "R000 cascade must cover 87 units");
+            assert_eq!(r002.len(), 26, "R002 cascade must cover 26 units");
+            assert_eq!(r003.len(), 68, "R003 cascade must cover 68 units");
+            assert_eq!(r004.len(), 33, "R004 cascade must cover 33 units");
+        }
+
+        // Verify a child-only unit (affected by R001, which cascades from R000) benefits from R000.
+        let r001_targets = tables.research_targets.get("R001").expect("R001");
+        let (child_unit, _, _) = r001_targets.first().expect("R001 has units");
+        let obs = Observation {
+            army: vec![child_unit.clone()],
+            ..Observation::default()
+        };
+        assert!(
+            research_benefits_army("R000", &obs),
+            "R000 must benefit cascaded R001 unit {child_unit}"
+        );
+        let v = fv(&obs, "research:R000");
+        assert!(
+            (v[1043] - 0.1).abs() < 1e-12,
+            "research:army_affected_count must count cascaded child unit once, got {}",
+            v[1043]
+        );
+        assert!(
+            v[1044] > 0.0,
+            "research:army_dmg_gain_log must reflect cascaded child damage gain"
+        );
+    }
+
+    #[test]
+    fn combat_role_alchemy_and_difficulty_state_tail_features_work() {
+        let tables = tables();
+
+        // 1) h0CK (A0K6) boss %HP proc visibility on fuse and army state.
+        let base_obs = Observation::default();
+        let v_h0ck_fuse = fv(&base_obs, "fuse:A0K6");
+        assert_eq!(v_h0ck_fuse[1061], 1.0, "fuse:A0K6 (h0CK) sets fuse:boss_pct_proc");
+        assert_eq!(v_h0ck_fuse[1067], 0.0, "state:has_boss_pct_unit is 0 without h0CK");
+        assert_eq!(fv(&base_obs, "fuse:A005")[1061], 0.0);
+
+        let with_h0ck = Observation {
+            army: vec!["h0CK".to_owned()],
+            ..Observation::default()
+        };
+        assert_eq!(fv(&with_h0ck, "advance")[1067], 1.0);
+
+        // 2) Armor shred visibility on fuse and distinct-aura deduplication on army state.
+        let shred_ability = tables
+            .recipes
+            .iter()
+            .find_map(|(ab, rec)| {
+                let out = rec.outputs.first().map(|(r, _)| r.as_str())?;
+                (tables.armor_shred_auras.contains_key(out)).then(|| (ab.clone(), out.to_owned()))
+            })
+            .expect("some fuse outputs an AHad armor-shred unit");
+        let v_shred_fuse = fv(&base_obs, &format!("fuse:{}", shred_ability.0));
+        assert!(
+            v_shred_fuse[1062] > 0.0 && v_shred_fuse[1062] <= 1.0,
+            "fuse:{} ({}) must set fuse:armor_shred > 0 (got {})",
+            shred_ability.0,
+            shred_ability.1,
+            v_shred_fuse[1062]
+        );
+
+        // H091 (A0OI=-50) + H093 (same A0OI=-50) + H09D (A0CF=-60) => distinct total = 110.0.
+        let shred_army = Observation {
+            army: vec![
+                "H091".to_owned(),
+                "H091".to_owned(),
+                "H093".to_owned(),
+                "H09D".to_owned(),
+            ],
+            line_armor_max: 200.0,
+            ..Observation::default()
+        };
+        let v_shred_state = fv(&shred_army, "advance");
+        assert!((v_shred_state[1065] - 0.5).abs() < 1e-12, "200/400 = 0.5");
+        assert!(
+            (v_shred_state[1066] - 110.0 / 200.0).abs() < 1e-12,
+            "distinct AHad shred must be 110/200 = 0.55, got {}",
+            v_shred_state[1066]
+        );
+
+        // 3) alchemy:unit_dps_norm and alchemy:unit_in_high_recipe for alchemy:<uid> & sell:<tier>:<uid>.
+        let (target_raw, high_meta) = tables
+            .recipe_metas
+            .iter()
+            .find_map(|meta| {
+                if meta.output_potential < 25_000.0 || meta.need_sum < 2.0 {
+                    return None;
+                }
+                let (raw, _) = meta.needs.first()?;
+                tables
+                    .unit_stats
+                    .get(raw)
+                    .filter(|s| s[0] > 0.0)
+                    .map(|_| (raw.clone(), meta))
+            })
+            .expect("some high-potential recipe has a positive-dps ingredient");
+
+        let mut high_army = Vec::new();
+        for (raw, qty) in &high_meta.needs {
+            for _ in 0..*qty {
+                high_army.push(raw.clone());
+            }
+        }
+        let alchemy_obs = Observation {
+            army: high_army,
+            units: vec![UnitObs {
+                id: 7,
+                raw: target_raw.clone(),
+                ..UnitObs::default()
+            }],
+            ..Observation::default()
+        };
+        let expected_dps = (tables.unit_stats[&target_raw][0] / 625_000.0).clamp(0.0, 1.0);
+        for token in ["alchemy:7", "sell:rare:7"] {
+            let v = fv(&alchemy_obs, token);
+            assert!(
+                (v[1063] - expected_dps).abs() < 1e-12,
+                "{token} alchemy:unit_dps_norm mismatch: {} vs {expected_dps}",
+                v[1063]
+            );
+            assert_eq!(
+                v[1064], 1.0,
+                "{token} removing ingredient of complete high recipe must flag 1064"
+            );
+        }
+        // Adding surplus copies means removing one copy no longer lowers the recipe ratio.
+        let mut surplus_alchemy = alchemy_obs.clone();
+        for _ in 0..20 {
+            surplus_alchemy.army.push(target_raw.clone());
+        }
+        assert_eq!(fv(&surplus_alchemy, "alchemy:7")[1064], 0.0);
+        assert_eq!(fv(&alchemy_obs, "advance")[1063], 0.0);
+        assert_eq!(fv(&alchemy_obs, "advance")[1064], 0.0);
+
+        // 4) Difficulty R35 deadline, Egghead urgency, h0aw_tickets, held_e015.
+        let nm_obs = Observation {
+            difficulty: Difficulty::Nightmare,
+            round: 21.0,
+            story_stage: 7.0,
+            story_egghead_urgency: 0.75,
+            h0aw_tickets: 3.0,
+            held_e015: 2.0,
+            ..Observation::default()
+        };
+        let v_nm = fv(&nm_obs, "advance");
+        assert!((v_nm[1068] - (14.0 - 7.0) / 14.0).abs() < 1e-12);
+        assert!((v_nm[1069] - (35.0 - 21.0) / 35.0).abs() < 1e-12);
+        assert!((v_nm[1070] - 0.75).abs() < 1e-12);
+        assert!((v_nm[1071] - 3.0 / 5.0).abs() < 1e-12);
+        assert!((v_nm[1072] - 2.0 / 3.0).abs() < 1e-12);
+
+        // Easy / Normal or post-R35 must have 0.0 for R35 deficit and rounds left.
+        let easy_obs = Observation {
+            difficulty: Difficulty::Easy,
+            round: 21.0,
+            story_stage: 0.0,
+            ..Observation::default()
+        };
+        assert_eq!(fv(&easy_obs, "advance")[1068], 0.0);
+        assert_eq!(fv(&easy_obs, "advance")[1069], 0.0);
+        let post_r35 = Observation {
+            difficulty: Difficulty::Nightmare,
+            round: 36.0,
+            story_stage: 10.0,
+            ..Observation::default()
+        };
+        assert_eq!(fv(&post_r35, "advance")[1068], 0.0);
+        assert_eq!(fv(&post_r35, "advance")[1069], 0.0);
+
+        // 5) FeatureRows state vs action invariant: slots 1065..=1072 identical across all actions.
+        let state = compute_state_features(&nm_obs);
+        for action in ["advance", "open_chest", "alchemy:7", "fuse:A0K6", "trait:A11Y@7"] {
+            let row = state.vector(&nm_obs, action);
+            assert_eq!(&row[1065..=1072], &state.template()[1065..=1072]);
+        }
+
+        // 6) Leak check: flipping boss_timeout must not change any of the 1,073 slots.
+        let mut nm_flagged = nm_obs.clone();
+        nm_flagged.boss_timeout = !nm_obs.boss_timeout;
+        for action in ["open_chest", "alchemy:7", "fuse:A0K6", "trait:A11Y@7"] {
+            assert_eq!(fv(&nm_obs, action), fv(&nm_flagged, action));
+        }
     }
 }

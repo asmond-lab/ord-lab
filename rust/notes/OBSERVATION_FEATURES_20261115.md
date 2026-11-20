@@ -1,18 +1,18 @@
 # Observation feature list (pinned 2026-11-15)
 
 Source: `FeatureSchema::v28()` in `crates/or-ordr-learn/src/linear.rs` (frozen v28 oracle names from
-`data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` tail).
+`data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` / `action:kind:*` / `alchemy:*` / `state:*` tail).
 
-- Count: **1049** (`FEATURE_WIDTH`)
-- Fingerprint: `9a18846c1b1d81ed7680bc459984904edadc29a3bcf0d8738123ff9b965a7729` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
+- Count: **1073** (`FEATURE_WIDTH`)
+- Fingerprint: `4f459a1fbd72f732cb87043e4e2913e505d286b03c0e6333d08ca4c414ee9aa9` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
 - Pinned by `crates/or-ordr-learn/tests/learning_contract.rs::the_observation_feature_list_is_pinned`.
 - Regenerate: `cargo test -p or-ordr-learn --test learning_contract -- --ignored --nocapture dump_observation_feature_list`
 
 Any change to this list is a learning-contract change: update this file, the pin and the width together,
 and re-audit every new name for observation leaks (hidden state the player cannot see in-game).
 
-Families by prefix: action 635, state 319, obs 31, interaction 19, select_wisp 12, fuse_output 7, trait 5,
-reroll 4, quest_swap 3, spatial 3, deprecated 2, fuse 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
+Families by prefix: action 647, state 327, obs 31, interaction 19, select_wisp 12, fuse_output 7, trait 5,
+fuse 4, reroll 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
 
 ## Open audit items (not changed in FOUNDATION; for the DeepSeek/OmO handoff)
 
@@ -1076,6 +1076,53 @@ reroll 4, quest_swap 3, spatial 3, deprecated 2, fuse 2, gamble_h06D 2, research
 | 1046 | `select_wisp:high_recipe_gain` |
 | 1047 | `fuse:feeds_high_recipe` |
 | 1048 | `fuse:breaks_near_high_recipe` |
+| 1049 | `action:kind:open_chest` |
+| 1050 | `action:kind:mission` |
+| 1051 | `action:kind:kc_cast` |
+| 1052 | `action:kind:alchemy` |
+| 1053 | `action:kind:open_e015` |
+| 1054 | `action:kind:fortune` |
+| 1055 | `action:kind:isekai_reroll` |
+| 1056 | `action:kind:buy_h0aw` |
+| 1057 | `action:kind:unique_dig` |
+| 1058 | `action:kind:open_bundle` |
+| 1059 | `action:kind:parse_glyph` |
+| 1060 | `action:kind:trait_any` |
+| 1061 | `fuse:boss_pct_proc` |
+| 1062 | `fuse:armor_shred` |
+| 1063 | `alchemy:unit_dps_norm` |
+| 1064 | `alchemy:unit_in_high_recipe` |
+| 1065 | `state:line_armor_max` |
+| 1066 | `state:army_armor_shred` |
+| 1067 | `state:has_boss_pct_unit` |
+| 1068 | `state:story_r35_deficit` |
+| 1069 | `state:r35_rounds_left` |
+| 1070 | `state:egghead_urgency` |
+| 1071 | `state:h0aw_tickets` |
+| 1072 | `state:held_e015` |
+
+
+## Leak Audit — Zero-Blindspot v4 Tail Features (2026-11-20, 1049 -> 1073)
+
+- Strictly appended 24 map-visible tail features (`1049..=1072`) after `fuse:breaks_near_high_recipe` (`1048`), preserving every prior schema (`1043`, `1045`, `1049`) as a strict prefix so `LinearSoftmaxPolicy::from_json` and `or_ordr_mlp::Checkpoint::upgrade_prefix` zero-pad seamlessly with bit-identical logits and values.
+- **Action-kind discriminators (`1049..=1060`, `act!`)**: `open_chest`, `mission:*`, `kc_cast:*`, `alchemy:*`, `open_e015`, `fortune`, `isekai_reroll:*`, `buy_h0aw`, `unique_dig`, `open_bundle:*`, `parse_glyph`, and `trait:*` (previously all-zero action rows, eliminating action-identity collapse between destructive `alchemy:<uid>` and free reward actions).
+- **Combat-role & destructive-action features (`1061..=1064`, `act!`)**:
+  - `fuse:boss_pct_proc` (`1061`): `1.0` if `fuse:<ab>` outputs a map %HP boss-proc carrier (`h0CK` `A0K6`, 2.5% boss current HP UNIVERSAL proc from `war3map` skill table).
+  - `fuse:armor_shred` (`1062`): distinct-aura `AHad` enemy armor reduction of `fuse:<ab>` output normalized by `60.0` (`clamp(0.0, 1.0)`), derived from static `war3map.w3a`/`war3map.w3u` `AHad` tables.
+  - `alchemy:unit_dps_norm` (`1063`) & `alchemy:unit_in_high_recipe` (`1064`): for `alchemy:<uid>` and `sell:<tier>:<uid>`, target unit's static card base damage (`ua1b / 625_000`) and whether destroying one copy reduces the completion ratio of any `>= 0.5`-complete high-tier recipe (`output_potential >= 25_000`).
+- **Map-visible state scalars (`1065..=1072`, `state!`)**:
+  - `state:line_armor_max` (`1065`): `clamp_top(observation.line_armor_max / 400.0, 1.5)` (visible unit armor on the lane).
+  - `state:army_armor_shred` (`1066`): total distinct-aura `AHad` armor reduction owned by `observation.army` (`clamp_top(total / 200.0, 1.5)`).
+  - `state:has_boss_pct_unit` (`1067`): `1.0` if `observation.army` owns a %HP boss-proc carrier (`h0CK`).
+  - `state:story_r35_deficit` (`1068`) & `state:r35_rounds_left` (`1069`): round-35 story deadline deficit (`req = 10/12/13/14` for Hard/Hell/God/Nightmare) and remaining rounds fraction `((35 - round) / 35)` while `round <= 35`, `0.0` otherwise.
+  - `state:egghead_urgency` (`1070`): Egghead (`n009`) urgency from visible HUD timers (`0.0` idle, `0.5` while 120 s spawn timer `story_egghead_at` is armed, `0.5 + 0.5 * (1 - remaining / 240)` over the 240 s kill deadline `story_egghead_deadline`).
+  - `state:h0aw_tickets` (`1071`) & `state:held_e015` (`1072`): visible 이세계 ticket stock (`h0aw_tickets / 5.0`, clamped at `2.0`) and held `e015` wisps (`held_e015 / 3.0`, clamped at `2.0`).
+- **Companion fixes**:
+  - Expanded `tables.research_targets` with the full `war3map` MSF upgrade cascade (`R000` -> 8 children = 87 units, `R002` -> 2 = 26 units, `R003` -> 5 = 68 units, `R004` -> 5 = 33 units) so `research:army_affected_count`, `research:army_dmg_gain_log`, and `research_benefits_army` cover cascaded units.
+  - Fixed `action_cost("isekai_gamble")` to return `(3500.0, 5.0)` matching `buy_h0aw` / `mask.rs`.
+  - Opened `action_supported` for all map `trait:*` tokens (`trait:<4cc>@<uid>` and `trait:<uid>:<4cc>`) instead of dropping 57 of 60 `Kdt(12)` traits.
+- **No hidden-state leak:** none of the 24 features reads RNG state, future spawns, hidden enemy internals, or round-boundary diagnostics (`boss_timeout`), verified by `combat_role_alchemy_and_difficulty_state_tail_features_work`.
+- Updated `FEATURE_WIDTH` (`1016 + INTERACTION_TERMS.len() + 38 = 1073`), `PINNED_FEATURE_COUNT = 1073`, and `PINNED_FEATURE_FINGERPRINT = 4f459a1fbd72f732cb87043e4e2913e505d286b03c0e6333d08ca4c414ee9aa9`.
 
 
 ## Leak Audit — Combination-Tree Action Features (2026-11-20, 1045 -> 1049)

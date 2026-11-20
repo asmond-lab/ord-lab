@@ -334,6 +334,7 @@ where
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn train_bc_with<B: AutodiffBackend>(
     samples: &[StepSample],
     episodes: usize,
@@ -484,7 +485,7 @@ impl Default for ReplayDaggerConfig {
             max_steps: 6_000,
             teacher_force_prob: 0.5,
             max_pure_advance_frac: DEFAULT_MAX_PURE_ADVANCE_FRAC,
-            seed: 0x0d_a6_6e_20_5eed,
+            seed: 0x0da6_6e20_5eed,
         }
     }
 }
@@ -617,17 +618,27 @@ fn is_primary_action(token: &str) -> bool {
         && !token.starts_with("smart:")
         && !token.starts_with("warehouse:store:")
         && !token.starts_with("warehouse:take:")
+        && !token.starts_with("alchemy:")
 }
 
-/// Actions that WC3 `.w3g` rawcode order logs cannot observe (e.g. moving the `e018` wisp onto a
-/// selection circle instead of casting a spell). Masking these out of `SoftBcSample` whenever they
+/// Actions that WC3 `.w3g` rawcode order logs cannot observe (e.g. moving a wisp onto a selection
+/// circle or `e01A` rect, choosing a navigation branch, or flying air units into a hidden boss
+/// region instead of casting a rawcode spell). Masking these out of `SoftBcSample` whenever they
 /// carry zero target probability prevents Replay-DAgger soft cross-entropy from suppressing their
 /// logits deeply negative.
 pub(crate) fn is_unobserved_replay_action(token: &str) -> bool {
     token.starts_with("select_wisp:")
+        || token.starts_with("open_e01A:")
+        || token.starts_with("navi:")
+        || token.starts_with("hidden:")
         || matches!(
             token,
-            "open_evolution" | "open_e015" | "open_e016" | "open_e017" | "open_e019"
+            "open_evolution"
+                | "open_e015"
+                | "open_e016"
+                | "open_e017"
+                | "open_e019"
+                | "open_e01A"
         )
 }
 
@@ -823,8 +834,9 @@ where
         if let Some(target_dist) = targets {
             // Keep all primary-matched samples, cap pure-"advance" samples to at most 1 per round,
             // and enforce `config.max_pure_advance_frac` across the episode below. Unobserved
-            // replay actions (`select_wisp:*`, `open_evolution`, `open_e015..e019`) with 0 target
-            // mass are filtered out so cross-entropy never drives their logits negative.
+            // replay actions (`select_wisp:*`, `open_evolution`, `open_e015..e01A`, `navi:*`,
+            // `hidden:*`) with 0 target mass are filtered out so cross-entropy never drives their
+            // logits negative.
             if !pure_advance {
                 if let Some(sample) = filter_soft_bc_sample(features, &allowed, target_dist) {
                     primary_samples.push(sample);
@@ -2007,8 +2019,8 @@ mod tests {
 
     #[test]
     fn unobserved_replay_action_filter_remaps_features_preserves_targeted_and_drops_singletons() {
-        // 1. Predicate checks: unobserved actions vs observable actions, and warehouse exclusion
-        // from `is_primary_action`.
+        // 1. Predicate checks: unobserved actions vs observable actions, and warehouse/alchemy
+        // exclusion from `is_primary_action`.
         for tok in [
             "select_wisp:h001",
             "select_wisp:h06A",
@@ -2017,6 +2029,16 @@ mod tests {
             "open_e016",
             "open_e017",
             "open_e019",
+            "open_e01A",
+            "open_e01A:mc",
+            "open_e01A:Gc",
+            "open_e01A:rc",
+            "navi:UPo:1",
+            "navi:gPo:2",
+            "navi:random",
+            "hidden:door",
+            "hidden:seaking",
+            "hidden:admiral",
         ] {
             assert!(
                 is_unobserved_replay_action(tok),
@@ -2031,6 +2053,9 @@ mod tests {
             "buy_h06f",
             "fuse:A005",
             "gamble_h06B",
+            "ascend",
+            "fortune",
+            "alchemy:7",
         ] {
             assert!(
                 !is_unobserved_replay_action(tok),
@@ -2041,6 +2066,8 @@ mod tests {
             "warehouse:store:1",
             "warehouse:take:2",
             "warehouse:ao_toggle",
+            "alchemy:7",
+            "alchemy:12",
             "advance",
             "noop",
             "stop:1",
@@ -2064,8 +2091,9 @@ mod tests {
         };
         let state = compute_state_features(&obs);
 
-        // 2. Drops zero-mass unobserved actions (`select_wisp:*`, `open_evolution`, `open_e015..e019`)
-        // and remaps both `FeatureRows` and `target_dist` indices accurately.
+        // 2. Drops zero-mass unobserved actions (`select_wisp:*`, `open_evolution`,
+        // `open_e015..e01A`, `navi:*`, `hidden:*`) and remaps both `FeatureRows` and
+        // `target_dist` indices accurately.
         let allowed = vec![
             ActionId::from("advance"),
             ActionId::from("select_wisp:h001"),
@@ -2075,13 +2103,16 @@ mod tests {
             ActionId::from("open_e016"),
             ActionId::from("open_e017"),
             ActionId::from("open_e019"),
+            ActionId::from("open_e01A:mc"),
+            ActionId::from("navi:UPo:1"),
+            ActionId::from("hidden:seaking"),
             ActionId::from("buy_supply"),
         ];
         let full_features = decision_features(&state, &obs, &allowed).expect("full features");
         let sample = filter_soft_bc_sample(
             full_features,
             &allowed,
-            vec![(0, 0.01), (3, 0.79), (8, 0.20)],
+            vec![(0, 0.01), (3, 0.79), (11, 0.20)],
         )
         .expect("filtered sample");
         let expected_kept = vec![
