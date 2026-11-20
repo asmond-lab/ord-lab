@@ -129,6 +129,20 @@ impl DecisionKey {
     }
 }
 
+/// Key projection trait so [`LoopWatch`] can inspect whether the player still holds unopened
+/// wisps before allowing a round-ending `hidden:*` raid.
+pub trait GuardKey: Ord + Clone {
+    fn held_wisps(&self) -> i64 {
+        0
+    }
+}
+
+impl GuardKey for DecisionKey {
+    fn held_wisps(&self) -> i64 {
+        self.held_wisps
+    }
+}
+
 /// How many times one `(key, token)` pair may be taken inside a round before the token is blocked at
 /// that key.
 ///
@@ -154,6 +168,16 @@ pub const MAX_STORES: u32 = 2;
 /// `army_size` via a shop purchase or fusion must not reset positioning allowances across a 20-unit
 /// army.
 pub const MAX_ROUND_POSITION_ORDERS: u32 = 8;
+
+/// Maximum times one `hidden:<target>` raid may be launched in one episode.
+///
+/// Because `env::subsystems::hidden` immediately calls `advance(state)` (pulling all air units off
+/// the lane for that round and ending the round's shop/wisp/fusion phase), an under-powered air
+/// raid against a high-HP target (`hidden:door` at 300,000,000 HP) that does not kill the target
+/// otherwise repeats at step 1 of every subsequent round (`R11..R35`), skipping `open_wisp` and
+/// `fuse:*` for the rest of the episode while `LoopWatch::begin` clears the round table on each
+/// forced round advance.
+pub const MAX_HIDDEN_RAIDS_PER_TARGET: u32 = 1;
 
 /// How a token may be taken from one key inside a round: `warehouse:ao_toggle` returns the flag to
 /// where it was on the second flip, so one is all a key gets. Every other token keeps [`MAX_TAKES`].
@@ -257,6 +281,9 @@ pub struct LoopWatch<K> {
     /// How often each body has been put into the 창고 **in this episode**: the round boundary does
     /// not clear it, because the loop it bounds is the one that crosses rounds ([`MAX_STORES`]).
     stored_episode: BTreeMap<String, u32>,
+    /// How often each `hidden:<target>` raid has been launched **in this episode**, capped at
+    /// [`MAX_HIDDEN_RAIDS_PER_TARGET`].
+    hidden_episode: BTreeMap<String, u32>,
     /// Units that have already been given a `move:<uid>:*` order in this round (independent of `K`).
     moved_units: BTreeSet<String>,
     /// Units that have already been given a `stop:<uid>` order in this round (independent of `K`).
@@ -276,6 +303,7 @@ impl<K> Default for LoopWatch<K> {
             stored: BTreeSet::new(),
             taken_out: BTreeSet::new(),
             stored_episode: BTreeMap::new(),
+            hidden_episode: BTreeMap::new(),
             moved_units: BTreeSet::new(),
             stopped_units: BTreeSet::new(),
             position_orders: 0,
@@ -300,12 +328,18 @@ impl<K: Ord + Clone> LoopWatch<K> {
     }
 
     /// True once this token is not the policy's to take from this key any more.
-    pub fn blocked(&self, key: &K, token: &str) -> bool {
+    pub fn blocked(&self, key: &K, token: &str) -> bool
+    where
+        K: GuardKey,
+    {
         !self.verdict(key, token).is_open()
     }
 
     /// Why the token is blocked, so a caller can report which rule fired.
-    pub fn verdict(&self, key: &K, token: &str) -> Verdict {
+    pub fn verdict(&self, key: &K, token: &str) -> Verdict
+    where
+        K: GuardKey,
+    {
         if let Some((direction, body)) = warehouse_move(token) {
             let reverses = if direction == "store" {
                 // A body already out this round, or one that has used up its shelters in this game.
@@ -316,6 +350,14 @@ impl<K: Ord + Clone> LoopWatch<K> {
             };
             if reverses {
                 return Verdict::Reversal;
+            }
+        }
+        if let Some(target) = token.strip_prefix("hidden:") {
+            if key.held_wisps() > 0
+                || self.hidden_episode.get(target).copied().unwrap_or(0)
+                    >= MAX_HIDDEN_RAIDS_PER_TARGET
+            {
+                return Verdict::Repeated;
             }
         }
         if let Some(order) = position_order(token) {
@@ -367,6 +409,9 @@ impl<K: Ord + Clone> LoopWatch<K> {
             } else {
                 self.taken_out.insert(body.to_owned());
             }
+        }
+        if let Some(target) = token.strip_prefix("hidden:") {
+            *self.hidden_episode.entry(target.to_owned()).or_insert(0) += 1;
         }
         if let Some(order) = position_order(token) {
             self.position_orders += 1;
@@ -731,5 +776,30 @@ mod tests {
         assert_eq!(watch.verdict(&k_next, "stop:20"), Verdict::Open);
         assert_eq!(watch.verdict(&k_next, "noop"), Verdict::Open);
         assert_eq!(watch.verdict(&k_next, "story_attack"), Verdict::Open);
+    }
+
+    #[test]
+    fn hidden_raids_wait_for_open_wisp_and_are_capped_per_target_per_episode() {
+        let mut watch = LoopWatch::default();
+        watch.begin(11);
+        let mut with_wisps = key(11, 500, 12);
+        with_wisps.held_wisps = 2;
+        assert_eq!(
+            watch.verdict(&with_wisps, "hidden:door"),
+            Verdict::Repeated,
+            "round-ending hidden:* raid must wait until held_wisps == 0"
+        );
+        let no_wisps = key(11, 500, 14);
+        assert_eq!(watch.verdict(&no_wisps, "hidden:door"), Verdict::Open);
+        watch.record(&no_wisps, "hidden:door");
+        // Even on the next round, hidden:door stays capped at MAX_HIDDEN_RAIDS_PER_TARGET (1)
+        // for the rest of the episode, while a different target remains open once wisps are opened.
+        watch.begin(12);
+        let r12_no_wisps = key(12, 500, 14);
+        assert_eq!(
+            watch.verdict(&r12_no_wisps, "hidden:door"),
+            Verdict::Repeated
+        );
+        assert_eq!(watch.verdict(&r12_no_wisps, "hidden:ghosts"), Verdict::Open);
     }
 }

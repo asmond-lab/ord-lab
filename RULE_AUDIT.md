@@ -47,32 +47,20 @@ Re-run: `python scripts/audit_rules.py` and `python -m unittest discover -s test
 4. Proc damage split into primary (target) and secondary (AoE action): h031 481,250 + 192,500.
 5. Assumption text and A8 coverage corrected; baseline for TRAIN 1000–1002 regenerated with a note.
 
-## Open unknowns (not invented, not silently dropped)
+## Closed in the Rust simulator (2026-11-15 .. 2026-11-20)
 
-- H0AW stock: `Hx` starts at 0 and is raised only by `IUt`, which is called from eight achievement handlers
-  (I4F, C5o, gtQ, Z4F, W2F, EoQ, fwt, r8F: secret-boss defeats) and by the 카지노 heritage setup (`PPo`, pv==1
-  doubles the grant and the 이세계 mode doubles Hx). Story completions never call `IUt`; an earlier +1-per-story
-  grant was removed. Neither the achievements nor the heritage choice are modeled, so Hx stays 0 and H0AW is
-  unavailable in the simulator.
-- Story-6 completion rolls `Mto(1,$64)<=5` and grants item $41493030 (AI00 -> A0KM, allied attack speed +10%, w3a Oae2=0.10); modeled and cited. The other four `myo` sites (AI01/AI02/AI03/AI10) are still not modeled.
-- Five delegated procs (projectile state machines) use a single chance/damage/radius approximation.
-- LCG state `OI` is seeded by `GetRandomInt(1,1000000)` in the map; the simulator's fixed seed is an assumption.
-- Proc mitigation is now source-driven: armor applies only to procs whose map call site passes `DAMAGE_TYPE_NORMAL`
-  (`aVo` :4479-4483 / `IHo` :5325-5329 forward the caller's damagetype; WC3 reduces physical damage only). 560 of
-  701 `aVo` calls are `DAMAGE_TYPE_UNIVERSAL`. 54 modelled procs are UNIVERSAL, 10 NORMAL, 8 undecoded
-  (tooltip-derived trait entries, still armor-scaled and listed in `tests/test_proc_armor_source.py`).
-- Heritage (초기 항법): `PPo` has three branches (카지노 pv=1 disables h06B/h06C, 리스크헷지 pv=2 grants +2 rerolls,
-  환전소 pv=3 disables h06D). The shop locks are modeled (`env.reset(heritage=1|2|3)`); the reroll counts (`Cv`) and
-  the 이세계 Hx doubling are not modeled.
-- Hidden quests (air / terrain-ignoring areas): nine targets are modeled as `hidden:<id>` actions gated on a
-  `umvt=fly` (or A1BE) unit with each mission's own reward: creep1-3, seaking o02N, 황금 종 B005, 정의의 문 B004,
-  영혼 해방 B008, 신속한 철거 n002 (round<9), 파괴왕 n00C (round<30). 패스트유니크 and 해군대장 저지 are sequenced
-  objectives and stay unmodeled; so do the eight `IUt` achievement handlers other than C5o/fwt.
-- Unit-combination quests: 28 codes registered (Q000-Q017, T000-T009); the seven 유닛조합 quests are modeled
-  (Q001 A907, Q002 A0QH, Q017 A909, Q008 A07O+hero, Q009 A905, Q010 A906, Q003 types h067/h08O/H0BK) with
-  `QUEST_SLOTS=3` and rewards e018 x1/x1/x2/x2/x2/x3 plus 5 lumber for Q017. The remaining quest codes
-  (리사이클, 고고학자, 도박실패, MVP, 트리플/콰트로, 목재수집, 오늘만산다, 퀘스트 1-3) are not modeled because
-  their conditions read item ownership or in-game counters the simulator does not track.
+- **H0AW stock & `IUt` achievements**: All eight `IUt` call sites (six story handlers `I4F`/`gtQ`/`Z4F`/`W2F`/`EoQ`/`r8F` and two hidden targets `C5o` seaking / `fwt` creep3) route through `EpisodeState::grant_h0aw_tickets`, including the 카지노 `+1` bonus and unsaturned `2*Hx + iE` 이세계 stock doubling (`audit.rs` `buy_h0aw`, `navi:PPo:1`, `navi:PPo:2` all `Full`).
+- **Story/hidden `myo` item grants (`AI00`, `AI01`, `AI02`, `AI03`, `AI10`, `AI13`, `AI20`)**: Story `myo` rolls (`AI00`, `AI02`, `AI03`), 황금 종 (`bell` `rmt` `:68726, :68735` `+1` dig stack and 5% `AI01` -> `A0NX` `+14%` allied attack damage), and `apply_item_effect` in `env/events.rs` are modeled and cited.
+- **Spell layer & delegated projectile procs (`272/272` handlers)**: The five projectile procs (`h01Q`, `h01Y`, `h087`, `h0B7`, `h09K`) and the eight previously undecoded proc-armor rows (`H090`, `H096`, `H09H`, `H0B4`, `h04A`, `h04G`, `h04Q`, `h0CJ`) execute through the embedded JASS VM (`spell::world::SAMPLED_CLEAN`, 272/272 clean over 400 dispatches) with their exact `ATTACK_TYPE_*` and `DAMAGE_TYPE_*`.
+- **Heritage (초기 항법)**: All three `PPo` branches (`카지노`, `리스크헷지`, `환전소`), rare rerolls (`A0YE`), 이세계 rerolls (`A0YZ` with `pv==2` token waiver and `Bx` pity), and `Hx` stock doubling are modeled (`Full`).
+- **Hidden quests**: Ten targets including `해군대장 저지` (`admiral`, `o02Q`/`o02R`, `HUt` `:14616`, gated on `door`) are modeled under `cited-air` with straight-line air travel.
+- **Personal quests (`Q000`–`Q017`)**: All 18 `Q000`–`Q017` quest codes are modeled with their exact `war3map-recovered.j` conditions and rewards (`Q000` 고고학자, `Q001` 오늘만산다, `Q002` 목재수집, `Q003` 도박중독, `Q004`–`Q006` 도박실패 하/중/고 with `dealt.opo` gating and `Q005` `FXo` wildcard charge, `Q007` MVP 선정, `Q008`–`Q013` & `Q017` 유닛조합, `Q014` 콰트로, `Q015` 트리플, `Q016` 리사이클).
+- **Fidelity gate**: All 65 action families pass `require_eval_ready` in both `Mode::Off` (all six difficulties) and `Mode::Isekai` (`Hell`, `God`, `Nightmare`).
+
+## Remaining engine/scope assumptions
+
+- LCG state `OI` is seeded deterministically per episode seed in the simulator (in the map, `GetRandomInt(1,1000000)` seeds `OI` from the engine global PRNG stream).
+- `T000`–`T009` and `패스트유니크` remain out of the default autonomous episode scope; engine-level collision/repathing and sub-second projectile/wave frame timings are registered in `docs/engine-external-evidence.md` across the 22 `EngineApprox` families.
 
 ## Current measured performance
 

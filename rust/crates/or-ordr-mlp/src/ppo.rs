@@ -883,8 +883,35 @@ pub(crate) fn run_episode_with_temp<S: Sim>(
     collect_rows: bool,
     sample_temp: f32,
 ) -> Result<EpisodeRun, MlpError> {
+    run_episode_with_rng_seed(
+        sim,
+        policy,
+        seed,
+        seed,
+        max_steps,
+        selection,
+        collect_rows,
+        sample_temp,
+    )
+}
+
+/// [`run_episode_with_temp`] with an explicit sampling RNG seed (`sample_seed`), decoupled from
+/// the environment's episode seed (`seed`) so revisiting a train seed in a later PPO update (or
+/// after a Best-Ratchet Rollback) explores a fresh stochastic trajectory rather than repeating
+/// identical draws.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_episode_with_rng_seed<S: Sim>(
+    sim: &mut S,
+    policy: &CpuPolicy,
+    seed: u64,
+    sample_seed: u64,
+    max_steps: usize,
+    selection: Selection,
+    collect_rows: bool,
+    sample_temp: f32,
+) -> Result<EpisodeRun, MlpError> {
     sim.reset(seed);
-    let mut draw = seed_stream(seed);
+    let mut draw = seed_stream(sample_seed);
     let mut samples: Vec<StepSample> = Vec::new();
     // One set of forward buffers for the whole episode: scoring a decision refills them instead of
     // building a Burn tensor (and a `Vec` per legal action) for every step.
@@ -1242,6 +1269,40 @@ where
         best = Some(candidate);
     }
 
+    // When continuing from an `--init` checkpoint with SIL enabled, pre-seed `elite_buffer` on a
+    // slice of the training seeds (strictly inside `spec.seeds`, never selection/holdout) at low
+    // temperature so update 1 starts with the incumbent policy's own winning / unit-count-0
+    // trajectories already in the elite replay buffer.
+    if init.is_some() && config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
+        let preseed_count = config.sil_top_k.max(16).min(spec.seeds.len());
+        let preseed_seeds = &spec.seeds[..preseed_count];
+        let preseed_temp = config.sample_temp.min(0.5);
+        let init_params: Vec<ParamRow> = model.clone().valid().params();
+        let init_policy = CpuPolicy::from_params(&init_params)?;
+        let preseed_runs: Vec<EpisodeRun> = pool.install(|| {
+            preseed_seeds
+                .par_iter()
+                .map(|seed| {
+                    let mut sim = make(*seed);
+                    let sample_seed = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x517c_c1b7_2722_0a95;
+                    run_episode_with_rng_seed(
+                        &mut sim,
+                        &init_policy,
+                        *seed,
+                        sample_seed,
+                        spec.max_steps,
+                        Selection::Sample,
+                        true,
+                        preseed_temp,
+                    )
+                })
+                .collect::<Result<Vec<_>, MlpError>>()
+        })?;
+        for (seed, run) in preseed_seeds.iter().zip(preseed_runs.iter()) {
+            elite_buffer.consider(*seed, run);
+        }
+    }
+
     for update in 0..spec.updates {
         // Timed per update and printed per update by the CLI, so a tee'd stdout is enough to split
         // rollout from backprop: the machine that runs this is a Windows box whose `Tee-Object`
@@ -1261,10 +1322,13 @@ where
                 .par_iter()
                 .map(|seed| {
                     let mut sim = make(*seed);
-                    run_episode_with_temp(
+                    let sample_seed = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                        ^ ((update as u64).wrapping_add(1).wrapping_mul(0xbf58_476d_1ce4_e5b9));
+                    run_episode_with_rng_seed(
                         &mut sim,
                         &policy,
                         *seed,
+                        sample_seed,
                         spec.max_steps,
                         Selection::Sample,
                         true,
@@ -1536,6 +1600,21 @@ where
                     // otherwise only write after its last update, and the cap does not wait for it.
                     hooks.best(&candidate);
                     best = Some(candidate);
+                } else if update + 1 < spec.updates {
+                    // Best-ratchet rollback: if a scored update degraded below the incumbent best
+                    // (strictly fewer clears, or fewer wins/rounds at the same clears) and more
+                    // updates remain, restore the model weights to the incumbent best while keeping
+                    // the enriched `elite_buffer` (`SIL`) so the next seed batch steps from the
+                    // champion policy rather than drifting further down.
+                    if let Some(incumbent) = &best {
+                        if incumbent.score.better_than(&score) {
+                            model = PolicyValueNet::from_params(
+                                &incumbent.checkpoint.params,
+                                &device,
+                            )?;
+                            optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
+                        }
+                    }
                 }
             }
         }
@@ -3663,5 +3742,77 @@ mod tests {
             ..PpoConfig::default()
         };
         assert!(ok.validate().is_ok());
+    }
+
+    #[test]
+    fn best_ratchet_and_update_varied_sampling_seed_run_cleanly() {
+        use or_ordr_learn::BanditSim;
+        use rayon::ThreadPoolBuilder;
+        let pool = ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+        // Start from a trained BanditSim checkpoint that already clears 100% of selection seeds.
+        let init_spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: (2000..2004).collect(),
+            episodes_per_update: 4,
+            updates: 12,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let init_cfg = PpoConfig {
+            learning_rate: 1e-2,
+            epochs: 2,
+            minibatch: 4,
+            sil_top_k: 0,
+            ..PpoConfig::default()
+        };
+        let init_out = train_ppo(
+            &init_spec,
+            &init_cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut TrainHooks::default(),
+            |_| BanditSim::new(),
+        )
+        .expect("initial bandit train");
+
+        // Now run with SIL pre-seeding + Best-Ratchet selection enabled.
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: (2000..2004).collect(),
+            episodes_per_update: 4,
+            updates: 3,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 2,
+                every: 1,
+            }),
+        };
+        let cfg = PpoConfig {
+            learning_rate: 1e-3,
+            epochs: 2,
+            minibatch: 4,
+            sil_top_k: 4,
+            sil_steps: 2,
+            sample_temp: 0.7,
+            ..PpoConfig::default()
+        };
+        let outcome = train_ppo(
+            &spec,
+            &cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            Some(&init_out.final_checkpoint),
+            &mut TrainHooks::default(),
+            |_| BanditSim::new(),
+        )
+        .expect("ratchet train");
+        assert!(outcome.best.is_some());
+        assert_eq!(outcome.report.updates.len(), 3);
     }
 }
