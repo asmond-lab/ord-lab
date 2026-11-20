@@ -899,8 +899,10 @@ pub(crate) fn run_episode<S: Sim>(
 /// scoring (never removing `"advance"`), and `StepSample::features` stores that exact filtered
 /// `allowed` action set, keeping PPO's `new_log_prob`, `ratio`, and `kl` exact on-policy with
 /// `forced = false` and `forced_advances = 0`. When `sample_temp != 1.0`, sampling draws from
-/// `softmax(logits / sample_temp)` while `log_prob` is still computed from the unscaled `T = 1.0`
-/// softmax so initial PPO ratios start at `1.0`.
+/// `softmax(logits / sample_temp)` and `log_prob` is computed from that exact temperature-scaled
+/// distribution, matching `forward_batch_with_temp(..., config.sample_temp)` inside `update_once`
+/// so PPO/GRPO stays strictly on-policy (`ratio = 1.0`, `kl = 0.0` before the first step) at any
+/// temperature.
 pub(crate) fn run_episode_with_temp<S: Sim>(
     sim: &mut S,
     policy: &CpuPolicy,
@@ -1055,7 +1057,11 @@ pub(crate) fn run_episode_with_rng_seed<S: Sim>(
                 }
             }
         }
-        let log_prob = log_prob_of(probabilities, index);
+        let log_prob = if use_temp {
+            log_prob_of(&sample_probs, index)
+        } else {
+            log_prob_of(probabilities, index)
+        };
         let value = policy.value(&features, &mut scratch)?;
         let token = allowed[index].as_str().to_owned();
         loops.record(&key, &token);
@@ -2146,6 +2152,15 @@ pub(crate) fn forward_batch<B: Backend>(
     payload: &Payload,
     device: &Device<B>,
 ) -> BatchTensors<B> {
+    forward_batch_with_temp(model, payload, 1.0, device)
+}
+
+pub(crate) fn forward_batch_with_temp<B: Backend>(
+    model: &PolicyValueNet<B>,
+    payload: &Payload,
+    sample_temp: f32,
+    device: &Device<B>,
+) -> BatchTensors<B> {
     let [batch, actions, width] = payload.shape();
     let rows: Tensor<B, 3> = Tensor::from_data(
         TensorData::new(payload.rows.clone(), [batch, actions, width]),
@@ -2156,6 +2171,11 @@ pub(crate) fn forward_batch<B: Backend>(
         device,
     );
     let logits = model.logits(rows).reshape([batch, actions]);
+    let logits = if (sample_temp - 1.0).abs() > f32::EPSILON {
+        logits.div_scalar(sample_temp)
+    } else {
+        logits
+    };
     let pad: Tensor<B, 2, Bool> = Tensor::from_bool(
         TensorData::new(payload.pad.clone(), [batch, actions]),
         device,
@@ -2191,7 +2211,7 @@ where
     B: AutodiffBackend,
     O: Optimizer<PolicyValueNet<B>, B>,
 {
-    let tensors = forward_batch(&model, payload, device);
+    let tensors = forward_batch_with_temp(&model, payload, config.sample_temp, device);
     let batch = payload.batch;
     let new_log_prob = chosen_log_prob(&tensors.log_probs, payload, device);
     let old_log_prob: Tensor<B, 1> = Tensor::from_data(
@@ -4234,5 +4254,31 @@ mod tests {
             4,
             "GRPO must solve BanditSim to 4/4 clears"
         );
+    }
+
+    #[test]
+    fn sample_temp_keeps_rollout_and_forward_batch_strictly_on_policy() {
+        use or_ordr_learn::BanditSim;
+        let device = Device::<CpuAutodiff>::default();
+        let net: PolicyValueNet<CpuAutodiff> = PolicyValueNet::new(&device);
+        let params: Vec<ParamRow> = net.clone().valid().params();
+        let policy = CpuPolicy::from_params(&params).expect("cpu policy");
+        let temp = 0.45f32;
+        let mut sim = BanditSim::new();
+        let run = run_episode_with_temp(&mut sim, &policy, 2000, 4, Selection::Sample, true, temp)
+            .expect("rollout");
+        assert!(!run.samples.is_empty());
+        let refs: Vec<&StepSample> = run.samples.iter().collect();
+        let mut payload = Payload::empty();
+        build_payload_into(&refs, &mut payload).expect("payload");
+        let tensors = forward_batch_with_temp(&net, &payload, temp, &device);
+        let new_lp = host_values(chosen_log_prob(&tensors.log_probs, &payload, &device));
+        for (idx, (&old_lp, &nlp)) in payload.old_log_prob.iter().zip(&new_lp).enumerate() {
+            assert!(
+                (old_lp - nlp).abs() < 1e-4,
+                "step {idx}: temperature-scaled rollout log_prob ({old_lp}) must match \
+                 forward_batch_with_temp ({nlp}) for strictly on-policy PPO/GRPO"
+            );
+        }
     }
 }

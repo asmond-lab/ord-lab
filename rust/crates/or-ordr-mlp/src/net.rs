@@ -90,7 +90,7 @@ impl<B: Backend> PolicyValueNet<B> {
     /// Fresh initialisation: the framework's small-variance uniform weights, so the mean policy is
     /// uniform over the legal actions.
     pub fn new(device: &Device<B>) -> Self {
-        Self {
+        let raw = Self {
             q1: LinearConfig::new(FEATURE_WIDTH, HIDDEN[0]).init(device),
             ln_q1: LayerNormConfig::new(HIDDEN[0]).init(device),
             q2: LinearConfig::new(HIDDEN[0], HIDDEN[1]).init(device),
@@ -101,7 +101,12 @@ impl<B: Backend> PolicyValueNet<B> {
             v2: LinearConfig::new(HIDDEN[0], HIDDEN[1]).init(device),
             ln_v2: LayerNormConfig::new(HIDDEN[1]).init(device),
             v_out: LinearConfig::new(HIDDEN[1], 1).init(device),
-        }
+        };
+        // Burn's `LinearConfig::init` leaves parameters lazily uninitialized until first read, so
+        // cloning before materialization would draw independent random weights for CPU rollout vs
+        // Burn update. Materialize eagerly once here.
+        let params = raw.params();
+        Self::from_params(&params, device).expect("fresh PolicyValueNet params match own layout")
     }
 
     /// Rebuild the network from host parameters: a checkpoint load, or the CPU copy of the
