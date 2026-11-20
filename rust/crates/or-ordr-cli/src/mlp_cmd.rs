@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use or_ordr_core::env::EpisodeEnv;
 use or_ordr_learn::bc::{
-    army_order_label, OrderMap, ReplayOrder, ReplayTimeline, TimelineBuckets, DEFAULT_BUCKET_WINDOW,
+    army_order_label, OrderMap, ReplayOrder, ReplayTimeline, TimelineBuckets,
+    DEFAULT_ADVANCE_RESERVE, DEFAULT_BUCKET_WINDOW,
 };
 use or_ordr_learn::DifficultyLabel;
 use or_ordr_mlp::{
@@ -328,14 +329,13 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             current.as_ref(),
             |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
             |observation, legal| {
-                let round = observation.round.max(0.0) as u32;
-                buckets.soft_primary_or_advance(
-                    round,
+                buckets.soft_primary_or_advance_obs(
+                    observation,
                     &order_map,
                     legal,
                     DEFAULT_BUCKET_WINDOW,
                     replay_bc_power,
-                    0.08,
+                    DEFAULT_ADVANCE_RESERVE,
                 )
             },
         )?;
@@ -357,6 +357,13 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
                 ep.mean_loss
             );
         }
+        println!(
+            "replay-bc final-eval: mean_rounds={:.1} wins={} clears0={} -> selected post-epoch {}",
+            report.final_mean_rounds,
+            report.final_wins,
+            report.final_clears0,
+            report.best_epoch,
+        );
         let _ = std::io::stdout().flush();
         current = Some(checkpoint);
         replay_bc_report = Some(report);

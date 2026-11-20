@@ -869,6 +869,19 @@ pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
     }
 }
 
+/// Returns `true` when `research:<uid>` benefits at least one unit currently in `observation.army`
+/// according to the map's static `war3map.w3q` `upgrade_bonus` table, or when `uid` has no
+/// per-unit entry in `research_targets` (e.g. non-unit-damage global upgrades).
+pub fn research_benefits_army(uid: &str, observation: &Observation) -> bool {
+    let tables = tables();
+    let Some(targets) = tables.research_targets.get(uid) else {
+        return true;
+    };
+    targets
+        .iter()
+        .any(|(raw, _, _)| observation.army.iter().any(|unit| unit == raw))
+}
+
 /// `kc_cast:<ability>` (a self cast) or `kc_cast:<ability>:<x>:<y>` (a point cast).
 ///
 /// `env.rs` emits both shapes for the 도움소 casts (`A0BZ` nuke, `A07W`/`A081`/`A07T`/`A07U` point
