@@ -2575,7 +2575,7 @@ mod tests {
         let policy = CpuPolicy::fresh().expect("policy");
         let rows = vec![vec![0.25f32; or_ordr_learn::FEATURE_WIDTH]; 3];
         let params: Vec<ParamRow> = policy.params();
-        assert_eq!(params.len(), 12);
+        assert_eq!(params.len(), 20);
         assert_eq!(policy.logits_of_rows(&rows).expect("logits").len(), 3);
     }
 
@@ -2645,23 +2645,24 @@ mod tests {
             .expect("a feature slot only the advance row sets");
         let mut rows = CpuPolicy::fresh().expect("policy").params();
         for row in &mut rows {
+            let fill = if row.name.ends_with(".gamma") { 1.0 } else { 0.0 };
             for value in &mut row.values {
-                *value = 0.0;
+                *value = fill;
             }
         }
-        // `q1.weight` is `[FEATURE_WIDTH, 128]`: row-major, input-major.
+        // `q1.weight` is `[FEATURE_WIDTH, 512]`: row-major, input-major.
         let q1 = rows
             .iter_mut()
             .find(|row| row.name == "q1.weight")
             .expect("q1.weight");
         let hidden = q1.shape[1];
         q1.values[slot * hidden] = 1.0;
-        // `q2.weight` is `[128, 64]`: unit 0 of the first layer reaches unit 0 of the second.
+        // `q2.weight` is `[512, 256]`: unit 0 of the first layer reaches unit 0 of the second.
         rows.iter_mut()
             .find(|row| row.name == "q2.weight")
             .expect("q2.weight")
             .values[0] = 1.0;
-        // `q_out.weight` is `[64, 1]`: the negated read is the logit.
+        // `q_out.weight` is `[256, 1]`: the negated read is the logit.
         rows.iter_mut()
             .find(|row| row.name == "q_out.weight")
             .expect("q_out.weight")
@@ -3396,10 +3397,15 @@ mod tests {
         assert!(!varied.has_contrast());
         assert_eq!(varied.apply(1.0), 0.0, "one outcome is still no comparison");
 
-        let mut initial = Checkpoint::new(
-            CpuPolicy::fresh().expect("policy").params(),
-            TrainProvenance::now("init"),
-        );
+        let mut init_params = CpuPolicy::fresh().expect("policy").params();
+        // Start V(s) at 0.0 so update 1's raw advantage equals the negative terminal return
+        // deterministically regardless of random LayerNorm head initialisation.
+        for row in &mut init_params {
+            if row.name == "v_out.weight" || row.name == "v_out.bias" {
+                row.values.fill(0.0);
+            }
+        }
+        let mut initial = Checkpoint::new(init_params, TrainProvenance::now("init"));
         initial.provenance.mode = "off".to_owned();
         let spec = MlpTrainSpec {
             difficulty: Difficulty::Easy,
@@ -3427,17 +3433,23 @@ mod tests {
             },
         )
         .expect("train");
+        assert!(
+            outcome.report.updates[0].mean_advantage < -0.5,
+            "first update starts with a strongly negative raw advantage: {:?}",
+            outcome.report.updates[0]
+        );
         for update in &outcome.report.updates {
             assert_eq!(update.wins, 0);
             assert!(update.one_outcome, "{update:?}");
-            assert!(update.mean_advantage < -0.5, "{update:?}");
+            assert_eq!(update.policy_loss, 0.0, "{update:?}");
+            assert!(update.mean_return < -0.5, "{update:?}");
         }
         // The policy head is untouched, weight for weight; the value head still learns that this map
         // pays -1 (a separate head, a separate sum).
         let mut value_moved = false;
         for (before, after) in initial.params.iter().zip(&outcome.final_checkpoint.params) {
             assert_eq!(before.shape, after.shape, "{}", before.name);
-            if before.name.starts_with('q') {
+            if before.name.starts_with('q') || before.name.starts_with("ln_q") {
                 assert_eq!(
                     before.values, after.values,
                     "{} must not move on a batch with no outcome in it",
@@ -3669,7 +3681,10 @@ mod tests {
             .params
             .iter()
             .zip(&outcome.final_checkpoint.params)
-            .any(|(before, after)| before.name.starts_with('q') && before.values != after.values);
+            .any(|(before, after)| {
+                (before.name.starts_with('q') || before.name.starts_with("ln_q"))
+                    && before.values != after.values
+            });
         assert!(
             policy_moved,
             "two defeats 47 rounds apart are a comparison; the policy head must move"
@@ -3691,7 +3706,7 @@ mod tests {
         assert!(update.one_outcome, "{update:?}");
         for (before, after) in initial.params.iter().zip(&outcome.final_checkpoint.params) {
             assert_eq!(before.shape, after.shape, "{}", before.name);
-            if before.name.starts_with('q') {
+            if before.name.starts_with('q') || before.name.starts_with("ln_q") {
                 assert_eq!(
                     before.values, after.values,
                     "{} must not move without a depth difference",

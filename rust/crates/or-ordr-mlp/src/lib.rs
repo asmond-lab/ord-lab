@@ -4,8 +4,8 @@
 //! slots and learns it with REINFORCE or CEM. This crate adds a **neural** lane beside it, without
 //! touching the linear one:
 //!
-//! * a two-hidden-layer MLP (`1045 -> 128 -> 64 -> 1`) scores each legal action, softmaxed over the
-//!   legal set, plus a value head `V(s)` for PPO's advantage;
+//! * a two-hidden-layer LayerNorm MLP (`1045 -> 512 -> 256 -> 1`) scores each legal action,
+//!   softmaxed over the legal set, plus a value head `V(s)` for PPO's advantage;
 //! * rollouts stay on the CPU (the simulator is CPU-bound and embarrassingly parallel), and the
 //!   gradient updates run on the GPU when one is present;
 //! * behaviour cloning (cross-entropy on a recorded action log) is available as an opt-in warm
