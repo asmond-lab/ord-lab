@@ -463,17 +463,28 @@ impl RoundCombat {
         // creates `$68303735`=`h075`; otherwise the counter grows by
         // `BOUNTY_PITY_STEP` (`:63863`).
         if state.config.profile == "autonomous" {
-            let owner_rank = u32::from(owner_rank);
-            let pity = state.bounty_pity.get(&owner_rank).copied().unwrap_or(0);
-            let roll = state.shared.mto(1, crate::nav::BOUNTY_DENOMINATOR);
-            let result = crate::nav::bounty_roll(roll, pity);
-            state.bounty_pity.insert(owner_rank, result.next_pity);
-            if result.success {
-                state.bounties += 1;
-                // `:63851` `set N0o=N0o-1`: `a9a1` is the A901 level, so the
-                // body's player index is the tag minus one and `vj[N0o]`
-                // (`:63860`) indexes the four start rects from 0.
-                let _ = state.spawn_bounty_chest(owner_rank.saturating_sub(1));
+            // `:63857`: `if vv[N0o]==2 and GetUnitAbilityLevel(x0o,$41393133)==0 then`
+            // Only players who selected 바운티헌터 (`navi:gPo:2`, `vv == 2`) roll `p0o` bounty chests,
+            // and bodies carrying `$41393133` (`A913`) are excluded.
+            let dead_raw = dead
+                .boss_raw
+                .as_deref()
+                .or_else(|| state.map.round_ids.get(&r).map(String::as_str));
+            let has_a913 = dead_raw
+                .is_some_and(|raw| state.map.unit_abilities(raw).iter().any(|ab| ab == "A913"));
+            if state.vv == 2 && !has_a913 {
+                let owner_rank = u32::from(owner_rank);
+                let pity = state.bounty_pity.get(&owner_rank).copied().unwrap_or(0);
+                let roll = state.shared.mto(1, crate::nav::BOUNTY_DENOMINATOR);
+                let result = crate::nav::bounty_roll(roll, pity);
+                state.bounty_pity.insert(owner_rank, result.next_pity);
+                if result.success {
+                    state.bounties += 1;
+                    // `:63851` `set N0o=N0o-1`: `a9a1` is the A901 level, so the
+                    // body's player index is the tag minus one and `vj[N0o]`
+                    // (`:63860`) indexes the four start rects from 0.
+                    let _ = state.spawn_bounty_chest(owner_rank.saturating_sub(1));
+                }
             }
             // `:63866` `ForGroup(cO[gv[N0o]],OH)`, `OH` = `h0o` (`:53501`):
             // `AddHeroXP(hero, 1+WJ[p])` on every hero of the player's group. `WJ` has exactly one

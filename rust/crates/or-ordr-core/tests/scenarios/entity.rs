@@ -187,6 +187,7 @@ fn compat_never_carries_a_spawned_body() {
 #[test]
 fn a_bounty_success_creates_the_chest_at_its_rect_centre() {
     let mut state = state_with("autonomous", 905);
+    state.vv = 2; // 바운티헌터 (`navi:gPo:2`), required by `p0o` :63857 `vv[N0o]==2`
     // Pin the pity so the next roll is a success whichever number the shared stream draws:
     // `Mto(1,$2710)<=1+Zp` is true for every draw once Zp is $2710 (:63858). This tests the
     // branch, not the RNG.
