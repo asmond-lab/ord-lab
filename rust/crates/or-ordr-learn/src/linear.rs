@@ -39,8 +39,9 @@ use crate::sha256;
 use crate::LearnError;
 
 /// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block (19) plus
-/// the strictly-appended tail block (38 = 14 historical + 24 v4 zero-blindspot slots, total 1,073).
-pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 38;
+/// the strictly-appended tail block (44 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
+/// combination-tree slots, total 1,079).
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 44;
 
 /// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
 /// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
@@ -104,7 +105,7 @@ const _: () = assert!(
     "FEATURE_SCHEMA_V29 keeps the oracle block"
 );
 const _: () = assert!(
-    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 38,
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 44,
     "feature_vector returns [f64; FEATURE_WIDTH]"
 );
 /// `linear_policy.SCHEMA_VERSION`.
@@ -358,6 +359,99 @@ impl RecipeMeta {
     }
 }
 
+const MAX_TREE_DEPTH: usize = 6;
+const TREE_PROTECT_THRESHOLD: f64 = 0.45;
+const TREE_STEP_THRESHOLD: f64 = 0.50;
+const TREE_TOP_TARGETS: usize = 6;
+const TREE_BITSET_WORDS: usize = 8; // 512 bits; learner_v28 has ~268 distinct recipe units.
+
+/// Compact fixed-size bitset over dense combination-tree unit IDs (`0..num_units`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct UnitBitset([u64; TREE_BITSET_WORDS]);
+
+impl UnitBitset {
+    #[inline]
+    fn set(&mut self, id: usize) {
+        self.0[id >> 6] |= 1u64 << (id & 63);
+    }
+
+    #[inline]
+    fn contains(&self, id: usize) -> bool {
+        (self.0[id >> 6] & (1u64 << (id & 63))) != 0
+    }
+
+    #[inline]
+    fn union_with(&mut self, other: &Self) {
+        for (a, b) in self.0.iter_mut().zip(other.0.iter()) {
+            *a |= *b;
+        }
+    }
+
+    #[inline]
+    fn overlaps(&self, other: &Self) -> bool {
+        self.0
+            .iter()
+            .zip(other.0.iter())
+            .any(|(&a, &b)| (a & b) != 0)
+    }
+
+    #[inline]
+    fn for_each_set(&self, mut f: impl FnMut(usize)) {
+        for (word_idx, &word) in self.0.iter().enumerate() {
+            let mut w = word;
+            let base = word_idx << 6;
+            while w != 0 {
+                let tz = w.trailing_zeros() as usize;
+                f(base + tz);
+                w &= w - 1;
+            }
+        }
+    }
+}
+
+/// One precomputed high-tier target recipe (`dps >= 25k`, `%HP boss proc`, or `armor_shred >= 40`).
+#[derive(Debug, Clone)]
+struct HighTarget {
+    out_id: usize,
+    needs: Vec<(usize, u32)>,
+    tier_weight: f64,
+    is_legend_or_boss_pct: bool,
+    is_mythic: bool,
+    total_base_units: f64,
+    subtree_mask: UnitBitset,
+}
+
+/// Precomputed recursive combination-tree ("조합도우미") index, built once in [`tables()`].
+#[derive(Debug)]
+struct ComboTree {
+    num_units: usize,
+    unit_id_by_raw: HashMap<String, usize>,
+    /// Deterministic canonical producer recipe direct needs `(unit_id, qty)` per unit ID.
+    canonical_producer: Vec<Option<Vec<(usize, u32)>>>,
+    /// Leaf-equivalent base cost of unit `u` when evaluated at recursion depth `0..=MAX_TREE_DEPTH`.
+    base_cost_by_depth: [Vec<f64>; MAX_TREE_DEPTH + 1],
+    /// Height from unit `u` to its deepest leaf (`> MAX_TREE_DEPTH` if cyclic or deeper than cap).
+    unit_height: Vec<u8>,
+    /// Bitset of `u` and all units in `u`'s canonical recipe subtree.
+    unit_subtree_mask: Vec<UnitBitset>,
+    /// Tier weight for `u` if `u` itself qualifies as a high-tier target.
+    unit_high_tier_weight: Vec<Option<f64>>,
+    /// All high-tier target recipes in deterministic ability-id order.
+    high_targets: Vec<HighTarget>,
+}
+
+/// Per-decision recursive combination-tree summary, computed ONCE in [`compute_state_features`].
+#[derive(Debug, Clone)]
+struct TreeState {
+    closest_legend_completion: f64,
+    closest_mythic_completion: f64,
+    missing_demand: Vec<f64>,
+    protected_priority: Vec<f64>,
+    protected_needed: Vec<u32>,
+    direct_high_step_half: UnitBitset,
+    top_targets: Vec<(usize, f64)>,
+}
+
 /// Oracle-derived tables, parsed once.
 #[derive(Debug)]
 struct Tables {
@@ -383,6 +477,7 @@ struct Tables {
     unit_potentials: HashMap<String, f64>,
     recipe_metas: Vec<RecipeMeta>,
     recipes_by_need: HashMap<String, Vec<usize>>,
+    combo_tree: ComboTree,
     upgrade_bonus: HashMap<String, Vec<(String, f64, f64)>>,
     research_targets: HashMap<String, Vec<(String, f64, f64)>>,
     /// Map-visible `AHad` enemy armor-reduction auras per unit rawcode: `(ability_id, positive_shred)`.
@@ -632,6 +727,289 @@ fn build_expanded_research_targets(
     expanded
 }
 
+fn distinct_armor_shred(
+    raw: &str,
+    armor_shred_auras: &HashMap<String, Vec<(String, f64)>>,
+) -> f64 {
+    let Some(auras) = armor_shred_auras.get(raw) else {
+        return 0.0;
+    };
+    let mut seen: Vec<(&str, f64)> = Vec::new();
+    for (ability, shred) in auras {
+        if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability.as_str()) {
+            slot.1 = slot.1.max(*shred);
+        } else {
+            seen.push((ability.as_str(), *shred));
+        }
+    }
+    seen.iter().map(|(_, shred)| *shred).sum()
+}
+
+#[inline]
+fn high_target_tier_weight(dps: f64, is_boss_pct: bool, armor_shred: f64) -> Option<f64> {
+    if dps >= 100_000.0 || is_boss_pct {
+        Some(1.0)
+    } else if dps >= 25_000.0 {
+        Some(0.75)
+    } else if armor_shred >= 40.0 {
+        Some(0.6)
+    } else {
+        None
+    }
+}
+
+fn reaches_unit(
+    start: usize,
+    target: usize,
+    depth: usize,
+    visited: &UnitBitset,
+    canonical_producer: &[Option<Vec<(usize, u32)>>],
+) -> bool {
+    if start == target {
+        return true;
+    }
+    if depth >= MAX_TREE_DEPTH || visited.contains(start) {
+        return false;
+    }
+    let Some(needs) = canonical_producer[start].as_deref() else {
+        return false;
+    };
+    let mut next_vis = *visited;
+    next_vis.set(start);
+    needs
+        .iter()
+        .any(|&(v, _)| reaches_unit(v, target, depth + 1, &next_vis, canonical_producer))
+}
+
+fn calc_base_cost(
+    u: usize,
+    depth: usize,
+    visited: &UnitBitset,
+    canonical_producer: &[Option<Vec<(usize, u32)>>],
+) -> f64 {
+    if depth >= MAX_TREE_DEPTH || visited.contains(u) {
+        return 1.0;
+    }
+    let Some(needs) = canonical_producer[u].as_deref() else {
+        return 1.0;
+    };
+    let mut next_vis = *visited;
+    next_vis.set(u);
+    let sum: f64 = needs
+        .iter()
+        .map(|&(v, q)| f64::from(q) * calc_base_cost(v, depth + 1, &next_vis, canonical_producer))
+        .sum();
+    sum.max(1.0)
+}
+
+fn calc_height_and_mask(
+    u: usize,
+    visited: &UnitBitset,
+    canonical_producer: &[Option<Vec<(usize, u32)>>],
+) -> (u8, UnitBitset) {
+    if visited.contains(u) {
+        return ((MAX_TREE_DEPTH + 1) as u8, UnitBitset::default());
+    }
+    let mut mask = UnitBitset::default();
+    mask.set(u);
+    let Some(needs) = canonical_producer[u].as_deref() else {
+        return (0, mask);
+    };
+    let mut next_vis = *visited;
+    next_vis.set(u);
+    let mut max_child_height = 0u8;
+    for &(v, _) in needs {
+        let (ch, cm) = calc_height_and_mask(v, &next_vis, canonical_producer);
+        max_child_height = max_child_height.max(ch);
+        mask.union_with(&cm);
+    }
+    let height = max_child_height
+        .saturating_add(1)
+        .min((MAX_TREE_DEPTH + 1) as u8);
+    (height, mask)
+}
+
+fn collect_subtree_mask(
+    u: usize,
+    depth: usize,
+    visited: &UnitBitset,
+    canonical_producer: &[Option<Vec<(usize, u32)>>],
+    out_mask: &mut UnitBitset,
+) {
+    out_mask.set(u);
+    if depth >= MAX_TREE_DEPTH || visited.contains(u) {
+        return;
+    }
+    let Some(needs) = canonical_producer[u].as_deref() else {
+        return;
+    };
+    let mut next_vis = *visited;
+    next_vis.set(u);
+    for &(v, _) in needs {
+        collect_subtree_mask(v, depth + 1, &next_vis, canonical_producer, out_mask);
+    }
+}
+
+fn build_combo_tree(
+    sorted_abilities: &[&String],
+    recipes: &HashMap<String, Recipe>,
+    unit_stats: &HashMap<String, [f64; 3]>,
+    extra_unit_base_dps: &HashMap<String, f64>,
+    armor_shred_auras: &HashMap<String, Vec<(String, f64)>>,
+    boss_pct_units: &HashSet<String>,
+    select_raws: &[String],
+) -> ComboTree {
+    let mut all_units: BTreeSet<String> = BTreeSet::new();
+    for raw in select_raws {
+        all_units.insert(raw.clone());
+    }
+    for &ability in sorted_abilities {
+        let recipe = &recipes[ability];
+        for (raw, &qty) in &recipe.needs {
+            if qty > 0 {
+                all_units.insert(raw.clone());
+            }
+        }
+        if let Some((out_raw, _)) = recipe.outputs.first() {
+            all_units.insert(out_raw.clone());
+        }
+    }
+
+    let unit_raws: Vec<String> = all_units.into_iter().collect();
+    let num_units = unit_raws.len();
+    assert!(
+        num_units <= TREE_BITSET_WORDS * 64,
+        "combo tree unit count {num_units} exceeds bitset capacity {}",
+        TREE_BITSET_WORDS * 64
+    );
+    let unit_id_by_raw: HashMap<String, usize> = unit_raws
+        .iter()
+        .enumerate()
+        .map(|(id, raw)| (raw.clone(), id))
+        .collect();
+
+    let unit_dps = |raw: &str| -> f64 {
+        unit_stats
+            .get(raw)
+            .map(|stats| stats[0])
+            .or_else(|| extra_unit_base_dps.get(raw).copied())
+            .unwrap_or(0.0)
+    };
+
+    let mut unit_high_tier_weight: Vec<Option<f64>> = Vec::with_capacity(num_units);
+    for raw in &unit_raws {
+        let dps = unit_dps(raw);
+        let is_boss_pct = boss_pct_units.contains(raw);
+        let shred = distinct_armor_shred(raw, armor_shred_auras);
+        unit_high_tier_weight.push(high_target_tier_weight(dps, is_boss_pct, shred));
+    }
+
+    // Group candidate recipes by output unit ID in deterministic lowest-ability-id order.
+    let mut candidates_by_out: Vec<Vec<Vec<(usize, u32)>>> = vec![Vec::new(); num_units];
+    for &ability in sorted_abilities {
+        let recipe = &recipes[ability];
+        let Some((out_raw, _)) = recipe.outputs.first() else {
+            continue;
+        };
+        let out_id = unit_id_by_raw[out_raw];
+        let needs: Vec<(usize, u32)> = recipe
+            .needs
+            .iter()
+            .filter(|(_, &qty)| qty > 0)
+            .map(|(raw, &qty)| (unit_id_by_raw[raw], qty as u32))
+            .collect();
+        if !needs.is_empty() && !needs.iter().any(|&(id, _)| id == out_id) {
+            candidates_by_out[out_id].push(needs);
+        }
+    }
+
+    let mut canonical_producer: Vec<Option<Vec<(usize, u32)>>> = vec![None; num_units];
+    for (out_id, candidates) in candidates_by_out.into_iter().enumerate() {
+        for needs in candidates {
+            let mut vis = UnitBitset::default();
+            vis.set(out_id);
+            let creates_cycle = needs
+                .iter()
+                .any(|&(v, _)| reaches_unit(v, out_id, 1, &vis, &canonical_producer));
+            if !creates_cycle {
+                canonical_producer[out_id] = Some(needs);
+                break;
+            }
+        }
+    }
+
+    let base_cost_by_depth: [Vec<f64>; MAX_TREE_DEPTH + 1] = std::array::from_fn(|depth| {
+        let empty = UnitBitset::default();
+        (0..num_units)
+            .map(|u| calc_base_cost(u, depth, &empty, &canonical_producer))
+            .collect()
+    });
+
+    let mut unit_height: Vec<u8> = Vec::with_capacity(num_units);
+    let mut unit_subtree_mask: Vec<UnitBitset> = Vec::with_capacity(num_units);
+    let empty = UnitBitset::default();
+    for u in 0..num_units {
+        let (h, m) = calc_height_and_mask(u, &empty, &canonical_producer);
+        unit_height.push(h);
+        unit_subtree_mask.push(m);
+    }
+
+    let mut high_targets: Vec<HighTarget> = Vec::new();
+    for &ability in sorted_abilities {
+        let recipe = &recipes[ability];
+        let Some((out_raw, _)) = recipe.outputs.first() else {
+            continue;
+        };
+        let dps = unit_dps(out_raw);
+        let is_boss_pct = boss_pct_units.contains(out_raw);
+        let shred = distinct_armor_shred(out_raw, armor_shred_auras);
+        let Some(tier_weight) = high_target_tier_weight(dps, is_boss_pct, shred) else {
+            continue;
+        };
+        let out_id = unit_id_by_raw[out_raw];
+        let needs: Vec<(usize, u32)> = recipe
+            .needs
+            .iter()
+            .filter(|(_, &qty)| qty > 0)
+            .map(|(raw, &qty)| (unit_id_by_raw[raw], qty as u32))
+            .collect();
+        if needs.is_empty() {
+            continue;
+        }
+        let mut vis = UnitBitset::default();
+        vis.set(out_id);
+        let total_base_units = needs
+            .iter()
+            .map(|&(v, q)| f64::from(q) * calc_base_cost(v, 1, &vis, &canonical_producer))
+            .sum::<f64>()
+            .max(1.0);
+        let mut subtree_mask = UnitBitset::default();
+        for &(v, _) in &needs {
+            collect_subtree_mask(v, 1, &vis, &canonical_producer, &mut subtree_mask);
+        }
+        high_targets.push(HighTarget {
+            out_id,
+            needs,
+            tier_weight,
+            is_legend_or_boss_pct: dps >= 25_000.0 || is_boss_pct,
+            is_mythic: dps >= 100_000.0,
+            total_base_units,
+            subtree_mask,
+        });
+    }
+
+    ComboTree {
+        num_units,
+        unit_id_by_raw,
+        canonical_producer,
+        base_cost_by_depth,
+        unit_height,
+        unit_subtree_mask,
+        unit_high_tier_weight,
+        high_targets,
+    }
+}
+
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
@@ -742,12 +1120,13 @@ fn tables() -> &'static Tables {
         sorted_abilities.sort();
         let mut recipe_metas: Vec<RecipeMeta> = Vec::with_capacity(sorted_abilities.len());
         let mut recipes_by_need: HashMap<String, Vec<usize>> = HashMap::new();
-        for ability in sorted_abilities {
+        for &ability in &sorted_abilities {
             let recipe = &recipes[ability];
             let needs: Vec<(String, u32)> = recipe
                 .needs
                 .iter()
-                .filter_map(|(unit_raw, &qty)| (qty > 0).then(|| (unit_raw.clone(), qty as u32)))
+                .filter(|(_, &qty)| qty > 0)
+                .map(|(unit_raw, &qty)| (unit_raw.clone(), qty as u32))
                 .collect();
             let need_sum: f64 = needs.iter().map(|(_, qty)| f64::from(*qty)).sum();
             let out_raw = recipe.outputs.first().map(|(unit_raw, _)| unit_raw.as_str());
@@ -773,6 +1152,15 @@ fn tables() -> &'static Tables {
                 output_potential,
             });
         }
+        let combo_tree = build_combo_tree(
+            &sorted_abilities,
+            &recipes,
+            &raw.unit_stats,
+            &extra_unit_base_dps,
+            &armor_shred_auras,
+            &boss_pct_units,
+            &raw.select_raws,
+        );
         Tables {
             schema_index: index(&raw.schema),
             schema: raw.schema,
@@ -796,6 +1184,7 @@ fn tables() -> &'static Tables {
             unit_potentials,
             recipe_metas,
             recipes_by_need,
+            combo_tree,
             upgrade_bonus: raw.upgrade_bonus,
             research_targets,
             armor_shred_auras,
@@ -924,6 +1313,13 @@ impl FeatureSchema {
             "state:egghead_urgency",
             "state:h0aw_tickets",
             "state:held_e015",
+            // 1073..1079: v5 recursive combination-tree ("조합도우미") tail features (strictly appended after 1072).
+            "tree:select_wisp_demand",
+            "tree:fuse_advances_closest_high",
+            "tree:fuse_steals_from_closest_high",
+            "tree:fuse_completes_or_steps_high",
+            "state:closest_legend_completion",
+            "state:closest_mythic_completion",
         ] {
             names.push(name.to_owned());
         }
@@ -1690,6 +2086,232 @@ pub fn action_dependent_slots() -> &'static [usize] {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn match_needs(
+    combo: &ComboTree,
+    needs: &[(usize, u32)],
+    mult: u32,
+    depth: usize,
+    visited: &UnitBitset,
+    army_mask: &UnitBitset,
+    scratch: &mut [u32],
+    consumed: &mut [u32],
+    touched: &mut Vec<usize>,
+    missing_mask: &mut UnitBitset,
+) -> f64 {
+    let mut covered = 0.0f64;
+    let mut to_expand: [(usize, u32); 16] = [(0, 0); 16];
+    let mut expand_len = 0usize;
+    let mut overflow_expand: Vec<(usize, u32)> = Vec::new();
+
+    // First pass: greedily consume already-owned units at this level top-down.
+    for &(u, q) in needs {
+        let need = q.saturating_mul(mult);
+        if need == 0 {
+            continue;
+        }
+        let have = scratch[u].min(need);
+        if have > 0 {
+            if consumed[u] == 0 {
+                touched.push(u);
+            }
+            scratch[u] -= have;
+            consumed[u] += have;
+            let unit_cost = if usize::from(combo.unit_height[u]) <= MAX_TREE_DEPTH {
+                combo.base_cost_by_depth[depth][u]
+            } else {
+                calc_base_cost(u, depth, visited, &combo.canonical_producer)
+            };
+            covered += f64::from(have) * unit_cost;
+        }
+        let rem = need - have;
+        if rem > 0 {
+            missing_mask.set(u);
+            if expand_len < to_expand.len() {
+                to_expand[expand_len] = (u, rem);
+                expand_len += 1;
+            } else {
+                overflow_expand.push((u, rem));
+            }
+        }
+    }
+
+    // Second pass: recurse into canonical sub-recipes for missing copies.
+    if depth < MAX_TREE_DEPTH {
+        let expand_one = |u: usize,
+                          rem: u32,
+                          scratch: &mut [u32],
+                          consumed: &mut [u32],
+                          touched: &mut Vec<usize>,
+                          missing_mask: &mut UnitBitset|
+         -> f64 {
+            if visited.contains(u) {
+                return 0.0;
+            }
+            let Some(sub_needs) = combo.canonical_producer[u].as_deref() else {
+                return 0.0;
+            };
+            // O(1) bitset shortcut when no owned unit exists anywhere in u's canonical subtree.
+            if depth + usize::from(combo.unit_height[u]) <= MAX_TREE_DEPTH
+                && !army_mask.overlaps(&combo.unit_subtree_mask[u])
+            {
+                missing_mask.union_with(&combo.unit_subtree_mask[u]);
+                return 0.0;
+            }
+            let mut next_vis = *visited;
+            next_vis.set(u);
+            match_needs(
+                combo,
+                sub_needs,
+                rem,
+                depth + 1,
+                &next_vis,
+                army_mask,
+                scratch,
+                consumed,
+                touched,
+                missing_mask,
+            )
+        };
+        for &(u, rem) in &to_expand[..expand_len] {
+            covered += expand_one(u, rem, scratch, consumed, touched, missing_mask);
+        }
+        for &(u, rem) in &overflow_expand {
+            covered += expand_one(u, rem, scratch, consumed, touched, missing_mask);
+        }
+    }
+    covered
+}
+
+fn insert_top_target(top: &mut Vec<(usize, f64)>, target_idx: usize, completion: f64) {
+    let pos = top
+        .iter()
+        .position(|&(idx, comp)| {
+            completion > comp + 1e-12 || ((completion - comp).abs() <= 1e-12 && target_idx < idx)
+        })
+        .unwrap_or(top.len());
+    if pos < TREE_TOP_TARGETS {
+        top.insert(pos, (target_idx, completion));
+        if top.len() > TREE_TOP_TARGETS {
+            top.pop();
+        }
+    }
+}
+
+fn compute_tree_state(counts: &BTreeMap<String, u32>) -> TreeState {
+    let combo = &tables().combo_tree;
+    let n = combo.num_units;
+    let mut missing_demand = vec![0.0f64; n];
+    let mut protected_priority = vec![0.0f64; n];
+    let mut protected_needed = vec![0u32; n];
+    let mut direct_high_step_half = UnitBitset::default();
+    let mut top_targets: Vec<(usize, f64)> = Vec::with_capacity(TREE_TOP_TARGETS);
+
+    if counts.is_empty() {
+        return TreeState {
+            closest_legend_completion: 0.0,
+            closest_mythic_completion: 0.0,
+            missing_demand,
+            protected_priority,
+            protected_needed,
+            direct_high_step_half,
+            top_targets,
+        };
+    }
+
+    let mut base_counts = vec![0u32; n];
+    let mut army_mask = UnitBitset::default();
+    for (raw, &qty) in counts {
+        if qty > 0 {
+            if let Some(&uid) = combo.unit_id_by_raw.get(raw) {
+                base_counts[uid] = qty;
+                army_mask.set(uid);
+            }
+        }
+    }
+
+    let mut scratch = base_counts.clone();
+    let mut consumed = vec![0u32; n];
+    let mut touched: Vec<usize> = Vec::with_capacity(32);
+    let mut closest_legend_completion = 0.0f64;
+    let mut closest_mythic_completion = 0.0f64;
+
+    for (target_idx, target) in combo.high_targets.iter().enumerate() {
+        if !army_mask.overlaps(&target.subtree_mask) {
+            continue;
+        }
+        let mut vis = UnitBitset::default();
+        vis.set(target.out_id);
+        let mut missing_mask = UnitBitset::default();
+        let covered = match_needs(
+            combo,
+            &target.needs,
+            1,
+            1,
+            &vis,
+            &army_mask,
+            &mut scratch,
+            &mut consumed,
+            &mut touched,
+            &mut missing_mask,
+        );
+        let completion = (covered / target.total_base_units.max(1.0)).clamp(0.0, 1.0);
+        if completion > 0.0 {
+            if target.is_legend_or_boss_pct && completion > closest_legend_completion {
+                closest_legend_completion = completion;
+            }
+            if target.is_mythic && completion > closest_mythic_completion {
+                closest_mythic_completion = completion;
+            }
+            let prio = (completion * target.tier_weight).clamp(0.0, 1.0);
+            if completion >= 1.0 - 1e-12 {
+                missing_mask.set(target.out_id);
+            }
+            missing_mask.for_each_set(|u| {
+                if prio > missing_demand[u] {
+                    missing_demand[u] = prio;
+                }
+            });
+            if completion >= TREE_PROTECT_THRESHOLD {
+                for &u in &touched {
+                    let qty = consumed[u];
+                    if prio > protected_priority[u] + 1e-12 {
+                        protected_priority[u] = prio;
+                        protected_needed[u] = qty;
+                    } else if (prio - protected_priority[u]).abs() <= 1e-12
+                        && qty > protected_needed[u]
+                    {
+                        protected_needed[u] = qty;
+                    }
+                }
+            }
+            if completion >= TREE_STEP_THRESHOLD {
+                for &(need_id, need_qty) in &target.needs {
+                    if base_counts[need_id] < need_qty {
+                        direct_high_step_half.set(need_id);
+                    }
+                }
+            }
+            insert_top_target(&mut top_targets, target_idx, completion);
+        }
+        for &u in &touched {
+            scratch[u] = base_counts[u];
+            consumed[u] = 0;
+        }
+        touched.clear();
+    }
+
+    TreeState {
+        closest_legend_completion,
+        closest_mythic_completion,
+        missing_demand,
+        protected_priority,
+        protected_needed,
+        direct_high_step_half,
+        top_targets,
+    }
+}
+
 /// The observation-only part of the feature map, computed once per decision step.
 ///
 /// Before this type existed, `feature_vector` rebuilt every observation-derived slot for every
@@ -1709,6 +2331,7 @@ pub struct StateFeatures {
     template: [f64; FEATURE_WIDTH],
     counts: BTreeMap<String, u32>,
     interactions: [f64; INTERACTION_TERMS.len()],
+    tree: TreeState,
 }
 
 impl StateFeatures {
@@ -1720,6 +2343,11 @@ impl StateFeatures {
     /// The army composition the state pass measured, reused by the action slots.
     pub fn army_counts(&self) -> &BTreeMap<String, u32> {
         &self.counts
+    }
+
+    /// Up to 6 closest high-tier combination targets `(target_index, completion)` in this state.
+    pub fn top_high_targets(&self) -> &[(usize, f64)] {
+        &self.tree.top_targets
     }
 
     /// One action's vector: the state template plus the action slots, on the stack.
@@ -1757,7 +2385,14 @@ impl StateFeatures {
         action: &str,
         out: &mut [f64; FEATURE_WIDTH],
     ) {
-        let filled = fill::<true>(observation, &self.counts, &self.interactions, action, out);
+        let filled = fill::<true>(
+            observation,
+            &self.counts,
+            &self.interactions,
+            &self.tree,
+            action,
+            out,
+        );
         debug_assert_eq!(filled, FEATURE_WIDTH, "the action pass fills every slot");
     }
 
@@ -1784,13 +2419,15 @@ pub fn compute_state_features(observation: &Observation) -> StateFeatures {
     for (index, (resource, scale, _token)) in INTERACTION_TERMS.iter().enumerate() {
         interactions[index] = clamp_top(interaction_amount(resource, observation) / scale, 2.0);
     }
+    let tree = compute_tree_state(&counts);
     let mut template = [0.0; FEATURE_WIDTH];
-    let filled = fill::<false>(observation, &counts, &interactions, "", &mut template);
+    let filled = fill::<false>(observation, &counts, &interactions, &tree, "", &mut template);
     debug_assert_eq!(filled, FEATURE_WIDTH, "the state pass fills every slot");
     StateFeatures {
         template,
         counts,
         interactions,
+        tree,
     }
 }
 
@@ -1904,11 +2541,10 @@ fn interaction_amount(resource: &str, observation: &Observation) -> f64 {
 /// 1.0 when `action` is the row's action (or starts with its `*` prefix), else 0.0.
 #[inline]
 fn interaction_hit(token: &str, action: &str) -> f64 {
-    if action == token {
-        1.0
-    } else if token
-        .strip_suffix('*')
-        .is_some_and(|prefix| action.starts_with(prefix))
+    if action == token
+        || token
+            .strip_suffix('*')
+            .is_some_and(|prefix| action.starts_with(prefix))
     {
         1.0
     } else {
@@ -1955,6 +2591,7 @@ fn fill<const ACTION_PASS: bool>(
     observation: &Observation,
     counts: &BTreeMap<String, u32>,
     interactions: &[f64; INTERACTION_TERMS.len()],
+    tree: &TreeState,
     action: &str,
     out: &mut [f64; FEATURE_WIDTH],
 ) -> usize {
@@ -2965,6 +3602,68 @@ fn fill<const ACTION_PASS: bool>(
     state!(clamp_top(observation.h0aw_tickets / 5.0, 2.0));
     state!(clamp_top(observation.held_e015 / 3.0, 2.0));
 
+    // 1073..1079: v5 recursive combination-tree ("조합도우미") tail features.
+    // All expensive multi-hop tree matching ran once in `compute_state_features` -> `tree`;
+    // each action row below performs only O(1) lookups.
+    let (tree_wisp_demand, tree_fuse_advances, tree_fuse_steals, tree_fuse_steps) = if ACTION_PASS {
+        let combo = &tables.combo_tree;
+        let wisp_demand = action
+            .strip_prefix("select_wisp:")
+            .and_then(|raw| combo.unit_id_by_raw.get(raw).copied())
+            .map(|uid| tree.missing_demand[uid].clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+
+        let (fuse_advances, fuse_steals, fuse_steps) = if let Some(out_raw) = fuse_output {
+            let out_id = combo.unit_id_by_raw.get(out_raw).copied();
+            let direct_tier_w = out_id.and_then(|id| combo.unit_high_tier_weight[id]);
+            let demand = out_id
+                .map(|id| tree.missing_demand[id].clamp(0.0, 1.0))
+                .unwrap_or(0.0);
+            let advances = match direct_tier_w {
+                Some(tw) => tw.max(demand).clamp(0.0, 1.0),
+                None => demand,
+            };
+            let mut max_stolen = 0.0f64;
+            for (in_raw, &need_qty) in needs {
+                if need_qty <= 0 {
+                    continue;
+                }
+                if let Some(&in_id) = combo.unit_id_by_raw.get(in_raw) {
+                    let prot_needed = tree.protected_needed[in_id];
+                    if prot_needed > 0 {
+                        let prot_prio = tree.protected_priority[in_id];
+                        if prot_prio > advances + 1e-9 {
+                            let have = counts.get(in_raw).copied().unwrap_or(0);
+                            let after = have.saturating_sub(need_qty as u32);
+                            if after < prot_needed && prot_prio > max_stolen {
+                                max_stolen = prot_prio;
+                            }
+                        }
+                    }
+                }
+            }
+            let steps = if direct_tier_w.is_some() {
+                1.0
+            } else if out_id.is_some_and(|id| tree.direct_high_step_half.contains(id)) {
+                (0.5 * demand).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (advances, max_stolen.clamp(0.0, 1.0), steps)
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        (wisp_demand, fuse_advances, fuse_steals, fuse_steps)
+    } else {
+        (0.0, 0.0, 0.0, 0.0)
+    };
+    act!(tree_wisp_demand);
+    act!(tree_fuse_advances);
+    act!(tree_fuse_steals);
+    act!(tree_fuse_steps);
+    state!(tree.closest_legend_completion.clamp(0.0, 1.0));
+    state!(tree.closest_mythic_completion.clamp(0.0, 1.0));
+
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
     // overrides), so the pick is not what separates wins from losses and the slot stays out.
@@ -3480,7 +4179,7 @@ mod tests {
             let vector = fv(&case.obs, &case.action);
             assert_eq!(
                 vector.len(),
-                case.features.len() + INTERACTION_TERMS.len() + 38,
+                case.features.len() + INTERACTION_TERMS.len() + 44,
                 "width for {}",
                 case.action
             );
@@ -3520,8 +4219,8 @@ mod tests {
 
     #[test]
     fn the_schema_is_the_frozen_v28_schema() {
-        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 38);
-        assert_eq!(FEATURE_WIDTH, 1073);
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 44);
+        assert_eq!(FEATURE_WIDTH, 1079);
         assert_eq!(schema_names().len(), 1016);
         assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
         assert_eq!(
@@ -4388,9 +5087,9 @@ mod tests {
         let obs = Observation::default();
         let state = compute_state_features(&obs);
         let template = state.template();
-        for slot in 1049..=1064 {
+        for (slot, &val) in template.iter().enumerate().take(1065).skip(1049) {
             assert_eq!(
-                template[slot], 0.0,
+                val, 0.0,
                 "action slot {slot} must be 0.0 in state pass template"
             );
         }
@@ -4668,11 +5367,344 @@ mod tests {
             assert_eq!(&row[1065..=1072], &state.template()[1065..=1072]);
         }
 
-        // 6) Leak check: flipping boss_timeout must not change any of the 1,073 slots.
+        // 6) Leak check: flipping boss_timeout must not change any of the 1,073+ slots.
         let mut nm_flagged = nm_obs.clone();
         nm_flagged.boss_timeout = !nm_obs.boss_timeout;
         for action in ["open_chest", "alchemy:7", "fuse:A0K6", "trait:A11Y@7"] {
             assert_eq!(fv(&nm_obs, action), fv(&nm_flagged, action));
         }
+    }
+
+    #[test]
+    fn v5_recursive_combo_tree_features_work_across_multihop_chains() {
+        let schema = FeatureSchema::v28();
+        let expected_names = [
+            (1073, "tree:select_wisp_demand"),
+            (1074, "tree:fuse_advances_closest_high"),
+            (1075, "tree:fuse_steals_from_closest_high"),
+            (1076, "tree:fuse_completes_or_steps_high"),
+            (1077, "state:closest_legend_completion"),
+            (1078, "state:closest_mythic_completion"),
+        ];
+        for (idx, name) in expected_names {
+            assert_eq!(schema.names[idx], name, "slot {idx} schema name");
+        }
+
+        let tables = tables();
+        let select_set: HashSet<&str> = tables.select_raws.iter().map(String::as_str).collect();
+        let mut producer_by_out: BTreeMap<&str, (&str, &Recipe)> = BTreeMap::new();
+        let mut sorted_abilities: Vec<&String> = tables.recipes.keys().collect();
+        sorted_abilities.sort();
+        for ability in sorted_abilities {
+            let recipe = &tables.recipes[ability];
+            if let Some((out, _)) = recipe.outputs.first() {
+                producer_by_out
+                    .entry(out.as_str())
+                    .or_insert((ability.as_str(), recipe));
+            }
+        }
+
+        // 1) Find a real 3-hop Mythic/Transcend (>= 100k DPS) chain:
+        //    high_ab(high_out) -> mid1_ab(mid1_out) -> mid2_ab(mid2_out) -> common_c
+        let (high_ab, high_out, mid1_ab, mid1_out, mid2_ab, mid2_out, common_c) = producer_by_out
+            .iter()
+            .find_map(|(&out, &(ab, rec))| {
+                let dps = tables.unit_stats.get(out).map(|s| s[0]).unwrap_or(0.0);
+                if dps < 100_000.0 {
+                    return None;
+                }
+                for (n1, &q1) in &rec.needs {
+                    if q1 <= 0 {
+                        continue;
+                    }
+                    let Some(&(ab1, r1)) = producer_by_out.get(n1.as_str()) else {
+                        continue;
+                    };
+                    for (n2, &q2) in &r1.needs {
+                        if q2 <= 0 {
+                            continue;
+                        }
+                        let Some(&(ab2, r2)) = producer_by_out.get(n2.as_str()) else {
+                            continue;
+                        };
+                        for (c, &qc) in &r2.needs {
+                            if qc > 0 && select_set.contains(c.as_str()) {
+                                return Some((
+                                    ab.to_owned(),
+                                    out.to_owned(),
+                                    ab1.to_owned(),
+                                    n1.clone(),
+                                    ab2.to_owned(),
+                                    n2.clone(),
+                                    c.clone(),
+                                ));
+                            }
+                        }
+                    }
+                }
+                None
+            })
+            .expect("learner_v28 must contain a 3-hop >= 100k DPS chain ending in a select_wisp common");
+
+        // Build an army owning ALL other pieces of the 3-hop chain except one copy of `common_c`.
+        let high_rec = &tables.recipes[&high_ab];
+        let mid1_rec = &tables.recipes[&mid1_ab];
+        let mid2_rec = &tables.recipes[&mid2_ab];
+        let mut almost_army: Vec<String> = Vec::new();
+        for (raw, &qty) in &high_rec.needs {
+            let count = if raw == &mid1_out { qty - 1 } else { qty };
+            for _ in 0..count.max(0) {
+                almost_army.push(raw.clone());
+            }
+        }
+        for (raw, &qty) in &mid1_rec.needs {
+            let count = if raw == &mid2_out { qty - 1 } else { qty };
+            for _ in 0..count.max(0) {
+                almost_army.push(raw.clone());
+            }
+        }
+        for (raw, &qty) in &mid2_rec.needs {
+            let count = if raw == &common_c { qty - 1 } else { qty };
+            for _ in 0..count.max(0) {
+                almost_army.push(raw.clone());
+            }
+        }
+
+        let obs_almost = Observation {
+            army: almost_army.clone(),
+            ..Observation::default()
+        };
+        let state_almost = compute_state_features(&obs_almost);
+        assert!(
+            !state_almost.top_high_targets().is_empty(),
+            "top_high_targets must record active high-tier targets"
+        );
+
+        // 1a) `tree:select_wisp_demand` (1073) must be strictly higher for the 3-hop missing
+        //     common `common_c` than for an unrelated common not needed by this chain.
+        let v_wisp_needed = fv(&obs_almost, &format!("select_wisp:{common_c}"));
+        let unrelated_common = tables
+            .select_raws
+            .iter()
+            .find(|raw| {
+                raw.as_str() != common_c.as_str()
+                    && fv(&obs_almost, &format!("select_wisp:{raw}"))[1073] < v_wisp_needed[1073]
+            })
+            .expect("some select_wisp common has lower demand than the 3-hop missing common");
+        let v_wisp_unrelated = fv(&obs_almost, &format!("select_wisp:{unrelated_common}"));
+        assert!(
+            v_wisp_needed[1073] > 0.85,
+            "3-hop missing common {common_c} for {high_out} must have high demand (got {})",
+            v_wisp_needed[1073]
+        );
+        assert!(
+            v_wisp_needed[1073] > v_wisp_unrelated[1073],
+            "needed common {common_c} ({}) must outrank unrelated common {unrelated_common} ({})",
+            v_wisp_needed[1073],
+            v_wisp_unrelated[1073]
+        );
+        // Non-select_wisp actions must have 0.0 in slot 1073.
+        assert_eq!(fv(&obs_almost, "advance")[1073], 0.0);
+        assert_eq!(fv(&obs_almost, &format!("fuse:{mid2_ab}"))[1073], 0.0);
+
+        // 1b) `tree:fuse_advances_closest_high` (1074) > 0 for stepping-stone fusions `mid2_ab`
+        //     and `mid1_ab`, and `tree:fuse_completes_or_steps_high` (1076) > 0 for 1-step `mid1_ab`
+        //     and == 1.0 for direct high-tier `high_ab`.
+        let v_mid2 = fv(&obs_almost, &format!("fuse:{mid2_ab}"));
+        let v_mid1 = fv(&obs_almost, &format!("fuse:{mid1_ab}"));
+        let v_high = fv(&obs_almost, &format!("fuse:{high_ab}"));
+        assert!(
+            v_mid2[1074] > 0.85,
+            "2-hop stepping stone fuse:{mid2_ab} -> {mid2_out} must advance high target (got {})",
+            v_mid2[1074]
+        );
+        assert!(
+            v_mid1[1074] > 0.85,
+            "1-hop stepping stone fuse:{mid1_ab} -> {mid1_out} must advance high target (got {})",
+            v_mid1[1074]
+        );
+        assert!(
+            (v_mid1[1076] - 0.5 * v_mid1[1074]).abs() < 1e-12 && v_mid1[1076] > 0.4,
+            "1-step sub-recipe fuse:{mid1_ab} must report 0.5 * missing_demand (got {})",
+            v_mid1[1076]
+        );
+        assert_eq!(v_high[1074], 1.0, "direct >= 100k target fusion has tier_weight 1.0");
+        assert_eq!(v_high[1076], 1.0, "direct >= 100k target fusion sets slot 1076 = 1.0");
+        // Boss-%HP unit h0CK (A0K6) is also a direct high-tier target with tier_weight 1.0.
+        let v_h0ck = fv(&obs_almost, "fuse:A0K6");
+        assert_eq!(v_h0ck[1074], 1.0);
+        assert_eq!(v_h0ck[1076], 1.0);
+
+        // 1c) Add `common_c` so the 3-hop chain is 100% covered in leaves:
+        //     `fuse:{mid2_ab}` advances the chain -> steals (1075) MUST be 0.0!
+        //     An unrelated sideways fusion consuming one of the owned pieces -> steals (1075) > 0.0!
+        let mut full_leaf_army = almost_army.clone();
+        full_leaf_army.push(common_c.clone());
+        let obs_full = Observation {
+            army: full_leaf_army,
+            ..Observation::default()
+        };
+        let v_mid2_full = fv(&obs_full, &format!("fuse:{mid2_ab}"));
+        assert!(
+            (v_mid2_full[1074] - 1.0).abs() < 1e-12,
+            "stepping-stone fuse:{mid2_ab} must have advances == 1.0 when leaves complete (got {})",
+            v_mid2_full[1074]
+        );
+        assert_eq!(
+            v_mid2_full[1075], 0.0,
+            "stepping-stone fuse:{mid2_ab} advancing the chain must NOT flag stealing"
+        );
+
+        let owned_set: HashSet<&str> = obs_full.army.iter().map(String::as_str).collect();
+        let sideways_ab = tables
+            .recipes
+            .iter()
+            .find_map(|(ab, rec)| {
+                if ab == &mid2_ab || ab == &mid1_ab || ab == &high_ab {
+                    return None;
+                }
+                let uses_owned = rec
+                    .needs
+                    .iter()
+                    .any(|(raw, &q)| q > 0 && owned_set.contains(raw.as_str()));
+                if !uses_owned {
+                    return None;
+                }
+                let row = fv(&obs_full, &format!("fuse:{ab}"));
+                (row[1074] < 0.9 && row[1075] > 0.9).then(|| ab.clone())
+            })
+            .expect("some unrelated sideways fusion steals an owned piece from the 3-hop chain");
+        let v_sideways = fv(&obs_full, &format!("fuse:{sideways_ab}"));
+        assert!(
+            v_sideways[1075] > 0.9,
+            "sideways fuse:{sideways_ab} must flag high steal penalty (got {})",
+            v_sideways[1075]
+        );
+        // Adding surplus copies of every input of `sideways_ab` clears the steal penalty.
+        let mut surplus_obs = obs_full.clone();
+        for (raw, &qty) in &tables.recipes[&sideways_ab].needs {
+            if qty > 0 {
+                for _ in 0..20 {
+                    surplus_obs.army.push(raw.clone());
+                }
+            }
+        }
+        assert_eq!(
+            fv(&surplus_obs, &format!("fuse:{sideways_ab}"))[1075],
+            0.0,
+            "surplus ingredients must clear tree:fuse_steals_from_closest_high"
+        );
+
+        // 2) Monotonicity of `state:closest_legend_completion` (1077) and
+        //    `state:closest_mythic_completion` (1078) as pieces are added incrementally.
+        let mut partial_army = Vec::new();
+        let mut prev_legend = 0.0f64;
+        let mut prev_mythic = 0.0f64;
+        for (raw, &qty) in &high_rec.needs {
+            for _ in 0..qty.max(0) {
+                partial_army.push(raw.clone());
+                let obs_step = Observation {
+                    army: partial_army.clone(),
+                    ..Observation::default()
+                };
+                let row = fv(&obs_step, "advance");
+                assert!(
+                    row[1077] >= prev_legend - 1e-12,
+                    "closest_legend_completion must be monotonic: {} -> {}",
+                    prev_legend,
+                    row[1077]
+                );
+                assert!(
+                    row[1078] >= prev_mythic - 1e-12,
+                    "closest_mythic_completion must be monotonic: {} -> {}",
+                    prev_mythic,
+                    row[1078]
+                );
+                prev_legend = row[1077];
+                prev_mythic = row[1078];
+            }
+        }
+        assert!((prev_legend - 1.0).abs() < 1e-12, "full mythic ingredients yield legend completion 1.0");
+        assert!((prev_mythic - 1.0).abs() < 1e-12, "full mythic ingredients yield mythic completion 1.0");
+
+        // Also check monotonicity on a pure Legend (25k <= dps < 100k) target.
+        let legend_rec = tables
+            .recipes
+            .values()
+            .find(|rec| {
+                rec.outputs.first().is_some_and(|(out, _)| {
+                    let dps = tables.unit_stats.get(out).map(|s| s[0]).unwrap_or(0.0);
+                    (25_000.0..100_000.0).contains(&dps)
+                })
+            })
+            .expect("learner_v28 has a Legend (25k..100k) recipe");
+        let mut leg_army = Vec::new();
+        let mut prev_leg = 0.0f64;
+        for (raw, &qty) in &legend_rec.needs {
+            for _ in 0..qty.max(0) {
+                leg_army.push(raw.clone());
+                let obs_step = Observation {
+                    army: leg_army.clone(),
+                    ..Observation::default()
+                };
+                let leg_comp = fv(&obs_step, "advance")[1077];
+                assert!(
+                    leg_comp >= prev_leg - 1e-12,
+                    "legend completion must increase monotonically: {prev_leg} -> {leg_comp}"
+                );
+                prev_leg = leg_comp;
+            }
+        }
+        assert!((prev_leg - 1.0).abs() < 1e-12, "complete legend recipe reaches 1.0");
+
+        // 3) FeatureRows state/action pass invariant on slots 1073..=1078.
+        let state_full = compute_state_features(&obs_full);
+        for slot in 1073..=1076 {
+            assert_eq!(
+                state_full.template()[slot],
+                0.0,
+                "action slot {slot} must be 0.0 in state pass template"
+            );
+        }
+        let mut reused = *state_full.template();
+        for action in [
+            "advance".to_owned(),
+            format!("select_wisp:{common_c}"),
+            format!("fuse:{mid2_ab}"),
+            format!("fuse:{mid1_ab}"),
+            format!("fuse:{high_ab}"),
+            format!("fuse:{sideways_ab}"),
+        ] {
+            let row = state_full.vector(&obs_full, &action);
+            assert_eq!(&row[1077..=1078], &state_full.template()[1077..=1078]);
+            state_full.fill_action(&obs_full, &action, &mut reused);
+            assert_eq!(reused, row, "reused buffer fill_action mismatch for {action}");
+        }
+
+        // 4) Leak check: flipping `boss_timeout` must not change any of the 1,079 slots.
+        let mut flagged = obs_full.clone();
+        flagged.boss_timeout = !obs_full.boss_timeout;
+        for action in [
+            format!("select_wisp:{common_c}"),
+            format!("fuse:{mid2_ab}"),
+            format!("fuse:{sideways_ab}"),
+            "advance".to_owned(),
+        ] {
+            assert_eq!(fv(&obs_full, &action), fv(&flagged, &action));
+        }
+
+        // 5) Strict-prefix checkpoint upgrade: a v4 (1073-wide) checkpoint loads cleanly with
+        //    0.0 padding on slots 1073..=1078.
+        let mut v4_ckpt = LinearSoftmaxPolicy::new().checkpoint();
+        v4_ckpt.feature_schema.truncate(1073);
+        v4_ckpt.weights = vec![0.25; 1073];
+        v4_ckpt.dim = 1073;
+        v4_ckpt.schema_sha256 = FeatureSchema::new(v4_ckpt.feature_schema.clone()).fingerprint();
+        let upgraded = LinearSoftmaxPolicy::from_json(
+            &serde_json::to_string(&v4_ckpt).expect("serialize v4 ckpt"),
+        )
+        .expect("v4 checkpoint must upgrade cleanly to 1079");
+        assert_eq!(upgraded.weights.len(), 1079);
+        assert_eq!(&upgraded.weights[1073..1079], &[0.0; 6]);
     }
 }

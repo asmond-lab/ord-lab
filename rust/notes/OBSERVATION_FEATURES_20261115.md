@@ -1,18 +1,18 @@
 # Observation feature list (pinned 2026-11-15)
 
 Source: `FeatureSchema::v28()` in `crates/or-ordr-learn/src/linear.rs` (frozen v28 oracle names from
-`data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` / `action:kind:*` / `alchemy:*` / `state:*` tail).
+`data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` / `action:kind:*` / `alchemy:*` / `state:*` / `tree:*` tail).
 
-- Count: **1073** (`FEATURE_WIDTH`)
-- Fingerprint: `4f459a1fbd72f732cb87043e4e2913e505d286b03c0e6333d08ca4c414ee9aa9` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
+- Count: **1079** (`FEATURE_WIDTH`)
+- Fingerprint: `ea508bac6aa67552aba7df0b413d33a2d5aa20e5a972453b5ca6b0e34b0afb49` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
 - Pinned by `crates/or-ordr-learn/tests/learning_contract.rs::the_observation_feature_list_is_pinned`.
 - Regenerate: `cargo test -p or-ordr-learn --test learning_contract -- --ignored --nocapture dump_observation_feature_list`
 
 Any change to this list is a learning-contract change: update this file, the pin and the width together,
 and re-audit every new name for observation leaks (hidden state the player cannot see in-game).
 
-Families by prefix: action 647, state 327, obs 31, interaction 19, select_wisp 12, fuse_output 7, trait 5,
-fuse 4, reroll 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
+Families by prefix: action 647, state 329, obs 31, interaction 19, select_wisp 12, fuse_output 7, trait 5,
+fuse 4, reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
 
 ## Open audit items (not changed in FOUNDATION; for the DeepSeek/OmO handoff)
 
@@ -1100,6 +1100,33 @@ fuse 4, reroll 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 
 | 1070 | `state:egghead_urgency` |
 | 1071 | `state:h0aw_tickets` |
 | 1072 | `state:held_e015` |
+| 1073 | `tree:select_wisp_demand` |
+| 1074 | `tree:fuse_advances_closest_high` |
+| 1075 | `tree:fuse_steals_from_closest_high` |
+| 1076 | `tree:fuse_completes_or_steps_high` |
+| 1077 | `state:closest_legend_completion` |
+| 1078 | `state:closest_mythic_completion` |
+
+
+## Leak Audit — Recursive Combination-Tree ("조합도우미") Tail Features (2026-11-20, 1073 -> 1079)
+
+- Strictly appended 6 map-visible, deterministic tail features (`1073..=1078`) after `state:held_e015` (`1072`), preserving `0..1073` as an exact prefix so `LinearSoftmaxPolicy::from_json` and `or_ordr_mlp::Checkpoint::upgrade_prefix` zero-pad v4 checkpoints seamlessly with bit-identical logits and values.
+- **Data sources (100% map-visible, leak-free):** computed strictly from:
+  1. the player's currently visible army multiset (`observation.army`), and
+  2. the static in-game recipe DAG (`tables.recipes`, `tables.unit_stats`/`extra_unit_base_dps`, `tables.boss_pct_units`, and `tables.armor_shred_auras`).
+- **Precomputed recursive matcher (`ComboTree` -> `TreeState`, computed once per decision in `compute_state_features`):**
+  - High-tier targets (`HighTarget`): every recipe whose primary output has `dps >= 25_000` (Legend / Hidden / Mythic / Transcend / Immortal / Eternal), `is_boss_pct_unit` (`h0CK`), or `armor_shred >= 40`. Tier weights: `1.0` (`dps >= 100k` or boss %HP proc), `0.75` (`dps >= 25k`), `0.6` (armor shredder `>= 40`).
+  - Top-down greedy matching against `observation.army` (with cycle guard and max depth 6) computes leaf-equivalent `completion(T) = covered_base_units / total_base_units` in `[0, 1]`, recursive `missing_demand[u] = max(completion(T) * tier_weight)` across all missing sub-ingredients (plus `T.out` when `completion(T) == 1.0`), and `protected_priority[u]` / `protected_needed[u]` for already-owned pieces contributing to any target with `completion(T) >= 0.45`.
+- **Action slots (`1073..=1076`, `act!`, `0.0` in state pass):**
+  - `tree:select_wisp_demand` (`1073`): `missing_demand[raw]` for `select_wisp:<raw>`, `0.0` for all other actions.
+  - `tree:fuse_advances_closest_high` (`1074`): for `fuse:<ab>` outputting `out_raw`, `max(tier_weight(out_raw), missing_demand[out_raw])` if `out_raw` is itself a high-tier target, else `missing_demand[out_raw]`; `0.0` for non-fuse actions.
+  - `tree:fuse_steals_from_closest_high` (`1075`): for `fuse:<ab>`, max `protected_priority[in_raw]` over any input whose remaining count drops below `protected_needed[in_raw]` with `protected_priority[in_raw] > fuse_advances_closest_high`, else `0.0`.
+  - `tree:fuse_completes_or_steps_high` (`1076`): for `fuse:<ab>`, `1.0` if `<ab>` directly outputs a high-tier target, `0.5 * missing_demand[out_raw]` if `<ab>` directly produces a missing 1-step ingredient of a high-tier target with `completion >= 0.5`, else `0.0`.
+- **State slots (`1077..=1078`, `state!`, identical across all actions):**
+  - `state:closest_legend_completion` (`1077`): max `completion(T)` across all high-tier targets with `dps >= 25_000` or `is_boss_pct_unit`.
+  - `state:closest_mythic_completion` (`1078`): max `completion(T)` across all high-tier targets with `dps >= 100_000`.
+- **No hidden-state leak:** none of the 6 features reads RNG state, future spawns, hidden enemy internals, or `boss_timeout`, verified by `v5_recursive_combo_tree_features_work_across_multihop_chains`.
+- Updated `FEATURE_WIDTH` (`1016 + INTERACTION_TERMS.len() + 44 = 1079`), `PINNED_FEATURE_COUNT = 1079`, and `PINNED_FEATURE_FINGERPRINT = ea508bac6aa67552aba7df0b413d33a2d5aa20e5a972453b5ca6b0e34b0afb49`.
 
 
 ## Leak Audit — Zero-Blindspot v4 Tail Features (2026-11-20, 1049 -> 1073)
