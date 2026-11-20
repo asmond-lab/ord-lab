@@ -45,7 +45,7 @@ use or_ordr_learn::{
 
 use crate::batch::{
     build_payload_into, build_soft_payload_into, decision_features, minibatch_chunks, sample_index,
-    softmax_into, SoftBcSample, StepSample,
+    softmax_into, FeatureRows, SoftBcSample, StepSample,
 };
 use crate::net::{
     Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyScratch, PolicyValueNet,
@@ -607,12 +607,85 @@ fn is_pure_advance(targets: &[(usize, f32)], allowed: &[ActionId]) -> bool {
 }
 
 fn is_primary_action(token: &str) -> bool {
-    !matches!(token, "advance" | "noop" | "story_attack")
-        && !token.starts_with("stop:")
+    !matches!(
+        token,
+        "advance" | "noop" | "story_attack" | "warehouse:ao_toggle"
+    ) && !token.starts_with("stop:")
         && !token.starts_with("move:")
         && !token.starts_with("attack:")
         && !token.starts_with("patrol:")
         && !token.starts_with("smart:")
+        && !token.starts_with("warehouse:store:")
+        && !token.starts_with("warehouse:take:")
+}
+
+/// Actions that WC3 `.w3g` rawcode order logs cannot observe (e.g. moving the `e018` wisp onto a
+/// selection circle instead of casting a spell). Masking these out of `SoftBcSample` whenever they
+/// carry zero target probability prevents Replay-DAgger soft cross-entropy from suppressing their
+/// logits deeply negative.
+pub(crate) fn is_unobserved_replay_action(token: &str) -> bool {
+    token.starts_with("select_wisp:")
+        || matches!(
+            token,
+            "open_evolution" | "open_e015" | "open_e016" | "open_e017" | "open_e019"
+        )
+}
+
+/// Filter unobserved replay actions (those with zero target mass) out of a labelled `SoftBcSample`,
+/// slicing `features` to the kept action rows and remapping `target_dist` indices.
+///
+/// Returns `None` if fewer than 2 rows remain (a 1-action softmax has identically zero gradient).
+fn filter_soft_bc_sample(
+    features: FeatureRows,
+    allowed: &[ActionId],
+    target_dist: Vec<(usize, f32)>,
+) -> Option<SoftBcSample> {
+    let n = allowed.len().min(features.len());
+    let mut has_target_mass = vec![false; n];
+    for &(idx, prob) in &target_dist {
+        if idx < n && prob.is_finite() && prob > 0.0 {
+            has_target_mass[idx] = true;
+        }
+    }
+    let mut keep_indices = Vec::with_capacity(n);
+    let mut old_to_new = vec![None; n];
+    for (old_idx, action) in allowed.iter().take(n).enumerate() {
+        if !is_unobserved_replay_action(action.as_str()) || has_target_mass[old_idx] {
+            old_to_new[old_idx] = Some(keep_indices.len());
+            keep_indices.push(old_idx);
+        }
+    }
+    if keep_indices.len() < 2 {
+        return None;
+    }
+    if keep_indices.len() == features.len() && n == features.len() {
+        return Some(SoftBcSample {
+            features,
+            targets: target_dist,
+        });
+    }
+    let filtered_features = features.select_rows(&keep_indices);
+    let remapped_targets: Vec<(usize, f32)> = target_dist
+        .into_iter()
+        .filter_map(|(old_idx, prob)| {
+            if prob.is_finite() && prob > 0.0 {
+                old_to_new
+                    .get(old_idx)
+                    .copied()
+                    .flatten()
+                    .map(|new_idx| (new_idx, prob))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if remapped_targets.is_empty() {
+        return None;
+    }
+    Some(SoftBcSample {
+        features: filtered_features,
+        targets: remapped_targets,
+    })
 }
 
 fn sample_target(targets: &[(usize, f32)], allowed: &[ActionId], uniform: f64) -> usize {
@@ -749,18 +822,18 @@ where
         };
         if let Some(target_dist) = targets {
             // Keep all primary-matched samples, cap pure-"advance" samples to at most 1 per round,
-            // and enforce `config.max_pure_advance_frac` across the episode below.
+            // and enforce `config.max_pure_advance_frac` across the episode below. Unobserved
+            // replay actions (`select_wisp:*`, `open_evolution`, `open_e015..e019`) with 0 target
+            // mass are filtered out so cross-entropy never drives their logits negative.
             if !pure_advance {
-                primary_samples.push(SoftBcSample {
-                    features,
-                    targets: target_dist,
-                });
+                if let Some(sample) = filter_soft_bc_sample(features, &allowed, target_dist) {
+                    primary_samples.push(sample);
+                }
             } else if !round_advance_labelled {
-                round_advance_labelled = true;
-                advance_samples.push(SoftBcSample {
-                    features,
-                    targets: target_dist,
-                });
+                if let Some(sample) = filter_soft_bc_sample(features, &allowed, target_dist) {
+                    round_advance_labelled = true;
+                    advance_samples.push(sample);
+                }
             }
         }
         let chosen_token = allowed[chosen].as_str();
@@ -1929,6 +2002,336 @@ mod tests {
             wf_ep.samples[0].targets,
             vec![(1, 1.0f32)],
             "must label open_wisp (idx 1), never advance (idx 0)"
+        );
+    }
+
+    #[test]
+    fn unobserved_replay_action_filter_remaps_features_preserves_targeted_and_drops_singletons() {
+        // 1. Predicate checks: unobserved actions vs observable actions, and warehouse exclusion
+        // from `is_primary_action`.
+        for tok in [
+            "select_wisp:h001",
+            "select_wisp:h06A",
+            "open_evolution",
+            "open_e015",
+            "open_e016",
+            "open_e017",
+            "open_e019",
+        ] {
+            assert!(
+                is_unobserved_replay_action(tok),
+                "{tok} must be classified as unobserved"
+            );
+        }
+        for tok in [
+            "advance",
+            "noop",
+            "open_wisp",
+            "open_chest",
+            "buy_h06f",
+            "fuse:A005",
+            "gamble_h06B",
+        ] {
+            assert!(
+                !is_unobserved_replay_action(tok),
+                "{tok} must NOT be classified as unobserved"
+            );
+        }
+        for tok in [
+            "warehouse:store:1",
+            "warehouse:take:2",
+            "warehouse:ao_toggle",
+            "advance",
+            "noop",
+            "stop:1",
+            "move:1:entry",
+        ] {
+            assert!(
+                !is_primary_action(tok),
+                "{tok} must NOT count as a primary action"
+            );
+        }
+        for tok in ["buy_h06f", "fuse:A005", "gamble_h06B", "open_wisp"] {
+            assert!(is_primary_action(tok), "{tok} must count as a primary action");
+        }
+
+        let obs = Observation {
+            round: 2.0,
+            gold: 200.0,
+            wood: 3.0,
+            held_wisps: 1.0,
+            ..Observation::default()
+        };
+        let state = compute_state_features(&obs);
+
+        // 2. Drops zero-mass unobserved actions (`select_wisp:*`, `open_evolution`, `open_e015..e019`)
+        // and remaps both `FeatureRows` and `target_dist` indices accurately.
+        let allowed = vec![
+            ActionId::from("advance"),
+            ActionId::from("select_wisp:h001"),
+            ActionId::from("open_evolution"),
+            ActionId::from("buy_h06f"),
+            ActionId::from("open_e015"),
+            ActionId::from("open_e016"),
+            ActionId::from("open_e017"),
+            ActionId::from("open_e019"),
+            ActionId::from("buy_supply"),
+        ];
+        let full_features = decision_features(&state, &obs, &allowed).expect("full features");
+        let sample = filter_soft_bc_sample(
+            full_features,
+            &allowed,
+            vec![(0, 0.01), (3, 0.79), (8, 0.20)],
+        )
+        .expect("filtered sample");
+        let expected_kept = vec![
+            ActionId::from("advance"),
+            ActionId::from("buy_h06f"),
+            ActionId::from("buy_supply"),
+        ];
+        let expected_features =
+            decision_features(&state, &obs, &expected_kept).expect("expected features");
+        assert_eq!(sample.features, expected_features);
+        assert_eq!(sample.targets, vec![(0, 0.01), (1, 0.79), (2, 0.20)]);
+
+        // 3. Preserves an unobserved action if it carries positive target mass.
+        let full_features_2 = decision_features(&state, &obs, &allowed).expect("full features 2");
+        let preserved = filter_soft_bc_sample(
+            full_features_2,
+            &allowed,
+            vec![(1, 0.60), (3, 0.40)],
+        )
+        .expect("sample with targeted select_wisp");
+        let expected_kept_2 = vec![
+            ActionId::from("advance"),
+            ActionId::from("select_wisp:h001"),
+            ActionId::from("buy_h06f"),
+            ActionId::from("buy_supply"),
+        ];
+        let expected_features_2 =
+            decision_features(&state, &obs, &expected_kept_2).expect("expected features 2");
+        assert_eq!(preserved.features, expected_features_2);
+        assert_eq!(preserved.targets, vec![(1, 0.60), (2, 0.40)]);
+
+        // 4. Drops degenerate `< 2`-row samples (e.g. only 1 observable action remains after
+        // stripping unobserved actions).
+        let singleton_allowed = vec![
+            ActionId::from("advance"),
+            ActionId::from("select_wisp:h001"),
+            ActionId::from("open_evolution"),
+        ];
+        let singleton_features =
+            decision_features(&state, &obs, &singleton_allowed).expect("singleton features");
+        assert!(
+            filter_soft_bc_sample(singleton_features, &singleton_allowed, vec![(0, 1.0)]).is_none(),
+            "must skip sample when fewer than 2 rows remain after unobserved filtering"
+        );
+    }
+
+    #[test]
+    fn replay_dagger_masks_unobserved_select_wisp_without_suppressing_its_logit() {
+        /// Multi-step sim that optionally exposes `select_wisp:h001` alongside `advance` and
+        /// `buy_supply`.
+        struct WispMaskSim {
+            include_select_wisp: bool,
+            gold: f64,
+            steps: usize,
+        }
+
+        impl Sim for WispMaskSim {
+            fn observe(&mut self) -> Observation {
+                Observation {
+                    round: 2.0,
+                    gold: self.gold,
+                    wood: 4.0,
+                    held_wisps: if self.include_select_wisp { 1.0 } else { 0.0 },
+                    ..Observation::default()
+                }
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                let mut actions = vec![ActionId::from("advance"), ActionId::from("buy_supply")];
+                if self.include_select_wisp {
+                    actions.push(ActionId::from("select_wisp:h001"));
+                }
+                actions
+            }
+            fn step(&mut self, action: ActionId) -> StepResult {
+                self.steps += 1;
+                if action.as_str() == "buy_supply" {
+                    self.gold = (self.gold - 10.0).max(0.0);
+                }
+                let done = self.steps >= 3;
+                StepResult {
+                    reward: if done { 1.0 } else { 0.0 },
+                    done,
+                    info: StepInfo {
+                        accepted: true,
+                        won: done,
+                        lost: false,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {
+                self.gold = 250.0;
+                self.steps = 0;
+            }
+        }
+
+        let device = Device::<CpuAutodiff>::default();
+        let init_model: PolicyValueNet<CpuAutodiff> = PolicyValueNet::new(&device);
+        let init_ckpt = Checkpoint::new(init_model.valid().params(), TrainProvenance::now("test"));
+        let seeds: Vec<u64> = (2000..2024).collect();
+        let config = ReplayDaggerConfig {
+            epochs: 1,
+            minibatch: 4,
+            learning_rate: 2.0e-2,
+            max_steps: 8,
+            teacher_force_prob: 1.0,
+            max_pure_advance_frac: 1.0,
+            seed: 777,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("pool");
+        let labeler = |_obs: &Observation, legal: &[ActionId]| -> Option<Vec<(usize, f32)>> {
+            let adv = legal.iter().position(|a| a.as_str() == "advance")?;
+            let buy = legal.iter().position(|a| a.as_str() == "buy_supply")?;
+            Some(vec![(adv, 0.01), (buy, 0.99)])
+        };
+
+        // First confirm directly that `rollout_dagger_episode` strips `select_wisp:h001` from
+        // every collected `SoftBcSample`.
+        let init_policy = CpuPolicy::from_params(&init_ckpt.params).expect("init policy");
+        let mut probe_sim = WispMaskSim {
+            include_select_wisp: true,
+            gold: 250.0,
+            steps: 0,
+        };
+        let ep = rollout_dagger_episode(&mut probe_sim, &init_policy, 2000, 0, &config, 1.0, &labeler)
+            .expect("probe rollout");
+        assert_eq!(ep.samples.len(), 3);
+        assert!(
+            ep.samples.iter().all(|s| s.features.len() == 2),
+            "every SoftBcSample must exclude unobserved select_wisp:h001"
+        );
+
+        // Now run `train_replay_dagger` on two sims that differ ONLY by whether `select_wisp:h001`
+        // is legal (with identical observation template by matching held_wisps=1.0 in both).
+        struct SameObsWispSim {
+            include_select_wisp: bool,
+            gold: f64,
+            steps: usize,
+        }
+        impl Sim for SameObsWispSim {
+            fn observe(&mut self) -> Observation {
+                Observation {
+                    round: 2.0,
+                    gold: self.gold,
+                    wood: 4.0,
+                    held_wisps: 1.0,
+                    ..Observation::default()
+                }
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                let mut actions = vec![ActionId::from("advance"), ActionId::from("buy_supply")];
+                if self.include_select_wisp {
+                    actions.push(ActionId::from("select_wisp:h001"));
+                }
+                actions
+            }
+            fn step(&mut self, action: ActionId) -> StepResult {
+                self.steps += 1;
+                if action.as_str() == "buy_supply" {
+                    self.gold = (self.gold - 10.0).max(0.0);
+                }
+                let done = self.steps >= 3;
+                StepResult {
+                    reward: if done { 1.0 } else { 0.0 },
+                    done,
+                    info: StepInfo {
+                        accepted: true,
+                        won: done,
+                        lost: false,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {
+                self.gold = 250.0;
+                self.steps = 0;
+            }
+        }
+
+        let (ckpt_without, _) = train_replay_dagger(
+            &seeds,
+            &config,
+            &pool,
+            &ResolvedDevice::Cpu,
+            Some(&init_ckpt),
+            |_seed| SameObsWispSim {
+                include_select_wisp: false,
+                gold: 250.0,
+                steps: 0,
+            },
+            labeler,
+        )
+        .expect("train without select_wisp");
+
+        let (ckpt_with, _) = train_replay_dagger(
+            &seeds,
+            &config,
+            &pool,
+            &ResolvedDevice::Cpu,
+            Some(&init_ckpt),
+            |_seed| SameObsWispSim {
+                include_select_wisp: true,
+                gold: 250.0,
+                steps: 0,
+            },
+            labeler,
+        )
+        .expect("train with select_wisp");
+
+        // Evaluate both trained policies on `[advance, buy_supply, select_wisp:h001]`.
+        let eval_obs = Observation {
+            round: 2.0,
+            gold: 250.0,
+            wood: 4.0,
+            held_wisps: 1.0,
+            ..Observation::default()
+        };
+        let eval_legal = vec![
+            ActionId::from("advance"),
+            ActionId::from("buy_supply"),
+            ActionId::from("select_wisp:h001"),
+        ];
+        let eval_state = compute_state_features(&eval_obs);
+        let eval_features =
+            decision_features(&eval_state, &eval_obs, &eval_legal).expect("eval features");
+
+        let mut scratch_without = PolicyScratch::new();
+        CpuPolicy::from_params(&ckpt_without.params)
+            .expect("policy without")
+            .logits_into(&eval_features, &mut scratch_without)
+            .expect("logits without");
+        let mut scratch_with = PolicyScratch::new();
+        CpuPolicy::from_params(&ckpt_with.params)
+            .expect("policy with")
+            .logits_into(&eval_features, &mut scratch_with)
+            .expect("logits with");
+
+        // Training must genuinely learn `buy_supply > advance`, AND the presence of unlabelled
+        // `select_wisp:h001` must produce zero cross-entropy suppression on `select_wisp:h001`.
+        assert!(
+            scratch_with.logits[1] > scratch_with.logits[0] + 1.0,
+            "policy must learn buy_supply >> advance: {:?}",
+            scratch_with.logits
+        );
+        assert!(
+            (scratch_with.logits[2] - scratch_without.logits[2]).abs() < 1e-5,
+            "select_wisp:h001 must receive zero cross-entropy penalty: with={:?} vs without={:?}",
+            scratch_with.logits,
+            scratch_without.logits
         );
     }
 }
