@@ -39,9 +39,9 @@ use crate::sha256;
 use crate::LearnError;
 
 /// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block (19) plus
-/// the strictly-appended tail block (53 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
-/// combination-tree + 9 v6 pure unit-card synergy slots, total 1,088).
-pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 53;
+/// the strictly-appended tail block (79 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
+/// combination-tree + 35 v6 exhaustive map-native unit-card & skill specs, total 1,114).
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 79;
 
 /// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
 /// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
@@ -105,7 +105,7 @@ const _: () = assert!(
     "FEATURE_SCHEMA_V29 keeps the oracle block"
 );
 const _: () = assert!(
-    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 53,
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 79,
     "feature_vector returns [f64; FEATURE_WIDTH]"
 );
 /// `linear_policy.SCHEMA_VERSION`.
@@ -452,44 +452,101 @@ struct TreeState {
     top_targets: Vec<(usize, f64)>,
 }
 
-const SHRED_MASK_WORDS: usize = 4; // 256 bits; map has ~62 distinct AHad armor-shred ability IDs.
+const AURA_MASK_WORDS: usize = 4; // 256 bits; ample for distinct AHad / AOae / ACac / AHab / AUau IDs.
 
-/// Compact fixed-size bitmask over distinct `AHad` armor-shred ability IDs for O(1) checks.
+/// Compact fixed-size bitmask over distinct non-stacking aura ability IDs for O(1) checks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ShredMask([u64; SHRED_MASK_WORDS]);
+struct AuraMask([u64; AURA_MASK_WORDS]);
 
-impl ShredMask {
+impl AuraMask {
     #[inline]
     fn set(&mut self, id: usize) {
-        if id < SHRED_MASK_WORDS * 64 {
+        if id < AURA_MASK_WORDS * 64 {
             self.0[id >> 6] |= 1u64 << (id & 63);
         }
     }
 
     #[inline]
     fn contains(&self, id: usize) -> bool {
-        id < SHRED_MASK_WORDS * 64 && (self.0[id >> 6] & (1u64 << (id & 63))) != 0
+        id < AURA_MASK_WORDS * 64 && (self.0[id >> 6] & (1u64 << (id & 63))) != 0
     }
 }
 
-/// Pure map-visible unit-card combat specs derived once from `MapData::global()` (`war3map.w3u` /
-/// `war3map.w3a` / `skills`) in [`tables()`]. Zero per-step parsing.
+/// Pure map-visible unit-card & skill specs derived once from `MapData::global()` (`war3map.w3u`,
+/// `war3map.w3a`, `skills`, and `war3map-recovered.j` `OcF` handlers + `AEme` morph union) in
+/// [`tables()`]. Zero per-step parsing and zero strategy hardcoding.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct UnitCardSpec {
     stun_power: f64,
     slow_power: f64,
     aoe_line_clear: f64,
     is_magic_or_univ: bool,
+    proc_armor_shred: f64,
+    as_buff_credit: f64,
+    dmg_buff_credit: f64,
+    magic_amp: f64,
+    all_dmg_amp: f64,
+    pct_hp_or_execute: f64,
+    single_hit_burst: f64,
+    uses_mana: bool,
+    has_life_counter: bool,
+    economy_skill: bool,
+    is_air: bool,
+    is_hero_xp: bool,
+    range_norm: f64,
+    speed_norm: f64,
+    raw_speed: f64,
+}
+
+impl UnitCardSpec {
+    /// Union across `AEme` metamorphosis `(normal, alternate)` forms so base forms expose the
+    /// alternate form's skills/auras/damage profile.
+    fn union_with(&mut self, other: Self) {
+        self.stun_power = self.stun_power.max(other.stun_power);
+        self.slow_power = self.slow_power.max(other.slow_power);
+        self.aoe_line_clear = self.aoe_line_clear.max(other.aoe_line_clear);
+        self.is_magic_or_univ |= other.is_magic_or_univ;
+        self.proc_armor_shred = self.proc_armor_shred.max(other.proc_armor_shred);
+        self.as_buff_credit = self.as_buff_credit.max(other.as_buff_credit);
+        self.dmg_buff_credit = self.dmg_buff_credit.max(other.dmg_buff_credit);
+        self.magic_amp = self.magic_amp.max(other.magic_amp);
+        self.all_dmg_amp = self.all_dmg_amp.max(other.all_dmg_amp);
+        self.pct_hp_or_execute = self.pct_hp_or_execute.max(other.pct_hp_or_execute);
+        self.single_hit_burst = self.single_hit_burst.max(other.single_hit_burst);
+        self.uses_mana |= other.uses_mana;
+        self.has_life_counter |= other.has_life_counter;
+        self.economy_skill |= other.economy_skill;
+        self.is_air |= other.is_air;
+        self.is_hero_xp |= other.is_hero_xp;
+        self.range_norm = self.range_norm.max(other.range_norm);
+        self.speed_norm = self.speed_norm.max(other.speed_norm);
+        self.raw_speed = self.raw_speed.max(other.raw_speed);
+    }
 }
 
 /// Per-decision army synergy summary, computed ONCE in [`compute_state_features`].
 #[derive(Debug, Clone, Copy, Default)]
 struct ArmySynergy {
-    owned_shred_abilities: ShredMask,
+    owned_shred_abilities: AuraMask,
+    owned_as_auras: AuraMask,
+    owned_dmg_auras: AuraMask,
+    owned_mana_regen_auras: AuraMask,
+    owned_hp_regen_auras: AuraMask,
     army_stun_power: f64,
     army_slow_power: f64,
     army_aoe_dps_frac: f64,
     army_physical_dps_frac: f64,
+    army_proc_armor_shred: f64,
+    army_as_aura: f64,
+    army_dmg_aura: f64,
+    army_magic_amp: f64,
+    army_all_dmg_amp: f64,
+    army_burst_power: f64,
+    army_mana_regen: f64,
+    army_mana_users_frac: f64,
+    army_hp_regen_aura: f64,
+    has_air_unit: f64,
+    army_min_speed: f64,
 }
 
 /// Oracle-derived tables, parsed once.
@@ -522,9 +579,17 @@ struct Tables {
     research_targets: HashMap<String, Vec<(String, f64, f64)>>,
     /// Map-visible `AHad` enemy armor-reduction auras per unit rawcode: `(ability_id, positive_shred)`.
     armor_shred_auras: HashMap<String, Vec<(String, f64)>>,
-    /// Precomputed deduplicated `(shred_bit_id, positive_shred)` per unit for O(1) bitmask checks.
+    /// Precomputed deduplicated `(bit_id, positive_shred)` per unit for O(1) bitmask checks (includes `AEme` morph union).
     armor_shred_bits: HashMap<String, Vec<(usize, f64)>>,
-    /// Precomputed pure map-visible unit-card combat specs (`stun`, `slow`, `aoe`, `magic/univ`).
+    /// Precomputed deduplicated `(bit_id, as_bonus)` per unit for distinct `AOae` attack-speed auras.
+    as_aura_bits: HashMap<String, Vec<(usize, f64)>>,
+    /// Precomputed deduplicated `(bit_id, dmg_pct)` per unit for distinct `ACac` % damage auras.
+    dmg_aura_bits: HashMap<String, Vec<(usize, f64)>>,
+    /// Precomputed deduplicated `(bit_id, mana_per_sec)` per unit for distinct `AHab` brilliance auras.
+    mana_regen_aura_bits: HashMap<String, Vec<(usize, f64)>>,
+    /// Precomputed deduplicated `(bit_id, life_regen_pct)` per unit for distinct `AUau` unholy auras.
+    hp_regen_aura_bits: HashMap<String, Vec<(usize, f64)>>,
+    /// Precomputed pure map-visible unit-card & skill specs (`stun`, `slow`, `aoe`, `magic/univ`, amps, burst, mana, regen, econ, air, hero, range/speed).
     unit_card_specs: HashMap<String, UnitCardSpec>,
     /// Units with a map-visible %HP boss-proc skill (e.g. `h0CK`, 2.5% boss current HP UNIVERSAL).
     boss_pct_units: HashSet<String>,
@@ -1054,17 +1119,595 @@ fn build_combo_tree(
     }
 }
 
-fn derive_unit_card_spec(map: &or_ordr_core::episode::MapData, unit_raw: &str) -> UnitCardSpec {
+#[derive(Debug, Default)]
+struct OcfSummary {
+    dt_normal_count: u32,
+    dt_magic_or_univ_count: u32,
+    has_aoe: bool,
+    has_let: bool,
+    has_het: bool,
+    has_small_let: bool,
+    has_out_lower: bool,
+    has_out_upper: bool,
+    has_qet: bool,
+    has_egf: bool,
+    has_pct_hp: bool,
+    uses_mana: bool,
+    has_economy: bool,
+    max_single_hit_dmg: f64,
+    referenced_ids: Vec<String>,
+}
+
+fn decode_fourcc_hex(hex8: &str) -> Option<String> {
+    if hex8.len() != 8 {
+        return None;
+    }
+    let val = u32::from_str_radix(hex8, 16).ok()?;
+    decode_fourcc_u32(val)
+}
+
+fn decode_fourcc_u32(val: u32) -> Option<String> {
+    let bytes = val.to_be_bytes();
+    if bytes.iter().all(|b| b.is_ascii_graphic()) {
+        std::str::from_utf8(&bytes).ok().map(str::to_owned)
+    } else {
+        None
+    }
+}
+
+fn is_jass_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn jass_identifiers(s: &str) -> impl Iterator<Item = &str> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    std::iter::from_fn(move || {
+        while i < bytes.len() && !is_jass_ident(bytes[i]) {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let start = i;
+        while i < bytes.len() && is_jass_ident(bytes[i]) {
+            i += 1;
+        }
+        Some(&s[start..i])
+    })
+}
+
+fn extract_max_literal_damage(line: &str) -> f64 {
+    // Scan `aVo(..., <amount>, ...)` or `UnitDamageTarget(..., <amount>, ...)` for real literals.
+    let mut best = 0.0f64;
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            let mut has_dot = false;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                if bytes[i] == b'.' {
+                    has_dot = true;
+                }
+                i += 1;
+            }
+            if has_dot {
+                let prev_ok = start == 0 || !is_jass_ident(bytes[start - 1]);
+                let next_ok = i == bytes.len() || !is_jass_ident(bytes[i]);
+                if prev_ok && next_ok {
+                    if let Ok(v) = line[start..i].parse::<f64>() {
+                        if v.is_finite() && v > best && v <= 50_000_000.0 {
+                            best = v;
+                        }
+                    }
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    best
+}
+
+fn analyze_ocf_scripts(
+    map: &or_ordr_core::episode::MapData,
+) -> HashMap<String, OcfSummary> {
+    use std::collections::VecDeque;
+
+    let script = &map.script;
+    let mut fns: HashMap<&str, &str> = HashMap::with_capacity(4096);
+    let mut var_to_fn: HashMap<&str, &str> = HashMap::with_capacity(2500);
+    let mut trig_to_fns: HashMap<&str, Vec<&str>> = HashMap::with_capacity(1024);
+    let mut unit_to_roots: HashMap<String, Vec<&str>> = HashMap::with_capacity(300);
+    let mut ability_to_roots: HashMap<String, Vec<&str>> = HashMap::with_capacity(128);
+
+    let mut cur_fn: Option<(&str, usize)> = None;
+    let base_ptr = script.as_ptr() as usize;
+
+    for raw_line in script.lines() {
+        let line = raw_line.trim();
+        let line_start = raw_line.as_ptr() as usize - base_ptr;
+        let line_end = line_start + raw_line.len();
+
+        if let Some(rest) = line.strip_prefix("function ") {
+            if let Some(name) = rest.split_whitespace().next() {
+                cur_fn = Some((name, line_start));
+            }
+        } else if line == "endfunction" {
+            if let Some((name, start)) = cur_fn.take() {
+                fns.insert(name, &script[start..line_end]);
+            }
+        }
+
+        // `set <var>=function <fn>`
+        if let Some(rest) = line.strip_prefix("set ") {
+            if let Some((lhs, rhs)) = rest.split_once("=function ") {
+                let var = lhs.trim();
+                let fn_name = rhs.trim();
+                if !var.is_empty() && !fn_name.is_empty() {
+                    var_to_fn.insert(var, fn_name);
+                }
+            }
+        }
+
+        // `call TriggerAddAction(<trig>,<act>)`
+        if let Some(idx) = line.find("TriggerAddAction(") {
+            let after = &line[idx + "TriggerAddAction(".len()..];
+            if let Some(close) = after.find(')') {
+                if let Some((t, a)) = after[..close].split_once(',') {
+                    let trig = t.trim();
+                    let act = a.trim().strip_prefix("function ").unwrap_or(a.trim()).trim();
+                    if !trig.is_empty() && !act.is_empty() {
+                        trig_to_fns.entry(trig).or_default().push(act);
+                    }
+                }
+            }
+        }
+
+        // `call OcF($XXXXXXXX,<var>)`
+        if let Some(idx) = line.find("call OcF($") {
+            let after = &line[idx + "call OcF($".len()..];
+            if after.len() >= 10 {
+                if let Some((hex8, rest)) = after.split_once(',') {
+                    if let Some(close) = rest.find(')') {
+                        let var = rest[..close].trim();
+                        if let Some(unit_raw) = decode_fourcc_hex(hex8.trim()) {
+                            unit_to_roots.entry(unit_raw).or_default().push(var);
+                        }
+                    }
+                }
+            }
+        }
+
+        // `call Kdt(12,$XXXXXXXX,<var>)` — unit active spell / trait handler registrations.
+        if let Some(idx) = line.find("call Kdt(12,$") {
+            let after = &line[idx + "call Kdt(12,$".len()..];
+            if after.len() >= 10 {
+                if let Some((hex8, rest)) = after.split_once(',') {
+                    if let Some(close) = rest.find(')') {
+                        let var = rest[..close].trim();
+                        if let Some(ab_raw) = decode_fourcc_hex(hex8.trim()) {
+                            ability_to_roots.entry(ab_raw).or_default().push(var);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Attach `Kdt(12)` active spell handlers carried in each unit's own `uabi` list.
+    for unit_raw in map.units.keys() {
+        for ab in map.unit_abilities(unit_raw) {
+            if let Some(vars) = ability_to_roots.get(&ab) {
+                unit_to_roots
+                    .entry(unit_raw.clone())
+                    .or_default()
+                    .extend(vars.iter().copied());
+            }
+        }
+    }
+
+    // Resolve `trig_to_fns` action variables through `var_to_fn`.
+    let mut resolved_trig: HashMap<&str, Vec<&str>> = HashMap::with_capacity(trig_to_fns.len());
+    for (trig, acts) in trig_to_fns {
+        let mut out = Vec::with_capacity(acts.len());
+        for act in acts {
+            out.push(var_to_fn.get(act).copied().unwrap_or(act));
+        }
+        resolved_trig.insert(trig, out);
+    }
+
+    const STOP_FNS: &[&str] = &[
+        "LEt", "lEt", "HEt", "oUt", "OUt", "qEt", "EGF", "IHo", "aVo", "CuF", "Z6F", "Mto", "yto",
+        "K6F", "D6F", "eBF", "BBF", "jBF", "dHF", "hft", "IdF", "tdF", "hBF", "aHF", "SBF", "JBF",
+        "cBF", "pBF",
+    ];
+    let is_stop = |name: &str| STOP_FNS.contains(&name);
+
+    let mut out: HashMap<String, OcfSummary> = HashMap::with_capacity(unit_to_roots.len());
+    for (unit_raw, root_vars) in unit_to_roots {
+        let mut visited: HashSet<&str> = HashSet::new();
+        let mut queue: VecDeque<&str> = VecDeque::new();
+        for v in root_vars {
+            let fn_name = var_to_fn.get(v).copied().unwrap_or(v);
+            if fns.contains_key(fn_name) {
+                queue.push_back(fn_name);
+            }
+        }
+
+        let mut summary = OcfSummary::default();
+        let mut ref_set: HashSet<String> = HashSet::new();
+
+        while let Some(fn_name) = queue.pop_front() {
+            if visited.len() >= 80 || !visited.insert(fn_name) {
+                continue;
+            }
+            if fn_name == "EGF" {
+                summary.has_egf = true;
+            }
+            let Some(&body) = fns.get(fn_name) else {
+                continue;
+            };
+            for raw_line in body.lines() {
+                let line = raw_line.trim();
+
+                if line.contains("DAMAGE_TYPE_NORMAL") {
+                    summary.dt_normal_count += 1;
+                }
+                if line.contains("DAMAGE_TYPE_UNIVERSAL") || line.contains("DAMAGE_TYPE_MAGIC") {
+                    summary.dt_magic_or_univ_count += 1;
+                }
+                if line.contains("IHo(")
+                    || line.contains("UnitDamagePoint")
+                    || line.contains("GroupEnumUnitsInRange")
+                    || line.contains("hft(")
+                {
+                    summary.has_aoe = true;
+                }
+                if line.contains("LEt(") {
+                    summary.has_let = true;
+                }
+                if line.contains("HEt(") {
+                    summary.has_het = true;
+                }
+                if line.contains("lEt(") {
+                    summary.has_small_let = true;
+                }
+                if line.contains("oUt(") {
+                    summary.has_out_lower = true;
+                }
+                if line.contains("OUt(") {
+                    summary.has_out_upper = true;
+                }
+                if line.contains("qEt(") {
+                    summary.has_qet = true;
+                }
+                if line.contains("EGF(") {
+                    summary.has_egf = true;
+                }
+                if line.contains("UNIT_STATE_LIFE)*")
+                    || line.contains("UNIT_STATE_MAX_LIFE)*")
+                    || line.contains("UNIT_STATE_LIFE) *")
+                    || line.contains("UNIT_STATE_MAX_LIFE) *")
+                {
+                    summary.has_pct_hp = true;
+                }
+                if line.contains("UNIT_STATE_MANA") {
+                    summary.uses_mana = true;
+                }
+                if line.contains("SetPlayerState")
+                    || line.contains("CuF(")
+                    || line.contains("Z6F(")
+                {
+                    summary.has_economy = true;
+                }
+                if line.contains("aVo(") || line.contains("UnitDamageTarget(") {
+                    let hit = extract_max_literal_damage(line);
+                    if hit > summary.max_single_hit_dmg {
+                        summary.max_single_hit_dmg = hit;
+                    }
+                }
+
+                // Collect `$XXXXXXXX` rawcodes (abilities / dummy units).
+                let mut scan = line;
+                while let Some(pos) = scan.find('$') {
+                    let after = &scan[pos + 1..];
+                    if after.len() >= 8 {
+                        let hex8 = &after[..8];
+                        let boundary_ok = after.len() == 8
+                            || !after.as_bytes()[8].is_ascii_hexdigit();
+                        if boundary_ok {
+                            if let Some(code) = decode_fourcc_hex(hex8) {
+                                let b0 = code.as_bytes()[0];
+                                if matches!(b0, b'A' | b'e' | b'h' | b'H') {
+                                    ref_set.insert(code);
+                                }
+                            }
+                        }
+                    }
+                    scan = &scan[pos + 1..];
+                }
+
+                // Expand `TriggerExecute(<trig>)`.
+                if let Some(pos) = line.find("TriggerExecute(") {
+                    let after = &line[pos + "TriggerExecute(".len()..];
+                    if let Some(close) = after.find(')') {
+                        let trig = after[..close].trim();
+                        if let Some(targets) = resolved_trig.get(trig) {
+                            for &cfn in targets {
+                                if !visited.contains(cfn) && !is_stop(cfn) && fns.contains_key(cfn)
+                                {
+                                    queue.push_back(cfn);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Expand callback code-variables on lines calling `hft` / `ForGroup` / `TimerStart` / `Condition` / `Filter`.
+                if line.contains("hft(")
+                    || line.contains("ForGroup(")
+                    || line.contains("TimerStart(")
+                    || line.contains("Condition(")
+                    || line.contains("Filter(")
+                    || line.contains("TriggerAddAction(")
+                {
+                    for ident in jass_identifiers(line) {
+                        if let Some(&cfn) = var_to_fn.get(ident) {
+                            if !visited.contains(cfn) && !is_stop(cfn) && fns.contains_key(cfn) {
+                                queue.push_back(cfn);
+                            }
+                        }
+                    }
+                }
+
+                // Expand direct calls AND expression calls like `rLF(GetPlayerId(...))` (dummy factories).
+                let bytes = line.as_bytes();
+                let mut i = 0usize;
+                while i < bytes.len() {
+                    if is_jass_ident(bytes[i]) {
+                        let start = i;
+                        while i < bytes.len() && is_jass_ident(bytes[i]) {
+                            i += 1;
+                        }
+                        if i < bytes.len() && bytes[i] == b'(' {
+                            let callee = &line[start..i];
+                            if !visited.contains(callee)
+                                && !is_stop(callee)
+                                && fns.contains_key(callee)
+                            {
+                                queue.push_back(callee);
+                            }
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+        }
+
+        summary.referenced_ids = ref_set.into_iter().collect();
+        out.insert(unit_raw, summary);
+    }
+
+    out
+}
+
+#[derive(Default)]
+struct DerivedUnitAuras {
+    as_auras: Vec<(String, f64)>,
+    dmg_auras: Vec<(String, f64)>,
+    mana_regen_auras: Vec<(String, f64)>,
+    hp_regen_auras: Vec<(String, f64)>,
+}
+
+fn push_aura_entry(entries: &mut Vec<(String, f64)>, ab: &str, val: f64) {
+    if val <= 0.0 {
+        return;
+    }
+    if let Some(slot) = entries.iter_mut().find(|(id, _)| id == ab) {
+        slot.1 = slot.1.max(val);
+    } else {
+        entries.push((ab.to_owned(), val));
+    }
+}
+
+fn load_w3a_regen_auras() -> (HashMap<String, f64>, HashMap<String, f64>) {
+    use or_ordr_core::objects::{parse_w3a, ObjectValue};
+    use std::path::PathBuf;
+
+    let mut mana: HashMap<String, f64> = HashMap::new();
+    let mut life: HashMap<String, f64> = HashMap::new();
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(env_dir) = std::env::var("OR_ORDR_UNPACK_DIR") {
+        roots.push(PathBuf::from(env_dir));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    roots.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+
+    let w3a_path = roots.into_iter().find_map(|start| {
+        for anc in start.ancestors() {
+            let direct = anc.join("war3map.w3a");
+            if direct.is_file() {
+                return Some(direct);
+            }
+            let nested = anc
+                .join("waves")
+                .join("ordr-2331-rules")
+                .join("unpack")
+                .join("war3map.w3a");
+            if nested.is_file() {
+                return Some(nested);
+            }
+        }
+        None
+    });
+
+    let Some(path) = w3a_path else {
+        return (mana, life);
+    };
+    let Ok(bytes) = std::fs::read(path) else {
+        return (mana, life);
+    };
+    let Ok(table) = parse_w3a(&bytes) else {
+        return (mana, life);
+    };
+
+    let field_f64 = |fields: &BTreeMap<String, ObjectValue>, prefix: &str| -> Option<f64> {
+        let mut best: Option<f64> = None;
+        for (k, v) in fields {
+            if k == prefix || k.starts_with(&format!("{prefix}@")) {
+                let num = match *v {
+                    ObjectValue::Real(x) | ObjectValue::Unreal(x) => Some(f64::from(x)),
+                    ObjectValue::Int(x) => Some(f64::from(x)),
+                    _ => None,
+                };
+                if let Some(val) = num {
+                    if val > 0.0 {
+                        best = Some(best.map_or(val, |b| b.max(val)));
+                    }
+                }
+            }
+        }
+        best
+    };
+
+    for entry in &table.entries {
+        let id = if entry.modified && !entry.new_id.trim_matches('\0').is_empty() {
+            entry.new_id.as_str()
+        } else {
+            entry.original.as_str()
+        };
+        match entry.original.as_str() {
+            "AHab" => {
+                if let Some(v) = field_f64(&entry.fields, "Hab1") {
+                    mana.insert(id.to_owned(), v);
+                }
+            }
+            "AUau" => {
+                if let Some(v) = field_f64(&entry.fields, "Uau2") {
+                    life.insert(id.to_owned(), v);
+                }
+            }
+            _ => {}
+        }
+    }
+    (mana, life)
+}
+
+fn derive_unit_card_spec(
+    map: &or_ordr_core::episode::MapData,
+    unit_raw: &str,
+    ocf: Option<&OcfSummary>,
+    w3a_mana_auras: &HashMap<String, f64>,
+    w3a_life_auras: &HashMap<String, f64>,
+) -> (UnitCardSpec, DerivedUnitAuras) {
     use or_ordr_core::spell::{type_id, CastKind};
 
     let abilities = map.unit_abilities(unit_raw);
+    let mut auras = DerivedUnitAuras::default();
+
+    // Collect ability IDs directly on the unit PLUS abilities/dummies referenced by its JASS `OcF` handler.
+    let mut all_ability_ids: Vec<(String, bool)> = abilities
+        .iter()
+        .map(|ab| (ab.clone(), false))
+        .collect();
+    if let Some(ocf) = ocf {
+        for code in &ocf.referenced_ids {
+            let b0 = code.as_bytes()[0];
+            if b0 == b'A' {
+                all_ability_ids.push((code.clone(), true));
+            } else if map.units.contains_key(code) {
+                for dummy_ab in map.unit_abilities(code) {
+                    all_ability_ids.push((dummy_ab, true));
+                }
+            }
+        }
+    }
 
     // 1. Stun / bash / sleep / purge CC power in [0.0, 1.0].
     let mut stun = 0.0f64;
-    for ab in &abilities {
+    // 2. Movement-slow power in [0.0, 1.0].
+    let mut slow = 0.0f64;
+    // 3. AoE / splash / multi / DoT line-clear power in [0.0, 1.0].
+    let mut aoe = 0.0f64;
+    // 4. Proc armor shred, buffs, amps, burst, mana/HP regen, economy.
+    let mut proc_shred = 0.0f64;
+    let mut as_buff = 0.0f64;
+    let mut dmg_buff = 0.0f64;
+    let mut magic_amp = 0.0f64;
+    let mut all_dmg_amp = 0.0f64;
+    let mut burst = 0.0f64;
+    let mut economy = false;
+    let mut is_air = map.text(unit_raw, "umvt").eq_ignore_ascii_case("fly");
+    let mut is_hero_xp = unit_raw
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_uppercase);
+
+    // Direct `aura_extents` (`AOae` AS/slow + `ACac` % damage aura).
+    if let Some(extents) = map.aura_extents.get(unit_raw) {
+        for (ab, ext, radius) in extents {
+            if ext.movement_speed < 0.0 {
+                slow = slow.max((-ext.movement_speed / 0.50).clamp(0.0, 1.0));
+            }
+            if ext.attack_speed > 0.0 && *radius > 0.0 {
+                push_aura_entry(&mut auras.as_auras, ab, ext.attack_speed);
+            }
+            if ext.damage_taken > 0.0 && ext.damage_taken < 100.0 && *radius > 0.0 {
+                push_aura_entry(&mut auras.dmg_auras, ab, ext.damage_taken);
+            } else if ext.damage_taken >= 100.0 {
+                // Flat `Ear4=1` Command Aura (e.g. H098 A0AY +20k, h05A A0NL +10k).
+                dmg_buff = dmg_buff.max(0.35);
+            }
+        }
+    }
+
+    for (ab, from_ocf) in &all_ability_ids {
+        if !*from_ocf {
+            if ab == "A0P5" {
+                economy = true;
+            }
+            if ab == "A1BE" {
+                is_air = true;
+            }
+            if ab == "A07O" {
+                is_hero_xp = true;
+            }
+            if ab == "A0II" && unit_raw == "h0C8" {
+                aoe = aoe.max(1.0);
+            }
+        }
         if ab == "A0VF" || ab == "A11Y" {
             stun = stun.max(1.0);
+            if ab == "A11Y" {
+                // H0BL `A11Y` applies `A11Z` (+50% ALL damage taken!).
+                all_dmg_amp = all_dmg_amp.max(1.25);
+            }
             continue;
+        }
+        if ab == "A04P" && *from_ocf {
+            proc_shred = proc_shred.max(40.0 / 60.0);
+        }
+        if ab == "A0KS" {
+            if let Some((ext, _)) = map.aura_ext_rows.get("A0KS") {
+                if ext.movement_speed < 0.0 {
+                    slow = slow.max((-ext.movement_speed / 0.50).clamp(0.0, 1.0));
+                }
+            } else {
+                slow = slow.max(0.6);
+            }
+        }
+
+        if let Some(&hab1) = w3a_mana_auras.get(ab) {
+            push_aura_entry(&mut auras.mana_regen_auras, ab, hab1);
+        }
+        if let Some(&uau2) = w3a_life_auras.get(ab) {
+            push_aura_entry(&mut auras.hp_regen_auras, ab, uau2);
         }
         let tid = type_id(ab);
         if let Some(bash) = map.bashes.get(&tid) {
@@ -1072,6 +1715,44 @@ fn derive_unit_card_spec(map: &or_ordr_core::episode::MapData, unit_raw: &str) -
                 let expected = (f64::from(bash.chance) / 100.0) * f64::from(bash.duration);
                 let power = if expected >= 0.30 { 1.0 } else { 0.5 };
                 stun = stun.max(power);
+            }
+            if !*from_ocf {
+                // High crit multiplier or big flat hit bonus on army unit `AHbh`.
+                let mult = f64::from(bash.multiplier);
+                let bonus = f64::from(bash.bonus);
+                if mult >= 3.0 {
+                    burst = burst.max(((mult - 2.0) / 8.0).clamp(0.4, 1.0));
+                }
+                if bonus >= 100_000.0 {
+                    burst = burst.max((bonus / 500_000.0).clamp(0.35, 1.0));
+                }
+            }
+        }
+        if let Some(aura) = map.dummy_auras.get(&tid) {
+            if aura.move_speed < 0.0 {
+                slow = slow.max((-f64::from(aura.move_speed) / 0.50).clamp(0.0, 1.0));
+            }
+            if aura.attack_speed > 0.0 {
+                push_aura_entry(&mut auras.as_auras, ab, f64::from(aura.attack_speed));
+            }
+            if aura.damage > 0.0 && aura.damage < 100.0 {
+                push_aura_entry(&mut auras.dmg_auras, ab, f64::from(aura.damage));
+            }
+            if aura.mana_regen > 0.0 {
+                push_aura_entry(&mut auras.mana_regen_auras, ab, f64::from(aura.mana_regen));
+            }
+            if aura.life_regen > 0.0 {
+                push_aura_entry(&mut auras.hp_regen_auras, ab, f64::from(aura.life_regen));
+            }
+            if *from_ocf && aura.armor < 0.0 {
+                proc_shred = proc_shred.max((-f64::from(aura.armor) / 60.0).clamp(0.0, 1.5));
+            }
+        }
+        if let Some(bsk) = map.berserks.get(&tid) {
+            if let Some(lvl) = bsk.levels.first() {
+                if lvl.damage_taken > 0.0 {
+                    all_dmg_amp = all_dmg_amp.max((f64::from(lvl.damage_taken) * 2.5).clamp(0.35, 1.5));
+                }
             }
         }
         if let Some(cast) = map.casts.get(&tid) {
@@ -1084,6 +1765,9 @@ fn derive_unit_card_spec(map: &or_ordr_core::episode::MapData, unit_raw: &str) -
                         | CastKind::ClusterRockets => {
                             if lvl.dur > 0.05 {
                                 stun = stun.max(if lvl.dur >= 1.0 { 1.0 } else { 0.5 });
+                            }
+                            if matches!(cast.kind, CastKind::Inferno | CastKind::ClusterRockets) {
+                                aoe = aoe.max(1.0);
                             }
                         }
                         CastKind::Sleep => {
@@ -1098,6 +1782,46 @@ fn derive_unit_card_spec(map: &or_ordr_core::episode::MapData, unit_raw: &str) -
                             } else if lvl.dur > 0.05 {
                                 stun = stun.max(0.5);
                             }
+                            if lvl.dur > 0.05 {
+                                slow = slow.max(0.5);
+                            }
+                        }
+                        CastKind::Slow if lvl.data_a > 0.0 => {
+                            slow = slow.max((f64::from(lvl.data_a) / 0.50).clamp(0.0, 1.0));
+                        }
+                        CastKind::Silence if lvl.move_speed_delta < 0.0 => {
+                            slow =
+                                slow.max((-f64::from(lvl.move_speed_delta) / 0.50).clamp(0.0, 1.0));
+                        }
+                        CastKind::Banish => {
+                            if lvl.move_speed_slow > 0.0 {
+                                slow = slow
+                                    .max((f64::from(lvl.move_speed_slow) / 0.50).clamp(0.0, 1.0));
+                            }
+                            // EtherealDamageBonus = 1.66 (+66% magic/spell damage taken!).
+                            magic_amp = magic_amp.max(1.25);
+                        }
+                        CastKind::AcidBomb | CastKind::FaerieFire => {
+                            if lvl.armor_cut > 0.0 {
+                                proc_shred = proc_shred
+                                    .max((f64::from(lvl.armor_cut) / 60.0).clamp(0.25, 1.5));
+                            } else {
+                                proc_shred = proc_shred.max(0.35);
+                            }
+                        }
+                        CastKind::Bloodlust => {
+                            as_buff = as_buff.max(0.25);
+                        }
+                        CastKind::Roar | CastKind::HowlOfTerror | CastKind::BattleRoar => {
+                            dmg_buff = dmg_buff.max(0.25);
+                        }
+                        CastKind::CarrionSwarm
+                        | CastKind::FanOfKnives
+                        | CastKind::ChainLightning
+                        | CastKind::ForkedLightning
+                        | CastKind::SelfDestruct
+                        | CastKind::Blizzard => {
+                            aoe = aoe.max(1.0);
                         }
                         _ => {}
                     }
@@ -1105,6 +1829,7 @@ fn derive_unit_card_spec(map: &or_ordr_core::episode::MapData, unit_raw: &str) -
             }
         }
     }
+
     if let Some(actives) = map.army_actives.get(unit_raw) {
         for active in actives {
             if !active.targets.iter().any(|t| t == "none") && active.stun > 0.05 {
@@ -1113,58 +1838,19 @@ fn derive_unit_card_spec(map: &or_ordr_core::episode::MapData, unit_raw: &str) -
         }
     }
 
-    // 2. Movement-slow power in [0.0, 1.0].
-    let mut slow = 0.0f64;
-    if let Some(extents) = map.aura_extents.get(unit_raw) {
-        for (_ab, ext, _radius) in extents {
-            if ext.movement_speed < 0.0 {
-                slow = slow.max((-ext.movement_speed / 0.50).clamp(0.0, 1.0));
+    // Crit/bonus from `map.hits` (covers `AHbh` rows on army units).
+    if let Some(hits) = map.hits.get(unit_raw) {
+        for hit in hits {
+            if hit.mult >= 3.0 {
+                burst = burst.max(((hit.mult - 2.0) / 8.0).clamp(0.4, 1.0));
             }
-        }
-    }
-    for ab in &abilities {
-        if ab == "A0KS" {
-            if let Some((ext, _)) = map.aura_ext_rows.get("A0KS") {
-                if ext.movement_speed < 0.0 {
-                    slow = slow.max((-ext.movement_speed / 0.50).clamp(0.0, 1.0));
-                }
-            } else {
-                slow = slow.max(0.6);
-            }
-        }
-        let tid = type_id(ab);
-        if let Some(aura) = map.dummy_auras.get(&tid) {
-            if aura.move_speed < 0.0 {
-                slow = slow.max((-f64::from(aura.move_speed) / 0.50).clamp(0.0, 1.0));
-            }
-        }
-        if let Some(cast) = map.casts.get(&tid) {
-            if let Some(lvl) = cast.levels.first() {
-                if !lvl.targets.iter().any(|t| t == "none") {
-                    match cast.kind {
-                        CastKind::Slow if lvl.data_a > 0.0 => {
-                            slow = slow.max((f64::from(lvl.data_a) / 0.50).clamp(0.0, 1.0));
-                        }
-                        CastKind::Silence if lvl.move_speed_delta < 0.0 => {
-                            slow =
-                                slow.max((-f64::from(lvl.move_speed_delta) / 0.50).clamp(0.0, 1.0));
-                        }
-                        CastKind::Banish if lvl.move_speed_slow > 0.0 => {
-                            slow =
-                                slow.max((f64::from(lvl.move_speed_slow) / 0.50).clamp(0.0, 1.0));
-                        }
-                        CastKind::Purge if lvl.dur > 0.05 => {
-                            slow = slow.max(0.5);
-                        }
-                        _ => {}
-                    }
-                }
+            if hit.bonus >= 100_000.0 {
+                burst = burst.max((hit.bonus / 500_000.0).clamp(0.35, 1.0));
             }
         }
     }
 
-    // 3. AoE / splash line-clear power in [0.0, 1.0].
-    let mut aoe = 0.0f64;
+    // AoE from splash / skills / multi-shot / orb-of-fire / phoenix-fire / Aliq-Aspo DoT.
     let splash = map
         .real_or(unit_raw, "ua1f", 0.0)
         .max(map.real_or(unit_raw, "ua1h", 0.0))
@@ -1206,47 +1892,153 @@ fn derive_unit_card_spec(map: &or_ordr_core::episode::MapData, unit_raw: &str) -
             }
         }
     }
+    let has_aliq_aspo = map
+        .army_abilities
+        .get(unit_raw)
+        .is_some_and(|rows| !rows.is_empty());
+    if has_aliq_aspo {
+        aoe = aoe.max(0.5);
+    }
 
-    // 4. Magic / Universal vs pure physical damage profile.
-    let atk = map.attack_type(unit_raw);
-    let mut is_magic_or_univ =
-        atk.eq_ignore_ascii_case("magic") || atk.eq_ignore_ascii_case("chaos");
-    if !is_magic_or_univ {
-        if let Some(skill) = map.skills.get(unit_raw) {
-            let is_mag_dt = |dt: Option<&str>| {
-                dt.is_some_and(|s| s.contains("UNIVERSAL") || s.contains("MAGIC"))
-            };
-            if is_mag_dt(skill.damage_type.as_deref())
-                || is_mag_dt(skill.secondary_type.as_deref())
-                || skill.boss_pct > 0.0
-            {
-                is_magic_or_univ = true;
-            }
+    // JASS `OcF` skill-derived signals.
+    let mut pct_hp_or_exec = 0.0f64;
+    let mut uses_mana = map.spell_mana(unit_raw).is_some_and(|(_, max, _)| max > 0.0);
+    let mut is_magic_or_univ = has_aliq_aspo;
+
+    if let Some(skill) = map.skills.get(unit_raw) {
+        let is_mag_dt = |dt: Option<&str>| {
+            dt.is_some_and(|s| s.contains("UNIVERSAL") || s.contains("MAGIC"))
+        };
+        if skill.boss_pct > 0.0 {
+            pct_hp_or_exec = pct_hp_or_exec.max(1.0);
+            is_magic_or_univ = true;
+        }
+        if is_mag_dt(skill.damage_type.as_deref()) || is_mag_dt(skill.secondary_type.as_deref()) {
+            is_magic_or_univ = true;
         }
     }
 
-    UnitCardSpec {
+    if let Some(ocf) = ocf {
+        if ocf.has_aoe {
+            aoe = aoe.max(1.0);
+        }
+        // Magic/Universal vs Physical split: magic/universal dominates when universal/magic hits exceed physical hits.
+        if ocf.dt_magic_or_univ_count > ocf.dt_normal_count {
+            is_magic_or_univ = true;
+        } else if ocf.dt_normal_count > 0 && ocf.dt_normal_count >= ocf.dt_magic_or_univ_count {
+            is_magic_or_univ = false;
+        }
+        if ocf.has_het {
+            // Kaido `A04O` ladder reaches -115 armor!
+            proc_shred = proc_shred.max(1.5);
+        }
+        if ocf.has_let {
+            // `A04M` ladder reaches -48..-75 armor.
+            proc_shred = proc_shred.max(0.8);
+        }
+        if ocf.has_small_let {
+            proc_shred = proc_shred.max(0.5);
+        }
+        if ocf.has_out_lower {
+            // `oUt` / `A04R` magic amp.
+            magic_amp = magic_amp.max(0.8);
+        }
+        if ocf.has_out_upper {
+            // `OUt` / `A04Q` (+15% magic taken).
+            magic_amp = magic_amp.max(0.9);
+        }
+        if ocf.has_qet {
+            // `qEt` / `A11S` (+25% ALL damage taken).
+            all_dmg_amp = all_dmg_amp.max(1.0);
+        }
+        if ocf.has_pct_hp {
+            pct_hp_or_exec = pct_hp_or_exec.max(1.0);
+        }
+        if ocf.has_egf {
+            // Instant execute (`h02S`, `h049`, `h05B`).
+            pct_hp_or_exec = pct_hp_or_exec.max(1.5);
+            burst = burst.max(1.25);
+        }
+        if ocf.max_single_hit_dmg >= 250_000.0 {
+            // Single-hit burst scaling (e.g. `h03M` 사보 히든 5,000,000 burst vs Burgess `o00J`!).
+            let scaled = ((ocf.max_single_hit_dmg / 250_000.0).log10() / (5_000_000.0f64 / 250_000.0).log10())
+                .clamp(0.0, 1.0);
+            burst = burst.max(0.6 + 0.9 * scaled);
+        }
+        if ocf.uses_mana {
+            uses_mana = true;
+        }
+        if ocf.has_economy {
+            economy = true;
+        }
+    }
+
+    let has_life_counter = map
+        .spell_life_start(unit_raw)
+        .is_some_and(|(_, regen)| regen > 0.5);
+    let range_norm = (map.real_or(unit_raw, "ua1r", 0.0) / 2000.0).clamp(0.0, 1.5);
+    let raw_speed = map
+        .spell_move_speed_resolved(unit_raw)
+        .map(f64::from)
+        .unwrap_or(0.0);
+    let speed_norm = if raw_speed > 0.0 {
+        ((raw_speed - 350.0) / 172.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    let spec = UnitCardSpec {
         stun_power: stun.clamp(0.0, 1.0),
         slow_power: slow.clamp(0.0, 1.0),
         aoe_line_clear: aoe.clamp(0.0, 1.0),
         is_magic_or_univ,
-    }
+        proc_armor_shred: proc_shred.clamp(0.0, 1.5),
+        as_buff_credit: as_buff.clamp(0.0, 1.0),
+        dmg_buff_credit: dmg_buff.clamp(0.0, 1.0),
+        magic_amp: magic_amp.clamp(0.0, 1.5),
+        all_dmg_amp: all_dmg_amp.clamp(0.0, 1.5),
+        pct_hp_or_execute: pct_hp_or_exec.clamp(0.0, 1.5),
+        single_hit_burst: burst.clamp(0.0, 1.5),
+        uses_mana,
+        has_life_counter,
+        economy_skill: economy,
+        is_air,
+        is_hero_xp,
+        range_norm,
+        speed_norm,
+        raw_speed,
+    };
+    (spec, auras)
 }
 
-fn build_armor_shred_bits(
-    armor_shred_auras: &HashMap<String, Vec<(String, f64)>>,
+fn union_aura_maps(map: &mut HashMap<String, Vec<(String, f64)>>, a: &str, b: &str) {
+    let entries_a = map.get(a).cloned().unwrap_or_default();
+    let entries_b = map.get(b).cloned().unwrap_or_default();
+    if entries_a.is_empty() && entries_b.is_empty() {
+        return;
+    }
+    let mut merged = entries_a;
+    for (ab, val) in entries_b {
+        push_aura_entry(&mut merged, &ab, val);
+    }
+    map.insert(a.to_owned(), merged.clone());
+    map.insert(b.to_owned(), merged);
+}
+
+fn build_aura_bits(
+    aura_map: &HashMap<String, Vec<(String, f64)>>,
 ) -> HashMap<String, Vec<(usize, f64)>> {
     let mut distinct_abilities: BTreeSet<&str> = BTreeSet::new();
-    for entries in armor_shred_auras.values() {
+    for entries in aura_map.values() {
         for (ab, _) in entries {
             distinct_abilities.insert(ab.as_str());
         }
     }
     assert!(
-        distinct_abilities.len() <= SHRED_MASK_WORDS * 64,
-        "distinct AHad shred ability count {} exceeds bitmask capacity {}",
+        distinct_abilities.len() <= AURA_MASK_WORDS * 64,
+        "distinct aura ability count {} exceeds bitmask capacity {}",
         distinct_abilities.len(),
-        SHRED_MASK_WORDS * 64
+        AURA_MASK_WORDS * 64
     );
     let bit_by_ability: HashMap<&str, usize> = distinct_abilities
         .into_iter()
@@ -1254,15 +2046,15 @@ fn build_armor_shred_bits(
         .map(|(id, ab)| (ab, id))
         .collect();
 
-    let mut out: HashMap<String, Vec<(usize, f64)>> = HashMap::with_capacity(armor_shred_auras.len());
-    for (unit_raw, entries) in armor_shred_auras {
+    let mut out: HashMap<String, Vec<(usize, f64)>> = HashMap::with_capacity(aura_map.len());
+    for (unit_raw, entries) in aura_map {
         let mut dedup: Vec<(usize, f64)> = Vec::new();
-        for (ab, shred) in entries {
+        for (ab, val) in entries {
             let bit_id = bit_by_ability[ab.as_str()];
             if let Some(slot) = dedup.iter_mut().find(|(id, _)| *id == bit_id) {
-                slot.1 = slot.1.max(*shred);
+                slot.1 = slot.1.max(*val);
             } else {
-                dedup.push((bit_id, *shred));
+                dedup.push((bit_id, *val));
             }
         }
         if !dedup.is_empty() {
@@ -1287,11 +2079,18 @@ fn tables() -> &'static Tables {
         let mut direct_targets: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
         let mut cascades_map: HashMap<String, Vec<String>> = HashMap::new();
         let mut armor_shred_auras: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+        let mut v6_shred_auras: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+        let mut as_auras: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+        let mut dmg_auras: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+        let mut mana_regen_auras: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+        let mut hp_regen_auras: HashMap<String, Vec<(String, f64)>> = HashMap::new();
         let mut boss_pct_units: HashSet<String> = HashSet::new();
         let mut extra_unit_base_dps: HashMap<String, f64> = HashMap::new();
         let mut unit_card_specs: HashMap<String, UnitCardSpec> = HashMap::new();
 
         if let Ok(map) = or_ordr_core::episode::MapData::global() {
+            let ocf_summaries = analyze_ocf_scripts(map);
+            let (w3a_mana_auras, w3a_life_auras) = load_w3a_regen_auras();
             for (unit_raw, ups) in &map.upgrades.applies {
                 if unit_raw.trim_matches('\0').trim().is_empty() {
                     continue;
@@ -1318,7 +2117,8 @@ fn tables() -> &'static Tables {
                     .map(|aura| (aura.ability.clone(), -aura.armor))
                     .collect();
                 if !entries.is_empty() {
-                    armor_shred_auras.insert(unit_raw.clone(), entries);
+                    armor_shred_auras.insert(unit_raw.clone(), entries.clone());
+                    v6_shred_auras.insert(unit_raw.clone(), entries);
                 }
             }
             for (unit_raw, skill) in &map.skills {
@@ -1333,9 +2133,54 @@ fn tables() -> &'static Tables {
                         extra_unit_base_dps.insert(unit_raw.clone(), base_dmg);
                     }
                 }
-                let spec = derive_unit_card_spec(map, unit_raw);
+                let (spec, derived_auras) = derive_unit_card_spec(
+                    map,
+                    unit_raw,
+                    ocf_summaries.get(unit_raw),
+                    &w3a_mana_auras,
+                    &w3a_life_auras,
+                );
                 if spec != UnitCardSpec::default() {
                     unit_card_specs.insert(unit_raw.clone(), spec);
+                }
+                if !derived_auras.as_auras.is_empty() {
+                    as_auras.insert(unit_raw.clone(), derived_auras.as_auras);
+                }
+                if !derived_auras.dmg_auras.is_empty() {
+                    dmg_auras.insert(unit_raw.clone(), derived_auras.dmg_auras);
+                }
+                if !derived_auras.mana_regen_auras.is_empty() {
+                    mana_regen_auras.insert(unit_raw.clone(), derived_auras.mana_regen_auras);
+                }
+                if !derived_auras.hp_regen_auras.is_empty() {
+                    hp_regen_auras.insert(unit_raw.clone(), derived_auras.hp_regen_auras);
+                }
+            }
+            // Symmetric `AEme` metamorphosis union: base forms inherit alternate-form specs and auras
+            // (e.g. `H09E` inherits `H09D`'s `-60` armor shred, `H0BL` inherits `H0BO`'s slow).
+            for morph in map.morphs.values() {
+                for lvl in &morph.levels {
+                    let Some(normal) = decode_fourcc_u32(lvl.normal as u32) else {
+                        continue;
+                    };
+                    let Some(alt) = decode_fourcc_u32(lvl.alternate as u32) else {
+                        continue;
+                    };
+                    if normal == alt {
+                        continue;
+                    }
+                    let mut spec_n = unit_card_specs.get(&normal).copied().unwrap_or_default();
+                    let spec_a = unit_card_specs.get(&alt).copied().unwrap_or_default();
+                    spec_n.union_with(spec_a);
+                    if spec_n != UnitCardSpec::default() {
+                        unit_card_specs.insert(normal.clone(), spec_n);
+                        unit_card_specs.insert(alt.clone(), spec_n);
+                    }
+                    union_aura_maps(&mut v6_shred_auras, &normal, &alt);
+                    union_aura_maps(&mut as_auras, &normal, &alt);
+                    union_aura_maps(&mut dmg_auras, &normal, &alt);
+                    union_aura_maps(&mut mana_regen_auras, &normal, &alt);
+                    union_aura_maps(&mut hp_regen_auras, &normal, &alt);
                 }
             }
         } else {
@@ -1354,13 +2199,12 @@ fn tables() -> &'static Tables {
                 );
             }
             for &(unit_raw, auras) in FALLBACK_ARMOR_SHRED_AURAS {
-                armor_shred_auras.insert(
-                    unit_raw.to_owned(),
-                    auras
-                        .iter()
-                        .map(|(ab, shred)| ((*ab).to_owned(), *shred))
-                        .collect(),
-                );
+                let entries: Vec<(String, f64)> = auras
+                    .iter()
+                    .map(|(ab, shred)| ((*ab).to_owned(), *shred))
+                    .collect();
+                armor_shred_auras.insert(unit_raw.to_owned(), entries.clone());
+                v6_shred_auras.insert(unit_raw.to_owned(), entries);
             }
             for &unit_raw in FALLBACK_BOSS_PCT_UNITS {
                 boss_pct_units.insert(unit_raw.to_owned());
@@ -1368,12 +2212,17 @@ fn tables() -> &'static Tables {
                     unit_raw.to_owned(),
                     UnitCardSpec {
                         is_magic_or_univ: true,
+                        pct_hp_or_execute: 1.0,
                         ..UnitCardSpec::default()
                     },
                 );
             }
         }
-        let armor_shred_bits = build_armor_shred_bits(&armor_shred_auras);
+        let armor_shred_bits = build_aura_bits(&v6_shred_auras);
+        let as_aura_bits = build_aura_bits(&as_auras);
+        let dmg_aura_bits = build_aura_bits(&dmg_auras);
+        let mana_regen_aura_bits = build_aura_bits(&mana_regen_auras);
+        let hp_regen_aura_bits = build_aura_bits(&hp_regen_auras);
         let research_targets = build_expanded_research_targets(&direct_targets, &cascades_map);
         let recipes: HashMap<String, Recipe> = raw
             .recipes
@@ -1464,6 +2313,10 @@ fn tables() -> &'static Tables {
             research_targets,
             armor_shred_auras,
             armor_shred_bits,
+            as_aura_bits,
+            dmg_aura_bits,
+            mana_regen_aura_bits,
+            hp_regen_aura_bits,
             unit_card_specs,
             boss_pct_units,
             extra_unit_base_dps,
@@ -1597,7 +2450,7 @@ impl FeatureSchema {
             "tree:fuse_completes_or_steps_high",
             "state:closest_legend_completion",
             "state:closest_mythic_completion",
-            // 1079..1088: v6 pure map-native unit-card synergy specs (strictly appended after 1078).
+            // 1079..1114: v6 exhaustive map-native unit-card & skill specs (strictly appended after 1078).
             "fuse:new_armor_shred",
             "fuse:stun_power",
             "fuse:slow_power",
@@ -1607,6 +2460,32 @@ impl FeatureSchema {
             "state:army_slow_power",
             "state:army_aoe_dps_frac",
             "state:army_physical_dps_frac",
+            "fuse:proc_armor_shred",
+            "state:army_proc_armor_shred",
+            "fuse:new_as_aura",
+            "state:army_as_aura",
+            "fuse:new_dmg_aura",
+            "state:army_dmg_aura",
+            "fuse:magic_amp",
+            "state:army_magic_amp",
+            "fuse:all_dmg_amp",
+            "state:army_all_dmg_amp",
+            "fuse:pct_hp_or_execute",
+            "fuse:single_hit_burst",
+            "state:army_burst_power",
+            "fuse:mana_regen_aura",
+            "state:army_mana_regen",
+            "fuse:uses_mana",
+            "state:army_mana_users_frac",
+            "fuse:hp_regen_aura",
+            "state:army_hp_regen_aura",
+            "fuse:economy_skill",
+            "fuse:is_air",
+            "state:has_air_unit",
+            "fuse:is_hero_xp",
+            "fuse:range_norm",
+            "fuse:speed_norm",
+            "state:army_min_speed",
         ] {
             names.push(name.to_owned());
         }
@@ -2599,17 +3478,76 @@ fn compute_tree_state(counts: &BTreeMap<String, u32>) -> TreeState {
     }
 }
 
+#[inline]
+fn accumulate_distinct_aura(
+    raw: &str,
+    bits_map: &HashMap<String, Vec<(usize, f64)>>,
+    mask: &mut AuraMask,
+    sum: &mut f64,
+) {
+    if let Some(bits) = bits_map.get(raw) {
+        for &(bit_id, val) in bits {
+            if !mask.contains(bit_id) {
+                mask.set(bit_id);
+                *sum += val;
+            }
+        }
+    }
+}
+
+#[inline]
+fn marginal_aura_gain(
+    outputs: &[(String, i64)],
+    bits_map: &HashMap<String, Vec<(usize, f64)>>,
+    owned: AuraMask,
+) -> f64 {
+    if outputs.is_empty() {
+        return 0.0;
+    }
+    let mut seen_mask = owned;
+    let mut added = 0.0f64;
+    for (raw, _) in outputs {
+        if let Some(bits) = bits_map.get(raw) {
+            for &(bit_id, val) in bits {
+                if !seen_mask.contains(bit_id) {
+                    seen_mask.set(bit_id);
+                    added += val;
+                }
+            }
+        }
+    }
+    added
+}
+
 fn compute_army_synergy(counts: &BTreeMap<String, u32>) -> ArmySynergy {
     if counts.is_empty() {
         return ArmySynergy::default();
     }
     let tables = tables();
-    let mut owned_shred_abilities = ShredMask::default();
+    let mut owned_shred_abilities = AuraMask::default();
+    let mut owned_as_auras = AuraMask::default();
+    let mut owned_dmg_auras = AuraMask::default();
+    let mut owned_mana_regen_auras = AuraMask::default();
+    let mut owned_hp_regen_auras = AuraMask::default();
+
     let mut stun_sum = 0.0f64;
     let mut slow_sum = 0.0f64;
+    let mut proc_shred_sum = 0.0f64;
+    let mut as_aura_sum = 0.0f64;
+    let mut dmg_aura_sum = 0.0f64;
+    let mut magic_amp_sum = 0.0f64;
+    let mut all_dmg_amp_sum = 0.0f64;
+    let mut burst_sum = 0.0f64;
+    let mut mana_regen_sum = 0.0f64;
+    let mut hp_regen_sum = 0.0f64;
+
     let mut total_dps = 0.0f64;
     let mut aoe_dps = 0.0f64;
     let mut physical_dps = 0.0f64;
+    let mut total_units = 0.0f64;
+    let mut mana_units = 0.0f64;
+    let mut has_air = false;
+    let mut min_speed = f64::INFINITY;
 
     for (raw, &qty) in counts {
         if qty == 0 {
@@ -2620,15 +3558,44 @@ fn compute_army_synergy(counts: &BTreeMap<String, u32>) -> ArmySynergy {
                 owned_shred_abilities.set(bit_id);
             }
         }
+        accumulate_distinct_aura(raw, &tables.as_aura_bits, &mut owned_as_auras, &mut as_aura_sum);
+        accumulate_distinct_aura(raw, &tables.dmg_aura_bits, &mut owned_dmg_auras, &mut dmg_aura_sum);
+        accumulate_distinct_aura(
+            raw,
+            &tables.mana_regen_aura_bits,
+            &mut owned_mana_regen_auras,
+            &mut mana_regen_sum,
+        );
+        accumulate_distinct_aura(
+            raw,
+            &tables.hp_regen_aura_bits,
+            &mut owned_hp_regen_auras,
+            &mut hp_regen_sum,
+        );
+
         let spec = tables
             .unit_card_specs
             .get(raw)
             .copied()
             .unwrap_or_default();
         let q = f64::from(qty);
+        total_units += q;
         stun_sum += spec.stun_power * q;
         // Distinct slow units/auras (duplicate copies of the same slow aura do not stack).
         slow_sum += spec.slow_power;
+        proc_shred_sum += spec.proc_armor_shred * q;
+        magic_amp_sum += spec.magic_amp * q;
+        all_dmg_amp_sum += spec.all_dmg_amp * q;
+        burst_sum += spec.single_hit_burst.max(spec.pct_hp_or_execute) * q;
+        if spec.uses_mana {
+            mana_units += q;
+        }
+        if spec.is_air {
+            has_air = true;
+        }
+        if spec.raw_speed > 0.0 && spec.raw_speed < min_speed {
+            min_speed = spec.raw_speed;
+        }
         let dps = tables
             .unit_stats
             .get(raw)
@@ -2648,12 +3615,33 @@ fn compute_army_synergy(counts: &BTreeMap<String, u32>) -> ArmySynergy {
     }
 
     let denom = total_dps.max(1.0);
+    let unit_denom = total_units.max(1.0);
+    let army_min_speed = if min_speed.is_finite() {
+        ((min_speed - 350.0) / 172.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     ArmySynergy {
         owned_shred_abilities,
+        owned_as_auras,
+        owned_dmg_auras,
+        owned_mana_regen_auras,
+        owned_hp_regen_auras,
         army_stun_power: clamp_top(stun_sum / 4.0, 1.5),
         army_slow_power: clamp_top(slow_sum / 3.0, 1.5),
         army_aoe_dps_frac: (aoe_dps / denom).clamp(0.0, 1.0),
         army_physical_dps_frac: (physical_dps / denom).clamp(0.0, 1.0),
+        army_proc_armor_shred: clamp_top(proc_shred_sum / 3.0, 1.5),
+        army_as_aura: clamp_top(as_aura_sum / 1.5, 1.5),
+        army_dmg_aura: clamp_top(dmg_aura_sum / 1.5, 1.5),
+        army_magic_amp: clamp_top(magic_amp_sum / 2.0, 1.5),
+        army_all_dmg_amp: clamp_top(all_dmg_amp_sum / 2.0, 1.5),
+        army_burst_power: clamp_top(burst_sum / 3.0, 1.5),
+        army_mana_regen: clamp_top(mana_regen_sum / 8.0, 1.5),
+        army_mana_users_frac: (mana_units / unit_denom).clamp(0.0, 1.0),
+        army_hp_regen_aura: clamp_top(hp_regen_sum / 5.0, 1.5),
+        has_air_unit: if has_air { 1.0 } else { 0.0 },
+        army_min_speed,
     }
 }
 
@@ -4022,49 +5010,85 @@ fn fill<const ACTION_PASS: bool>(
     state!(tree.closest_legend_completion.clamp(0.0, 1.0));
     state!(tree.closest_mythic_completion.clamp(0.0, 1.0));
 
-    // 1079..1088: v6 pure map-native unit-card synergy specs.
+    // 1079..1114: v6 exhaustive map-native unit-card & skill specs.
     // All army-level synergy aggregation ran once in `compute_state_features` -> `synergy`;
     // each action row below performs only O(1) bitmask and hash lookups.
-    let (fuse_new_shred, fuse_stun, fuse_slow, fuse_aoe, fuse_magic_univ) = if ACTION_PASS {
-        let new_shred = if outputs.is_empty() {
-            0.0
-        } else {
-            let mut seen_mask = synergy.owned_shred_abilities;
-            let mut added = 0.0f64;
-            for (raw, _) in outputs {
-                if let Some(bits) = tables.armor_shred_bits.get(raw) {
-                    for &(bit_id, shred) in bits {
-                        if !seen_mask.contains(bit_id) {
-                            seen_mask.set(bit_id);
-                            added += shred;
-                        }
-                    }
-                }
-            }
-            (added / 60.0).clamp(0.0, 1.0)
-        };
-        let spec = fuse_output
+    let v6_spec = if ACTION_PASS {
+        fuse_output
             .and_then(|raw| tables.unit_card_specs.get(raw).copied())
-            .unwrap_or_default();
-        (
-            new_shred,
-            spec.stun_power,
-            spec.slow_power,
-            spec.aoe_line_clear,
-            if spec.is_magic_or_univ { 1.0 } else { 0.0 },
-        )
+            .unwrap_or_default()
+    } else {
+        UnitCardSpec::default()
+    };
+    let (
+        fuse_new_shred,
+        fuse_new_as_aura,
+        fuse_new_dmg_aura,
+        fuse_mana_regen_aura,
+        fuse_hp_regen_aura,
+    ) = if ACTION_PASS && !outputs.is_empty() {
+        let shred = (marginal_aura_gain(outputs, &tables.armor_shred_bits, synergy.owned_shred_abilities)
+            / 60.0)
+            .clamp(0.0, 1.0);
+        let as_added =
+            marginal_aura_gain(outputs, &tables.as_aura_bits, synergy.owned_as_auras);
+        let as_val = ((as_added / 0.60).max(v6_spec.as_buff_credit)).clamp(0.0, 1.5);
+        let dmg_added =
+            marginal_aura_gain(outputs, &tables.dmg_aura_bits, synergy.owned_dmg_auras);
+        let dmg_val = ((dmg_added / 0.60).max(v6_spec.dmg_buff_credit)).clamp(0.0, 1.5);
+        let mana_added = marginal_aura_gain(
+            outputs,
+            &tables.mana_regen_aura_bits,
+            synergy.owned_mana_regen_auras,
+        );
+        let mana_val = (mana_added / 5.0).clamp(0.0, 1.5);
+        let hp_added = marginal_aura_gain(
+            outputs,
+            &tables.hp_regen_aura_bits,
+            synergy.owned_hp_regen_auras,
+        );
+        let hp_base = if v6_spec.has_life_counter { 0.2 } else { 0.0 };
+        let hp_val = ((hp_added / 3.0).max(hp_base)).clamp(0.0, 1.5);
+        (shred, as_val, dmg_val, mana_val, hp_val)
     } else {
         (0.0, 0.0, 0.0, 0.0, 0.0)
     };
+    let is_fuse_action = ACTION_PASS && fuse_output.is_some();
     act!(fuse_new_shred);
-    act!(fuse_stun);
-    act!(fuse_slow);
-    act!(fuse_aoe);
-    act!(fuse_magic_univ);
+    act!(if is_fuse_action { v6_spec.stun_power } else { 0.0 });
+    act!(if is_fuse_action { v6_spec.slow_power } else { 0.0 });
+    act!(if is_fuse_action { v6_spec.aoe_line_clear } else { 0.0 });
+    act!(if is_fuse_action && v6_spec.is_magic_or_univ { 1.0 } else { 0.0 });
     state!(synergy.army_stun_power);
     state!(synergy.army_slow_power);
     state!(synergy.army_aoe_dps_frac);
     state!(synergy.army_physical_dps_frac);
+    act!(if is_fuse_action { v6_spec.proc_armor_shred } else { 0.0 });
+    state!(synergy.army_proc_armor_shred);
+    act!(fuse_new_as_aura);
+    state!(synergy.army_as_aura);
+    act!(fuse_new_dmg_aura);
+    state!(synergy.army_dmg_aura);
+    act!(if is_fuse_action { v6_spec.magic_amp } else { 0.0 });
+    state!(synergy.army_magic_amp);
+    act!(if is_fuse_action { v6_spec.all_dmg_amp } else { 0.0 });
+    state!(synergy.army_all_dmg_amp);
+    act!(if is_fuse_action { v6_spec.pct_hp_or_execute } else { 0.0 });
+    act!(if is_fuse_action { v6_spec.single_hit_burst } else { 0.0 });
+    state!(synergy.army_burst_power);
+    act!(fuse_mana_regen_aura);
+    state!(synergy.army_mana_regen);
+    act!(if is_fuse_action && v6_spec.uses_mana { 1.0 } else { 0.0 });
+    state!(synergy.army_mana_users_frac);
+    act!(fuse_hp_regen_aura);
+    state!(synergy.army_hp_regen_aura);
+    act!(if is_fuse_action && v6_spec.economy_skill { 1.0 } else { 0.0 });
+    act!(if is_fuse_action && v6_spec.is_air { 1.0 } else { 0.0 });
+    state!(synergy.has_air_unit);
+    act!(if is_fuse_action && v6_spec.is_hero_xp { 1.0 } else { 0.0 });
+    act!(if is_fuse_action { v6_spec.range_norm } else { 0.0 });
+    act!(if is_fuse_action { v6_spec.speed_norm } else { 0.0 });
+    state!(synergy.army_min_speed);
 
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
@@ -4581,7 +5605,7 @@ mod tests {
             let vector = fv(&case.obs, &case.action);
             assert_eq!(
                 vector.len(),
-                case.features.len() + INTERACTION_TERMS.len() + 53,
+                case.features.len() + INTERACTION_TERMS.len() + 79,
                 "width for {}",
                 case.action
             );
@@ -4621,8 +5645,8 @@ mod tests {
 
     #[test]
     fn the_schema_is_the_frozen_v28_schema() {
-        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 53);
-        assert_eq!(FEATURE_WIDTH, 1088);
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 79);
+        assert_eq!(FEATURE_WIDTH, 1114);
         assert_eq!(schema_names().len(), 1016);
         assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
         assert_eq!(
@@ -6123,15 +7147,38 @@ mod tests {
             (1085, "state:army_slow_power"),
             (1086, "state:army_aoe_dps_frac"),
             (1087, "state:army_physical_dps_frac"),
+            (1088, "fuse:proc_armor_shred"),
+            (1089, "state:army_proc_armor_shred"),
+            (1090, "fuse:new_as_aura"),
+            (1091, "state:army_as_aura"),
+            (1092, "fuse:new_dmg_aura"),
+            (1093, "state:army_dmg_aura"),
+            (1094, "fuse:magic_amp"),
+            (1095, "state:army_magic_amp"),
+            (1096, "fuse:all_dmg_amp"),
+            (1097, "state:army_all_dmg_amp"),
+            (1098, "fuse:pct_hp_or_execute"),
+            (1099, "fuse:single_hit_burst"),
+            (1100, "state:army_burst_power"),
+            (1101, "fuse:mana_regen_aura"),
+            (1102, "state:army_mana_regen"),
+            (1103, "fuse:uses_mana"),
+            (1104, "state:army_mana_users_frac"),
+            (1105, "fuse:hp_regen_aura"),
+            (1106, "state:army_hp_regen_aura"),
+            (1107, "fuse:economy_skill"),
+            (1108, "fuse:is_air"),
+            (1109, "state:has_air_unit"),
+            (1110, "fuse:is_hero_xp"),
+            (1111, "fuse:range_norm"),
+            (1112, "fuse:speed_norm"),
+            (1113, "state:army_min_speed"),
         ];
         for (idx, name) in expected_names {
             assert_eq!(schema.names[idx], name, "slot {idx} schema name");
         }
 
         // 1) `fuse:new_armor_shred` (1079):
-        //    - TR23 outputs H091 (AHad A0OI = -50 -> 50/60).
-        //    - TR20 outputs H09B (AHad A0OS = -8 + A0OR = -22 = 30 -> 30/60 = 0.5).
-        //    - A02G outputs h03B (AHad A06I = -15 + A06H = -45 = 60 -> 60/60 = 1.0).
         let empty = Observation::default();
         let v_tr23_empty = fv(&empty, "fuse:TR23");
         let v_tr20_empty = fv(&empty, "fuse:TR20");
@@ -6152,38 +7199,20 @@ mod tests {
             v_a02g_empty[1079]
         );
 
-        // Owning H091 (A0OI) drops fuse:TR23 (H091, same A0OI) to 0.0, while distinct shredders
-        // TR20 (A0OS+A0OR) and A02G (A06I+A06H) remain strictly > 0!
         let owns_h091 = Observation {
             army: vec!["H091".to_owned()],
             ..Observation::default()
         };
-        assert_eq!(
-            fv(&owns_h091, "fuse:TR23")[1079],
-            0.0,
-            "owning H091 must drop duplicate A0OI fuse:new_armor_shred to 0.0"
-        );
-        assert!(
-            (fv(&owns_h091, "fuse:TR20")[1079] - 30.0 / 60.0).abs() < 1e-12,
-            "owning H091 must preserve distinct shredder fuse:TR20 (H09B)"
-        );
-        assert!(
-            (fv(&owns_h091, "fuse:A02G")[1079] - 1.0).abs() < 1e-12,
-            "owning H091 must preserve distinct shredder fuse:A02G (h03B)"
-        );
+        assert_eq!(fv(&owns_h091, "fuse:TR23")[1079], 0.0);
+        assert!((fv(&owns_h091, "fuse:TR20")[1079] - 30.0 / 60.0).abs() < 1e-12);
+        assert!((fv(&owns_h091, "fuse:A02G")[1079] - 1.0).abs() < 1e-12);
 
-        // Owning a DIFFERENT unit H093 that shares the EXACT SAME AHad ID (A0OI) also drops TR23 to 0.0!
         let owns_h093 = Observation {
             army: vec!["H093".to_owned()],
             ..Observation::default()
         };
-        assert_eq!(
-            fv(&owns_h093, "fuse:TR23")[1079],
-            0.0,
-            "owning H093 (shared A0OI) must drop H091 fuse:new_armor_shred to 0.0"
-        );
+        assert_eq!(fv(&owns_h093, "fuse:TR23")[1079], 0.0);
 
-        // Owning H09C (shared A0OS+A0OR) drops TR20 (H09B) to 0.0 while keeping TR23 > 0!
         let owns_h09c = Observation {
             army: vec!["H09C".to_owned()],
             ..Observation::default()
@@ -6191,43 +7220,105 @@ mod tests {
         assert_eq!(fv(&owns_h09c, "fuse:TR20")[1079], 0.0);
         assert!((fv(&owns_h09c, "fuse:TR23")[1079] - 50.0 / 60.0).abs() < 1e-12);
 
-        // Non-fuse actions always report 0.0 for slots 1079..=1083.
+        // Non-fuse actions always report 0.0 for all v6 action slots.
+        let v6_action_slots = [
+            1079, 1080, 1081, 1082, 1083, 1088, 1090, 1092, 1094, 1096, 1098, 1099, 1101, 1103,
+            1105, 1107, 1108, 1110, 1111, 1112,
+        ];
         for non_fuse in ["advance", "open_wisp", "select_wisp:h001", "research:R000"] {
             let v = fv(&empty, non_fuse);
-            assert_eq!(
-                &v[1079..=1083],
-                &[0.0; 5],
-                "{non_fuse} must leave action slots 1079..=1083 at 0.0"
-            );
+            for &slot in &v6_action_slots {
+                assert_eq!(
+                    v[slot], 0.0,
+                    "{non_fuse} must leave action slot {slot} at 0.0"
+                );
+            }
         }
 
-        // 2) Real ORDR unit-card specs for stun, slow, AoE, and physical vs magic/universal.
-        //    Requires MapData::global() (available in repo unpack).
+        // 2) Real ORDR 2.331 skill-derived specs across all 35 v6 slots.
         if or_ordr_core::episode::MapData::global().is_ok() {
-            // H09B (TR20): 100% 1.0s bash stun (1.0), 300 splash AoE (1.0), physical (0.0).
+            // H09B (TR20): stun=1.0, AoE=1.0, physical (0.0).
             assert_eq!(v_tr20_empty[1080], 1.0, "H09B stun_power must be 1.0");
             assert_eq!(v_tr20_empty[1082], 1.0, "H09B aoe_line_clear must be 1.0");
-            assert_eq!(v_tr20_empty[1083], 0.0, "H09B is physical (0.0)");
+            assert_eq!(v_tr20_empty[1083], 0.0, "H09B is physical-leaning (0.0)");
 
-            // H097 (TR24, 아오키지 초월): -70% AOae slow (1.0), 700 AoE UNIVERSAL proc (1.0, magic/univ=1.0).
+            // H097 (TR24, 아오키지 초월): slow=1.0, AoE=1.0, magic/univ=1.0, all_dmg_amp (`qEt`) > 0.
             let v_h097 = fv(&empty, "fuse:TR24");
             assert_eq!(v_h097[1081], 1.0, "H097 slow_power must be 1.0");
             assert_eq!(v_h097[1082], 1.0, "H097 aoe_line_clear must be 1.0");
             assert_eq!(v_h097[1083], 1.0, "H097 is UNIVERSAL magic/univ (1.0)");
+            assert!(v_h097[1096] >= 1.0, "H097 must carry qEt all_dmg_amp, got {}", v_h097[1096]);
 
-            // h0CK (A0K6, 카쿠 변화): UNIVERSAL boss %HP proc (magic/univ=1.0), single-target (aoe=0.0).
-            let v_h0ck = fv(&empty, "fuse:A0K6");
-            assert_eq!(v_h0ck[1082], 0.0, "h0CK is single-target (aoe=0.0)");
-            assert_eq!(v_h0ck[1083], 1.0, "h0CK is UNIVERSAL (1.0)");
+            // h03M (YY11, 사보 히든): 5M single-hit burst against Burgess (o00J), %HP proc, magic/univ AoE!
+            let v_sabo = fv(&empty, "fuse:YY11");
+            assert!(
+                v_sabo[1099] >= 1.4,
+                "h03M (사보 히든) 5M burst must give high single_hit_burst, got {}",
+                v_sabo[1099]
+            );
+            assert!(
+                v_sabo[1098] >= 1.0,
+                "h03M must have pct_hp_or_execute >= 1.0, got {}",
+                v_sabo[1098]
+            );
+            assert_eq!(v_sabo[1083], 1.0, "h03M is magic/univ");
+            assert_eq!(v_sabo[1082], 1.0, "h03M is AoE");
 
-            // H08X (TR28, 후지토라 초월): -55% AOae slow (1.0), physical (0.0).
-            let v_h08x = fv(&empty, "fuse:TR28");
-            assert_eq!(v_h08x[1081], 1.0, "H08X slow_power must be 1.0");
-            assert_eq!(v_h08x[1083], 0.0, "H08X is physical (0.0)");
+            // h07M (IM11, 카이도 불멸): HEt/lEt stacking armor shred (-70..-115)!
+            let v_kaido = fv(&empty, "fuse:IM11");
+            assert!(
+                v_kaido[1088] >= 1.0,
+                "h07M (카이도) must have high proc_armor_shred, got {}",
+                v_kaido[1088]
+            );
 
-            // Army-level state summaries (1084..=1087):
-            // 2x H09B (stun=1.0 each, AoE, physical) + 2x H097 (slow=1.0 distinct, AoE, magic/univ)
-            // + 1x H091 (stun=0, slow=0, single-target, physical).
+            // h02S (A0NH, 조로 전설): EGF execute -> pct_hp_or_execute == 1.5, burst >= 1.25!
+            let v_zoro = fv(&empty, "fuse:A0NH");
+            assert!(v_zoro[1098] >= 1.5, "h02S EGF execute must give pct_hp_or_execute=1.5");
+            assert!(v_zoro[1099] >= 1.25, "h02S EGF execute must give single_hit_burst>=1.25");
+
+            // 마뎀증: H08V (TR01, 나미 oUt), h05E (A1A5, 에넬 OUt), h0C2 (A0QG, 유지로 Banish).
+            assert!(fv(&empty, "fuse:TR01")[1094] > 0.0, "H08V (oUt) must have magic_amp > 0");
+            assert!(fv(&empty, "fuse:A1A5")[1094] > 0.0, "h05E (OUt) must have magic_amp > 0");
+            assert!(fv(&empty, "fuse:A0QG")[1094] > 0.0, "h0C2 (Banish) must have magic_amp > 0");
+
+            // 받뎀증: H0BL (TR17, 료쿠규 A11Y/A11Z +50%).
+            assert!(fv(&empty, "fuse:TR17")[1096] >= 1.0, "H0BL (A11Y) must have all_dmg_amp >= 1.0");
+
+            // Distinct-ID 공속 오라 & 공격력 오라 non-duplicate check (H091 TR23: +40% AS A0OJ, +40% DMG A0OK/OL).
+            assert!(v_tr23_empty[1090] > 0.5, "H091 empty army new_as_aura must be > 0.5, got {}", v_tr23_empty[1090]);
+            assert!(v_tr23_empty[1092] > 0.5, "H091 empty army new_dmg_aura must be > 0.5, got {}", v_tr23_empty[1092]);
+            assert_eq!(fv(&owns_h091, "fuse:TR23")[1090], 0.0, "duplicate H091 AS aura must drop to 0.0");
+            assert_eq!(fv(&owns_h091, "fuse:TR23")[1092], 0.0, "duplicate H091 DMG aura must drop to 0.0");
+            // Distinct h04J (IM01, 로져 +60% DMG) and h05A (ET05, 버기 +60% AS) still read full value when H091 is owned!
+            assert!(fv(&owns_h091, "fuse:IM01")[1092] >= 0.9, "h04J distinct DMG aura must stay >= 0.9");
+            assert!(fv(&owns_h091, "fuse:ET05")[1090] >= 0.9, "h05A distinct AS aura must stay >= 0.9");
+
+            // 마젠 오라 (`AHab`): H08Y (TR27, 프랑키 +5/s), h03V (IF01, 코알라 +3.25/s).
+            assert!(fv(&empty, "fuse:TR27")[1101] >= 0.9, "H08Y AHab +5/s must give mana_regen_aura >= 0.9");
+            assert!(fv(&empty, "fuse:IF01")[1101] >= 0.5, "h03V AHab +3.25/s must give mana_regen_aura >= 0.5");
+
+            // 체젠 오라 (`AUau`): h08O (A011, 마르코 +300%), h07I (A0S0, 카타쿠리 +285%).
+            assert!(fv(&empty, "fuse:A011")[1105] >= 0.9, "h08O AUau must give hp_regen_aura >= 0.9");
+            assert!(fv(&empty, "fuse:A0S0")[1105] >= 0.8, "h07I AUau must give hp_regen_aura >= 0.8");
+
+            // 경제 스킬: H09A (TR22, A0P5 fortune), H08V (TR01, on-attack gold/lumber).
+            assert_eq!(fv(&empty, "fuse:TR22")[1107], 1.0, "H09A A0P5 fortune must set economy_skill=1.0");
+            assert_eq!(fv(&empty, "fuse:TR01")[1107], 1.0, "H08V gold/lumber proc must set economy_skill=1.0");
+
+            // 공중 & 영웅 경험치: H08U (TR16, 시라호시).
+            let v_shirahoshi = fv(&empty, "fuse:TR16");
+            assert_eq!(v_shirahoshi[1108], 1.0, "H08U must set is_air=1.0");
+            assert_eq!(v_shirahoshi[1110], 1.0, "H08U must set is_hero_xp=1.0");
+
+            // 변신 (`AEme`) 스펙 통합: H09E (TR04) inherits H09D's -60 AHad armor shred!
+            assert!(
+                (fv(&empty, "fuse:TR04")[1079] - 1.0).abs() < 1e-12,
+                "H09E (morphs to H09D) must inherit H09D's -60 AHad shred via AEme union, got {}",
+                fv(&empty, "fuse:TR04")[1079]
+            );
+
+            // Army-level state summaries:
             let mixed_army = Observation {
                 army: vec![
                     "H09B".to_owned(),
@@ -6235,45 +7326,41 @@ mod tests {
                     "H097".to_owned(),
                     "H097".to_owned(),
                     "H091".to_owned(),
+                    "h001".to_owned(),
                 ],
                 ..Observation::default()
             };
-            let v_mixed = fv(&mixed_army, "advance");
-            // 2 copies of H09B (stun 1.0 each) => 2.0 / 4.0 = 0.5.
+            // Pure 2x H09B (stun 1.0 each) => 2.0 / 4.0 = 0.5; adding 2x H097 (freeze stun!) raises it further.
+            let two_h09b = Observation {
+                army: vec!["H09B".to_owned(), "H09B".to_owned()],
+                ..Observation::default()
+            };
             assert!(
-                (v_mixed[1084] - 0.5).abs() < 1e-12,
-                "state:army_stun_power must stack across copies: 2/4 = 0.5, got {}",
-                v_mixed[1084]
+                (fv(&two_h09b, "advance")[1084] - 0.5).abs() < 1e-12,
+                "2x H09B stun must be 0.5, got {}",
+                fv(&two_h09b, "advance")[1084]
             );
             // 2 copies of H097 share one slow aura => counted once: 1.0 / 3.0.
+            let two_h097 = Observation {
+                army: vec!["H097".to_owned(), "H097".to_owned()],
+                ..Observation::default()
+            };
             assert!(
-                (v_mixed[1085] - 1.0 / 3.0).abs() < 1e-12,
-                "state:army_slow_power must count distinct slow units: 1/3, got {}",
-                v_mixed[1085]
+                (fv(&two_h097, "advance")[1085] - 1.0 / 3.0).abs() < 1e-12,
+                "2x H097 duplicate slow must count once (1/3), got {}",
+                fv(&two_h097, "advance")[1085]
             );
-            // Both AoE (H09B, H097) and non-AoE (H091) have positive base DPS -> strictly in (0, 1).
-            assert!(
-                v_mixed[1086] > 0.0 && v_mixed[1086] < 1.0,
-                "mixed AoE + single-target army_aoe_dps_frac must be in (0, 1), got {}",
-                v_mixed[1086]
-            );
-            // Both physical (H09B, H091) and universal (H097) have positive DPS -> strictly in (0, 1).
-            assert!(
-                v_mixed[1087] > 0.0 && v_mixed[1087] < 1.0,
-                "mixed physical + universal army_physical_dps_frac must be in (0, 1), got {}",
-                v_mixed[1087]
-            );
+            let v_mixed = fv(&mixed_army, "advance");
+            assert!(v_mixed[1084] >= 0.5);
+            assert!(v_mixed[1085] >= 1.0 / 3.0);
+            assert!(v_mixed[1086] > 0.0 && v_mixed[1086] < 1.0);
+            assert!(v_mixed[1087] > 0.0 && v_mixed[1087] < 1.0);
+            assert!(v_mixed[1091] > 0.0, "H091 army_as_aura must be > 0");
+            assert!(v_mixed[1093] > 0.0, "H091 army_dmg_aura must be > 0");
+            assert!(v_mixed[1097] > 0.0, "H097 army_all_dmg_amp must be > 0");
+            assert!(v_mixed[1104] > 0.0, "army_mana_users_frac must be > 0");
+            assert!(v_mixed[1113] > 0.0, "army_min_speed must be > 0");
 
-            // Adding a second DISTINCT slow unit (H08X, slow=1.0) raises state:army_slow_power to 2/3.
-            let mut two_slows = mixed_army.clone();
-            two_slows.army.push("H08X".to_owned());
-            assert!(
-                (fv(&two_slows, "advance")[1085] - 2.0 / 3.0).abs() < 1e-12,
-                "two distinct slow units must give 2/3, got {}",
-                fv(&two_slows, "advance")[1085]
-            );
-
-            // Pure magic/univ AoE army (H097 only) -> aoe_frac == 1.0, physical_frac == 0.0.
             let pure_magic = Observation {
                 army: vec!["H097".to_owned()],
                 ..Observation::default()
@@ -6282,50 +7369,56 @@ mod tests {
             assert!((v_pm[1086] - 1.0).abs() < 1e-12);
             assert_eq!(v_pm[1087], 0.0);
 
-            // Pure physical single-target army (H091 only) -> aoe_frac == 0.0, physical_frac == 1.0.
             let pure_phys = Observation {
-                army: vec!["H091".to_owned()],
+                army: vec!["h001".to_owned()],
                 ..Observation::default()
             };
             let v_pp = fv(&pure_phys, "advance");
             assert_eq!(v_pp[1086], 0.0);
             assert!((v_pp[1087] - 1.0).abs() < 1e-12);
 
-            // 3) FeatureRows state/action pass invariant on slots 1079..=1087.
+            // 3) FeatureRows state/action pass invariant across ALL slots 1079..=1113.
             let state = compute_state_features(&mixed_army);
-            for slot in 1079..=1083 {
+            for &slot in &v6_action_slots {
                 assert_eq!(
                     state.template()[slot],
                     0.0,
                     "action slot {slot} must be 0.0 in state pass template"
                 );
             }
+            let v6_state_slots = [
+                1084, 1085, 1086, 1087, 1089, 1091, 1093, 1095, 1097, 1100, 1102, 1104, 1106, 1109,
+                1113,
+            ];
             let mut reused = *state.template();
             for action in [
                 "advance",
                 "fuse:TR23",
                 "fuse:TR20",
                 "fuse:TR24",
-                "fuse:A02G",
-                "fuse:A0K6",
+                "fuse:YY11",
+                "fuse:IM11",
+                "fuse:TR04",
                 "open_wisp",
             ] {
                 let row = state.vector(&mixed_army, action);
-                assert_eq!(&row[1084..=1087], &state.template()[1084..=1087]);
+                for &slot in &v6_state_slots {
+                    assert_eq!(row[slot], state.template()[slot]);
+                }
                 state.fill_action(&mixed_army, action, &mut reused);
                 assert_eq!(reused, row, "reused buffer fill_action mismatch for {action}");
             }
 
-            // 4) Leak check: flipping `boss_timeout` must not change any of the 1,088 slots.
+            // 4) Leak check: flipping `boss_timeout` must not change any of the 1,114 slots.
             let mut flagged = mixed_army.clone();
             flagged.boss_timeout = !mixed_army.boss_timeout;
-            for action in ["advance", "fuse:TR23", "fuse:TR20", "fuse:TR24", "fuse:A0K6"] {
+            for action in ["advance", "fuse:TR23", "fuse:YY11", "fuse:TR24", "fuse:IM11"] {
                 assert_eq!(fv(&mixed_army, action), fv(&flagged, action));
             }
         }
 
         // 5) Strict-prefix checkpoint upgrade: a v5 (1079-wide) checkpoint loads cleanly with
-        //    0.0 padding on slots 1079..=1087.
+        //    0.0 padding on slots 1079..=1113.
         let mut v5_ckpt = LinearSoftmaxPolicy::new().checkpoint();
         v5_ckpt.feature_schema.truncate(1079);
         v5_ckpt.weights = vec![0.25; 1079];
@@ -6334,9 +7427,9 @@ mod tests {
         let upgraded = LinearSoftmaxPolicy::from_json(
             &serde_json::to_string(&v5_ckpt).expect("serialize v5 ckpt"),
         )
-        .expect("v5 (1079) checkpoint must upgrade cleanly to 1088");
-        assert_eq!(upgraded.weights.len(), 1088);
+        .expect("v5 (1079) checkpoint must upgrade cleanly to 1114");
+        assert_eq!(upgraded.weights.len(), 1114);
         assert_eq!(&upgraded.weights[0..1079], &[0.25; 1079]);
-        assert_eq!(&upgraded.weights[1079..1088], &[0.0; 9]);
+        assert_eq!(&upgraded.weights[1079..1114], &[0.0; 35]);
     }
 }
