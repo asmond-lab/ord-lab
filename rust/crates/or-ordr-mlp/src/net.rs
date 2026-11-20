@@ -1,9 +1,9 @@
 //! The two-headed MLP and its on-disk checkpoint.
 //!
 //! ```text
-//! observation + action  ->  phi(s, a) : [W = 1043]
-//!     policy head: phi         -> Linear(1043,128) -> ReLU -> Linear(128,64) -> ReLU -> Linear(64,1) -> logit
-//!     value head : mean_a phi  -> Linear(1043,128) -> ReLU -> Linear(128,64) -> ReLU -> Linear(64,1) -> V(s)
+//! observation + action  ->  phi(s, a) : [W = 1045]
+//!     policy head: phi         -> Linear(1045,128) -> ReLU -> Linear(128,64) -> ReLU -> Linear(64,1) -> logit
+//!     value head : mean_a phi  -> Linear(1045,128) -> ReLU -> Linear(128,64) -> ReLU -> Linear(64,1) -> V(s)
 //! ```
 //!
 //! The policy is action-conditioned exactly like the linear lane's: each legal action's logit is
@@ -29,7 +29,7 @@ use or_ordr_learn::{FeatureSchema, FEATURE_WIDTH, SCHEMA_VERSION};
 use crate::batch::FeatureRows;
 use crate::MlpError;
 
-/// Hidden widths, `1043 -> 128 -> 64 -> 1`.
+/// Hidden widths, `1045 -> 128 -> 64 -> 1`.
 pub const HIDDEN: [usize; 2] = [128, 64];
 
 /// Marker written into every checkpoint, so a linear (`weights`-shaped) file is refused on purpose.
@@ -662,15 +662,86 @@ impl Checkpoint {
         }
     }
 
-    /// Refuse a checkpoint whose feature schema is not the one this binary scores against.
+    /// Refuse a checkpoint whose feature schema is not the one this binary scores against (or a
+    /// strict prefix of it).
+    ///
+    /// An older checkpoint whose `feature_width < FEATURE_WIDTH` and whose `feature_sha256` matches
+    /// the fingerprint of `FeatureSchema::v28().names[..old_width]` is upgraded on load by
+    /// zero-padding the newly appended `(FEATURE_WIDTH - old_width) * HIDDEN[0]` input weights at
+    /// the tail of `q1.weight` and `v1.weight`, keeping logits and values bit-identical.
     ///
     /// A linear checkpoint has `weights` and no `params`, so it fails to parse and is refused as a
     /// bad checkpoint rather than silently training a policy from the wrong numbers.
     pub fn from_json(text: &str) -> Result<Self, MlpError> {
-        let checkpoint: Self = serde_json::from_str(text)
+        let mut checkpoint: Self = serde_json::from_str(text)
             .map_err(|error| MlpError::BadCheckpoint(error.to_string()))?;
+        checkpoint.upgrade_prefix()?;
         checkpoint.validate()?;
         Ok(checkpoint)
+    }
+
+    fn upgrade_prefix(&mut self) -> Result<(), MlpError> {
+        if self.kind != CHECKPOINT_KIND {
+            return Err(MlpError::BadCheckpointKind {
+                expected: CHECKPOINT_KIND,
+                found: self.kind.clone(),
+            });
+        }
+        let current = FeatureSchema::v28();
+        let current_sha = current.fingerprint();
+        if self.feature_width == FEATURE_WIDTH && self.feature_sha256 == current_sha {
+            return Ok(());
+        }
+        let old_width = self.feature_width;
+        if old_width == 0 || old_width >= FEATURE_WIDTH {
+            return Ok(());
+        }
+        let prefix_sha = FeatureSchema::new(current.names[..old_width].to_vec()).fingerprint();
+        if self.feature_sha256 != prefix_sha {
+            return Err(MlpError::SchemaMismatch {
+                expected: current_sha,
+                found: self.feature_sha256.clone(),
+            });
+        }
+        if self.hidden != HIDDEN.to_vec() {
+            return Err(MlpError::BadShape {
+                name: "hidden".to_owned(),
+                shape: self.hidden.clone(),
+                expected: HIDDEN.to_vec(),
+            });
+        }
+        for row in &self.params {
+            let expected_len: usize = row.shape.iter().product();
+            if expected_len != row.values.len() {
+                return Err(MlpError::BadShape {
+                    name: row.name.clone(),
+                    shape: row.shape.clone(),
+                    expected: vec![row.values.len()],
+                });
+            }
+        }
+        for name in ["q1.weight", "v1.weight"] {
+            let row = self
+                .params
+                .iter_mut()
+                .find(|row| row.name == name)
+                .ok_or_else(|| {
+                    MlpError::BadCheckpoint(format!("checkpoint is missing the parameter {name:?}"))
+                })?;
+            let expected_old = vec![old_width, HIDDEN[0]];
+            if row.shape != expected_old || row.values.len() != old_width * HIDDEN[0] {
+                return Err(MlpError::BadShape {
+                    name: name.to_owned(),
+                    shape: row.shape.clone(),
+                    expected: expected_old,
+                });
+            }
+            row.values.resize(FEATURE_WIDTH * HIDDEN[0], 0.0);
+            row.shape = vec![FEATURE_WIDTH, HIDDEN[0]];
+        }
+        self.feature_width = FEATURE_WIDTH;
+        self.feature_sha256 = current_sha;
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<(), MlpError> {
@@ -977,5 +1048,303 @@ mod tests {
         ));
         assert!(!temporary.exists(), "no temporary file survives the rename");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_1043_prefix_checkpoint_pads_to_1045_with_bit_identical_outputs() {
+        const OLD_WIDTH: usize = 1043;
+        let policy = CpuPolicy::fresh().expect("fresh");
+        let mut full_params = policy.params();
+        // Zero the tail rows in the reference 1045-wide network so it represents the exact
+        // 1043-wide network before schema growth.
+        for row in &mut full_params {
+            if row.name == "q1.weight" || row.name == "v1.weight" {
+                for v in &mut row.values[OLD_WIDTH * HIDDEN[0]..] {
+                    *v = 0.0;
+                }
+            }
+        }
+        let ref_cpu = CpuPolicy::from_params(&full_params).expect("ref cpu");
+        let device = Device::<CpuBackend>::default();
+        let ref_net = PolicyValueNet::<CpuBackend>::from_params(&full_params, &device)
+            .expect("ref burn net");
+
+        // Build a genuine 1043-wide checkpoint JSON whose feature_sha256 matches the 1043 prefix.
+        let mut old_params = full_params.clone();
+        for row in &mut old_params {
+            if row.name == "q1.weight" || row.name == "v1.weight" {
+                row.shape = vec![OLD_WIDTH, HIDDEN[0]];
+                row.values.truncate(OLD_WIDTH * HIDDEN[0]);
+            }
+        }
+        let prefix_sha = FeatureSchema::new(
+            FeatureSchema::v28().names[..OLD_WIDTH].to_vec(),
+        )
+        .fingerprint();
+        let old_checkpoint = Checkpoint {
+            kind: CHECKPOINT_KIND.to_owned(),
+            schema_version: SCHEMA_VERSION,
+            feature_width: OLD_WIDTH,
+            feature_sha256: prefix_sha.clone(),
+            hidden: HIDDEN.to_vec(),
+            params: old_params,
+            provenance: TrainProvenance::now("test-prefix"),
+        };
+        let old_json = serde_json::to_string(&old_checkpoint).expect("serialize");
+
+        // Loading upgrades width, fingerprint, and zero-pads q1.weight and v1.weight.
+        let loaded = Checkpoint::from_json(&old_json).expect("prefix checkpoint loads");
+        assert_eq!(loaded.feature_width, FEATURE_WIDTH);
+        assert_eq!(loaded.feature_sha256, FeatureSchema::v28().fingerprint());
+        for name in ["q1.weight", "v1.weight"] {
+            let row = loaded.params.iter().find(|r| r.name == name).expect(name);
+            assert_eq!(row.shape, vec![FEATURE_WIDTH, HIDDEN[0]]);
+            assert_eq!(row.values.len(), FEATURE_WIDTH * HIDDEN[0]);
+            assert!(
+                row.values[OLD_WIDTH * HIDDEN[0]..].iter().all(|v| *v == 0.0),
+                "{name} padded tail must be exact 0.0"
+            );
+        }
+
+        let loaded_cpu = CpuPolicy::from_checkpoint(&loaded).expect("cpu policy");
+        let loaded_net = PolicyValueNet::<CpuBackend>::from_params(&loaded.params, &device)
+            .expect("burn net");
+
+        // Construct rows with non-zero values in the new slots 1043 & 1044.
+        let mut rows_with_tail = vec![vec![0.0f32; FEATURE_WIDTH]; 4];
+        for (i, row) in rows_with_tail.iter_mut().enumerate() {
+            row[0] = 0.25 * (i as f32 + 1.0);
+            row[10] = -0.5 + 0.3 * i as f32;
+            row[1016] = 0.75;
+            row[1042] = 1.0;
+            row[1043] = 0.4 * (i as f32 + 1.0);
+            row[1044] = 0.9 * (i as f32 + 1.0);
+        }
+        let mut rows_zero_tail = rows_with_tail.clone();
+        for row in &mut rows_zero_tail {
+            row[1043] = 0.0;
+            row[1044] = 0.0;
+        }
+
+        // CpuPolicy: bit-identical logits and value with or without tail features.
+        let cpu_logits_ref = ref_cpu.logits_of_rows(&rows_zero_tail).expect("ref logits");
+        let cpu_logits_padded = loaded_cpu
+            .logits_of_rows(&rows_with_tail)
+            .expect("padded logits");
+        assert_eq!(
+            cpu_logits_ref.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            cpu_logits_padded.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "CpuPolicy logits must be bit-identical"
+        );
+        let cpu_val_ref = ref_cpu.value_of_rows(&rows_zero_tail).expect("ref value");
+        let cpu_val_padded = loaded_cpu.value_of_rows(&rows_with_tail).expect("padded value");
+        assert_eq!(
+            cpu_val_ref.to_bits(),
+            cpu_val_padded.to_bits(),
+            "CpuPolicy value must be bit-identical"
+        );
+
+        // PolicyValueNet (Burn): bit-identical logits and value with or without tail features.
+        let flat_ref: Vec<f32> = rows_zero_tail.iter().flatten().copied().collect();
+        let flat_pad: Vec<f32> = rows_with_tail.iter().flatten().copied().collect();
+        let burn_logits_ref = host_values(
+            ref_net
+                .logits(Tensor::from_data(
+                    TensorData::new(flat_ref, [1, rows_zero_tail.len(), FEATURE_WIDTH]),
+                    &device,
+                ))
+                .reshape([rows_zero_tail.len()]),
+        );
+        let burn_logits_padded = host_values(
+            loaded_net
+                .logits(Tensor::from_data(
+                    TensorData::new(flat_pad, [1, rows_with_tail.len(), FEATURE_WIDTH]),
+                    &device,
+                ))
+                .reshape([rows_with_tail.len()]),
+        );
+        assert_eq!(
+            burn_logits_ref.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            burn_logits_padded.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "PolicyValueNet logits must be bit-identical"
+        );
+        let burn_val_ref = host_values(
+            ref_net
+                .value(Tensor::from_data(
+                    TensorData::new(state_summary(&rows_zero_tail), [1, FEATURE_WIDTH]),
+                    &device,
+                ))
+                .reshape([1]),
+        )[0];
+        let burn_val_padded = host_values(
+            loaded_net
+                .value(Tensor::from_data(
+                    TensorData::new(state_summary(&rows_with_tail), [1, FEATURE_WIDTH]),
+                    &device,
+                ))
+                .reshape([1]),
+        )[0];
+        assert_eq!(
+            burn_val_ref.to_bits(),
+            burn_val_padded.to_bits(),
+            "PolicyValueNet value must be bit-identical"
+        );
+
+        // Foreign 1043-wide schema (non-prefix fingerprint) is still refused.
+        let mut foreign = old_checkpoint.clone();
+        foreign.feature_sha256 = "f".repeat(64);
+        assert!(matches!(
+            Checkpoint::from_json(&serde_json::to_string(&foreign).expect("json")),
+            Err(MlpError::SchemaMismatch { .. })
+        ));
+
+        // Prefix checkpoint with mismatched q1.weight width is still refused.
+        let mut bad_shape = old_checkpoint;
+        if let Some(q1) = bad_shape.params.iter_mut().find(|r| r.name == "q1.weight") {
+            q1.shape = vec![OLD_WIDTH - 1, HIDDEN[0]];
+            q1.values.truncate((OLD_WIDTH - 1) * HIDDEN[0]);
+        }
+        assert!(matches!(
+            Checkpoint::from_json(&serde_json::to_string(&bad_shape).expect("json")),
+            Err(MlpError::BadShape { .. })
+        ));
+    }
+
+    #[test]
+    fn committed_1043_checkpoint_loads_into_1045_net_with_bit_identical_outputs() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../checkpoints/easy-off-44219973651.json");
+        let raw_text = std::fs::read_to_string(&path).expect("committed 1043 checkpoint exists");
+        let raw_ck: Checkpoint = serde_json::from_str(&raw_text).expect("raw json parses");
+        assert_eq!(raw_ck.feature_width, 1043);
+
+        let loaded = Checkpoint::load(&path).expect("1043 checkpoint upgrades to 1045");
+        assert_eq!(loaded.feature_width, FEATURE_WIDTH);
+        assert_eq!(loaded.feature_sha256, FeatureSchema::v28().fingerprint());
+
+        let device = Device::<CpuBackend>::default();
+        let net = PolicyValueNet::<CpuBackend>::from_params(&loaded.params, &device)
+            .expect("burn net");
+        let cpu = CpuPolicy::from_checkpoint(&loaded).expect("cpu policy");
+
+        // Build rows from real observation features (including research:R015 with h05B present,
+        // which populates slots 1043 and 1044 with non-zero values).
+        let obs = or_ordr_learn::Observation {
+            round: 25.0,
+            gold: 3000.0,
+            wood: 10.0,
+            army: vec!["h05B".to_owned(), "h05B".to_owned(), "h001".to_owned()],
+            ..or_ordr_learn::Observation::default()
+        };
+        let actions = ["advance", "buy_supply", "research:R015"];
+        let rows_1045: Vec<Vec<f32>> = actions
+            .iter()
+            .map(|a| {
+                or_ordr_learn::feature_vector(&obs, &or_ordr_learn::ActionId::from(*a))
+                    .into_iter()
+                    .map(|v| v as f32)
+                    .collect()
+            })
+            .collect();
+        assert!(rows_1045[2][1043] > 0.0 && rows_1045[2][1044] > 0.0);
+
+        let mut rows_zero_tail = rows_1045.clone();
+        for row in &mut rows_zero_tail {
+            row[1043] = 0.0;
+            row[1044] = 0.0;
+        }
+
+        // Reference 1043-wide CpuLayer evaluation using the untouched raw checkpoint weights.
+        let q1_old = CpuLayer::from_rows(&raw_ck.params, "q1", 1043, HIDDEN[0]).expect("q1");
+        let q2_old = CpuLayer::from_rows(&raw_ck.params, "q2", HIDDEN[0], HIDDEN[1]).expect("q2");
+        let q_out_old = CpuLayer::from_rows(&raw_ck.params, "q_out", HIDDEN[1], 1).expect("q_out");
+        let v1_old = CpuLayer::from_rows(&raw_ck.params, "v1", 1043, HIDDEN[0]).expect("v1");
+        let v2_old = CpuLayer::from_rows(&raw_ck.params, "v2", HIDDEN[0], HIDDEN[1]).expect("v2");
+        let v_out_old = CpuLayer::from_rows(&raw_ck.params, "v_out", HIDDEN[1], 1).expect("v_out");
+
+        let mut expected_logits = Vec::new();
+        for row in &rows_1045 {
+            let mut h1 = vec![0.0f32; HIDDEN[0]];
+            let mut h2 = vec![0.0f32; HIDDEN[1]];
+            q1_old.relu_forward(&row[..1043], &mut h1);
+            q2_old.relu_forward(&h1, &mut h2);
+            expected_logits.push(q_out_old.scalar(&h2));
+        }
+        let rows_1043: Vec<Vec<f32>> = rows_1045.iter().map(|r| r[..1043].to_vec()).collect();
+        let mean_1043 = state_summary(&rows_1043);
+        let mut vh1 = vec![0.0f32; HIDDEN[0]];
+        let mut vh2 = vec![0.0f32; HIDDEN[1]];
+        v1_old.relu_forward(&mean_1043, &mut vh1);
+        v2_old.relu_forward(&vh1, &mut vh2);
+        let expected_value = v_out_old.scalar(&vh2);
+
+        // CpuPolicy on 1045-wide rows with non-zero slots 1043/1044 vs 0.0 tail & 1043 reference.
+        let padded_logits = cpu.logits_of_rows(&rows_1045).expect("padded logits");
+        let zero_tail_logits = cpu.logits_of_rows(&rows_zero_tail).expect("zero tail logits");
+        assert_eq!(
+            padded_logits.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            zero_tail_logits.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "padded CpuPolicy logits must be bit-identical with non-zero tail"
+        );
+        for (i, (a, b)) in padded_logits.iter().zip(expected_logits.iter()).enumerate() {
+            assert!(
+                (a - b).abs() < 1e-5,
+                "action {i}: padded {a} vs 1043-ref {b}"
+            );
+        }
+        let padded_value = cpu.value_of_rows(&rows_1045).expect("padded value");
+        let zero_tail_value = cpu.value_of_rows(&rows_zero_tail).expect("zero tail value");
+        assert_eq!(
+            padded_value.to_bits(),
+            zero_tail_value.to_bits(),
+            "padded CpuPolicy value must be bit-identical with non-zero tail"
+        );
+        assert_eq!(
+            padded_value.to_bits(),
+            expected_value.to_bits(),
+            "padded CpuPolicy value must be bit-identical to 1043-wide forward pass"
+        );
+
+        // Burn PolicyValueNet: bit-identical between non-zero tail and zero tail.
+        let flat_1045: Vec<f32> = rows_1045.iter().flatten().copied().collect();
+        let flat_zero: Vec<f32> = rows_zero_tail.iter().flatten().copied().collect();
+        let burn_logits_1045 = host_values(
+            net.logits(Tensor::from_data(
+                TensorData::new(flat_1045, [1, rows_1045.len(), FEATURE_WIDTH]),
+                &device,
+            ))
+            .reshape([rows_1045.len()]),
+        );
+        let burn_logits_zero = host_values(
+            net.logits(Tensor::from_data(
+                TensorData::new(flat_zero, [1, rows_zero_tail.len(), FEATURE_WIDTH]),
+                &device,
+            ))
+            .reshape([rows_zero_tail.len()]),
+        );
+        assert_eq!(
+            burn_logits_1045.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            burn_logits_zero.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "padded PolicyValueNet logits must be bit-identical with non-zero tail"
+        );
+        let burn_val_1045 = host_values(
+            net.value(Tensor::from_data(
+                TensorData::new(state_summary(&rows_1045), [1, FEATURE_WIDTH]),
+                &device,
+            ))
+            .reshape([1]),
+        )[0];
+        let burn_val_zero = host_values(
+            net.value(Tensor::from_data(
+                TensorData::new(state_summary(&rows_zero_tail), [1, FEATURE_WIDTH]),
+                &device,
+            ))
+            .reshape([1]),
+        )[0];
+        assert_eq!(
+            burn_val_1045.to_bits(),
+            burn_val_zero.to_bits(),
+            "padded PolicyValueNet value must be bit-identical with non-zero tail"
+        );
     }
 }

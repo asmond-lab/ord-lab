@@ -41,7 +41,7 @@ use crate::LearnError;
 /// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block plus the
 /// 262-slot fusion-output block. Every `fuse:<ability>` used to share one `"fuse"` one-hot, so the
 /// 237 recipes were indistinguishable to the policy and it replayed the two cheapest forever.
-pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 8;
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 10;
 
 /// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
 /// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
@@ -105,7 +105,7 @@ const _: () = assert!(
     "FEATURE_SCHEMA_V29 keeps the oracle block"
 );
 const _: () = assert!(
-    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 8,
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 10,
     "feature_vector returns [f64; FEATURE_WIDTH]"
 );
 /// `linear_policy.SCHEMA_VERSION`.
@@ -351,6 +351,7 @@ struct Tables {
     recipe_costs: HashMap<String, [f64; 2]>,
     unit_stats: HashMap<String, [f64; 3]>,
     upgrade_bonus: HashMap<String, Vec<(String, f64, f64)>>,
+    research_targets: HashMap<String, Vec<(String, f64, f64)>>,
     supported_traits: HashMap<String, String>,
     oo: HashSet<String>,
     board_index: HashMap<String, i64>,
@@ -421,6 +422,18 @@ fn tables() -> &'static Tables {
                 .map(|(index, name)| (name.clone(), index))
                 .collect::<HashMap<_, _>>()
         };
+        let mut research_targets: HashMap<String, Vec<(String, f64, f64)>> = HashMap::new();
+        for (unit_raw, rows) in &raw.upgrade_bonus {
+            for (uid, base, per_level) in rows {
+                research_targets
+                    .entry(uid.clone())
+                    .or_default()
+                    .push((unit_raw.clone(), *base, *per_level));
+            }
+        }
+        for rows in research_targets.values_mut() {
+            rows.sort_by(|a, b| a.0.cmp(&b.0));
+        }
         Tables {
             schema_index: index(&raw.schema),
             schema: raw.schema,
@@ -456,6 +469,7 @@ fn tables() -> &'static Tables {
             recipe_costs: raw.recipe_costs,
             unit_stats: raw.unit_stats,
             upgrade_bonus: raw.upgrade_bonus,
+            research_targets,
             supported_traits: raw
                 .supported_traits
                 .into_iter()
@@ -548,6 +562,8 @@ impl FeatureSchema {
             "select_wisp:held_frac",
             // Appended after the historical tail so every earlier name stays a strict prefix.
             "fuse_output:gold_affordable",
+            "research:army_affected_count",
+            "research:army_dmg_gain_log",
         ] {
             names.push(name.to_owned());
         }
@@ -2244,6 +2260,44 @@ fn fill<const ACTION_PASS: bool>(
         }
     });
 
+    // `research:army_affected_count` and `research:army_dmg_gain_log`: map-visible army impact of
+    // researching one more level of `research:<uid>`, derived solely from `observation.army`,
+    // `observation.upgrades`, and the static `war3map.w3q` unit-card bonus table (`upgrade_bonus`).
+    let (research_affected, research_gain_log) = if ACTION_PASS {
+        if let Some(uid) = action.strip_prefix("research:") {
+            let current_level = observation.upgrades.get(uid).copied().unwrap_or(0);
+            let mut affected_units = 0u64;
+            let mut total_gain = 0.0f64;
+            if let Some(targets) = tables.research_targets.get(uid) {
+                for (raw, base, per_level) in targets {
+                    let c = counts.get(raw).copied().unwrap_or(0);
+                    if c > 0 {
+                        affected_units += u64::from(c);
+                        let delta = if current_level == 0 {
+                            *base
+                        } else {
+                            *per_level
+                        };
+                        total_gain += f64::from(c) * delta;
+                    }
+                }
+            }
+            let affected = clamp_top(affected_units as f64 / 10.0, 2.0);
+            let gain_log = if total_gain > 0.0 {
+                (1.0 + total_gain).log10() / 5.0
+            } else {
+                0.0
+            };
+            (affected, gain_log)
+        } else {
+            (0.0, 0.0)
+        }
+    } else {
+        (0.0, 0.0)
+    };
+    act!(research_affected);
+    act!(research_gain_log);
+
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
     // overrides), so the pick is not what separates wins from losses and the slot stays out.
@@ -2484,7 +2538,13 @@ mod tests {
         let mut flagged = base.clone();
         flagged.boss_timeout = !base.boss_timeout;
 
-        for action in ["advance", "story_attack", "fuse:A00D", "select_wisp:h006"] {
+        for action in [
+            "advance",
+            "story_attack",
+            "fuse:A00D",
+            "select_wisp:h006",
+            "research:R015",
+        ] {
             assert_eq!(
                 fv(&base, action),
                 fv(&flagged, action),
@@ -2750,7 +2810,7 @@ mod tests {
             let vector = fv(&case.obs, &case.action);
             assert_eq!(
                 vector.len(),
-                case.features.len() + INTERACTION_TERMS.len() + 8,
+                case.features.len() + INTERACTION_TERMS.len() + 10,
                 "width for {}",
                 case.action
             );
@@ -2779,7 +2839,7 @@ mod tests {
 
     #[test]
     fn the_schema_is_the_frozen_v28_schema() {
-        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 8);
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 10);
         assert_eq!(schema_names().len(), 1016);
         assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
         assert_eq!(
@@ -3342,5 +3402,50 @@ mod tests {
         let (gold, wood) = action_cost("research:R000", &observation);
         assert!(gold > 0.0 && gold.is_finite());
         assert!(wood >= 0.0);
+    }
+
+    #[test]
+    fn research_army_features_reflect_visible_army_and_upgrade_bonus() {
+        let schema = FeatureSchema::v28();
+        assert_eq!(schema.names[1043], "research:army_affected_count");
+        assert_eq!(schema.names[1044], "research:army_dmg_gain_log");
+
+        // Without any R015-affected unit (e.g. h05B absent), both slots are 0.0.
+        let absent = Observation {
+            army: vec!["h001".to_owned(), "h002".to_owned()],
+            ..Observation::default()
+        };
+        let v_absent = fv(&absent, "research:R015");
+        assert_eq!(v_absent[1043], 0.0);
+        assert_eq!(v_absent[1044], 0.0);
+
+        // With one h05B present (war3map.w3q gives R015 base=2500, per_level=2500), both slots are positive.
+        let present = Observation {
+            army: vec!["h05B".to_owned()],
+            ..Observation::default()
+        };
+        let v_present = fv(&present, "research:R015");
+        assert!((v_present[1043] - 0.1).abs() < 1e-12);
+        let expected_gain = (1.0f64 + 2500.0).log10() / 5.0;
+        assert!((v_present[1044] - expected_gain).abs() < 1e-12);
+        assert!(v_present[1043] > 0.0 && v_present[1044] > 0.0);
+
+        // With 25 copies of h05B, count clamps at 2.0 while total gain scales with unit count.
+        let many = Observation {
+            army: vec!["h05B".to_owned(); 25],
+            upgrades: [("R015".to_owned(), 2)].into_iter().collect(),
+            ..Observation::default()
+        };
+        let v_many = fv(&many, "research:R015");
+        assert_eq!(v_many[1043], 2.0);
+        let expected_many_gain = (1.0f64 + 25.0 * 2500.0).log10() / 5.0;
+        assert!((v_many[1044] - expected_many_gain).abs() < 1e-12);
+
+        // Non-research actions carry 0.0 in both slots even when h05B is in the army.
+        for action in ["advance", "fuse:A005", "buy_supply", "noop"] {
+            let v_other = fv(&present, action);
+            assert_eq!(v_other[1043], 0.0, "{action} slot 1043 must be 0.0");
+            assert_eq!(v_other[1044], 0.0, "{action} slot 1044 must be 0.0");
+        }
     }
 }
