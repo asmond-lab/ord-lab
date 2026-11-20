@@ -33,11 +33,32 @@ fn tick_killing(state: &mut EpisodeState, rounds: usize) {
 #[test]
 fn a_full_round_kills_rows_and_rolls_the_bounty() {
     let mut state = state_with("autonomous", 801);
+    state.vv = 2; // 바운티헌터 (`navi:gPo:2`), required by `p0o` :63857 `vv[N0o]==2`
     tick_killing(&mut state, 60);
     assert!(
         !state.bounty_pity.is_empty(),
-        "a kill must key the pity counter; the dead row carries a9a1=1"
+        "a kill under 바운티헌터 (vv==2) must key the pity counter; the dead row carries a9a1=1"
     );
+}
+
+#[test]
+fn non_bounty_hunter_navigations_never_roll_bounty_chests() {
+    for vv in [0, 1, 3] {
+        let mut state = state_with("autonomous", 805 + vv as u64);
+        state.vv = vv;
+        state
+            .bounty_pity
+            .insert(1, or_ordr_core::nav::BOUNTY_DENOMINATOR);
+        tick_killing(&mut state, 20);
+        assert_eq!(
+            state.bounties, 0,
+            "vv={vv} (not 바운티헌터) must never roll p0o bounty chests (:63857)"
+        );
+        assert!(
+            !state.chest_target_available(),
+            "vv={vv} must never spawn an h075 bounty chest"
+        );
+    }
 }
 
 #[test]
@@ -57,6 +78,7 @@ fn compat_never_records_a_bounty() {
 #[test]
 fn the_pity_counter_advances_or_resets_only_by_the_cited_amounts() {
     let mut state = state_with("autonomous", 803);
+    state.vv = 2;
     state.shared = or_ordr_core::rng::SharedOi::new(1);
     tick_killing(&mut state, 200);
 
@@ -81,6 +103,7 @@ fn a_successful_roll_resets_the_pity_counter() {
     // the round then succeeds, so the counter must come back down; if the `:63859` reset branch were
     // missing the counter could only ever grow by 8 and would stay >= the seeded value.
     let mut state = state_with("autonomous", 804);
+    state.vv = 2;
     state
         .bounty_pity
         .insert(1, or_ordr_core::nav::BOUNTY_DENOMINATOR);
