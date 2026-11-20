@@ -2120,6 +2120,18 @@ impl WorldHost<'_> {
     }
 
     pub(crate) fn damage(&mut self, target: Body, amount: f32, attack: i32, damage: i32) {
+        // Warcraft 3 engine rule: an invulnerable unit (`Avul` -> `classes.contains("invulnerable")`)
+        // cannot be damaged by `UnitDamageTarget`, `UnitDamagePoint`, or spell effects — only
+        // explicit `KillUnit` / `SetUnitState` can affect it. All 441 player army/hero towers in
+        // ORDR carry `Avul` with `uhpm = 10`, so omitting this check caused player AoE spells
+        // (`UnitDamagePointLoc`, 198 call sites) to permanently kill the player's entire army.
+        if self
+            .units
+            .iter()
+            .any(|u| u.body == target && u.classes.contains("invulnerable"))
+        {
+            return;
+        }
         match target {
             // Checkpoint 56: a non-hero army body's pool is map data (`uhpm`), so a script hit on it
             // lands as `Effect::Damage` and the episode reduces the pool (and drops the unit at 0).
@@ -2682,8 +2694,12 @@ impl Host for WorldHost<'_> {
             }
             "UnitDamageTarget" => {
                 if let Some(w) = self.world(st, &arg(1)) {
-                    let (body, life) = (w.body, self.life_set.get(&w.key).copied().unwrap_or(w.life));
-                    if life > 0.405 {
+                    let (body, life, invuln) = (
+                        w.body,
+                        self.life_set.get(&w.key).copied().unwrap_or(w.life),
+                        w.classes.contains("invulnerable"),
+                    );
+                    if life > 0.405 && !invuln {
                         self.damage(body, r(2), n(5), n(6));
                     }
                 }
@@ -2704,7 +2720,11 @@ impl Host for WorldHost<'_> {
                 let hit: Vec<Body> = self
                     .units
                     .iter()
-                    .filter(|u| u.life > 0.405 && ((u.x - x).powi(2) + (u.y - y).powi(2)).sqrt() <= radius)
+                    .filter(|u| {
+                        u.life > 0.405
+                            && !u.classes.contains("invulnerable")
+                            && ((u.x - x).powi(2) + (u.y - y).powi(2)).sqrt() <= radius
+                    })
                     .map(|u| u.body)
                     .collect();
                 for body in hit {
