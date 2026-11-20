@@ -28,8 +28,8 @@ pub use backend::{backend_status, BackendStatus, Stub as BackendStub};
 pub use bc::{
     collect_rollouts, estimated_round, train_bc, BcConfig, BcEpochReport, BcReport, BcRollout,
     MatchedOrderStats, OrderMap, ReplayOrder, ReplayTimeline, RoundBucket, TimelineBuckets,
-    DEFAULT_BC_DECISIONS, DEFAULT_BC_EPOCHS, DEFAULT_BC_LEARNING_RATE, DEFAULT_BUCKET_WINDOW,
-    EXTENDED_ABILITY_ORDERS,
+    DEFAULT_ADVANCE_RESERVE, DEFAULT_BC_DECISIONS, DEFAULT_BC_EPOCHS, DEFAULT_BC_LEARNING_RATE,
+    DEFAULT_BUCKET_WINDOW, EXTENDED_ABILITY_ORDERS,
 };
 pub use curriculum::{
     can_promote, default_preflight, evaluate_stage, frontier, frontier_with, require_stage_ready,
@@ -50,7 +50,8 @@ pub use linear::{
     army_depth_max, army_potential, army_power, army_strong, army_top, compute_state_features,
     feature_index, feature_vector, feature_vector_with_state, feature_vector_with_state_str,
     fill_action_slots_with_state, fill_feature_vector_with_state, fill_state_features, line_limit,
-    prioritize, python_schema_json, schema_names, schema_sha256, shown_damage, ActionId,
+    prioritize, python_schema_json, research_benefits_army, schema_names, schema_sha256,
+    shown_damage, ActionId,
     Checkpoint, FeatureSchema, LinearSoftmaxPolicy, Observation, QuestSlot, StateFeatures, UnitObs,
     FEATURE_WIDTH, SCHEMA_VERSION, STATE_SCALARS,
 };

@@ -58,6 +58,7 @@ pub use batch::{
 pub use bc::{
     load_action_log, train_bc, train_replay_dagger, write_action_log, ActionLog, BcConfig,
     BcReport, ReplayDaggerConfig, ReplayDaggerEpoch, ReplayDaggerReport,
+    DEFAULT_MAX_PURE_ADVANCE_FRAC,
 };
 pub use device::{resolve_device, DeviceRequest, ResolvedDevice};
 pub use eval::{run_eval, EvalReport, EvalSpec, MlEpisodeReport};
