@@ -72,6 +72,22 @@ pub const DEFAULT_BC_LEARNING_RATE: f64 = 0.05;
 pub const DEFAULT_BC_DECISIONS: usize = 512;
 /// Highest round the map can reach; a command time past the whole clock clamps here.
 pub const ROUND_CAP: u32 = 66;
+/// Default probability mass reserved for `"advance"` during primary-action decisions in
+/// [`RoundBucket::soft_primary_or_advance`]. Suppressed to `0.0` whenever an urgent wisp/chest
+/// action (`open_wisp`, `open_evolution`, `select_wisp:*`, `open_chest`) is legal.
+pub const DEFAULT_ADVANCE_RESERVE: f32 = 0.01;
+
+fn is_urgent_open_action(token: &str) -> bool {
+    matches!(token, "open_wisp" | "open_evolution" | "open_chest")
+        || token.starts_with("select_wisp:")
+}
+
+fn is_instant_value_action(token: &str) -> bool {
+    is_urgent_open_action(token)
+        || matches!(token, "open_e017" | "open_e016" | "open_e019" | "open_e015")
+        || token.starts_with("fuse:")
+        || token.starts_with("mission:")
+}
 
 // ---------------------------------------------------------------------------------------------
 // Timeline
@@ -396,15 +412,23 @@ impl RoundBucket {
 
     /// Soft target distribution over `legal` for Replay-DAgger behaviour cloning that matches
     /// **only** [`OrderTier::Primary`] orders (never [`OrderTier::Movement`] `stop:*` / `move:*`)
-    /// and reserves probability mass for `"advance"`.
+    /// and reserves tail probability mass for `"advance"` only when no urgent wisp/chest action is
+    /// open.
     ///
     /// * When one or more [`OrderTier::Primary`] orders in this bucket match `legal`, their
     ///   normalized weights `q_primary` (using `(count as f64).powf(power)` split evenly across
-    ///   matching legal indices) are scaled by `1.0 - advance_reserve` and `"advance"` (if present
-    ///   in `legal` and `advance_reserve > 0.0`) receives `advance_reserve`.
-    /// * When zero [`OrderTier::Primary`] orders match `legal` (the player has finished all
-    ///   affordable/available primary actions for the round), returns
-    ///   `Some(vec![(advance_idx, 1.0)])` if `"advance"` is in `legal`, or `None` otherwise.
+    ///   matching legal indices) are scaled by `1.0 - effective_reserve` and `"advance"` (if
+    ///   present in `legal` and `effective_reserve > 0.0`) receives `effective_reserve`.
+    ///   `effective_reserve` is forced to `0.0` whenever `open_wisp`, `open_evolution`,
+    ///   `select_wisp:*`, or `open_chest` is in `legal`.
+    /// * When zero [`OrderTier::Primary`] orders match `legal`:
+    ///   - If `"open_wisp"` is in `legal`, labels `Some(vec![(open_wisp_idx, 1.0)])` directly.
+    ///   - Otherwise, if any instant-value wisp/chest/item/fusion/mission action (`open_evolution`,
+    ///     `open_chest`, `open_e017`, `open_e016`, `open_e019`, `open_e015`, `select_wisp:*`,
+    ///     `fuse:*`, `mission:*`) is in `legal`, returns `None` (unlabelled step — never labels
+    ///     `"advance"` while instant-value actions remain available).
+    ///   - Otherwise (all primary and instant-value actions are exhausted), returns
+    ///     `Some(vec![(advance_idx, 1.0)])` if `"advance"` is in `legal`, or `None` otherwise.
     pub fn soft_primary_or_advance(
         &self,
         map: &OrderMap,
@@ -412,10 +436,42 @@ impl RoundBucket {
         power: f64,
         advance_reserve: f32,
     ) -> Option<Vec<(usize, f32)>> {
+        self.soft_primary_or_advance_impl(map, legal, power, advance_reserve, None)
+    }
+
+    /// Observation-aware variant of [`Self::soft_primary_or_advance`] that also skips
+    /// `research:<uid>` matches when the current army in `observation` owns zero units benefiting
+    /// from `<uid>`.
+    pub fn soft_primary_or_advance_obs(
+        &self,
+        map: &OrderMap,
+        observation: &Observation,
+        legal: &[ActionId],
+        power: f64,
+        advance_reserve: f32,
+    ) -> Option<Vec<(usize, f32)>> {
+        self.soft_primary_or_advance_impl(map, legal, power, advance_reserve, Some(observation))
+    }
+
+    fn soft_primary_or_advance_impl(
+        &self,
+        map: &OrderMap,
+        legal: &[ActionId],
+        power: f64,
+        advance_reserve: f32,
+        observation: Option<&Observation>,
+    ) -> Option<Vec<(usize, f32)>> {
         if legal.is_empty() || !power.is_finite() || !advance_reserve.is_finite() {
             return None;
         }
-        let reserve = advance_reserve.clamp(0.0, 1.0);
+        let has_urgent_open = legal
+            .iter()
+            .any(|action| is_urgent_open_action(action.as_str()));
+        let reserve = if has_urgent_open {
+            0.0
+        } else {
+            advance_reserve.clamp(0.0, 1.0)
+        };
         let advance_idx = legal.iter().position(|action| action.as_str() == "advance");
 
         let mut weights = vec![0.0f64; legal.len()];
@@ -434,7 +490,18 @@ impl RoundBucket {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, action)| {
-                    token_matches(&mapped, action.as_str()).then_some(index)
+                    let token = action.as_str();
+                    if !token_matches(&mapped, token) {
+                        return None;
+                    }
+                    if let Some(obs) = observation {
+                        if let Some(uid) = token.strip_prefix("research:") {
+                            if !crate::linear::research_benefits_army(uid, obs) {
+                                return None;
+                            }
+                        }
+                    }
+                    Some(index)
                 })
                 .collect();
             if matching.is_empty() {
@@ -451,11 +518,20 @@ impl RoundBucket {
             matched_any = true;
         }
 
-        if !matched_any {
-            return advance_idx.map(|idx| vec![(idx, 1.0)]);
-        }
         let total: f64 = weights.iter().sum();
-        if !total.is_finite() || total <= 0.0 {
+        if !matched_any || !total.is_finite() || total <= 0.0 {
+            if let Some(open_wisp_idx) = legal
+                .iter()
+                .position(|action| action.as_str() == "open_wisp")
+            {
+                return Some(vec![(open_wisp_idx, 1.0)]);
+            }
+            if legal
+                .iter()
+                .any(|action| is_instant_value_action(action.as_str()))
+            {
+                return None;
+            }
             return advance_idx.map(|idx| vec![(idx, 1.0)]);
         }
 
@@ -740,8 +816,9 @@ impl TimelineBuckets {
 
     /// Soft target distribution over `legal` for `round` that matches **only**
     /// [`OrderTier::Primary`] orders (never [`OrderTier::Movement`] `stop:*` / `move:*`), reserves
-    /// `advance_reserve` probability mass for `"advance"` during primary decisions, and returns
-    /// `Some(vec![(advance_idx, 1.0)])` when zero primary orders match `legal`.
+    /// `advance_reserve` probability mass for `"advance"` during primary decisions (suppressed to
+    /// `0.0` whenever wisps/chests are open), and falls back to `"advance"` only when zero primary
+    /// and zero instant-value wisp/chest/item/fusion/mission actions remain in `legal`.
     pub fn soft_primary_or_advance(
         &self,
         round: u32,
@@ -753,6 +830,23 @@ impl TimelineBuckets {
     ) -> Option<Vec<(usize, f32)>> {
         self.target_bucket(round, window)?
             .soft_primary_or_advance(map, legal, power, advance_reserve)
+    }
+
+    /// Observation-aware variant of [`Self::soft_primary_or_advance`] that reads `round` from
+    /// `observation` and skips `research:<uid>` orders when `observation.army` owns zero units
+    /// benefiting from `<uid>`.
+    pub fn soft_primary_or_advance_obs(
+        &self,
+        observation: &Observation,
+        map: &OrderMap,
+        legal: &[ActionId],
+        window: u32,
+        power: f64,
+        advance_reserve: f32,
+    ) -> Option<Vec<(usize, f32)>> {
+        let round = observation.round.max(0.0) as u32;
+        self.target_bucket(round, window)?
+            .soft_primary_or_advance_obs(map, observation, legal, power, advance_reserve)
     }
 
     /// Summary of how many distinct orders and total events in this corpus map under `map`, broken
@@ -3944,8 +4038,9 @@ mod tests {
         let buckets = TimelineBuckets::from_timelines(&timelines, None);
         let map = OrderMap::simulator_with_all_orders();
 
-        // When primary actions are legal, movement is ignored, primary weights (0.75, 0.25) are
-        // scaled by (1.0 - 0.08) = 0.92, and "advance" receives 0.08.
+        // When primary actions are legal (and no urgent wisp/chest action is open), movement is
+        // ignored, primary weights (0.75, 0.25) are scaled by (1.0 - 0.01) = 0.99, and "advance"
+        // receives `DEFAULT_ADVANCE_RESERVE` (0.01).
         let legal_with_primary = vec![
             ActionId::from("advance"),
             ActionId::from("buy_h06f"),
@@ -3954,20 +4049,28 @@ mod tests {
             ActionId::from("move:1:entry"),
         ];
         let dist = buckets
-            .soft_primary_or_advance(1, &map, &legal_with_primary, 3, 1.0, 0.08)
+            .soft_primary_or_advance(
+                1,
+                &map,
+                &legal_with_primary,
+                3,
+                1.0,
+                DEFAULT_ADVANCE_RESERVE,
+            )
             .expect("primary with advance reserve");
         assert_eq!(dist.len(), 3, "stop:1 and move:1:entry must get zero mass: {dist:?}");
         assert_eq!(dist[0].0, 0);
-        assert!((dist[0].1 - 0.08).abs() < 1e-6, "got {dist:?}");
+        assert!((dist[0].1 - 0.01).abs() < 1e-6, "got {dist:?}");
         assert_eq!(dist[1].0, 1);
-        assert!((dist[1].1 - 0.75 * 0.92).abs() < 1e-6, "got {dist:?}");
+        assert!((dist[1].1 - 0.75 * 0.99).abs() < 1e-6, "got {dist:?}");
         assert_eq!(dist[2].0, 2);
-        assert!((dist[2].1 - 0.25 * 0.92).abs() < 1e-6, "got {dist:?}");
+        assert!((dist[2].1 - 0.25 * 0.99).abs() < 1e-6, "got {dist:?}");
         let sum: f32 = dist.iter().map(|(_, p)| *p).sum();
         assert!((sum - 1.0).abs() < 1e-6, "sum={sum}");
 
-        // When zero primary actions are legal (spending is done for the round), it NEVER falls
-        // back to `OrderTier::Movement` (`stop:1` / `move:1:entry`); it labels pure `"advance"`.
+        // When zero primary actions and zero instant-value actions are legal (spending is done for
+        // the round), it NEVER falls back to `OrderTier::Movement` (`stop:1` / `move:1:entry`); it
+        // labels pure `"advance"`.
         let exhausted_primary = vec![
             ActionId::from("noop"),
             ActionId::from("stop:1"),
@@ -3975,8 +4078,140 @@ mod tests {
             ActionId::from("advance"),
         ];
         let adv_only = buckets
-            .soft_primary_or_advance(1, &map, &exhausted_primary, 3, 1.0, 0.08)
+            .soft_primary_or_advance(
+                1,
+                &map,
+                &exhausted_primary,
+                3,
+                1.0,
+                DEFAULT_ADVANCE_RESERVE,
+            )
             .expect("advance when primary exhausted");
         assert_eq!(adv_only, vec![(3, 1.0f32)]);
+    }
+
+    #[test]
+    fn soft_primary_or_advance_never_labels_advance_with_open_wisp_or_fusions_and_filters_empty_research()
+    {
+        let timelines = vec![ReplayTimeline::from_orders(
+            "fixture",
+            vec![
+                ReplayOrder {
+                    time_ms: 1_000,
+                    player_id: 0,
+                    order: "h06F".to_owned(),
+                },
+                ReplayOrder {
+                    time_ms: 1_200,
+                    player_id: 0,
+                    order: "R015".to_owned(),
+                },
+            ],
+        )];
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let map = OrderMap::simulator_with_all_orders();
+
+        // 1. When an urgent open action (`open_wisp`, `open_evolution`, `select_wisp:*`,
+        // `open_chest`) is legal alongside a matched primary action, `"advance"` gets 0.0 mass.
+        for urgent in ["open_wisp", "open_evolution", "select_wisp:h06A", "open_chest"] {
+            let legal = vec![
+                ActionId::from("advance"),
+                ActionId::from("buy_h06f"),
+                ActionId::from(urgent),
+            ];
+            let dist = buckets
+                .soft_primary_or_advance(1, &map, &legal, 3, 1.0, DEFAULT_ADVANCE_RESERVE)
+                .expect("primary with urgent open");
+            assert_eq!(
+                dist,
+                vec![(1, 1.0f32)],
+                "advance must receive 0.0 mass while {urgent} is legal: {dist:?}"
+            );
+        }
+
+        // 2. When NO replay order matches `legal`, `open_wisp` is labelled directly (1.0) instead
+        // of falling back to `"advance"`.
+        let with_open_wisp = vec![
+            ActionId::from("advance"),
+            ActionId::from("open_wisp"),
+            ActionId::from("stop:1"),
+        ];
+        assert_eq!(
+            buckets.soft_primary_or_advance(
+                1,
+                &map,
+                &with_open_wisp,
+                3,
+                1.0,
+                DEFAULT_ADVANCE_RESERVE
+            ),
+            Some(vec![(1, 1.0f32)])
+        );
+
+        // 3. When NO replay order matches `legal` and any instant-value wisp/chest/item/fusion/
+        // mission action is legal (without `open_wisp`), returns `None` — NEVER pure `"advance"`.
+        for instant in [
+            "open_evolution",
+            "open_chest",
+            "open_e017",
+            "open_e016",
+            "open_e019",
+            "open_e015",
+            "select_wisp:h06A",
+            "fuse:A005",
+            "mission:Q001",
+        ] {
+            let legal = vec![
+                ActionId::from("advance"),
+                ActionId::from(instant),
+                ActionId::from("noop"),
+            ];
+            assert_eq!(
+                buckets.soft_primary_or_advance(1, &map, &legal, 3, 1.0, DEFAULT_ADVANCE_RESERVE),
+                None,
+                "must NOT label advance while {instant} is still legal"
+            );
+        }
+
+        // 4. `soft_primary_or_advance_obs` skips `research:R015` when the army owns 0 units
+        // benefiting from R015, and matches it when `h05B` is owned.
+        let legal_research = vec![ActionId::from("advance"), ActionId::from("research:R015")];
+        let empty_army_obs = Observation {
+            round: 1.0,
+            army: vec!["h001".to_owned()],
+            ..Observation::default()
+        };
+        assert_eq!(
+            buckets.soft_primary_or_advance_obs(
+                &empty_army_obs,
+                &map,
+                &legal_research,
+                3,
+                1.0,
+                DEFAULT_ADVANCE_RESERVE,
+            ),
+            Some(vec![(0, 1.0f32)]),
+            "useless research:R015 must be filtered when army has 0 affected units"
+        );
+        let affected_army_obs = Observation {
+            round: 1.0,
+            army: vec!["h05B".to_owned()],
+            ..Observation::default()
+        };
+        let matched = buckets
+            .soft_primary_or_advance_obs(
+                &affected_army_obs,
+                &map,
+                &legal_research,
+                3,
+                1.0,
+                DEFAULT_ADVANCE_RESERVE,
+            )
+            .expect("R015 must match when h05B is in army");
+        assert_eq!(matched.len(), 2);
+        assert_eq!(matched[0].0, 0);
+        assert!((matched[0].1 - 0.01).abs() < 1e-6);
+        assert_eq!(matched[1].0, 1);
+        assert!((matched[1].1 - 0.99).abs() < 1e-6);
     }
 }

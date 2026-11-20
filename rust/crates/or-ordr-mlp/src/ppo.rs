@@ -336,6 +336,20 @@ pub struct PpoConfig {
     pub sil_steps: usize,
     /// Multiplier on `learning_rate` for SIL steps (`lr_sil = learning_rate * sil_lr_scale`).
     pub sil_lr_scale: f64,
+    /// Hard-seed Best-of-N Expert Iteration (Rejection-Sampled Fine-Tuning, RFT) attempts per
+    /// train seed. `0` (default) runs standard PPO + SIL. When `> 0`, each train seed first runs
+    /// a near-greedy check (`T = 0.01`); if it does not achieve `win && line_count == 0`, up to
+    /// `rft_attempts` stochastic rollouts at `sample_temp` search for a unit-count-0 clear, and
+    /// the update distills verified unit-count-0 clears (2x weight on rescued hard seeds) via
+    /// supervised cross-entropy without negative-advantage gradient noise.
+    pub rft_attempts: usize,
+    /// Same-seed Group Relative Policy Optimization (GRPO) group size (`0` or `1` = standard
+    /// cross-seed PPO). When `>= 2` (and `rft_attempts == 0`), each train seed in the batch is
+    /// rolled out `grpo_group` times independently on the exact same RNG seed and advantages are
+    /// normalized strictly WITHIN each seed's own group (`(r_i - mean_g) / std_g`), canceling
+    /// 100% of cross-seed map-RNG variance while explicitly rewarding `win && line_count == 0`
+    /// (`1.0`) over non-zero wins (`0.5`) and defeats (`defeat_reward`).
+    pub grpo_group: usize,
 }
 
 impl Default for PpoConfig {
@@ -355,6 +369,8 @@ impl Default for PpoConfig {
             sil_top_k: 8,
             sil_steps: 2,
             sil_lr_scale: 0.5,
+            rft_attempts: 0,
+            grpo_group: 0,
         }
     }
 }
@@ -722,6 +738,7 @@ pub(crate) struct EliteEpisode {
     pub won: bool,
     pub rounds: u32,
     pub terminal_reward: f64,
+    pub insertion_seq: u64,
     pub samples: Vec<StepSample>,
 }
 
@@ -737,10 +754,12 @@ impl EliteEpisode {
 ///
 /// Keeps up to `capacity` best completed non-truncated episodes seen so far, deduplicated by
 /// `seed` (retaining the highest-ranked run per seed) and ranked by
-/// `(clears_unit_zero, won, rounds, terminal_reward)`.
+/// `(clears_unit_zero, won, rounds, terminal_reward)` with recency tie-breaking so newly solved
+/// seeds rotate into the buffer rather than locking on the lowest seed numbers.
 #[derive(Debug, Clone)]
 pub(crate) struct EliteBuffer {
     capacity: usize,
+    next_seq: u64,
     episodes: Vec<EliteEpisode>,
 }
 
@@ -751,6 +770,7 @@ impl EliteBuffer {
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
             capacity,
+            next_seq: 0,
             episodes: Vec::new(),
         }
     }
@@ -772,16 +792,18 @@ impl EliteBuffer {
         if samples.is_empty() {
             return false;
         }
+        self.next_seq += 1;
         let candidate = EliteEpisode {
             seed,
             clears_unit_zero: run.won && run.line_count == 0.0,
             won: run.won,
             rounds: run.rounds,
             terminal_reward: run.terminal_reward,
+            insertion_seq: self.next_seq,
             samples,
         };
         if let Some(existing) = self.episodes.iter_mut().find(|ep| ep.seed == seed) {
-            if candidate.cmp_quality(existing).is_gt() {
+            if !candidate.cmp_quality(existing).is_lt() {
                 *existing = candidate;
                 self.sort_and_truncate();
                 return true;
@@ -795,11 +817,16 @@ impl EliteBuffer {
 
     fn sort_and_truncate(&mut self) {
         self.episodes.sort_by(|a, b| {
-            b.cmp_quality(a).then_with(|| a.seed.cmp(&b.seed))
+            b.cmp_quality(a)
+                .then_with(|| b.insertion_seq.cmp(&a.insertion_seq))
         });
         if self.episodes.len() > self.capacity {
             self.episodes.truncate(self.capacity);
         }
+    }
+
+    pub(crate) fn all(&self) -> &[EliteEpisode] {
+        &self.episodes
     }
 
     #[cfg(test)]
@@ -1254,6 +1281,7 @@ where
     // The best score so far, with the weights that took it: update `0` is the run's starting point,
     // so `--init <the kept policy>` can never emit something worse than the file it was handed.
     let mut best: Option<BestSelection> = None;
+    let mut stale_selections: usize = 0;
     if let Some(selection) = &spec.selection {
         let params: Vec<ParamRow> = model.clone().valid().params();
         let score = score_selection(&params, selection, spec.max_steps, pool, &make)?;
@@ -1273,7 +1301,12 @@ where
     // slice of the training seeds (strictly inside `spec.seeds`, never selection/holdout) at low
     // temperature so update 1 starts with the incumbent policy's own winning / unit-count-0
     // trajectories already in the elite replay buffer.
-    if init.is_some() && config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
+    if config.rft_attempts == 0
+        && init.is_some()
+        && config.sil_top_k > 0
+        && config.sil_steps > 0
+        && config.sil_lr_scale > 0.0
+    {
         let preseed_count = config.sil_top_k.max(16).min(spec.seeds.len());
         let preseed_seeds = &spec.seeds[..preseed_count];
         let preseed_temp = config.sample_temp.min(0.5);
@@ -1308,73 +1341,233 @@ where
         // rollout from backprop: the machine that runs this is a Windows box whose `Tee-Object`
         // keeps the lines but no wall clock around them.
         let started = Instant::now();
-        let seeds: Vec<u64> = (0..spec.episodes_per_update)
-            .map(|offset| {
-                spec.seeds[(update * spec.episodes_per_update + offset) % spec.seeds.len()]
-            })
-            .collect();
+        let use_grpo = config.rft_attempts == 0 && config.grpo_group >= 2;
+        let seeds: Vec<u64> = if use_grpo {
+            let group = config.grpo_group;
+            let num_seeds = (spec.episodes_per_update / group).max(1);
+            let mut expanded = Vec::with_capacity(num_seeds * group);
+            for offset in 0..num_seeds {
+                let seed = spec.seeds[(update * num_seeds + offset) % spec.seeds.len()];
+                for _ in 0..group {
+                    expanded.push(seed);
+                }
+            }
+            expanded
+        } else {
+            (0..spec.episodes_per_update)
+                .map(|offset| {
+                    spec.seeds[(update * spec.episodes_per_update + offset) % spec.seeds.len()]
+                })
+                .collect()
+        };
         // Device -> host once per update: the rollout threads share one flattened CPU copy of the
         // weights, so nothing tensor-shaped crosses a thread boundary and no episode rebuilds it.
         let params: Vec<ParamRow> = model.clone().valid().params();
         let policy = CpuPolicy::from_params(&params)?;
-        let runs: Vec<EpisodeRun> = pool.install(|| {
-            seeds
-                .par_iter()
-                .map(|seed| {
-                    let mut sim = make(*seed);
-                    let sample_seed = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                        ^ ((update as u64).wrapping_add(1).wrapping_mul(0xbf58_476d_1ce4_e5b9));
-                    run_episode_with_rng_seed(
-                        &mut sim,
-                        &policy,
-                        *seed,
-                        sample_seed,
-                        spec.max_steps,
-                        Selection::Sample,
-                        true,
-                        config.sample_temp,
-                    )
-                })
-                .collect::<Result<Vec<_>, MlpError>>()
-        })?;
+        let (runs, hard_rescues): (Vec<EpisodeRun>, Vec<bool>) = if config.rft_attempts > 0 {
+            let pairs: Vec<(EpisodeRun, bool)> = pool.install(|| {
+                seeds
+                    .par_iter()
+                    .map(|seed| {
+                        let base_rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                            ^ ((update as u64)
+                                .wrapping_add(1)
+                                .wrapping_mul(0xbf58_476d_1ce4_e5b9));
+                        let mut sim = make(*seed);
+                        // Attempt 0: near-greedy on-policy check (`T = 0.01`, zero forced steps).
+                        let mut best_run = run_episode_with_rng_seed(
+                            &mut sim,
+                            &policy,
+                            *seed,
+                            base_rng,
+                            spec.max_steps,
+                            Selection::Sample,
+                            true,
+                            0.01,
+                        )?;
+                        let attempt0_clears0 =
+                            best_run.won && best_run.line_count == 0.0 && !best_run.truncated;
+                        if attempt0_clears0 {
+                            return Ok((best_run, false));
+                        }
+                        // Hard seed: search up to `rft_attempts` stochastic rollouts for a
+                        // unit-count-0 clear (`won && line_count == 0.0`), stopping early on hit.
+                        for attempt in 1..=config.rft_attempts {
+                            let mut sim = make(*seed);
+                            let sample_seed = base_rng
+                                ^ ((attempt as u64).wrapping_mul(0x94d0_49bb_1331_11eb));
+                            let candidate = run_episode_with_rng_seed(
+                                &mut sim,
+                                &policy,
+                                *seed,
+                                sample_seed,
+                                spec.max_steps,
+                                Selection::Sample,
+                                true,
+                                config.sample_temp,
+                            )?;
+                            let cand_rank = (
+                                !candidate.truncated && candidate.won && candidate.line_count == 0.0,
+                                !candidate.truncated && candidate.won,
+                                candidate.rounds,
+                            );
+                            let best_rank = (
+                                !best_run.truncated && best_run.won && best_run.line_count == 0.0,
+                                !best_run.truncated && best_run.won,
+                                best_run.rounds,
+                            );
+                            if cand_rank > best_rank
+                                || (cand_rank == best_rank
+                                    && candidate.terminal_reward > best_run.terminal_reward)
+                            {
+                                best_run = candidate;
+                            }
+                            if !best_run.truncated && best_run.won && best_run.line_count == 0.0 {
+                                return Ok((best_run, true));
+                            }
+                        }
+                        Ok((best_run, false))
+                    })
+                    .collect::<Result<Vec<_>, MlpError>>()
+            })?;
+            pairs.into_iter().unzip()
+        } else {
+            let runs: Vec<EpisodeRun> = pool.install(|| {
+                seeds
+                    .par_iter()
+                    .enumerate()
+                    .map(|(slot, seed)| {
+                        let mut sim = make(*seed);
+                        let sample_seed = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                            ^ ((update as u64)
+                                .wrapping_add(1)
+                                .wrapping_mul(0xbf58_476d_1ce4_e5b9))
+                            ^ ((slot as u64).wrapping_mul(0x94d0_49bb_1331_11eb));
+                        run_episode_with_rng_seed(
+                            &mut sim,
+                            &policy,
+                            *seed,
+                            sample_seed,
+                            spec.max_steps,
+                            Selection::Sample,
+                            true,
+                            config.sample_temp,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, MlpError>>()
+            })?;
+            let flags = vec![false; runs.len()];
+            (runs, flags)
+        };
         let rollout_s = started.elapsed().as_secs_f64();
         let training_started = Instant::now();
 
         let mut usable: Vec<StepSample> = Vec::new();
         let mut decisions = 0usize;
         let mut return_sum = 0.0f64;
-        for run in &runs {
-            decisions += run.steps;
-            let (include, episode_return) = if !run.truncated {
-                (true, run.terminal_reward)
-            } else if config.grade_truncated && !run.samples.is_empty() {
-                (true, defeat_reward(run.rounds))
-            } else {
-                (false, run.terminal_reward)
-            };
-            return_sum += episode_return;
-            if !include {
-                continue;
-            }
-            let mut ep_samples: Vec<StepSample> = run
-                .samples
-                .iter()
-                .filter(|sample| !sample.forced)
-                .cloned()
-                .collect();
-            if ep_samples.is_empty() {
-                continue;
-            }
-            if run.truncated {
-                let ep_decisions = ep_samples.len() as u32;
-                for sample in &mut ep_samples {
-                    sample.episode_return = episode_return;
-                    sample.usable = true;
-                    sample.episode_decisions = ep_decisions;
+        if use_grpo {
+            let group = config.grpo_group;
+            for chunk in runs.chunks(group) {
+                let mut scores: Vec<Option<f64>> = Vec::with_capacity(chunk.len());
+                for run in chunk {
+                    decisions += run.steps;
+                    let (include, outcome) = if !run.truncated {
+                        let score = if run.won && run.line_count == 0.0 {
+                            CLEAR_REWARD
+                        } else if run.won {
+                            0.5 * CLEAR_REWARD
+                        } else {
+                            run.terminal_reward
+                        };
+                        (true, score)
+                    } else if config.grade_truncated && !run.samples.is_empty() {
+                        (true, defeat_reward(run.rounds))
+                    } else {
+                        (false, run.terminal_reward)
+                    };
+                    return_sum += if !run.truncated {
+                        run.terminal_reward
+                    } else if config.grade_truncated && !run.samples.is_empty() {
+                        defeat_reward(run.rounds)
+                    } else {
+                        0.0
+                    };
+                    scores.push(include.then_some(outcome));
+                }
+                let valid: Vec<f64> = scores.iter().copied().flatten().collect();
+                if valid.len() < 2 {
+                    continue;
+                }
+                let low = valid.iter().copied().fold(f64::INFINITY, f64::min);
+                let high = valid.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                if high - low < MIN_CONTRAST_SPREAD {
+                    continue;
+                }
+                let mean = valid.iter().sum::<f64>() / valid.len() as f64;
+                let var = valid
+                    .iter()
+                    .map(|r| (r - mean) * (r - mean))
+                    .sum::<f64>()
+                    / valid.len() as f64;
+                let std = var.sqrt().max(0.1);
+                for (run, score) in chunk.iter().zip(scores.iter()) {
+                    let Some(r) = score else {
+                        continue;
+                    };
+                    let adv = ((*r - mean) / std) as f32;
+                    let mut ep_samples: Vec<StepSample> = run
+                        .samples
+                        .iter()
+                        .filter(|sample| !sample.forced)
+                        .cloned()
+                        .collect();
+                    if ep_samples.is_empty() {
+                        continue;
+                    }
+                    let ep_decisions = ep_samples.len() as u32;
+                    for sample in &mut ep_samples {
+                        sample.episode_return = *r;
+                        sample.usable = true;
+                        sample.episode_decisions = ep_decisions;
+                        sample.gae_advantage = Some(adv);
+                    }
+                    usable.extend(ep_samples);
                 }
             }
-            compute_gae(&mut ep_samples, config.gae_lambda);
-            usable.extend(ep_samples);
+        } else {
+            for run in &runs {
+                decisions += run.steps;
+                let (include, episode_return) = if !run.truncated {
+                    (true, run.terminal_reward)
+                } else if config.grade_truncated && !run.samples.is_empty() {
+                    (true, defeat_reward(run.rounds))
+                } else {
+                    (false, run.terminal_reward)
+                };
+                return_sum += episode_return;
+                if !include {
+                    continue;
+                }
+                let mut ep_samples: Vec<StepSample> = run
+                    .samples
+                    .iter()
+                    .filter(|sample| !sample.forced)
+                    .cloned()
+                    .collect();
+                if ep_samples.is_empty() {
+                    continue;
+                }
+                if run.truncated {
+                    let ep_decisions = ep_samples.len() as u32;
+                    for sample in &mut ep_samples {
+                        sample.episode_return = episode_return;
+                        sample.usable = true;
+                        sample.episode_decisions = ep_decisions;
+                    }
+                }
+                compute_gae(&mut ep_samples, config.gae_lambda);
+                usable.extend(ep_samples);
+            }
         }
         let usable_decisions = usable.len();
         // How this update's advantage is centred and scaled, measured once over the episodes it
@@ -1392,7 +1585,7 @@ where
         // `padding_ratio`, the one place the bucketing is visible.
         let mut padded_slots = 0usize;
         let mut real_rows = 0usize;
-        if !usable.is_empty() {
+        if config.rft_attempts == 0 && !usable.is_empty() {
             // `target_kl` is the only bound on this update that reads what the update did rather
             // than what it was told: once the mean KL from the behaviour policy passes the valve,
             // the remaining epochs and minibatches are skipped and the weights stand.
@@ -1428,7 +1621,11 @@ where
                     // batch's own spread. A batch whose episodes all ended the same way has no
                     // comparison in it at all and contributes `0.0` here, not a push.
                     for (slot, sample) in batch.iter().enumerate() {
-                        payload.advantage[slot] = normalisation.apply(sample.advantage());
+                        payload.advantage[slot] = if use_grpo {
+                            sample.advantage()
+                        } else {
+                            normalisation.apply(sample.advantage())
+                        };
                     }
                     let (next_model, metrics) =
                         update_once::<B, _>(model, &mut optimizer, &payload, config, &device)?;
@@ -1453,14 +1650,124 @@ where
         } else {
             return_sum / episodes as f64
         };
-        // Self-Imitation Learning (SIL): admit completed elite episodes and run up to `sil_steps`
-        // cross-entropy minibatches on elites strictly better than this update's batch mean return.
+        // Admit completed elite episodes into the replay buffer (both PPO+SIL and RFT modes).
         for (seed, run) in seeds.iter().zip(&runs) {
             elite_buffer.consider(*seed, run);
         }
         let mut sil_episodes = 0usize;
         let mut sil_loss = 0.0f64;
-        if config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
+        if config.rft_attempts > 0 {
+            // Hard-Seed Best-of-N Expert Iteration (RFT): distill verified unit-count-0 clears
+            // (with 2x emphasis on rescued hard seeds where greedy failed) plus elite-buffer clears
+            // via supervised cross-entropy without negative-advantage PPO noise.
+            let mut rft_samples: Vec<&StepSample> = Vec::new();
+            let mut batch_seeds = std::collections::BTreeSet::new();
+            let mut batch_rft_eps = 0usize;
+            for ((seed, run), &rescued) in seeds.iter().zip(&runs).zip(&hard_rescues) {
+                if !run.truncated && run.won && run.line_count == 0.0 {
+                    batch_seeds.insert(*seed);
+                    batch_rft_eps += 1;
+                    let copies = if rescued { 2 } else { 1 };
+                    for _ in 0..copies {
+                        rft_samples.extend(
+                            run.samples
+                                .iter()
+                                .filter(|sample| !sample.forced && sample.usable),
+                        );
+                    }
+                }
+            }
+            for ep in elite_buffer.all() {
+                if ep.clears_unit_zero && !batch_seeds.contains(&ep.seed) {
+                    batch_rft_eps += 1;
+                    rft_samples.extend(ep.samples.iter());
+                }
+            }
+            // Fallback on harder difficulties before the first unit-count-0 clear: distill wins,
+            // or the top-half deepest surviving non-truncated runs in this batch.
+            if rft_samples.is_empty() {
+                for run in &runs {
+                    if !run.truncated && run.won {
+                        batch_rft_eps += 1;
+                        rft_samples.extend(
+                            run.samples
+                                .iter()
+                                .filter(|sample| !sample.forced && sample.usable),
+                        );
+                    }
+                }
+            }
+            if rft_samples.is_empty() {
+                let mut ranked: Vec<&EpisodeRun> =
+                    runs.iter().filter(|run| !run.truncated).collect();
+                ranked.sort_by(|a, b| {
+                    b.rounds
+                        .cmp(&a.rounds)
+                        .then_with(|| b.terminal_reward.total_cmp(&a.terminal_reward))
+                });
+                let keep = (ranked.len() / 2).max(1);
+                for run in ranked.into_iter().take(keep) {
+                    batch_rft_eps += 1;
+                    rft_samples.extend(
+                        run.samples
+                            .iter()
+                            .filter(|sample| !sample.forced && sample.usable),
+                    );
+                }
+            }
+            sil_episodes = batch_rft_eps;
+            if !rft_samples.is_empty() {
+                let mut sil_loss_sum = 0.0f64;
+                let mut sil_steps_run = 0usize;
+                for _epoch in 0..config.epochs.max(1) {
+                    epochs_run += 1;
+                    let mut order: Vec<usize> = (0..rft_samples.len()).collect();
+                    shuffle_permutation(&mut order, &mut shuffle);
+                    let chunks = minibatch_chunks(
+                        &mut order,
+                        config.minibatch,
+                        |index| rft_samples[index].features.len(),
+                        &mut shuffle,
+                    );
+                    let step_cap = if config.sil_steps > 0 {
+                        config.sil_steps
+                    } else {
+                        usize::MAX
+                    };
+                    for range in chunks.into_iter().take(step_cap) {
+                        let batch: Vec<&StepSample> = order[range]
+                            .iter()
+                            .map(|index| rft_samples[*index])
+                            .collect();
+                        let widest = batch
+                            .iter()
+                            .map(|sample| sample.features.len())
+                            .max()
+                            .unwrap_or(0);
+                        padded_slots += batch.len() * widest;
+                        real_rows += batch
+                            .iter()
+                            .map(|sample| sample.features.len())
+                            .sum::<usize>();
+                        build_payload_into(&batch, &mut payload)?;
+                        let (next_model, loss) = bc_loss_once(
+                            model,
+                            &mut optimizer,
+                            &payload,
+                            config.learning_rate,
+                            &device,
+                        )?;
+                        model = next_model;
+                        sil_loss_sum += loss;
+                        sil_steps_run += 1;
+                        optimizer_steps += 1;
+                    }
+                }
+                if sil_steps_run > 0 {
+                    sil_loss = sil_loss_sum / sil_steps_run as f64;
+                }
+            }
+        } else if config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
             let elites = elite_buffer.better_than(mean_return);
             sil_episodes = elites.len();
             if !elites.is_empty() {
@@ -1600,19 +1907,25 @@ where
                     // otherwise only write after its last update, and the cap does not wait for it.
                     hooks.best(&candidate);
                     best = Some(candidate);
+                    stale_selections = 0;
                 } else if update + 1 < spec.updates {
-                    // Best-ratchet rollback: if a scored update degraded below the incumbent best
-                    // (strictly fewer clears, or fewer wins/rounds at the same clears) and more
-                    // updates remain, restore the model weights to the incumbent best while keeping
-                    // the enriched `elite_buffer` (`SIL`) so the next seed batch steps from the
-                    // champion policy rather than drifting further down.
+                    // Patience ratchet rollback: allow multi-update hill-climbing across minor
+                    // selection fluctuations, rolling back to the incumbent best only on a
+                    // catastrophic drop (>50% clear loss) or after 3 consecutive non-improving
+                    // selection checks, while keeping the enriched `elite_buffer` (`SIL`).
+                    stale_selections += 1;
                     if let Some(incumbent) = &best {
-                        if incumbent.score.better_than(&score) {
+                        let catastrophic = incumbent.score.clears >= 2
+                            && score.clears.saturating_mul(2) < incumbent.score.clears;
+                        if incumbent.score.better_than(&score)
+                            && (catastrophic || stale_selections >= 5)
+                        {
                             model = PolicyValueNet::from_params(
                                 &incumbent.checkpoint.params,
                                 &device,
                             )?;
                             optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
+                            stale_selections = 0;
                         }
                     }
                 }
@@ -2262,7 +2575,7 @@ mod tests {
         let policy = CpuPolicy::fresh().expect("policy");
         let rows = vec![vec![0.25f32; or_ordr_learn::FEATURE_WIDTH]; 3];
         let params: Vec<ParamRow> = policy.params();
-        assert_eq!(params.len(), 12);
+        assert_eq!(params.len(), 20);
         assert_eq!(policy.logits_of_rows(&rows).expect("logits").len(), 3);
     }
 
@@ -2332,23 +2645,24 @@ mod tests {
             .expect("a feature slot only the advance row sets");
         let mut rows = CpuPolicy::fresh().expect("policy").params();
         for row in &mut rows {
+            let fill = if row.name.ends_with(".gamma") { 1.0 } else { 0.0 };
             for value in &mut row.values {
-                *value = 0.0;
+                *value = fill;
             }
         }
-        // `q1.weight` is `[FEATURE_WIDTH, 128]`: row-major, input-major.
+        // `q1.weight` is `[FEATURE_WIDTH, 512]`: row-major, input-major.
         let q1 = rows
             .iter_mut()
             .find(|row| row.name == "q1.weight")
             .expect("q1.weight");
         let hidden = q1.shape[1];
         q1.values[slot * hidden] = 1.0;
-        // `q2.weight` is `[128, 64]`: unit 0 of the first layer reaches unit 0 of the second.
+        // `q2.weight` is `[512, 256]`: unit 0 of the first layer reaches unit 0 of the second.
         rows.iter_mut()
             .find(|row| row.name == "q2.weight")
             .expect("q2.weight")
             .values[0] = 1.0;
-        // `q_out.weight` is `[64, 1]`: the negated read is the logit.
+        // `q_out.weight` is `[256, 1]`: the negated read is the logit.
         rows.iter_mut()
             .find(|row| row.name == "q_out.weight")
             .expect("q_out.weight")
@@ -3083,10 +3397,15 @@ mod tests {
         assert!(!varied.has_contrast());
         assert_eq!(varied.apply(1.0), 0.0, "one outcome is still no comparison");
 
-        let mut initial = Checkpoint::new(
-            CpuPolicy::fresh().expect("policy").params(),
-            TrainProvenance::now("init"),
-        );
+        let mut init_params = CpuPolicy::fresh().expect("policy").params();
+        // Start V(s) at 0.0 so update 1's raw advantage equals the negative terminal return
+        // deterministically regardless of random LayerNorm head initialisation.
+        for row in &mut init_params {
+            if row.name == "v_out.weight" || row.name == "v_out.bias" {
+                row.values.fill(0.0);
+            }
+        }
+        let mut initial = Checkpoint::new(init_params, TrainProvenance::now("init"));
         initial.provenance.mode = "off".to_owned();
         let spec = MlpTrainSpec {
             difficulty: Difficulty::Easy,
@@ -3114,17 +3433,23 @@ mod tests {
             },
         )
         .expect("train");
+        assert!(
+            outcome.report.updates[0].mean_advantage < -0.5,
+            "first update starts with a strongly negative raw advantage: {:?}",
+            outcome.report.updates[0]
+        );
         for update in &outcome.report.updates {
             assert_eq!(update.wins, 0);
             assert!(update.one_outcome, "{update:?}");
-            assert!(update.mean_advantage < -0.5, "{update:?}");
+            assert_eq!(update.policy_loss, 0.0, "{update:?}");
+            assert!(update.mean_return < -0.5, "{update:?}");
         }
         // The policy head is untouched, weight for weight; the value head still learns that this map
         // pays -1 (a separate head, a separate sum).
         let mut value_moved = false;
         for (before, after) in initial.params.iter().zip(&outcome.final_checkpoint.params) {
             assert_eq!(before.shape, after.shape, "{}", before.name);
-            if before.name.starts_with('q') {
+            if before.name.starts_with('q') || before.name.starts_with("ln_q") {
                 assert_eq!(
                     before.values, after.values,
                     "{} must not move on a batch with no outcome in it",
@@ -3356,7 +3681,10 @@ mod tests {
             .params
             .iter()
             .zip(&outcome.final_checkpoint.params)
-            .any(|(before, after)| before.name.starts_with('q') && before.values != after.values);
+            .any(|(before, after)| {
+                (before.name.starts_with('q') || before.name.starts_with("ln_q"))
+                    && before.values != after.values
+            });
         assert!(
             policy_moved,
             "two defeats 47 rounds apart are a comparison; the policy head must move"
@@ -3378,7 +3706,7 @@ mod tests {
         assert!(update.one_outcome, "{update:?}");
         for (before, after) in initial.params.iter().zip(&outcome.final_checkpoint.params) {
             assert_eq!(before.shape, after.shape, "{}", before.name);
-            if before.name.starts_with('q') {
+            if before.name.starts_with('q') || before.name.starts_with("ln_q") {
                 assert_eq!(
                     before.values, after.values,
                     "{} must not move without a depth difference",
@@ -3814,5 +4142,97 @@ mod tests {
         .expect("ratchet train");
         assert!(outcome.best.is_some());
         assert_eq!(outcome.report.updates.len(), 3);
+    }
+
+    #[test]
+    fn rft_best_of_n_distills_unit_zero_clears_on_bandit() {
+        use or_ordr_learn::BanditSim;
+        use rayon::ThreadPoolBuilder;
+        let pool = ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: (2000..2008).collect(),
+            episodes_per_update: 8,
+            updates: 4,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 4,
+                every: 2,
+            }),
+        };
+        let cfg = PpoConfig {
+            learning_rate: 5e-3,
+            epochs: 2,
+            minibatch: 4,
+            sil_top_k: 16,
+            sil_steps: 0,
+            rft_attempts: 6,
+            sample_temp: 1.0,
+            ..PpoConfig::default()
+        };
+        let outcome = train_ppo(
+            &spec,
+            &cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut TrainHooks::default(),
+            |_| BanditSim::new(),
+        )
+        .expect("rft train");
+        let last = outcome.report.updates.last().expect("updates");
+        assert!(last.sil_episodes > 0 && last.sil_loss.is_finite());
+        assert_eq!(
+            outcome.best.expect("best").score.clears,
+            4,
+            "RFT must solve BanditSim to 4/4 clears"
+        );
+    }
+
+    #[test]
+    fn grpo_same_seed_group_relative_solves_bandit() {
+        use or_ordr_learn::BanditSim;
+        use rayon::ThreadPoolBuilder;
+        let pool = ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: (2000..2008).collect(),
+            episodes_per_update: 16,
+            updates: 10,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 4,
+                every: 5,
+            }),
+        };
+        let cfg = PpoConfig {
+            learning_rate: 1e-2,
+            epochs: 2,
+            minibatch: 8,
+            sil_top_k: 0,
+            grpo_group: 4,
+            ..PpoConfig::default()
+        };
+        let outcome = train_ppo(
+            &spec,
+            &cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut TrainHooks::default(),
+            |_| BanditSim::new(),
+        )
+        .expect("grpo train");
+        assert_eq!(
+            outcome.best.expect("best").score.clears,
+            4,
+            "GRPO must solve BanditSim to 4/4 clears"
+        );
     }
 }

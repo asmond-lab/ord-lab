@@ -2,8 +2,8 @@
 //!
 //! ```text
 //! observation + action  ->  phi(s, a) : [W = 1045]
-//!     policy head: phi         -> Linear(1045,128) -> ReLU -> Linear(128,64) -> ReLU -> Linear(64,1) -> logit
-//!     value head : mean_a phi  -> Linear(1045,128) -> ReLU -> Linear(128,64) -> ReLU -> Linear(64,1) -> V(s)
+//!     policy head: phi         -> Linear(1045,512) -> LayerNorm(512) -> ReLU -> Linear(512,256) -> LayerNorm(256) -> ReLU -> Linear(256,1) -> logit
+//!     value head : mean_a phi  -> Linear(1045,512) -> LayerNorm(512) -> ReLU -> Linear(512,256) -> LayerNorm(256) -> ReLU -> Linear(256,1) -> V(s)
 //! ```
 //!
 //! The policy is action-conditioned exactly like the linear lane's: each legal action's logit is
@@ -19,7 +19,7 @@
 
 use burn::backend::{Autodiff, NdArray, Wgpu};
 use burn::module::Param;
-use burn::nn::{Linear, LinearConfig};
+use burn::nn::{LayerNorm, LayerNormConfig, Linear, LinearConfig};
 use burn::prelude::*;
 use burn::tensor::activation::relu;
 use serde::{Deserialize, Serialize};
@@ -29,11 +29,19 @@ use or_ordr_learn::{FeatureSchema, FEATURE_WIDTH, SCHEMA_VERSION};
 use crate::batch::FeatureRows;
 use crate::MlpError;
 
-/// Hidden widths, `1045 -> 128 -> 64 -> 1`.
-pub const HIDDEN: [usize; 2] = [128, 64];
+/// Hidden widths, `1045 -> 512 -> 256 -> 1`.
+pub const HIDDEN: [usize; 2] = [512, 256];
 
-/// Marker written into every checkpoint, so a linear (`weights`-shaped) file is refused on purpose.
-pub const CHECKPOINT_KIND: &str = "ordr-mlp-policy-value-v1";
+/// Marker written into every checkpoint, so a linear (`weights`-shaped) or legacy v1 file is
+/// refused on purpose instead of misinterpreting shapes.
+pub const CHECKPOINT_KIND: &str = "ordr-mlp-policy-value-v2";
+
+/// Epsilon used by Burn's `LayerNormConfig` default and matched by `CpuLayerNorm`.
+const LAYER_NORM_EPS: f32 = 1e-5;
+
+/// Total parameter slabs in a v2 checkpoint:
+/// 6 linear weights + 6 linear biases + 4 LayerNorm gammas + 4 LayerNorm betas.
+const PARAM_SLAB_COUNT: usize = 20;
 
 /// The CPU backend: rollouts, evaluation and every unit test.
 pub type CpuBackend = NdArray;
@@ -67,10 +75,14 @@ impl ParamRow {
 #[derive(Module, Debug)]
 pub struct PolicyValueNet<B: Backend> {
     q1: Linear<B>,
+    ln_q1: LayerNorm<B>,
     q2: Linear<B>,
+    ln_q2: LayerNorm<B>,
     q_out: Linear<B>,
     v1: Linear<B>,
+    ln_v1: LayerNorm<B>,
     v2: Linear<B>,
+    ln_v2: LayerNorm<B>,
     v_out: Linear<B>,
 }
 
@@ -80,10 +92,14 @@ impl<B: Backend> PolicyValueNet<B> {
     pub fn new(device: &Device<B>) -> Self {
         Self {
             q1: LinearConfig::new(FEATURE_WIDTH, HIDDEN[0]).init(device),
+            ln_q1: LayerNormConfig::new(HIDDEN[0]).init(device),
             q2: LinearConfig::new(HIDDEN[0], HIDDEN[1]).init(device),
+            ln_q2: LayerNormConfig::new(HIDDEN[1]).init(device),
             q_out: LinearConfig::new(HIDDEN[1], 1).init(device),
             v1: LinearConfig::new(FEATURE_WIDTH, HIDDEN[0]).init(device),
+            ln_v1: LayerNormConfig::new(HIDDEN[0]).init(device),
             v2: LinearConfig::new(HIDDEN[0], HIDDEN[1]).init(device),
+            ln_v2: LayerNormConfig::new(HIDDEN[1]).init(device),
             v_out: LinearConfig::new(HIDDEN[1], 1).init(device),
         }
     }
@@ -93,10 +109,14 @@ impl<B: Backend> PolicyValueNet<B> {
     pub fn from_params(rows: &[ParamRow], device: &Device<B>) -> Result<Self, MlpError> {
         Ok(Self {
             q1: linear_from(rows, "q1", FEATURE_WIDTH, HIDDEN[0], device)?,
+            ln_q1: layer_norm_from(rows, "ln_q1", HIDDEN[0], device)?,
             q2: linear_from(rows, "q2", HIDDEN[0], HIDDEN[1], device)?,
+            ln_q2: layer_norm_from(rows, "ln_q2", HIDDEN[1], device)?,
             q_out: linear_from(rows, "q_out", HIDDEN[1], 1, device)?,
             v1: linear_from(rows, "v1", FEATURE_WIDTH, HIDDEN[0], device)?,
+            ln_v1: layer_norm_from(rows, "ln_v1", HIDDEN[0], device)?,
             v2: linear_from(rows, "v2", HIDDEN[0], HIDDEN[1], device)?,
+            ln_v2: layer_norm_from(rows, "ln_v2", HIDDEN[1], device)?,
             v_out: linear_from(rows, "v_out", HIDDEN[1], 1, device)?,
         })
     }
@@ -104,26 +124,30 @@ impl<B: Backend> PolicyValueNet<B> {
     /// Legal-action logits, shape `[batch, actions, 1]`, from action-conditioned rows
     /// `[batch, actions, W]`.
     pub fn logits(&self, rows: Tensor<B, 3>) -> Tensor<B, 3> {
-        let hidden = relu(self.q1.forward(rows));
-        let hidden = relu(self.q2.forward(hidden));
+        let hidden = relu(self.ln_q1.forward(self.q1.forward(rows)));
+        let hidden = relu(self.ln_q2.forward(self.q2.forward(hidden)));
         self.q_out.forward(hidden)
     }
 
     /// The state value, shape `[batch, 1]`, from a state vector `[batch, W]`.
     pub fn value(&self, state: Tensor<B, 2>) -> Tensor<B, 2> {
-        let hidden = relu(self.v1.forward(state));
-        let hidden = relu(self.v2.forward(hidden));
+        let hidden = relu(self.ln_v1.forward(self.v1.forward(state)));
+        let hidden = relu(self.ln_v2.forward(self.v2.forward(hidden)));
         self.v_out.forward(hidden)
     }
 
     /// Every parameter as a named host slab, in a fixed order.
     pub fn params(&self) -> Vec<ParamRow> {
-        let mut rows = Vec::with_capacity(12);
+        let mut rows = Vec::with_capacity(PARAM_SLAB_COUNT);
         push_linear(&mut rows, "q1", &self.q1);
+        push_layer_norm(&mut rows, "ln_q1", &self.ln_q1);
         push_linear(&mut rows, "q2", &self.q2);
+        push_layer_norm(&mut rows, "ln_q2", &self.ln_q2);
         push_linear(&mut rows, "q_out", &self.q_out);
         push_linear(&mut rows, "v1", &self.v1);
+        push_layer_norm(&mut rows, "ln_v1", &self.ln_v1);
         push_linear(&mut rows, "v2", &self.v2);
+        push_layer_norm(&mut rows, "ln_v2", &self.ln_v2);
         push_linear(&mut rows, "v_out", &self.v_out);
         rows
     }
@@ -139,14 +163,14 @@ fn linear_from<B: Backend>(
     let weight = find(rows, &format!("{prefix}.weight"))?;
     let bias = find(rows, &format!("{prefix}.bias"))?;
     let expected = vec![inputs, outputs];
-    if weight.shape != expected {
+    if weight.shape != expected || weight.values.len() != inputs * outputs {
         return Err(MlpError::BadShape {
             name: format!("{prefix}.weight"),
             shape: weight.shape.clone(),
             expected,
         });
     }
-    if bias.shape != vec![outputs] {
+    if bias.shape != vec![outputs] || bias.values.len() != outputs {
         return Err(MlpError::BadShape {
             name: format!("{prefix}.bias"),
             shape: bias.shape.clone(),
@@ -165,6 +189,43 @@ fn linear_from<B: Backend>(
         weight: Param::from_tensor(weight),
         bias: Some(Param::from_tensor(bias)),
     })
+}
+
+fn layer_norm_from<B: Backend>(
+    rows: &[ParamRow],
+    prefix: &str,
+    d_model: usize,
+    device: &Device<B>,
+) -> Result<LayerNorm<B>, MlpError> {
+    let gamma = find(rows, &format!("{prefix}.gamma"))?;
+    let beta = find(rows, &format!("{prefix}.beta"))?;
+    let expected = vec![d_model];
+    if gamma.shape != expected || gamma.values.len() != d_model {
+        return Err(MlpError::BadShape {
+            name: format!("{prefix}.gamma"),
+            shape: gamma.shape.clone(),
+            expected,
+        });
+    }
+    if beta.shape != vec![d_model] || beta.values.len() != d_model {
+        return Err(MlpError::BadShape {
+            name: format!("{prefix}.beta"),
+            shape: beta.shape.clone(),
+            expected: vec![d_model],
+        });
+    }
+    let gamma: Tensor<B, 1> = Tensor::from_data(
+        TensorData::new(gamma.values.clone(), gamma.shape.clone()),
+        device,
+    );
+    let beta: Tensor<B, 1> = Tensor::from_data(
+        TensorData::new(beta.values.clone(), beta.shape.clone()),
+        device,
+    );
+    let mut layer = LayerNormConfig::new(d_model).init(device);
+    layer.gamma = Param::from_tensor(gamma);
+    layer.beta = Some(Param::from_tensor(beta));
+    Ok(layer)
 }
 
 fn find<'a>(rows: &'a [ParamRow], name: &str) -> Result<&'a ParamRow, MlpError> {
@@ -186,6 +247,23 @@ fn push_linear<B: Backend>(rows: &mut Vec<ParamRow>, prefix: &str, layer: &Linea
             name: format!("{prefix}.bias"),
             shape: bias.dims().to_vec(),
             values: host_values(bias),
+        });
+    }
+}
+
+fn push_layer_norm<B: Backend>(rows: &mut Vec<ParamRow>, prefix: &str, layer: &LayerNorm<B>) {
+    let gamma = layer.gamma.val();
+    rows.push(ParamRow {
+        name: format!("{prefix}.gamma"),
+        shape: gamma.dims().to_vec(),
+        values: host_values(gamma),
+    });
+    if let Some(beta) = &layer.beta {
+        let beta = beta.val();
+        rows.push(ParamRow {
+            name: format!("{prefix}.beta"),
+            shape: beta.dims().to_vec(),
+            values: host_values(beta),
         });
     }
 }
@@ -272,9 +350,9 @@ impl CpuLayer {
         }
     }
 
-    /// `out = relu(bias + Wᵀ x)` for a dense `x`; `out` is exactly `outputs` long.
+    /// `out = bias + Wᵀ x` for a dense `x`; `out` is exactly `outputs` long.
     #[inline]
-    fn relu_forward(&self, input: &[f32], out: &mut [f32]) {
+    fn linear_forward(&self, input: &[f32], out: &mut [f32]) {
         out.copy_from_slice(&self.bias);
         for (index, value) in input.iter().enumerate() {
             if *value == 0.0 {
@@ -283,11 +361,6 @@ impl CpuLayer {
             let row = &self.weight[index * self.outputs..(index + 1) * self.outputs];
             for (unit, weight) in out.iter_mut().zip(row) {
                 *unit += value * *weight;
-            }
-        }
-        for unit in out.iter_mut() {
-            if *unit < 0.0 {
-                *unit = 0.0;
             }
         }
     }
@@ -303,6 +376,86 @@ impl CpuLayer {
             total += value * self.weight[index];
         }
         total
+    }
+}
+
+/// One flattened `LayerNorm` over the last dimension for the CPU policy.
+#[derive(Debug, Clone, PartialEq)]
+struct CpuLayerNorm {
+    gamma: Vec<f32>,
+    beta: Vec<f32>,
+    eps: f32,
+}
+
+impl CpuLayerNorm {
+    fn from_rows(rows: &[ParamRow], prefix: &str, size: usize) -> Result<Self, MlpError> {
+        let gamma = find(rows, &format!("{prefix}.gamma"))?;
+        let beta = find(rows, &format!("{prefix}.beta"))?;
+        let expected = vec![size];
+        if gamma.shape != expected || gamma.values.len() != size {
+            return Err(MlpError::BadShape {
+                name: format!("{prefix}.gamma"),
+                shape: gamma.shape.clone(),
+                expected,
+            });
+        }
+        if beta.shape != vec![size] || beta.values.len() != size {
+            return Err(MlpError::BadShape {
+                name: format!("{prefix}.beta"),
+                shape: beta.shape.clone(),
+                expected: vec![size],
+            });
+        }
+        Ok(Self {
+            gamma: gamma.values.clone(),
+            beta: beta.values.clone(),
+            eps: LAYER_NORM_EPS,
+        })
+    }
+
+    fn push_rows(&self, prefix: &str, rows: &mut Vec<ParamRow>) {
+        let size = self.gamma.len();
+        rows.push(ParamRow {
+            name: format!("{prefix}.gamma"),
+            shape: vec![size],
+            values: self.gamma.clone(),
+        });
+        rows.push(ParamRow {
+            name: format!("{prefix}.beta"),
+            shape: vec![size],
+            values: self.beta.clone(),
+        });
+    }
+
+    /// Normalize `buf` in place using population variance (`/ n`) and `self.eps`, matching Burn's
+    /// `LayerNorm`: `x_i = (x_i - mean) / sqrt(var + eps) * gamma_i + beta_i`.
+    #[inline]
+    fn apply_in_place(&self, buf: &mut [f32]) {
+        debug_assert_eq!(buf.len(), self.gamma.len());
+        let inv_n = 1.0f32 / buf.len() as f32;
+        let mut sum = 0.0f32;
+        for &x in buf.iter() {
+            sum += x;
+        }
+        let mean = sum * inv_n;
+        let mut var_sum = 0.0f32;
+        for &x in buf.iter() {
+            let diff = x - mean;
+            var_sum += diff * diff;
+        }
+        let inv_std = 1.0f32 / (var_sum * inv_n + self.eps).sqrt();
+        for ((x, &gamma), &beta) in buf.iter_mut().zip(&self.gamma).zip(&self.beta) {
+            *x = (*x - mean) * inv_std * gamma + beta;
+        }
+    }
+}
+
+#[inline]
+fn relu_in_place(buf: &mut [f32]) {
+    for unit in buf.iter_mut() {
+        if *unit < 0.0 {
+            *unit = 0.0;
+        }
     }
 }
 
@@ -373,10 +526,14 @@ impl PolicyScratch {
 /// (`the_flat_cpu_policy_matches_the_burn_net`).
 pub struct CpuPolicy {
     q1: CpuLayer,
+    ln_q1: CpuLayerNorm,
     q2: CpuLayer,
+    ln_q2: CpuLayerNorm,
     q_out: CpuLayer,
     v1: CpuLayer,
+    ln_v1: CpuLayerNorm,
     v2: CpuLayer,
+    ln_v2: CpuLayerNorm,
     v_out: CpuLayer,
 }
 
@@ -384,10 +541,14 @@ impl CpuPolicy {
     pub fn from_params(rows: &[ParamRow]) -> Result<Self, MlpError> {
         Ok(Self {
             q1: CpuLayer::from_rows(rows, "q1", FEATURE_WIDTH, HIDDEN[0])?,
+            ln_q1: CpuLayerNorm::from_rows(rows, "ln_q1", HIDDEN[0])?,
             q2: CpuLayer::from_rows(rows, "q2", HIDDEN[0], HIDDEN[1])?,
+            ln_q2: CpuLayerNorm::from_rows(rows, "ln_q2", HIDDEN[1])?,
             q_out: CpuLayer::from_rows(rows, "q_out", HIDDEN[1], 1)?,
             v1: CpuLayer::from_rows(rows, "v1", FEATURE_WIDTH, HIDDEN[0])?,
+            ln_v1: CpuLayerNorm::from_rows(rows, "ln_v1", HIDDEN[0])?,
             v2: CpuLayer::from_rows(rows, "v2", HIDDEN[0], HIDDEN[1])?,
+            ln_v2: CpuLayerNorm::from_rows(rows, "ln_v2", HIDDEN[1])?,
             v_out: CpuLayer::from_rows(rows, "v_out", HIDDEN[1], 1)?,
         })
     }
@@ -406,12 +567,16 @@ impl CpuPolicy {
     }
 
     pub fn params(&self) -> Vec<ParamRow> {
-        let mut rows = Vec::with_capacity(12);
+        let mut rows = Vec::with_capacity(PARAM_SLAB_COUNT);
         self.q1.push_rows("q1", &mut rows);
+        self.ln_q1.push_rows("ln_q1", &mut rows);
         self.q2.push_rows("q2", &mut rows);
+        self.ln_q2.push_rows("ln_q2", &mut rows);
         self.q_out.push_rows("q_out", &mut rows);
         self.v1.push_rows("v1", &mut rows);
+        self.ln_v1.push_rows("ln_v1", &mut rows);
         self.v2.push_rows("v2", &mut rows);
+        self.ln_v2.push_rows("ln_v2", &mut rows);
         self.v_out.push_rows("v_out", &mut rows);
         rows
     }
@@ -465,12 +630,11 @@ impl CpuPolicy {
                     *unit += *value * *weight;
                 }
             }
-            for unit in h1.iter_mut() {
-                if *unit < 0.0 {
-                    *unit = 0.0;
-                }
-            }
-            self.q2.relu_forward(h1, h2);
+            self.ln_q1.apply_in_place(h1);
+            relu_in_place(h1);
+            self.q2.linear_forward(h1, h2);
+            self.ln_q2.apply_in_place(h2);
+            relu_in_place(h2);
             *logit = self.q_out.scalar(h2);
         }
         Ok(())
@@ -502,8 +666,12 @@ impl CpuPolicy {
             ..
         } = scratch;
         features.mean_into(summary);
-        self.v1.relu_forward(summary, vh1);
-        self.v2.relu_forward(vh1, vh2);
+        self.v1.linear_forward(summary, vh1);
+        self.ln_v1.apply_in_place(vh1);
+        relu_in_place(vh1);
+        self.v2.linear_forward(vh1, vh2);
+        self.ln_v2.apply_in_place(vh2);
+        relu_in_place(vh2);
         Ok(self.v_out.scalar(vh2))
     }
 
@@ -781,9 +949,16 @@ impl Checkpoint {
                 });
             }
         }
-        // Rebuild the network once so a malformed set of slabs is refused at load, not mid-run.
+        // Rebuild the network once so a malformed or missing slab (6 linear weights + 6 linear
+        // biases + 4 LayerNorm gammas + 4 LayerNorm betas) is refused at load, not mid-run.
         let device = Device::<CpuBackend>::default();
         PolicyValueNet::<CpuBackend>::from_params(&self.params, &device)?;
+        if self.params.len() != PARAM_SLAB_COUNT {
+            return Err(MlpError::BadCheckpoint(format!(
+                "checkpoint has {} parameter slabs, expected {PARAM_SLAB_COUNT}",
+                self.params.len()
+            )));
+        }
         Ok(())
     }
 
@@ -876,8 +1051,22 @@ mod tests {
     /// both heads compared to `1e-5`.
     #[test]
     fn the_flat_cpu_policy_matches_the_burn_net() {
-        let policy = CpuPolicy::fresh().expect("fresh");
-        let params = policy.params();
+        let fresh = CpuPolicy::fresh().expect("fresh");
+        let mut params = fresh.params();
+        // Perturb LayerNorm gamma and beta away from the fresh (1, 0) init so the equivalence
+        // test exercises non-trivial scale and shift as well as mean/variance normalization.
+        for row in &mut params {
+            if row.name.ends_with(".gamma") {
+                for (i, v) in row.values.iter_mut().enumerate() {
+                    *v = 0.75 + ((i % 13) as f32) * 0.05;
+                }
+            } else if row.name.ends_with(".beta") {
+                for (i, v) in row.values.iter_mut().enumerate() {
+                    *v = -0.3 + ((i % 11) as f32) * 0.06;
+                }
+            }
+        }
+        let policy = CpuPolicy::from_params(&params).expect("cpu policy");
         let device = Device::<CpuBackend>::default();
         let net = PolicyValueNet::<CpuBackend>::from_params(&params, &device).expect("burn net");
 
@@ -965,14 +1154,22 @@ mod tests {
             vec![
                 "q1.weight",
                 "q1.bias",
+                "ln_q1.gamma",
+                "ln_q1.beta",
                 "q2.weight",
                 "q2.bias",
+                "ln_q2.gamma",
+                "ln_q2.beta",
                 "q_out.weight",
                 "q_out.bias",
                 "v1.weight",
                 "v1.bias",
+                "ln_v1.gamma",
+                "ln_v1.beta",
                 "v2.weight",
                 "v2.bias",
+                "ln_v2.gamma",
+                "ln_v2.beta",
                 "v_out.weight",
                 "v_out.bias",
             ]
@@ -1051,12 +1248,25 @@ mod tests {
     }
 
     #[test]
-    fn a_1043_prefix_checkpoint_pads_to_1045_with_bit_identical_outputs() {
-        const OLD_WIDTH: usize = 1043;
+    fn a_prefix_checkpoint_pads_to_current_width_with_bit_identical_outputs() {
+        const OLD_WIDTH: usize = FEATURE_WIDTH - 2;
         let policy = CpuPolicy::fresh().expect("fresh");
         let mut full_params = policy.params();
-        // Zero the tail rows in the reference 1045-wide network so it represents the exact
-        // 1043-wide network before schema growth.
+        // Give LayerNorm params non-default values so we also verify they survive prefix upgrade
+        // completely untouched.
+        for row in &mut full_params {
+            if row.name.ends_with(".gamma") {
+                for (i, v) in row.values.iter_mut().enumerate() {
+                    *v = 0.8 + ((i % 7) as f32) * 0.05;
+                }
+            } else if row.name.ends_with(".beta") {
+                for (i, v) in row.values.iter_mut().enumerate() {
+                    *v = -0.2 + ((i % 5) as f32) * 0.1;
+                }
+            }
+        }
+        // Zero the tail rows in the reference network so it represents the exact prefix-width
+        // network before schema growth.
         for row in &mut full_params {
             if row.name == "q1.weight" || row.name == "v1.weight" {
                 for v in &mut row.values[OLD_WIDTH * HIDDEN[0]..] {
@@ -1069,7 +1279,7 @@ mod tests {
         let ref_net = PolicyValueNet::<CpuBackend>::from_params(&full_params, &device)
             .expect("ref burn net");
 
-        // Build a genuine 1043-wide checkpoint JSON whose feature_sha256 matches the 1043 prefix.
+        // Build a genuine v2 prefix-width checkpoint JSON whose feature_sha256 matches the prefix.
         let mut old_params = full_params.clone();
         for row in &mut old_params {
             if row.name == "q1.weight" || row.name == "v1.weight" {
@@ -1092,10 +1302,12 @@ mod tests {
         };
         let old_json = serde_json::to_string(&old_checkpoint).expect("serialize");
 
-        // Loading upgrades width, fingerprint, and zero-pads q1.weight and v1.weight.
+        // Loading upgrades width, fingerprint, and zero-pads q1.weight and v1.weight while keeping
+        // all LayerNorm parameters untouched.
         let loaded = Checkpoint::from_json(&old_json).expect("prefix checkpoint loads");
         assert_eq!(loaded.feature_width, FEATURE_WIDTH);
         assert_eq!(loaded.feature_sha256, FeatureSchema::v28().fingerprint());
+        assert_eq!(loaded.params.len(), PARAM_SLAB_COUNT);
         for name in ["q1.weight", "v1.weight"] {
             let row = loaded.params.iter().find(|r| r.name == name).expect(name);
             assert_eq!(row.shape, vec![FEATURE_WIDTH, HIDDEN[0]]);
@@ -1105,25 +1317,39 @@ mod tests {
                 "{name} padded tail must be exact 0.0"
             );
         }
+        for name in [
+            "ln_q1.gamma",
+            "ln_q1.beta",
+            "ln_q2.gamma",
+            "ln_q2.beta",
+            "ln_v1.gamma",
+            "ln_v1.beta",
+            "ln_v2.gamma",
+            "ln_v2.beta",
+        ] {
+            let before = full_params.iter().find(|r| r.name == name).expect(name);
+            let after = loaded.params.iter().find(|r| r.name == name).expect(name);
+            assert_eq!(before, after, "{name} must be untouched by prefix upgrade");
+        }
 
         let loaded_cpu = CpuPolicy::from_checkpoint(&loaded).expect("cpu policy");
         let loaded_net = PolicyValueNet::<CpuBackend>::from_params(&loaded.params, &device)
             .expect("burn net");
 
-        // Construct rows with non-zero values in the new slots 1043 & 1044.
+        // Construct rows with non-zero values in the newly padded tail slots.
         let mut rows_with_tail = vec![vec![0.0f32; FEATURE_WIDTH]; 4];
         for (i, row) in rows_with_tail.iter_mut().enumerate() {
             row[0] = 0.25 * (i as f32 + 1.0);
             row[10] = -0.5 + 0.3 * i as f32;
             row[1016] = 0.75;
-            row[1042] = 1.0;
-            row[1043] = 0.4 * (i as f32 + 1.0);
-            row[1044] = 0.9 * (i as f32 + 1.0);
+            row[OLD_WIDTH - 1] = 1.0;
+            row[OLD_WIDTH] = 0.4 * (i as f32 + 1.0);
+            row[OLD_WIDTH + 1] = 0.9 * (i as f32 + 1.0);
         }
         let mut rows_zero_tail = rows_with_tail.clone();
         for row in &mut rows_zero_tail {
-            row[1043] = 0.0;
-            row[1044] = 0.0;
+            row[OLD_WIDTH] = 0.0;
+            row[OLD_WIDTH + 1] = 0.0;
         }
 
         // CpuPolicy: bit-identical logits and value with or without tail features.
@@ -1190,7 +1416,7 @@ mod tests {
             "PolicyValueNet value must be bit-identical"
         );
 
-        // Foreign 1043-wide schema (non-prefix fingerprint) is still refused.
+        // Foreign prefix-width schema (non-prefix fingerprint) is still refused.
         let mut foreign = old_checkpoint.clone();
         foreign.feature_sha256 = "f".repeat(64);
         assert!(matches!(
@@ -1211,140 +1437,51 @@ mod tests {
     }
 
     #[test]
-    fn committed_1043_checkpoint_loads_into_1045_net_with_bit_identical_outputs() {
+    fn committed_v1_checkpoint_is_refused_with_a_clear_kind_mismatch() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../checkpoints/easy-off-44219973651.json");
-        let raw_text = std::fs::read_to_string(&path).expect("committed 1043 checkpoint exists");
+        let raw_text = std::fs::read_to_string(&path).expect("committed v1 checkpoint exists");
         let raw_ck: Checkpoint = serde_json::from_str(&raw_text).expect("raw json parses");
-        assert_eq!(raw_ck.feature_width, 1043);
+        assert_eq!(raw_ck.kind, "ordr-mlp-policy-value-v1");
 
-        let loaded = Checkpoint::load(&path).expect("1043 checkpoint upgrades to 1045");
-        assert_eq!(loaded.feature_width, FEATURE_WIDTH);
-        assert_eq!(loaded.feature_sha256, FeatureSchema::v28().fingerprint());
-
-        let device = Device::<CpuBackend>::default();
-        let net = PolicyValueNet::<CpuBackend>::from_params(&loaded.params, &device)
-            .expect("burn net");
-        let cpu = CpuPolicy::from_checkpoint(&loaded).expect("cpu policy");
-
-        // Build rows from real observation features (including research:R015 with h05B present,
-        // which populates slots 1043 and 1044 with non-zero values).
-        let obs = or_ordr_learn::Observation {
-            round: 25.0,
-            gold: 3000.0,
-            wood: 10.0,
-            army: vec!["h05B".to_owned(), "h05B".to_owned(), "h001".to_owned()],
-            ..or_ordr_learn::Observation::default()
-        };
-        let actions = ["advance", "buy_supply", "research:R015"];
-        let rows_1045: Vec<Vec<f32>> = actions
-            .iter()
-            .map(|a| {
-                or_ordr_learn::feature_vector(&obs, &or_ordr_learn::ActionId::from(*a))
-                    .into_iter()
-                    .map(|v| v as f32)
-                    .collect()
-            })
-            .collect();
-        assert!(rows_1045[2][1043] > 0.0 && rows_1045[2][1044] > 0.0);
-
-        let mut rows_zero_tail = rows_1045.clone();
-        for row in &mut rows_zero_tail {
-            row[1043] = 0.0;
-            row[1044] = 0.0;
-        }
-
-        // Reference 1043-wide CpuLayer evaluation using the untouched raw checkpoint weights.
-        let q1_old = CpuLayer::from_rows(&raw_ck.params, "q1", 1043, HIDDEN[0]).expect("q1");
-        let q2_old = CpuLayer::from_rows(&raw_ck.params, "q2", HIDDEN[0], HIDDEN[1]).expect("q2");
-        let q_out_old = CpuLayer::from_rows(&raw_ck.params, "q_out", HIDDEN[1], 1).expect("q_out");
-        let v1_old = CpuLayer::from_rows(&raw_ck.params, "v1", 1043, HIDDEN[0]).expect("v1");
-        let v2_old = CpuLayer::from_rows(&raw_ck.params, "v2", HIDDEN[0], HIDDEN[1]).expect("v2");
-        let v_out_old = CpuLayer::from_rows(&raw_ck.params, "v_out", HIDDEN[1], 1).expect("v_out");
-
-        let mut expected_logits = Vec::new();
-        for row in &rows_1045 {
-            let mut h1 = vec![0.0f32; HIDDEN[0]];
-            let mut h2 = vec![0.0f32; HIDDEN[1]];
-            q1_old.relu_forward(&row[..1043], &mut h1);
-            q2_old.relu_forward(&h1, &mut h2);
-            expected_logits.push(q_out_old.scalar(&h2));
-        }
-        let rows_1043: Vec<Vec<f32>> = rows_1045.iter().map(|r| r[..1043].to_vec()).collect();
-        let mean_1043 = state_summary(&rows_1043);
-        let mut vh1 = vec![0.0f32; HIDDEN[0]];
-        let mut vh2 = vec![0.0f32; HIDDEN[1]];
-        v1_old.relu_forward(&mean_1043, &mut vh1);
-        v2_old.relu_forward(&vh1, &mut vh2);
-        let expected_value = v_out_old.scalar(&vh2);
-
-        // CpuPolicy on 1045-wide rows with non-zero slots 1043/1044 vs 0.0 tail & 1043 reference.
-        let padded_logits = cpu.logits_of_rows(&rows_1045).expect("padded logits");
-        let zero_tail_logits = cpu.logits_of_rows(&rows_zero_tail).expect("zero tail logits");
+        let err = Checkpoint::load(&path).expect_err("legacy v1 checkpoint must be refused");
         assert_eq!(
-            padded_logits.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            zero_tail_logits.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            "padded CpuPolicy logits must be bit-identical with non-zero tail"
+            err,
+            MlpError::BadCheckpointKind {
+                expected: CHECKPOINT_KIND,
+                found: "ordr-mlp-policy-value-v1".to_owned(),
+            }
         );
-        for (i, (a, b)) in padded_logits.iter().zip(expected_logits.iter()).enumerate() {
-            assert!(
-                (a - b).abs() < 1e-5,
-                "action {i}: padded {a} vs 1043-ref {b}"
-            );
-        }
-        let padded_value = cpu.value_of_rows(&rows_1045).expect("padded value");
-        let zero_tail_value = cpu.value_of_rows(&rows_zero_tail).expect("zero tail value");
-        assert_eq!(
-            padded_value.to_bits(),
-            zero_tail_value.to_bits(),
-            "padded CpuPolicy value must be bit-identical with non-zero tail"
+        let msg = err.to_string();
+        assert!(
+            msg.contains("ordr-mlp-policy-value-v1") && msg.contains(CHECKPOINT_KIND),
+            "helpful error message must name both v1 and v2 kinds: {msg}"
         );
-        assert_eq!(
-            padded_value.to_bits(),
-            expected_value.to_bits(),
-            "padded CpuPolicy value must be bit-identical to 1043-wide forward pass"
-        );
+    }
 
-        // Burn PolicyValueNet: bit-identical between non-zero tail and zero tail.
-        let flat_1045: Vec<f32> = rows_1045.iter().flatten().copied().collect();
-        let flat_zero: Vec<f32> = rows_zero_tail.iter().flatten().copied().collect();
-        let burn_logits_1045 = host_values(
-            net.logits(Tensor::from_data(
-                TensorData::new(flat_1045, [1, rows_1045.len(), FEATURE_WIDTH]),
-                &device,
-            ))
-            .reshape([rows_1045.len()]),
-        );
-        let burn_logits_zero = host_values(
-            net.logits(Tensor::from_data(
-                TensorData::new(flat_zero, [1, rows_zero_tail.len(), FEATURE_WIDTH]),
-                &device,
-            ))
-            .reshape([rows_zero_tail.len()]),
-        );
-        assert_eq!(
-            burn_logits_1045.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            burn_logits_zero.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            "padded PolicyValueNet logits must be bit-identical with non-zero tail"
-        );
-        let burn_val_1045 = host_values(
-            net.value(Tensor::from_data(
-                TensorData::new(state_summary(&rows_1045), [1, FEATURE_WIDTH]),
-                &device,
-            ))
-            .reshape([1]),
-        )[0];
-        let burn_val_zero = host_values(
-            net.value(Tensor::from_data(
-                TensorData::new(state_summary(&rows_zero_tail), [1, FEATURE_WIDTH]),
-                &device,
-            ))
-            .reshape([1]),
-        )[0];
-        assert_eq!(
-            burn_val_1045.to_bits(),
-            burn_val_zero.to_bits(),
-            "padded PolicyValueNet value must be bit-identical with non-zero tail"
-        );
+    #[test]
+    fn a_checkpoint_missing_or_duplicating_layernorm_slabs_is_refused() {
+        let policy = CpuPolicy::fresh().expect("fresh");
+        let checkpoint = Checkpoint::new(policy.params(), TrainProvenance::now("test"));
+
+        // Removing any LayerNorm slab fails validation.
+        let mut missing_ln = checkpoint.clone();
+        missing_ln.params.retain(|row| row.name != "ln_q1.gamma");
+        assert!(matches!(
+            missing_ln.validate(),
+            Err(MlpError::BadCheckpoint(ref msg)) if msg.contains("ln_q1.gamma")
+        ));
+
+        // Extra unexpected parameter slab fails the 20-slab validation check.
+        let mut extra_slab = checkpoint;
+        extra_slab.params.push(ParamRow {
+            name: "extra.bias".to_owned(),
+            shape: vec![1],
+            values: vec![0.0],
+        });
+        assert!(matches!(
+            extra_slab.validate(),
+            Err(MlpError::BadCheckpoint(ref msg)) if msg.contains("expected 20")
+        ));
     }
 }

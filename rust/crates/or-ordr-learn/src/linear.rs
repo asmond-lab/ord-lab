@@ -41,7 +41,7 @@ use crate::LearnError;
 /// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block plus the
 /// 262-slot fusion-output block. Every `fuse:<ability>` used to share one `"fuse"` one-hot, so the
 /// 237 recipes were indistinguishable to the policy and it replayed the two cheapest forever.
-pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 10;
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 14;
 
 /// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
 /// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
@@ -105,7 +105,7 @@ const _: () = assert!(
     "FEATURE_SCHEMA_V29 keeps the oracle block"
 );
 const _: () = assert!(
-    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 10,
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 14,
     "feature_vector returns [f64; FEATURE_WIDTH]"
 );
 /// `linear_policy.SCHEMA_VERSION`.
@@ -328,6 +328,27 @@ pub struct Recipe {
     pub outputs: Vec<(String, i64)>,
 }
 
+/// Precomputed static recipe metadata for map-visible combination-tree features.
+#[derive(Debug, Clone)]
+struct RecipeMeta {
+    ability: String,
+    needs: Vec<(String, u32)>,
+    need_sum: f64,
+    output_strength: f64,
+    output_potential: f64,
+}
+
+impl RecipeMeta {
+    #[inline]
+    fn need_for(&self, raw: &str) -> u32 {
+        self.needs
+            .iter()
+            .find(|(unit_raw, _)| unit_raw == raw)
+            .map(|(_, qty)| *qty)
+            .unwrap_or(0)
+    }
+}
+
 /// Oracle-derived tables, parsed once.
 #[derive(Debug)]
 struct Tables {
@@ -350,6 +371,9 @@ struct Tables {
     recipes: HashMap<String, Recipe>,
     recipe_costs: HashMap<String, [f64; 2]>,
     unit_stats: HashMap<String, [f64; 3]>,
+    unit_potentials: HashMap<String, f64>,
+    recipe_metas: Vec<RecipeMeta>,
+    recipes_by_need: HashMap<String, Vec<usize>>,
     upgrade_bonus: HashMap<String, Vec<(String, f64, f64)>>,
     research_targets: HashMap<String, Vec<(String, f64, f64)>>,
     supported_traits: HashMap<String, String>,
@@ -410,6 +434,46 @@ const MISSION_ACTIONS: [&str; 7] = [
 const ITEM_FLAG_IDS: [&str; 3] = ["AI00", "AI01", "AI02"];
 const MOVE_TARGETS: [&str; 4] = ["entry", "exit", "oc", "start"];
 
+fn compute_unit_potentials(
+    recipes: &HashMap<String, Recipe>,
+    stats: &HashMap<String, [f64; 3]>,
+) -> HashMap<String, f64> {
+    fn walk(
+        unit: &str,
+        recipes: &HashMap<String, Recipe>,
+        stats: &HashMap<String, [f64; 3]>,
+        memo: &mut HashMap<String, f64>,
+        depth: usize,
+    ) -> f64 {
+        if let Some(cached) = memo.get(unit) {
+            return *cached;
+        }
+        if depth > 8 {
+            return stats.get(unit).map(|row| row[0]).unwrap_or(0.0);
+        }
+        let own = stats.get(unit).map(|row| row[0]).unwrap_or(0.0);
+        memo.insert(unit.to_owned(), own);
+        let mut best = own;
+        for recipe in recipes.values() {
+            if !recipe.needs.contains_key(unit) {
+                continue;
+            }
+            for (out, _) in &recipe.outputs {
+                best = best.max(walk(out, recipes, stats, memo, depth + 1));
+            }
+        }
+        memo.insert(unit.to_owned(), best);
+        best
+    }
+    let mut keys: Vec<&String> = stats.keys().collect();
+    keys.sort();
+    let mut built = HashMap::new();
+    for raw in keys {
+        walk(raw, recipes, stats, &mut built, 0);
+    }
+    built
+}
+
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
@@ -434,6 +498,57 @@ fn tables() -> &'static Tables {
         for rows in research_targets.values_mut() {
             rows.sort_by(|a, b| a.0.cmp(&b.0));
         }
+        let recipes: HashMap<String, Recipe> = raw
+            .recipes
+            .into_iter()
+            .map(|(ability, recipe)| {
+                (
+                    ability,
+                    Recipe {
+                        needs: recipe.needs,
+                        gold: recipe.gold,
+                        wood: recipe.wood,
+                        outputs: recipe.outputs,
+                    },
+                )
+            })
+            .collect();
+        let unit_potentials = compute_unit_potentials(&recipes, &raw.unit_stats);
+        let mut sorted_abilities: Vec<&String> = recipes.keys().collect();
+        sorted_abilities.sort();
+        let mut recipe_metas: Vec<RecipeMeta> = Vec::with_capacity(sorted_abilities.len());
+        let mut recipes_by_need: HashMap<String, Vec<usize>> = HashMap::new();
+        for ability in sorted_abilities {
+            let recipe = &recipes[ability];
+            let needs: Vec<(String, u32)> = recipe
+                .needs
+                .iter()
+                .filter_map(|(unit_raw, &qty)| (qty > 0).then(|| (unit_raw.clone(), qty as u32)))
+                .collect();
+            let need_sum: f64 = needs.iter().map(|(_, qty)| f64::from(*qty)).sum();
+            let out_raw = recipe.outputs.first().map(|(unit_raw, _)| unit_raw.as_str());
+            let output_strength = out_raw
+                .and_then(|unit_raw| raw.unit_stats.get(unit_raw))
+                .map(|stats| stats[0])
+                .unwrap_or(0.0);
+            let output_potential = out_raw
+                .and_then(|unit_raw| unit_potentials.get(unit_raw).copied())
+                .unwrap_or(0.0);
+            let meta_index = recipe_metas.len();
+            for (unit_raw, _) in &needs {
+                recipes_by_need
+                    .entry(unit_raw.clone())
+                    .or_default()
+                    .push(meta_index);
+            }
+            recipe_metas.push(RecipeMeta {
+                ability: ability.clone(),
+                needs,
+                need_sum,
+                output_strength,
+                output_potential,
+            });
+        }
         Tables {
             schema_index: index(&raw.schema),
             schema: raw.schema,
@@ -451,23 +566,12 @@ fn tables() -> &'static Tables {
             exchange_spells_v25: raw.exchange_spells_v25,
             nv_trait_actions: raw.nv_trait_actions,
             trait_spells: raw.trait_spells,
-            recipes: raw
-                .recipes
-                .into_iter()
-                .map(|(ability, recipe)| {
-                    (
-                        ability,
-                        Recipe {
-                            needs: recipe.needs,
-                            gold: recipe.gold,
-                            wood: recipe.wood,
-                            outputs: recipe.outputs,
-                        },
-                    )
-                })
-                .collect(),
+            recipes,
             recipe_costs: raw.recipe_costs,
             unit_stats: raw.unit_stats,
+            unit_potentials,
+            recipe_metas,
+            recipes_by_need,
             upgrade_bonus: raw.upgrade_bonus,
             research_targets,
             supported_traits: raw
@@ -564,6 +668,10 @@ impl FeatureSchema {
             "fuse_output:gold_affordable",
             "research:army_affected_count",
             "research:army_dmg_gain_log",
+            "select_wisp:completes_recipe",
+            "select_wisp:high_recipe_gain",
+            "fuse:feeds_high_recipe",
+            "fuse:breaks_near_high_recipe",
         ] {
             names.push(name.to_owned());
         }
@@ -688,43 +796,7 @@ pub fn army_power(army: &[String]) -> f64 {
 }
 
 pub fn unit_potential(raw: &str) -> f64 {
-    static POTENTIAL: OnceLock<HashMap<String, f64>> = OnceLock::new();
-    let table = POTENTIAL.get_or_init(|| {
-        let tables = tables();
-        fn walk(
-            unit: &str,
-            recipes: &HashMap<String, Recipe>,
-            stats: &HashMap<String, [f64; 3]>,
-            memo: &mut HashMap<String, f64>,
-            depth: usize,
-        ) -> f64 {
-            if let Some(cached) = memo.get(unit) {
-                return *cached;
-            }
-            if depth > 8 {
-                return stats.get(unit).map(|row| row[0]).unwrap_or(0.0);
-            }
-            let own = stats.get(unit).map(|row| row[0]).unwrap_or(0.0);
-            memo.insert(unit.to_owned(), own);
-            let mut best = own;
-            for recipe in recipes.values() {
-                if !recipe.needs.contains_key(unit) {
-                    continue;
-                }
-                for (out, _) in &recipe.outputs {
-                    best = best.max(walk(out, recipes, stats, memo, depth + 1));
-                }
-            }
-            memo.insert(unit.to_owned(), best);
-            best
-        }
-        let mut built = HashMap::new();
-        for raw in tables.unit_stats.keys() {
-            walk(raw, &tables.recipes, &tables.unit_stats, &mut built, 0);
-        }
-        built
-    });
-    table.get(raw).copied().unwrap_or(0.0)
+    tables().unit_potentials.get(raw).copied().unwrap_or(0.0)
 }
 
 pub fn unit_depth(raw: &str) -> f64 {
@@ -867,6 +939,19 @@ pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
             }
         }
     }
+}
+
+/// Returns `true` when `research:<uid>` benefits at least one unit currently in `observation.army`
+/// according to the map's static `war3map.w3q` `upgrade_bonus` table, or when `uid` has no
+/// per-unit entry in `research_targets` (e.g. non-unit-damage global upgrades).
+pub fn research_benefits_army(uid: &str, observation: &Observation) -> bool {
+    let tables = tables();
+    let Some(targets) = tables.research_targets.get(uid) else {
+        return true;
+    };
+    targets
+        .iter()
+        .any(|(raw, _, _)| observation.army.iter().any(|unit| unit == raw))
 }
 
 /// `kc_cast:<ability>` (a self cast) or `kc_cast:<ability>:<x>:<y>` (a point cast).
@@ -1566,6 +1651,21 @@ fn interaction_hit(token: &str, action: &str) -> f64 {
     } else {
         0.0
     }
+}
+
+/// Total unit-material deficit across all required ingredients of a recipe.
+#[inline]
+fn recipe_deficit(meta: &RecipeMeta, counts: &BTreeMap<String, u32>) -> u32 {
+    meta.needs
+        .iter()
+        .map(|(raw, need)| need.saturating_sub(counts.get(raw).copied().unwrap_or(0)))
+        .sum()
+}
+
+/// Fraction of a recipe's unit materials already held, in `[0.0, 1.0]`.
+#[inline]
+fn recipe_completion_ratio(meta: &RecipeMeta, deficit: u32) -> f64 {
+    ((meta.need_sum - f64::from(deficit)) / meta.need_sum.max(1.0)).clamp(0.0, 1.0)
 }
 
 /// One pass over the frozen layout.
@@ -2298,6 +2398,113 @@ fn fill<const ACTION_PASS: bool>(
     act!(research_affected);
     act!(research_gain_log);
 
+    // Combination-tree (조합표) action features (slots 1045..1048): derived strictly from the
+    // player's visible army (`observation.army` -> `counts`) and the static in-game combination
+    // table (`tables.recipes` & `tables.unit_stats`).
+    let (wisp_completes_recipe, wisp_high_recipe_gain) = if ACTION_PASS {
+        if let Some(raw) = action.strip_prefix("select_wisp:") {
+            let have_raw = counts.get(raw).copied().unwrap_or(0);
+            let mut completes = 0usize;
+            let mut max_gain = 0.0f64;
+            if let Some(indices) = tables.recipes_by_need.get(raw) {
+                for &idx in indices {
+                    let meta = &tables.recipe_metas[idx];
+                    let need_for_raw = meta.need_for(raw);
+                    if have_raw < need_for_raw {
+                        let deficit = recipe_deficit(meta, counts);
+                        if deficit == 1 {
+                            completes += 1;
+                        }
+                        if meta.output_potential >= 25_000.0 {
+                            let new_ratio =
+                                recipe_completion_ratio(meta, deficit.saturating_sub(1));
+                            let gain =
+                                new_ratio * (meta.output_potential / 625_000.0).clamp(0.0, 1.0);
+                            if gain > max_gain {
+                                max_gain = gain;
+                            }
+                        }
+                    }
+                }
+            }
+            (
+                clamp_top(completes as f64 / 5.0, 2.0),
+                max_gain.clamp(0.0, 2.0),
+            )
+        } else {
+            (0.0, 0.0)
+        }
+    } else {
+        (0.0, 0.0)
+    };
+    act!(wisp_completes_recipe);
+    act!(wisp_high_recipe_gain);
+
+    let fuse_feeds_high = if ACTION_PASS {
+        if let Some(out_raw) = fuse_output {
+            let have_out = counts.get(out_raw).copied().unwrap_or(0);
+            let mut best = 0.0f64;
+            if let Some(indices) = tables.recipes_by_need.get(out_raw) {
+                for &idx in indices {
+                    let meta = &tables.recipe_metas[idx];
+                    let need_for_out = meta.need_for(out_raw);
+                    if have_out < need_for_out
+                        && (meta.output_strength >= 25_000.0 || meta.output_potential >= 70_000.0)
+                    {
+                        let deficit = recipe_deficit(meta, counts);
+                        let new_ratio = recipe_completion_ratio(meta, deficit.saturating_sub(1));
+                        if new_ratio > best {
+                            best = new_ratio;
+                        }
+                    }
+                }
+            }
+            best
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    act!(fuse_feeds_high);
+
+    let fuse_breaks_near_high = if ACTION_PASS {
+        if let Some(ability) = action.strip_prefix("fuse:") {
+            let mut breaks = false;
+            'check_break: for (need_raw, need_qty) in needs {
+                if *need_qty <= 0 {
+                    continue;
+                }
+                let remaining = counts
+                    .get(need_raw)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_sub(*need_qty as u32);
+                if let Some(other_indices) = tables.recipes_by_need.get(need_raw) {
+                    for &idx in other_indices {
+                        let other = &tables.recipe_metas[idx];
+                        if other.ability == ability || other.output_strength <= output_strength {
+                            continue;
+                        }
+                        let other_need_for_raw = other.need_for(need_raw);
+                        if remaining < other_need_for_raw
+                            && recipe_completion_ratio(other, recipe_deficit(other, counts)) >= 0.5
+                        {
+                            breaks = true;
+                            break 'check_break;
+                        }
+                    }
+                }
+            }
+            if breaks { 1.0 } else { 0.0 }
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    act!(fuse_breaks_near_high);
+
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
     // overrides), so the pick is not what separates wins from losses and the slot stays out.
@@ -2810,7 +3017,7 @@ mod tests {
             let vector = fv(&case.obs, &case.action);
             assert_eq!(
                 vector.len(),
-                case.features.len() + INTERACTION_TERMS.len() + 10,
+                case.features.len() + INTERACTION_TERMS.len() + 14,
                 "width for {}",
                 case.action
             );
@@ -2839,7 +3046,7 @@ mod tests {
 
     #[test]
     fn the_schema_is_the_frozen_v28_schema() {
-        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 10);
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 14);
         assert_eq!(schema_names().len(), 1016);
         assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
         assert_eq!(
@@ -3447,5 +3654,226 @@ mod tests {
             assert_eq!(v_other[1043], 0.0, "{action} slot 1043 must be 0.0");
             assert_eq!(v_other[1044], 0.0, "{action} slot 1044 must be 0.0");
         }
+    }
+
+    #[test]
+    fn combo_tree_select_wisp_features_measure_recipe_completion_and_high_gain() {
+        let schema = FeatureSchema::v28();
+        assert_eq!(schema.names[1045], "select_wisp:completes_recipe");
+        assert_eq!(schema.names[1046], "select_wisp:high_recipe_gain");
+
+        let tables = tables();
+        // Find a real recipe that requires a selectable wisp rawcode and has high potential.
+        let (target_raw, target_meta) = tables
+            .select_raws
+            .iter()
+            .find_map(|raw| {
+                tables.recipes_by_need.get(raw).and_then(|indices| {
+                    indices
+                        .iter()
+                        .map(|&idx| &tables.recipe_metas[idx])
+                        .find(|meta| meta.output_potential >= 25_000.0 && meta.need_sum >= 2.0)
+                        .map(|meta| (raw.clone(), meta))
+                })
+            })
+            .expect("some recipe using a select_raw has output_potential >= 25_000");
+
+        // Populate every ingredient of `target_meta` except 1 copy of `target_raw`, so picking
+        // `select_wisp:<target_raw>` leaves deficit 0 (immediately completes the recipe).
+        let mut army = Vec::new();
+        for (raw, qty) in &target_meta.needs {
+            let count = if raw == &target_raw {
+                qty.saturating_sub(1)
+            } else {
+                *qty
+            };
+            for _ in 0..count {
+                army.push(raw.clone());
+            }
+        }
+        let one_shy = Observation {
+            army,
+            ..Observation::default()
+        };
+        let action = format!("select_wisp:{target_raw}");
+        let v_one_shy = fv(&one_shy, &action);
+        assert!(
+            v_one_shy[1045] > 0.0,
+            "1 unit shy of {} must raise select_wisp:completes_recipe > 0 (got {})",
+            target_meta.ability,
+            v_one_shy[1045]
+        );
+        let expected_gain_floor =
+            1.0 * (target_meta.output_potential / 625_000.0).clamp(0.0, 1.0);
+        assert!(
+            v_one_shy[1046] >= expected_gain_floor - 1e-12 && v_one_shy[1046] <= 2.0,
+            "select_wisp:high_recipe_gain {} must be >= {expected_gain_floor}",
+            v_one_shy[1046]
+        );
+
+        // Verify the exact value against an independent loop over tables.recipe_metas.
+        let counts = one_shy.army_counts();
+        let mut expected_completes = 0usize;
+        let mut expected_max_gain = 0.0f64;
+        for meta in &tables.recipe_metas {
+            let need = meta.need_for(&target_raw);
+            let have = counts.get(&target_raw).copied().unwrap_or(0);
+            if need > 0 && have < need {
+                let deficit = recipe_deficit(meta, &counts);
+                if deficit == 1 {
+                    expected_completes += 1;
+                }
+                if meta.output_potential >= 25_000.0 {
+                    let ratio = recipe_completion_ratio(meta, deficit - 1);
+                    let gain = ratio * (meta.output_potential / 625_000.0).clamp(0.0, 1.0);
+                    expected_max_gain = expected_max_gain.max(gain);
+                }
+            }
+        }
+        assert!(
+            (v_one_shy[1045] - clamp_top(expected_completes as f64 / 5.0, 2.0)).abs() < 1e-12
+        );
+        assert!((v_one_shy[1046] - expected_max_gain.clamp(0.0, 2.0)).abs() < 1e-12);
+
+        // Non-select_wisp actions must always read 0.0 in slots 1045 and 1046.
+        for other in ["advance", "fuse:A005", "research:R015", "buy_supply", "noop"] {
+            let v_other = fv(&one_shy, other);
+            assert_eq!(v_other[1045], 0.0, "{other} slot 1045 must be 0.0");
+            assert_eq!(v_other[1046], 0.0, "{other} slot 1046 must be 0.0");
+        }
+    }
+
+    #[test]
+    fn combo_tree_fuse_feeds_and_breaks_high_recipe_features() {
+        let schema = FeatureSchema::v28();
+        assert_eq!(schema.names[1047], "fuse:feeds_high_recipe");
+        assert_eq!(schema.names[1048], "fuse:breaks_near_high_recipe");
+
+        let tables = tables();
+
+        // 1) Find an intermediate fusion recipe whose output feeds a high-tier recipe
+        //    (output_strength >= 25_000 || output_potential >= 70_000).
+        let (mid_ability, mid_out, high_meta) = tables
+            .recipe_metas
+            .iter()
+            .find_map(|mid| {
+                let out_raw = tables.recipes[&mid.ability]
+                    .outputs
+                    .first()
+                    .map(|(r, _)| r.clone())?;
+                let indices = tables.recipes_by_need.get(&out_raw)?;
+                let high = indices
+                    .iter()
+                    .map(|&idx| &tables.recipe_metas[idx])
+                    .find(|m| m.output_strength >= 25_000.0 || m.output_potential >= 70_000.0)?;
+                Some((mid.ability.clone(), out_raw, high))
+            })
+            .expect("some intermediate fusion feeds a high-tier recipe");
+
+        // Hold all other ingredients of `high_meta` except `mid_out`, so fusing `mid_ability`
+        // pushes `high_meta` to 1.0 completion ratio.
+        let mut feed_army = Vec::new();
+        for (raw, qty) in &high_meta.needs {
+            if raw != &mid_out {
+                for _ in 0..*qty {
+                    feed_army.push(raw.clone());
+                }
+            }
+        }
+        let feed_obs = Observation {
+            army: feed_army,
+            ..Observation::default()
+        };
+        let feed_action = format!("fuse:{mid_ability}");
+        let v_feed = fv(&feed_obs, &feed_action);
+        assert!(
+            v_feed[1047] > 0.0,
+            "intermediate fusion {mid_ability} feeding {} must have slot 1047 > 0 (got {})",
+            high_meta.ability,
+            v_feed[1047]
+        );
+        // When we hold all other ingredients and need_for(mid_out) == 1, new_completion_ratio == 1.0.
+        if high_meta.need_for(&mid_out) == 1 {
+            assert!((v_feed[1047] - 1.0).abs() < 1e-12);
+        }
+
+        // Non-fuse actions carry 0.0 in slots 1047 and 1048.
+        for other in ["advance", "select_wisp:h003", "research:R015", "noop"] {
+            let v_other = fv(&feed_obs, other);
+            assert_eq!(v_other[1047], 0.0, "{other} slot 1047 must be 0.0");
+            assert_eq!(v_other[1048], 0.0, "{other} slot 1048 must be 0.0");
+        }
+
+        // 2) Find a (weak, strong) pair sharing an ingredient `shared_raw` where
+        //    `strong.output_strength > weak.output_strength` and `strong.need_sum >= 2.0`.
+        let (weak_meta, strong_meta, shared_raw) = tables
+            .recipe_metas
+            .iter()
+            .find_map(|weak| {
+                weak.needs.iter().find_map(|(raw, _)| {
+                    tables.recipes_by_need.get(raw).and_then(|indices| {
+                        indices
+                            .iter()
+                            .map(|&idx| &tables.recipe_metas[idx])
+                            .find(|other| {
+                                other.ability != weak.ability
+                                    && other.output_strength > weak.output_strength
+                                    && other.need_sum >= 2.0
+                                    && other.need_for(raw) <= weak.need_for(raw)
+                            })
+                            .map(|other| (weak, other, raw.clone()))
+                    })
+                })
+            })
+            .expect("some weaker recipe shares an ingredient with a stronger recipe");
+
+        // Build an army where `strong_meta` has all its ingredients (completion_ratio == 1.0 >= 0.5),
+        // and `shared_raw` count equals `weak_meta.need_for(shared_raw)` (so fusing `weak_meta`
+        // drops remaining `shared_raw` to 0 < `strong_meta.need_for(shared_raw)`).
+        let weak_need_shared = weak_meta.need_for(&shared_raw);
+        let mut break_army = Vec::new();
+        for (raw, qty) in &strong_meta.needs {
+            let count = if raw == &shared_raw {
+                weak_need_shared
+            } else {
+                *qty
+            };
+            for _ in 0..count {
+                break_army.push(raw.clone());
+            }
+        }
+        let break_obs = Observation {
+            army: break_army,
+            ..Observation::default()
+        };
+        let weak_action = format!("fuse:{}", weak_meta.ability);
+        let v_break = fv(&break_obs, &weak_action);
+        assert_eq!(
+            v_break[1048], 1.0,
+            "fusing {} must flag cannibalization of stronger near-complete recipe {}",
+            weak_meta.ability, strong_meta.ability
+        );
+
+        // If we hold abundant copies of every ingredient in `weak_meta.needs`, executing
+        // `weak_meta` leaves plenty for every other recipe, so slot 1048 must be 0.0.
+        let mut surplus_obs = break_obs.clone();
+        for (raw, _) in &weak_meta.needs {
+            for _ in 0..20 {
+                surplus_obs.army.push(raw.clone());
+            }
+        }
+        assert_eq!(
+            fv(&surplus_obs, &weak_action)[1048],
+            0.0,
+            "surplus ingredients must not flag cannibalization"
+        );
+
+        // Leak check: flipping `boss_timeout` on active combo-tree states must not change any slot.
+        let mut break_flagged = break_obs.clone();
+        break_flagged.boss_timeout = !break_obs.boss_timeout;
+        assert_eq!(fv(&break_obs, &weak_action), fv(&break_flagged, &weak_action));
+        let mut feed_flagged = feed_obs.clone();
+        feed_flagged.boss_timeout = !feed_obs.boss_timeout;
+        assert_eq!(fv(&feed_obs, &feed_action), fv(&feed_flagged, &feed_action));
     }
 }

@@ -1,18 +1,18 @@
 # Observation feature list (pinned 2026-11-15)
 
 Source: `FeatureSchema::v28()` in `crates/or-ordr-learn/src/linear.rs` (frozen v28 oracle names from
-`data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:held_frac` / `research:*` tail).
+`data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` tail).
 
-- Count: **1045** (`FEATURE_WIDTH`)
-- Fingerprint: `24d2d05d8ec2a08c6d4198c4c7cc7938dbaa66bc3dc5b6ba6c393b16536f647e` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
+- Count: **1049** (`FEATURE_WIDTH`)
+- Fingerprint: `9a18846c1b1d81ed7680bc459984904edadc29a3bcf0d8738123ff9b965a7729` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
 - Pinned by `crates/or-ordr-learn/tests/learning_contract.rs::the_observation_feature_list_is_pinned`.
 - Regenerate: `cargo test -p or-ordr-learn --test learning_contract -- --ignored --nocapture dump_observation_feature_list`
 
 Any change to this list is a learning-contract change: update this file, the pin and the width together,
 and re-audit every new name for observation leaks (hidden state the player cannot see in-game).
 
-Families by prefix: action 635, state 319, obs 31, interaction 19, select_wisp 10, fuse_output 7, trait 5,
-reroll 4, quest_swap 3, spatial 3, gamble_h06D 2, deprecated 2, research 2, navi_ppo 1, wildcard 1, recycle 1.
+Families by prefix: action 635, state 319, obs 31, interaction 19, select_wisp 12, fuse_output 7, trait 5,
+reroll 4, quest_swap 3, spatial 3, deprecated 2, fuse 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
 
 ## Open audit items (not changed in FOUNDATION; for the DeepSeek/OmO handoff)
 
@@ -1072,6 +1072,22 @@ reroll 4, quest_swap 3, spatial 3, gamble_h06D 2, deprecated 2, research 2, navi
 | 1042 | `fuse_output:gold_affordable` |
 | 1043 | `research:army_affected_count` |
 | 1044 | `research:army_dmg_gain_log` |
+| 1045 | `select_wisp:completes_recipe` |
+| 1046 | `select_wisp:high_recipe_gain` |
+| 1047 | `fuse:feeds_high_recipe` |
+| 1048 | `fuse:breaks_near_high_recipe` |
+
+
+## Leak Audit — Combination-Tree Action Features (2026-11-20, 1045 -> 1049)
+
+- Added four strictly appended tail action features (`1045`: `select_wisp:completes_recipe`, `1046`: `select_wisp:high_recipe_gain`, `1047`: `fuse:feeds_high_recipe`, `1048`: `fuse:breaks_near_high_recipe`) after `research:army_dmg_gain_log`, preserving every prior schema (including the 1043-wide and 1045-wide schemas) as a strict prefix.
+- **No hidden-state leak:** all four features are computed strictly from:
+  1. the player's currently visible army (`observation.army`), and
+  2. the static in-game combination table (`war3map` `recipes` and `unit_stats` embedded in `data/learner_v28.json`, the same static tables already used for `fuse_output:strength` and `fuse_output:potential`).
+- None of the four features reads RNG state, future spawns, enemy internals, or round-boundary diagnostics (`boss_timeout`):
+  - `select_wisp:completes_recipe` and `select_wisp:high_recipe_gain` evaluate to `0.0` for all non-`select_wisp:*` actions.
+  - `fuse:feeds_high_recipe` and `fuse:breaks_near_high_recipe` evaluate to `0.0` for all non-`fuse:*` actions.
+- Updated `FEATURE_WIDTH` (`1016 + INTERACTION_TERMS.len() + 14 = 1049`), `PINNED_FEATURE_COUNT = 1049`, and `PINNED_FEATURE_FINGERPRINT = 9a18846c1b1d81ed7680bc459984904edadc29a3bcf0d8738123ff9b965a7729`. Older 1043-wide and 1045-wide linear and MLP checkpoints load via strict-prefix zero-padding with bit-identical logits and values.
 
 
 ## Leak Audit — Research Army Features (2026-11-20, 1043 -> 1045)

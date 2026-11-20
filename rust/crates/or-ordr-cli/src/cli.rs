@@ -482,6 +482,14 @@ pub(crate) enum Command {
         /// Self-Imitation Learning minibatches per PPO update (`PpoConfig::sil_steps`).
         #[arg(long, default_value_t = 2)]
         sil_steps: usize,
+        /// Hard-seed Best-of-N Expert Iteration (RFT) search attempts per train seed
+        /// (`PpoConfig::rft_attempts`; `0` runs standard PPO+SIL).
+        #[arg(long, default_value_t = 0)]
+        rft_attempts: usize,
+        /// Same-seed Group Relative Policy Optimization (GRPO) group size
+        /// (`PpoConfig::grpo_group`; `0` runs standard cross-seed PPO).
+        #[arg(long, default_value_t = 0)]
+        grpo_group: usize,
         /// Drop truncated episodes instead of grading them by survival depth
         /// (`PpoConfig::grade_truncated = false`).
         #[arg(long)]
