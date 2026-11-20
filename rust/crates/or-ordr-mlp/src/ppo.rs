@@ -1287,7 +1287,6 @@ where
     // The best score so far, with the weights that took it: update `0` is the run's starting point,
     // so `--init <the kept policy>` can never emit something worse than the file it was handed.
     let mut best: Option<BestSelection> = None;
-    let mut stale_selections: usize = 0;
     if let Some(selection) = &spec.selection {
         let params: Vec<ParamRow> = model.clone().valid().params();
         let score = score_selection(&params, selection, spec.max_steps, pool, &make)?;
@@ -1913,25 +1912,20 @@ where
                     // otherwise only write after its last update, and the cap does not wait for it.
                     hooks.best(&candidate);
                     best = Some(candidate);
-                    stale_selections = 0;
                 } else if update + 1 < spec.updates {
-                    // Patience ratchet rollback: allow multi-update hill-climbing across minor
-                    // selection fluctuations, rolling back to the incumbent best only on a
-                    // catastrophic drop (>50% clear loss) or after 3 consecutive non-improving
-                    // selection checks, while keeping the enriched `elite_buffer` (`SIL`).
-                    stale_selections += 1;
+                    // Catastrophic-only rollback: never reset weights or Adam momentum on minor
+                    // 20-seed binomial selection noise once a high-scoring incumbent (e.g. 18-19/20)
+                    // is saved; roll back only on a genuine collapse (>50% clear drop), while
+                    // keeping the enriched `elite_buffer` (`SIL`).
                     if let Some(incumbent) = &best {
                         let catastrophic = incumbent.score.clears >= 2
                             && score.clears.saturating_mul(2) < incumbent.score.clears;
-                        if incumbent.score.better_than(&score)
-                            && (catastrophic || stale_selections >= 5)
-                        {
+                        if incumbent.score.better_than(&score) && catastrophic {
                             model = PolicyValueNet::from_params(
                                 &incumbent.checkpoint.params,
                                 &device,
                             )?;
                             optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
-                            stale_selections = 0;
                         }
                     }
                 }
