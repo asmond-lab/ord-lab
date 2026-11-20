@@ -717,3 +717,45 @@ fn finding_11_aeme_normal_alternate_and_hidden_hp_difficulty_scaling() {
         "compat hidden_hp must remain static for golden parity"
     );
 }
+
+/// Finding #12: WC3 `Avul` (Invulnerable) units cannot be damaged by `UnitDamagePoint` or
+/// `UnitDamageTarget`. All 441 player army/hero towers carry `Avul` with `uhpm = 10`, so player
+/// AoE spells (198 `UnitDamagePointLoc` call sites such as `h0A2` Ryogi / `h035` Shanks / `h03B`
+/// Whitebeard) must damage nearby lane enemies without killing any `Avul` allied units.
+#[test]
+fn finding_12_avul_invulnerable_army_survives_unit_damage_point() {
+    let mut state = autonomous_state(Difficulty::Hard, 2501);
+    state.army.units.clear();
+    for raw in ["h0A2", "h05Y", "h0C8", "h035"] {
+        let u = state.make_unit(raw);
+        state.grant_army_unit(u).expect("grant unit");
+    }
+    state.army.assign_ids().expect("ids");
+    let before_count = state.army.units.len();
+    assert_eq!(before_count, 4);
+
+    // Place a vulnerable lane enemy right next to the army station (`LC`, track position 2176.0).
+    seed_dummy_lane(&mut state, 2176.0, 0.0, 0);
+    let hp_before = state.line[0].hp;
+
+    let mut combat = RoundCombat::new(&mut state);
+    // Run 6 seconds (120 ticks of 0.05s) so h0A2/h035 `UnitDamagePoint` timers fire repeatedly.
+    for _ in 0..120 {
+        step_one_tick(&mut combat, &mut state);
+    }
+
+    assert!(
+        state.army_dead.is_empty(),
+        "Avul player units must never be killed by UnitDamagePoint/UnitDamageTarget: dead={:?}",
+        state.army_dead
+    );
+    assert_eq!(
+        state.army.units.len(),
+        before_count,
+        "all 4 Avul player units (including h05Y ship, h0C8, h0A2, h035) must survive"
+    );
+    assert!(
+        state.line[0].hp < hp_before,
+        "vulnerable lane enemy must still take full damage from attacks and UnitDamagePoint"
+    );
+}
