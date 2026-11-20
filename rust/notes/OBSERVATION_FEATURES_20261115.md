@@ -3,16 +3,16 @@
 Source: `FeatureSchema::v28()` in `crates/or-ordr-learn/src/linear.rs` (frozen v28 oracle names from
 `data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` / `action:kind:*` / `alchemy:*` / `state:*` / `tree:*` tail).
 
-- Count: **1079** (`FEATURE_WIDTH`)
-- Fingerprint: `ea508bac6aa67552aba7df0b413d33a2d5aa20e5a972453b5ca6b0e34b0afb49` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
+- Count: **1088** (`FEATURE_WIDTH`)
+- Fingerprint: `0b111cf0a056060a4d716e4bcdf10b23c2c3fcfa63246f75394b93183a25674b` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
 - Pinned by `crates/or-ordr-learn/tests/learning_contract.rs::the_observation_feature_list_is_pinned`.
 - Regenerate: `cargo test -p or-ordr-learn --test learning_contract -- --ignored --nocapture dump_observation_feature_list`
 
 Any change to this list is a learning-contract change: update this file, the pin and the width together,
 and re-audit every new name for observation leaks (hidden state the player cannot see in-game).
 
-Families by prefix: action 647, state 329, obs 31, interaction 19, select_wisp 12, fuse_output 7, trait 5,
-fuse 4, reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
+Families by prefix: action 647, state 333, obs 31, interaction 19, select_wisp 12, fuse 9, fuse_output 7, trait 5,
+reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
 
 ## Open audit items (not changed in FOUNDATION; for the DeepSeek/OmO handoff)
 
@@ -1106,6 +1106,39 @@ fuse 4, reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamb
 | 1076 | `tree:fuse_completes_or_steps_high` |
 | 1077 | `state:closest_legend_completion` |
 | 1078 | `state:closest_mythic_completion` |
+| 1079 | `fuse:new_armor_shred` |
+| 1080 | `fuse:stun_power` |
+| 1081 | `fuse:slow_power` |
+| 1082 | `fuse:aoe_line_clear` |
+| 1083 | `fuse:is_magic_or_univ` |
+| 1084 | `state:army_stun_power` |
+| 1085 | `state:army_slow_power` |
+| 1086 | `state:army_aoe_dps_frac` |
+| 1087 | `state:army_physical_dps_frac` |
+
+
+## Leak Audit — Pure Map-Native Unit-Card Synergy Specs (2026-11-20, 1079 -> 1088)
+
+- Strictly appended 9 pure, map-visible unit-card combat-spec features (`1079..=1087`) after `state:closest_mythic_completion` (`1078`), preserving `0..1079` as an exact prefix so `LinearSoftmaxPolicy::from_json` and `or_ordr_mlp::Checkpoint::upgrade_prefix` zero-pad v5 checkpoints seamlessly with bit-identical logits and values.
+- **Data sources (100% map-visible, leak-free):** precomputed ONCE at `tables()` load time from static `MapData::global()` object tables (`war3map.w3u` / `war3map.w3a` / `skills`) and combined with the player's currently visible army multiset (`observation.army`):
+  1. `armor_shred_bits`: deduplicated `(shred_bit_id, positive_shred)` per unit from `AHad` enemy armor-reduction auras (`MapData::auras`), indexed into a 256-bit `ShredMask` for O(1) per-action duplicate checking.
+  2. `stun_power(raw)` in `[0.0, 1.0]`: from `AHbh` bash (`MapData::bashes`, `1.0` when `(Hbh1/100)*adur >= 0.30`, `0.5` for minor bash `adur > 0.05`), `A0VF`/`A11Y`, stun/sleep/purge casts (`MapData::casts`), and `MapData::army_actives` stun rows.
+  3. `slow_power(raw)` in `[0.0, 1.0]`: from `AOae` enemy movement-speed slow auras (`MapData::aura_extents` / `dummy_auras`, `A0KS`, normalized `(-Oae1 / 0.50).clamp(0.0, 1.0)`) and slow/silence/banish/purge casts (`MapData::casts`).
+  4. `aoe_line_clear(raw)` in `[0.0, 1.0]`: from weapon splash (`ua1f`/`ua1h`/`ua1q`, `1.0` if `>= 200`, `0.5` if `> 0`), AoE proc skills (`MapData::skills`, `1.0` if `radius >= 300`, `0.5` if `> 0`), multi-shot (`MapData::multis`, `1.0` if `>= 3` extra targets, `0.5` if `>= 1`), and Orb/Phoenix AoE (`MapData::army_orb_fires`, `MapData::army_phoenix`).
+  5. `is_magic_or_univ(raw)`: `true` if `ua1t` is `"magic"` or `"chaos"`, OR `MapData::skills` carries a `UNIVERSAL`/`MAGIC` damage type or `boss_pct > 0`; `false` for pure physical units.
+- **Action slots (`1079..=1083`, `act!`, `0.0` in state pass & non-`fuse:` actions):**
+  - `fuse:new_armor_shred` (`1079`): sum of `shred_amount` over `fuse` output's `AHad` auras whose ability ID is NOT already in `owned_shred_abilities`, normalized `(added / 60.0).clamp(0.0, 1.0)`.
+  - `fuse:stun_power` (`1080`): `stun_power(fuse_output)` in `[0.0, 1.0]`.
+  - `fuse:slow_power` (`1081`): `slow_power(fuse_output)` in `[0.0, 1.0]`.
+  - `fuse:aoe_line_clear` (`1082`): `aoe_line_clear(fuse_output)` in `[0.0, 1.0]`.
+  - `fuse:is_magic_or_univ` (`1083`): `1.0` if `is_magic_or_univ(fuse_output)` else `0.0`.
+- **State slots (`1084..=1087`, `state!`, computed once per decision in `compute_state_features`, identical across all actions):**
+  - `state:army_stun_power` (`1084`): `clamp_top(sum_over_army(stun_power(raw)) / 4.0, 1.5)`.
+  - `state:army_slow_power` (`1085`): `clamp_top(sum_over_distinct_slow_units(slow_power(raw)) / 3.0, 1.5)`.
+  - `state:army_aoe_dps_frac` (`1086`): `(sum base dps of AoE units in army / total army base dps.max(1.0)).clamp(0.0, 1.0)`.
+  - `state:army_physical_dps_frac` (`1087`): `(sum base dps of physical (!is_magic_or_univ) units in army / total army base dps.max(1.0)).clamp(0.0, 1.0)`.
+- **No hidden-state leak:** none of the 9 features reads RNG state, future spawns, hidden enemy internals, or `boss_timeout`, verified by `v6_unit_card_synergy_specs_work`.
+- Updated `FEATURE_WIDTH` (`1016 + INTERACTION_TERMS.len() + 53 = 1088`), `PINNED_FEATURE_COUNT = 1088`, and `PINNED_FEATURE_FINGERPRINT = 0b111cf0a056060a4d716e4bcdf10b23c2c3fcfa63246f75394b93183a25674b`.
 
 
 ## Leak Audit — Recursive Combination-Tree ("조합도우미") Tail Features (2026-11-20, 1073 -> 1079)

@@ -39,9 +39,9 @@ use crate::sha256;
 use crate::LearnError;
 
 /// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block (19) plus
-/// the strictly-appended tail block (44 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
-/// combination-tree slots, total 1,079).
-pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 44;
+/// the strictly-appended tail block (53 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
+/// combination-tree + 9 v6 pure unit-card synergy slots, total 1,088).
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 53;
 
 /// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
 /// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
@@ -105,7 +105,7 @@ const _: () = assert!(
     "FEATURE_SCHEMA_V29 keeps the oracle block"
 );
 const _: () = assert!(
-    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 44,
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 53,
     "feature_vector returns [f64; FEATURE_WIDTH]"
 );
 /// `linear_policy.SCHEMA_VERSION`.
@@ -452,6 +452,46 @@ struct TreeState {
     top_targets: Vec<(usize, f64)>,
 }
 
+const SHRED_MASK_WORDS: usize = 4; // 256 bits; map has ~62 distinct AHad armor-shred ability IDs.
+
+/// Compact fixed-size bitmask over distinct `AHad` armor-shred ability IDs for O(1) checks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ShredMask([u64; SHRED_MASK_WORDS]);
+
+impl ShredMask {
+    #[inline]
+    fn set(&mut self, id: usize) {
+        if id < SHRED_MASK_WORDS * 64 {
+            self.0[id >> 6] |= 1u64 << (id & 63);
+        }
+    }
+
+    #[inline]
+    fn contains(&self, id: usize) -> bool {
+        id < SHRED_MASK_WORDS * 64 && (self.0[id >> 6] & (1u64 << (id & 63))) != 0
+    }
+}
+
+/// Pure map-visible unit-card combat specs derived once from `MapData::global()` (`war3map.w3u` /
+/// `war3map.w3a` / `skills`) in [`tables()`]. Zero per-step parsing.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct UnitCardSpec {
+    stun_power: f64,
+    slow_power: f64,
+    aoe_line_clear: f64,
+    is_magic_or_univ: bool,
+}
+
+/// Per-decision army synergy summary, computed ONCE in [`compute_state_features`].
+#[derive(Debug, Clone, Copy, Default)]
+struct ArmySynergy {
+    owned_shred_abilities: ShredMask,
+    army_stun_power: f64,
+    army_slow_power: f64,
+    army_aoe_dps_frac: f64,
+    army_physical_dps_frac: f64,
+}
+
 /// Oracle-derived tables, parsed once.
 #[derive(Debug)]
 struct Tables {
@@ -482,6 +522,10 @@ struct Tables {
     research_targets: HashMap<String, Vec<(String, f64, f64)>>,
     /// Map-visible `AHad` enemy armor-reduction auras per unit rawcode: `(ability_id, positive_shred)`.
     armor_shred_auras: HashMap<String, Vec<(String, f64)>>,
+    /// Precomputed deduplicated `(shred_bit_id, positive_shred)` per unit for O(1) bitmask checks.
+    armor_shred_bits: HashMap<String, Vec<(usize, f64)>>,
+    /// Precomputed pure map-visible unit-card combat specs (`stun`, `slow`, `aoe`, `magic/univ`).
+    unit_card_specs: HashMap<String, UnitCardSpec>,
     /// Units with a map-visible %HP boss-proc skill (e.g. `h0CK`, 2.5% boss current HP UNIVERSAL).
     boss_pct_units: HashSet<String>,
     /// Base `ua1b` damage for units outside the frozen 262-unit `unit_stats` table (used by
@@ -1010,6 +1054,224 @@ fn build_combo_tree(
     }
 }
 
+fn derive_unit_card_spec(map: &or_ordr_core::episode::MapData, unit_raw: &str) -> UnitCardSpec {
+    use or_ordr_core::spell::{type_id, CastKind};
+
+    let abilities = map.unit_abilities(unit_raw);
+
+    // 1. Stun / bash / sleep / purge CC power in [0.0, 1.0].
+    let mut stun = 0.0f64;
+    for ab in &abilities {
+        if ab == "A0VF" || ab == "A11Y" {
+            stun = stun.max(1.0);
+            continue;
+        }
+        let tid = type_id(ab);
+        if let Some(bash) = map.bashes.get(&tid) {
+            if bash.chance > 0.0 && bash.duration > 0.05 {
+                let expected = (f64::from(bash.chance) / 100.0) * f64::from(bash.duration);
+                let power = if expected >= 0.30 { 1.0 } else { 0.5 };
+                stun = stun.max(power);
+            }
+        }
+        if let Some(cast) = map.casts.get(&tid) {
+            if let Some(lvl) = cast.levels.first() {
+                if !lvl.targets.iter().any(|t| t == "none") {
+                    match cast.kind {
+                        CastKind::Firebolt
+                        | CastKind::Thunderbolt
+                        | CastKind::Inferno
+                        | CastKind::ClusterRockets => {
+                            if lvl.dur > 0.05 {
+                                stun = stun.max(if lvl.dur >= 1.0 { 1.0 } else { 0.5 });
+                            }
+                        }
+                        CastKind::Sleep => {
+                            let dur = lvl.stun_duration.max(lvl.dur);
+                            if dur > 0.05 {
+                                stun = stun.max(if dur >= 1.5 { 1.0 } else { 0.5 });
+                            }
+                        }
+                        CastKind::Purge => {
+                            if lvl.pause > 0.05 {
+                                stun = stun.max(if lvl.pause >= 1.0 { 1.0 } else { 0.5 });
+                            } else if lvl.dur > 0.05 {
+                                stun = stun.max(0.5);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if let Some(actives) = map.army_actives.get(unit_raw) {
+        for active in actives {
+            if !active.targets.iter().any(|t| t == "none") && active.stun > 0.05 {
+                stun = stun.max(if active.stun >= 1.0 { 1.0 } else { 0.5 });
+            }
+        }
+    }
+
+    // 2. Movement-slow power in [0.0, 1.0].
+    let mut slow = 0.0f64;
+    if let Some(extents) = map.aura_extents.get(unit_raw) {
+        for (_ab, ext, _radius) in extents {
+            if ext.movement_speed < 0.0 {
+                slow = slow.max((-ext.movement_speed / 0.50).clamp(0.0, 1.0));
+            }
+        }
+    }
+    for ab in &abilities {
+        if ab == "A0KS" {
+            if let Some((ext, _)) = map.aura_ext_rows.get("A0KS") {
+                if ext.movement_speed < 0.0 {
+                    slow = slow.max((-ext.movement_speed / 0.50).clamp(0.0, 1.0));
+                }
+            } else {
+                slow = slow.max(0.6);
+            }
+        }
+        let tid = type_id(ab);
+        if let Some(aura) = map.dummy_auras.get(&tid) {
+            if aura.move_speed < 0.0 {
+                slow = slow.max((-f64::from(aura.move_speed) / 0.50).clamp(0.0, 1.0));
+            }
+        }
+        if let Some(cast) = map.casts.get(&tid) {
+            if let Some(lvl) = cast.levels.first() {
+                if !lvl.targets.iter().any(|t| t == "none") {
+                    match cast.kind {
+                        CastKind::Slow if lvl.data_a > 0.0 => {
+                            slow = slow.max((f64::from(lvl.data_a) / 0.50).clamp(0.0, 1.0));
+                        }
+                        CastKind::Silence if lvl.move_speed_delta < 0.0 => {
+                            slow =
+                                slow.max((-f64::from(lvl.move_speed_delta) / 0.50).clamp(0.0, 1.0));
+                        }
+                        CastKind::Banish if lvl.move_speed_slow > 0.0 => {
+                            slow =
+                                slow.max((f64::from(lvl.move_speed_slow) / 0.50).clamp(0.0, 1.0));
+                        }
+                        CastKind::Purge if lvl.dur > 0.05 => {
+                            slow = slow.max(0.5);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. AoE / splash line-clear power in [0.0, 1.0].
+    let mut aoe = 0.0f64;
+    let splash = map
+        .real_or(unit_raw, "ua1f", 0.0)
+        .max(map.real_or(unit_raw, "ua1h", 0.0))
+        .max(map.real_or(unit_raw, "ua1q", 0.0));
+    if splash >= 200.0 {
+        aoe = aoe.max(1.0);
+    } else if splash > 0.0 {
+        aoe = aoe.max(0.5);
+    }
+    if let Some(skill) = map.skills.get(unit_raw) {
+        if skill.radius >= 300.0 {
+            aoe = aoe.max(1.0);
+        } else if skill.radius > 0.0 {
+            aoe = aoe.max(0.5);
+        }
+    }
+    if let Some(&(targets, radius)) = map.multis.get(unit_raw) {
+        if targets >= 3 && radius > 0.0 {
+            aoe = aoe.max(1.0);
+        } else if targets >= 1 && radius > 0.0 {
+            aoe = aoe.max(0.5);
+        }
+    }
+    if let Some(orbs) = map.army_orb_fires.get(unit_raw) {
+        for orb in orbs {
+            if orb.radius >= 200.0 {
+                aoe = aoe.max(1.0);
+            } else if orb.radius > 0.0 {
+                aoe = aoe.max(0.5);
+            }
+        }
+    }
+    if let Some(phoenixes) = map.army_phoenix.get(unit_raw) {
+        for fire in phoenixes {
+            if fire.damage > 0.0 && fire.radius >= 300.0 {
+                aoe = aoe.max(1.0);
+            } else if fire.damage > 0.0 && fire.radius > 0.0 {
+                aoe = aoe.max(0.5);
+            }
+        }
+    }
+
+    // 4. Magic / Universal vs pure physical damage profile.
+    let atk = map.attack_type(unit_raw);
+    let mut is_magic_or_univ =
+        atk.eq_ignore_ascii_case("magic") || atk.eq_ignore_ascii_case("chaos");
+    if !is_magic_or_univ {
+        if let Some(skill) = map.skills.get(unit_raw) {
+            let is_mag_dt = |dt: Option<&str>| {
+                dt.is_some_and(|s| s.contains("UNIVERSAL") || s.contains("MAGIC"))
+            };
+            if is_mag_dt(skill.damage_type.as_deref())
+                || is_mag_dt(skill.secondary_type.as_deref())
+                || skill.boss_pct > 0.0
+            {
+                is_magic_or_univ = true;
+            }
+        }
+    }
+
+    UnitCardSpec {
+        stun_power: stun.clamp(0.0, 1.0),
+        slow_power: slow.clamp(0.0, 1.0),
+        aoe_line_clear: aoe.clamp(0.0, 1.0),
+        is_magic_or_univ,
+    }
+}
+
+fn build_armor_shred_bits(
+    armor_shred_auras: &HashMap<String, Vec<(String, f64)>>,
+) -> HashMap<String, Vec<(usize, f64)>> {
+    let mut distinct_abilities: BTreeSet<&str> = BTreeSet::new();
+    for entries in armor_shred_auras.values() {
+        for (ab, _) in entries {
+            distinct_abilities.insert(ab.as_str());
+        }
+    }
+    assert!(
+        distinct_abilities.len() <= SHRED_MASK_WORDS * 64,
+        "distinct AHad shred ability count {} exceeds bitmask capacity {}",
+        distinct_abilities.len(),
+        SHRED_MASK_WORDS * 64
+    );
+    let bit_by_ability: HashMap<&str, usize> = distinct_abilities
+        .into_iter()
+        .enumerate()
+        .map(|(id, ab)| (ab, id))
+        .collect();
+
+    let mut out: HashMap<String, Vec<(usize, f64)>> = HashMap::with_capacity(armor_shred_auras.len());
+    for (unit_raw, entries) in armor_shred_auras {
+        let mut dedup: Vec<(usize, f64)> = Vec::new();
+        for (ab, shred) in entries {
+            let bit_id = bit_by_ability[ab.as_str()];
+            if let Some(slot) = dedup.iter_mut().find(|(id, _)| *id == bit_id) {
+                slot.1 = slot.1.max(*shred);
+            } else {
+                dedup.push((bit_id, *shred));
+            }
+        }
+        if !dedup.is_empty() {
+            out.insert(unit_raw.clone(), dedup);
+        }
+    }
+    out
+}
+
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
@@ -1027,6 +1289,7 @@ fn tables() -> &'static Tables {
         let mut armor_shred_auras: HashMap<String, Vec<(String, f64)>> = HashMap::new();
         let mut boss_pct_units: HashSet<String> = HashSet::new();
         let mut extra_unit_base_dps: HashMap<String, f64> = HashMap::new();
+        let mut unit_card_specs: HashMap<String, UnitCardSpec> = HashMap::new();
 
         if let Ok(map) = or_ordr_core::episode::MapData::global() {
             for (unit_raw, ups) in &map.upgrades.applies {
@@ -1070,6 +1333,10 @@ fn tables() -> &'static Tables {
                         extra_unit_base_dps.insert(unit_raw.clone(), base_dmg);
                     }
                 }
+                let spec = derive_unit_card_spec(map, unit_raw);
+                if spec != UnitCardSpec::default() {
+                    unit_card_specs.insert(unit_raw.clone(), spec);
+                }
             }
         } else {
             for (unit_raw, rows) in &raw.upgrade_bonus {
@@ -1097,8 +1364,16 @@ fn tables() -> &'static Tables {
             }
             for &unit_raw in FALLBACK_BOSS_PCT_UNITS {
                 boss_pct_units.insert(unit_raw.to_owned());
+                unit_card_specs.insert(
+                    unit_raw.to_owned(),
+                    UnitCardSpec {
+                        is_magic_or_univ: true,
+                        ..UnitCardSpec::default()
+                    },
+                );
             }
         }
+        let armor_shred_bits = build_armor_shred_bits(&armor_shred_auras);
         let research_targets = build_expanded_research_targets(&direct_targets, &cascades_map);
         let recipes: HashMap<String, Recipe> = raw
             .recipes
@@ -1188,6 +1463,8 @@ fn tables() -> &'static Tables {
             upgrade_bonus: raw.upgrade_bonus,
             research_targets,
             armor_shred_auras,
+            armor_shred_bits,
+            unit_card_specs,
             boss_pct_units,
             extra_unit_base_dps,
             supported_traits: raw
@@ -1320,6 +1597,16 @@ impl FeatureSchema {
             "tree:fuse_completes_or_steps_high",
             "state:closest_legend_completion",
             "state:closest_mythic_completion",
+            // 1079..1088: v6 pure map-native unit-card synergy specs (strictly appended after 1078).
+            "fuse:new_armor_shred",
+            "fuse:stun_power",
+            "fuse:slow_power",
+            "fuse:aoe_line_clear",
+            "fuse:is_magic_or_univ",
+            "state:army_stun_power",
+            "state:army_slow_power",
+            "state:army_aoe_dps_frac",
+            "state:army_physical_dps_frac",
         ] {
             names.push(name.to_owned());
         }
@@ -2312,6 +2599,64 @@ fn compute_tree_state(counts: &BTreeMap<String, u32>) -> TreeState {
     }
 }
 
+fn compute_army_synergy(counts: &BTreeMap<String, u32>) -> ArmySynergy {
+    if counts.is_empty() {
+        return ArmySynergy::default();
+    }
+    let tables = tables();
+    let mut owned_shred_abilities = ShredMask::default();
+    let mut stun_sum = 0.0f64;
+    let mut slow_sum = 0.0f64;
+    let mut total_dps = 0.0f64;
+    let mut aoe_dps = 0.0f64;
+    let mut physical_dps = 0.0f64;
+
+    for (raw, &qty) in counts {
+        if qty == 0 {
+            continue;
+        }
+        if let Some(bits) = tables.armor_shred_bits.get(raw) {
+            for &(bit_id, _) in bits {
+                owned_shred_abilities.set(bit_id);
+            }
+        }
+        let spec = tables
+            .unit_card_specs
+            .get(raw)
+            .copied()
+            .unwrap_or_default();
+        let q = f64::from(qty);
+        stun_sum += spec.stun_power * q;
+        // Distinct slow units/auras (duplicate copies of the same slow aura do not stack).
+        slow_sum += spec.slow_power;
+        let dps = tables
+            .unit_stats
+            .get(raw)
+            .map(|stats| stats[0])
+            .or_else(|| tables.extra_unit_base_dps.get(raw).copied())
+            .unwrap_or(0.0);
+        if dps > 0.0 {
+            let unit_total = dps * q;
+            total_dps += unit_total;
+            if spec.aoe_line_clear > 0.0 {
+                aoe_dps += unit_total;
+            }
+            if !spec.is_magic_or_univ {
+                physical_dps += unit_total;
+            }
+        }
+    }
+
+    let denom = total_dps.max(1.0);
+    ArmySynergy {
+        owned_shred_abilities,
+        army_stun_power: clamp_top(stun_sum / 4.0, 1.5),
+        army_slow_power: clamp_top(slow_sum / 3.0, 1.5),
+        army_aoe_dps_frac: (aoe_dps / denom).clamp(0.0, 1.0),
+        army_physical_dps_frac: (physical_dps / denom).clamp(0.0, 1.0),
+    }
+}
+
 /// The observation-only part of the feature map, computed once per decision step.
 ///
 /// Before this type existed, `feature_vector` rebuilt every observation-derived slot for every
@@ -2332,6 +2677,7 @@ pub struct StateFeatures {
     counts: BTreeMap<String, u32>,
     interactions: [f64; INTERACTION_TERMS.len()],
     tree: TreeState,
+    synergy: ArmySynergy,
 }
 
 impl StateFeatures {
@@ -2390,6 +2736,7 @@ impl StateFeatures {
             &self.counts,
             &self.interactions,
             &self.tree,
+            &self.synergy,
             action,
             out,
         );
@@ -2420,14 +2767,24 @@ pub fn compute_state_features(observation: &Observation) -> StateFeatures {
         interactions[index] = clamp_top(interaction_amount(resource, observation) / scale, 2.0);
     }
     let tree = compute_tree_state(&counts);
+    let synergy = compute_army_synergy(&counts);
     let mut template = [0.0; FEATURE_WIDTH];
-    let filled = fill::<false>(observation, &counts, &interactions, &tree, "", &mut template);
+    let filled = fill::<false>(
+        observation,
+        &counts,
+        &interactions,
+        &tree,
+        &synergy,
+        "",
+        &mut template,
+    );
     debug_assert_eq!(filled, FEATURE_WIDTH, "the state pass fills every slot");
     StateFeatures {
         template,
         counts,
         interactions,
         tree,
+        synergy,
     }
 }
 
@@ -2592,6 +2949,7 @@ fn fill<const ACTION_PASS: bool>(
     counts: &BTreeMap<String, u32>,
     interactions: &[f64; INTERACTION_TERMS.len()],
     tree: &TreeState,
+    synergy: &ArmySynergy,
     action: &str,
     out: &mut [f64; FEATURE_WIDTH],
 ) -> usize {
@@ -3664,6 +4022,50 @@ fn fill<const ACTION_PASS: bool>(
     state!(tree.closest_legend_completion.clamp(0.0, 1.0));
     state!(tree.closest_mythic_completion.clamp(0.0, 1.0));
 
+    // 1079..1088: v6 pure map-native unit-card synergy specs.
+    // All army-level synergy aggregation ran once in `compute_state_features` -> `synergy`;
+    // each action row below performs only O(1) bitmask and hash lookups.
+    let (fuse_new_shred, fuse_stun, fuse_slow, fuse_aoe, fuse_magic_univ) = if ACTION_PASS {
+        let new_shred = if outputs.is_empty() {
+            0.0
+        } else {
+            let mut seen_mask = synergy.owned_shred_abilities;
+            let mut added = 0.0f64;
+            for (raw, _) in outputs {
+                if let Some(bits) = tables.armor_shred_bits.get(raw) {
+                    for &(bit_id, shred) in bits {
+                        if !seen_mask.contains(bit_id) {
+                            seen_mask.set(bit_id);
+                            added += shred;
+                        }
+                    }
+                }
+            }
+            (added / 60.0).clamp(0.0, 1.0)
+        };
+        let spec = fuse_output
+            .and_then(|raw| tables.unit_card_specs.get(raw).copied())
+            .unwrap_or_default();
+        (
+            new_shred,
+            spec.stun_power,
+            spec.slow_power,
+            spec.aoe_line_clear,
+            if spec.is_magic_or_univ { 1.0 } else { 0.0 },
+        )
+    } else {
+        (0.0, 0.0, 0.0, 0.0, 0.0)
+    };
+    act!(fuse_new_shred);
+    act!(fuse_stun);
+    act!(fuse_slow);
+    act!(fuse_aoe);
+    act!(fuse_magic_univ);
+    state!(synergy.army_stun_power);
+    state!(synergy.army_slow_power);
+    state!(synergy.army_aoe_dps_frac);
+    state!(synergy.army_physical_dps_frac);
+
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
     // overrides), so the pick is not what separates wins from losses and the slot stays out.
@@ -4179,7 +4581,7 @@ mod tests {
             let vector = fv(&case.obs, &case.action);
             assert_eq!(
                 vector.len(),
-                case.features.len() + INTERACTION_TERMS.len() + 44,
+                case.features.len() + INTERACTION_TERMS.len() + 53,
                 "width for {}",
                 case.action
             );
@@ -4219,8 +4621,8 @@ mod tests {
 
     #[test]
     fn the_schema_is_the_frozen_v28_schema() {
-        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 44);
-        assert_eq!(FEATURE_WIDTH, 1079);
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 53);
+        assert_eq!(FEATURE_WIDTH, 1088);
         assert_eq!(schema_names().len(), 1016);
         assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
         assert_eq!(
@@ -5703,8 +6105,238 @@ mod tests {
         let upgraded = LinearSoftmaxPolicy::from_json(
             &serde_json::to_string(&v4_ckpt).expect("serialize v4 ckpt"),
         )
-        .expect("v4 checkpoint must upgrade cleanly to 1079");
-        assert_eq!(upgraded.weights.len(), 1079);
+        .expect("v4 checkpoint must upgrade cleanly to current FEATURE_WIDTH");
+        assert_eq!(upgraded.weights.len(), FEATURE_WIDTH);
         assert_eq!(&upgraded.weights[1073..1079], &[0.0; 6]);
+    }
+
+    #[test]
+    fn v6_unit_card_synergy_specs_work() {
+        let schema = FeatureSchema::v28();
+        let expected_names = [
+            (1079, "fuse:new_armor_shred"),
+            (1080, "fuse:stun_power"),
+            (1081, "fuse:slow_power"),
+            (1082, "fuse:aoe_line_clear"),
+            (1083, "fuse:is_magic_or_univ"),
+            (1084, "state:army_stun_power"),
+            (1085, "state:army_slow_power"),
+            (1086, "state:army_aoe_dps_frac"),
+            (1087, "state:army_physical_dps_frac"),
+        ];
+        for (idx, name) in expected_names {
+            assert_eq!(schema.names[idx], name, "slot {idx} schema name");
+        }
+
+        // 1) `fuse:new_armor_shred` (1079):
+        //    - TR23 outputs H091 (AHad A0OI = -50 -> 50/60).
+        //    - TR20 outputs H09B (AHad A0OS = -8 + A0OR = -22 = 30 -> 30/60 = 0.5).
+        //    - A02G outputs h03B (AHad A06I = -15 + A06H = -45 = 60 -> 60/60 = 1.0).
+        let empty = Observation::default();
+        let v_tr23_empty = fv(&empty, "fuse:TR23");
+        let v_tr20_empty = fv(&empty, "fuse:TR20");
+        let v_a02g_empty = fv(&empty, "fuse:A02G");
+        assert!(
+            (v_tr23_empty[1079] - 50.0 / 60.0).abs() < 1e-12,
+            "empty army: fuse:TR23 (H091, A0OI=-50) must give 50/60, got {}",
+            v_tr23_empty[1079]
+        );
+        assert!(
+            (v_tr20_empty[1079] - 30.0 / 60.0).abs() < 1e-12,
+            "empty army: fuse:TR20 (H09B, A0OS+A0OR=-30) must give 30/60, got {}",
+            v_tr20_empty[1079]
+        );
+        assert!(
+            (v_a02g_empty[1079] - 1.0).abs() < 1e-12,
+            "empty army: fuse:A02G (h03B, A06I+A06H=-60) must give 1.0, got {}",
+            v_a02g_empty[1079]
+        );
+
+        // Owning H091 (A0OI) drops fuse:TR23 (H091, same A0OI) to 0.0, while distinct shredders
+        // TR20 (A0OS+A0OR) and A02G (A06I+A06H) remain strictly > 0!
+        let owns_h091 = Observation {
+            army: vec!["H091".to_owned()],
+            ..Observation::default()
+        };
+        assert_eq!(
+            fv(&owns_h091, "fuse:TR23")[1079],
+            0.0,
+            "owning H091 must drop duplicate A0OI fuse:new_armor_shred to 0.0"
+        );
+        assert!(
+            (fv(&owns_h091, "fuse:TR20")[1079] - 30.0 / 60.0).abs() < 1e-12,
+            "owning H091 must preserve distinct shredder fuse:TR20 (H09B)"
+        );
+        assert!(
+            (fv(&owns_h091, "fuse:A02G")[1079] - 1.0).abs() < 1e-12,
+            "owning H091 must preserve distinct shredder fuse:A02G (h03B)"
+        );
+
+        // Owning a DIFFERENT unit H093 that shares the EXACT SAME AHad ID (A0OI) also drops TR23 to 0.0!
+        let owns_h093 = Observation {
+            army: vec!["H093".to_owned()],
+            ..Observation::default()
+        };
+        assert_eq!(
+            fv(&owns_h093, "fuse:TR23")[1079],
+            0.0,
+            "owning H093 (shared A0OI) must drop H091 fuse:new_armor_shred to 0.0"
+        );
+
+        // Owning H09C (shared A0OS+A0OR) drops TR20 (H09B) to 0.0 while keeping TR23 > 0!
+        let owns_h09c = Observation {
+            army: vec!["H09C".to_owned()],
+            ..Observation::default()
+        };
+        assert_eq!(fv(&owns_h09c, "fuse:TR20")[1079], 0.0);
+        assert!((fv(&owns_h09c, "fuse:TR23")[1079] - 50.0 / 60.0).abs() < 1e-12);
+
+        // Non-fuse actions always report 0.0 for slots 1079..=1083.
+        for non_fuse in ["advance", "open_wisp", "select_wisp:h001", "research:R000"] {
+            let v = fv(&empty, non_fuse);
+            assert_eq!(
+                &v[1079..=1083],
+                &[0.0; 5],
+                "{non_fuse} must leave action slots 1079..=1083 at 0.0"
+            );
+        }
+
+        // 2) Real ORDR unit-card specs for stun, slow, AoE, and physical vs magic/universal.
+        //    Requires MapData::global() (available in repo unpack).
+        if or_ordr_core::episode::MapData::global().is_ok() {
+            // H09B (TR20): 100% 1.0s bash stun (1.0), 300 splash AoE (1.0), physical (0.0).
+            assert_eq!(v_tr20_empty[1080], 1.0, "H09B stun_power must be 1.0");
+            assert_eq!(v_tr20_empty[1082], 1.0, "H09B aoe_line_clear must be 1.0");
+            assert_eq!(v_tr20_empty[1083], 0.0, "H09B is physical (0.0)");
+
+            // H097 (TR24, 아오키지 초월): -70% AOae slow (1.0), 700 AoE UNIVERSAL proc (1.0, magic/univ=1.0).
+            let v_h097 = fv(&empty, "fuse:TR24");
+            assert_eq!(v_h097[1081], 1.0, "H097 slow_power must be 1.0");
+            assert_eq!(v_h097[1082], 1.0, "H097 aoe_line_clear must be 1.0");
+            assert_eq!(v_h097[1083], 1.0, "H097 is UNIVERSAL magic/univ (1.0)");
+
+            // h0CK (A0K6, 카쿠 변화): UNIVERSAL boss %HP proc (magic/univ=1.0), single-target (aoe=0.0).
+            let v_h0ck = fv(&empty, "fuse:A0K6");
+            assert_eq!(v_h0ck[1082], 0.0, "h0CK is single-target (aoe=0.0)");
+            assert_eq!(v_h0ck[1083], 1.0, "h0CK is UNIVERSAL (1.0)");
+
+            // H08X (TR28, 후지토라 초월): -55% AOae slow (1.0), physical (0.0).
+            let v_h08x = fv(&empty, "fuse:TR28");
+            assert_eq!(v_h08x[1081], 1.0, "H08X slow_power must be 1.0");
+            assert_eq!(v_h08x[1083], 0.0, "H08X is physical (0.0)");
+
+            // Army-level state summaries (1084..=1087):
+            // 2x H09B (stun=1.0 each, AoE, physical) + 2x H097 (slow=1.0 distinct, AoE, magic/univ)
+            // + 1x H091 (stun=0, slow=0, single-target, physical).
+            let mixed_army = Observation {
+                army: vec![
+                    "H09B".to_owned(),
+                    "H09B".to_owned(),
+                    "H097".to_owned(),
+                    "H097".to_owned(),
+                    "H091".to_owned(),
+                ],
+                ..Observation::default()
+            };
+            let v_mixed = fv(&mixed_army, "advance");
+            // 2 copies of H09B (stun 1.0 each) => 2.0 / 4.0 = 0.5.
+            assert!(
+                (v_mixed[1084] - 0.5).abs() < 1e-12,
+                "state:army_stun_power must stack across copies: 2/4 = 0.5, got {}",
+                v_mixed[1084]
+            );
+            // 2 copies of H097 share one slow aura => counted once: 1.0 / 3.0.
+            assert!(
+                (v_mixed[1085] - 1.0 / 3.0).abs() < 1e-12,
+                "state:army_slow_power must count distinct slow units: 1/3, got {}",
+                v_mixed[1085]
+            );
+            // Both AoE (H09B, H097) and non-AoE (H091) have positive base DPS -> strictly in (0, 1).
+            assert!(
+                v_mixed[1086] > 0.0 && v_mixed[1086] < 1.0,
+                "mixed AoE + single-target army_aoe_dps_frac must be in (0, 1), got {}",
+                v_mixed[1086]
+            );
+            // Both physical (H09B, H091) and universal (H097) have positive DPS -> strictly in (0, 1).
+            assert!(
+                v_mixed[1087] > 0.0 && v_mixed[1087] < 1.0,
+                "mixed physical + universal army_physical_dps_frac must be in (0, 1), got {}",
+                v_mixed[1087]
+            );
+
+            // Adding a second DISTINCT slow unit (H08X, slow=1.0) raises state:army_slow_power to 2/3.
+            let mut two_slows = mixed_army.clone();
+            two_slows.army.push("H08X".to_owned());
+            assert!(
+                (fv(&two_slows, "advance")[1085] - 2.0 / 3.0).abs() < 1e-12,
+                "two distinct slow units must give 2/3, got {}",
+                fv(&two_slows, "advance")[1085]
+            );
+
+            // Pure magic/univ AoE army (H097 only) -> aoe_frac == 1.0, physical_frac == 0.0.
+            let pure_magic = Observation {
+                army: vec!["H097".to_owned()],
+                ..Observation::default()
+            };
+            let v_pm = fv(&pure_magic, "advance");
+            assert!((v_pm[1086] - 1.0).abs() < 1e-12);
+            assert_eq!(v_pm[1087], 0.0);
+
+            // Pure physical single-target army (H091 only) -> aoe_frac == 0.0, physical_frac == 1.0.
+            let pure_phys = Observation {
+                army: vec!["H091".to_owned()],
+                ..Observation::default()
+            };
+            let v_pp = fv(&pure_phys, "advance");
+            assert_eq!(v_pp[1086], 0.0);
+            assert!((v_pp[1087] - 1.0).abs() < 1e-12);
+
+            // 3) FeatureRows state/action pass invariant on slots 1079..=1087.
+            let state = compute_state_features(&mixed_army);
+            for slot in 1079..=1083 {
+                assert_eq!(
+                    state.template()[slot],
+                    0.0,
+                    "action slot {slot} must be 0.0 in state pass template"
+                );
+            }
+            let mut reused = *state.template();
+            for action in [
+                "advance",
+                "fuse:TR23",
+                "fuse:TR20",
+                "fuse:TR24",
+                "fuse:A02G",
+                "fuse:A0K6",
+                "open_wisp",
+            ] {
+                let row = state.vector(&mixed_army, action);
+                assert_eq!(&row[1084..=1087], &state.template()[1084..=1087]);
+                state.fill_action(&mixed_army, action, &mut reused);
+                assert_eq!(reused, row, "reused buffer fill_action mismatch for {action}");
+            }
+
+            // 4) Leak check: flipping `boss_timeout` must not change any of the 1,088 slots.
+            let mut flagged = mixed_army.clone();
+            flagged.boss_timeout = !mixed_army.boss_timeout;
+            for action in ["advance", "fuse:TR23", "fuse:TR20", "fuse:TR24", "fuse:A0K6"] {
+                assert_eq!(fv(&mixed_army, action), fv(&flagged, action));
+            }
+        }
+
+        // 5) Strict-prefix checkpoint upgrade: a v5 (1079-wide) checkpoint loads cleanly with
+        //    0.0 padding on slots 1079..=1087.
+        let mut v5_ckpt = LinearSoftmaxPolicy::new().checkpoint();
+        v5_ckpt.feature_schema.truncate(1079);
+        v5_ckpt.weights = vec![0.25; 1079];
+        v5_ckpt.dim = 1079;
+        v5_ckpt.schema_sha256 = FeatureSchema::new(v5_ckpt.feature_schema.clone()).fingerprint();
+        let upgraded = LinearSoftmaxPolicy::from_json(
+            &serde_json::to_string(&v5_ckpt).expect("serialize v5 ckpt"),
+        )
+        .expect("v5 (1079) checkpoint must upgrade cleanly to 1088");
+        assert_eq!(upgraded.weights.len(), 1088);
+        assert_eq!(&upgraded.weights[0..1079], &[0.25; 1079]);
+        assert_eq!(&upgraded.weights[1079..1088], &[0.0; 9]);
     }
 }
