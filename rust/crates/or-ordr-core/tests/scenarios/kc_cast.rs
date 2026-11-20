@@ -34,6 +34,7 @@ fn seed_lane(env: &mut EpisodeEnv, count: usize, hp: f64) {
             max_hp: 0.0,
             regen: 0.0,
             sid: 0,
+            ..Default::default()
         });
     }
 }
@@ -156,6 +157,7 @@ fn rows_outside_the_radius_survive() {
             max_hp: 0.0,
             regen: 0.0,
             sid: 0,
+            ..Default::default()
         });
     }
     let key = cast_key(&mut env).expect("an aim point is offered");

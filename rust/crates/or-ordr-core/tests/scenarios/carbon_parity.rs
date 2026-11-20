@@ -1,0 +1,719 @@
+//! Regression tests for Scope 1 Findings #1–#11 (`or-ordr-core` simulator parity vs WC3 map).
+//!
+//! Each test pins the exact `war3map-recovered.j` / `war3map.w3a` / `war3map.w3u` / `war3map.w3q`
+//! contract under `autonomous` while confirming `compat` stays untouched.
+
+use or_ordr_core::env::EpisodeEnv;
+use or_ordr_core::episode::{
+    advance_end, Difficulty, EpisodeConfig, EpisodeState, LaneRow, MapData, RoundCombat,
+};
+use or_ordr_core::spell::{body_key, type_id, Body};
+use or_ordr_core::story::{IncomingAttack, LANE_HOLD as LC};
+
+fn autonomous_state(difficulty: Difficulty, seed: u64) -> EpisodeState {
+    let config = EpisodeConfig {
+        profile: "autonomous".to_owned(),
+        control_mode: "policy".to_owned(),
+        auto_research: false,
+        auto_shop: false,
+        wisp_track: "held".to_owned(),
+        step_mode: "round".to_owned(),
+        story_track: "cited-route".to_owned(),
+        difficulty,
+        seed,
+        ..EpisodeConfig::default()
+    };
+    let mut state = EpisodeState::new(config);
+    state.reset(seed);
+    state
+}
+
+fn step_one_tick(combat: &mut RoundCombat, state: &mut EpisodeState) {
+    let target = combat.t + 0.05;
+    combat.advance_to(state, target);
+}
+
+fn seed_dummy_lane(state: &mut EpisodeState, position: f64, armor: f64, speed: i64) {
+    state.line.push(LaneRow {
+        hp: 1.0e12,
+        armor,
+        speed,
+        position,
+        boss_raw: None,
+        a11s: 21,
+        a9a1: 1,
+        a04m: 0,
+        a11y: Default::default(),
+        max_hp: 1.0e12,
+        regen: 0.0,
+        sid: {
+            state.lane_sid += 1;
+            state.lane_sid
+        },
+        ..Default::default()
+    });
+}
+
+/// Finding #1: `ACac` flat damage (`Ear4=1`) adds a flat bonus before multipliers rather than a
+/// `20,001x` multiplier; `atar` (`self_only`/`not_self`/`targets_enemies`), carrier position, and
+/// ability levels are honored.
+#[test]
+fn finding_1_flat_acac_adds_flat_bonus_not_multiplier() {
+    let map = MapData::global().expect("map");
+
+    // Verify `w3a` parsing of Ear4=1 flat ACac rows, multi-level rows, and atar flags.
+    let (a0ay, a0ay_r) = map.aura_ext_rows.get("A0AY").copied().expect("A0AY");
+    assert_eq!(a0ay.flat_damage, 20_000.0, "A0AY Ear4=1 is +20,000 flat");
+    assert_eq!(
+        a0ay.damage_taken, 0.0,
+        "A0AY must NOT be a 20000x percent multiplier"
+    );
+    assert_eq!(a0ay_r, 850.0);
+    assert!(!a0ay.self_only && !a0ay.targets_enemies);
+
+    let (a0nl_1, _) = map.aura_ext_at("A0NL", 1).expect("A0NL lv1");
+    let (a0nl_6, _) = map.aura_ext_at("A0NL", 6).expect("A0NL lv6");
+    assert_eq!(a0nl_1.flat_damage, 10_000.0);
+    assert_eq!(a0nl_6.flat_damage, 15_000.0);
+    assert_eq!(a0nl_6.damage_taken, 0.0);
+
+    let (a0o6, _) = map.aura_ext_rows.get("A0O6").copied().expect("A0O6");
+    assert_eq!(a0o6.flat_damage, 5_000.0);
+    assert_eq!(a0o6.damage_taken, 0.0);
+
+    let (a0q1_1, _) = map.aura_ext_at("A0Q1", 1).expect("A0Q1 lv1");
+    let (a0q1_2, _) = map.aura_ext_at("A0Q1", 2).expect("A0Q1 lv2");
+    assert!((a0q1_1.damage_taken + 0.30).abs() < 1e-6);
+    assert!((a0q1_2.damage_taken + 0.60).abs() < 1e-6);
+    assert!(!a0q1_1.targets_enemies);
+
+    let (a1cu, _) = map.aura_ext_rows.get("A1CU").copied().expect("A1CU");
+    assert!(a1cu.self_only, "A1CU atar is self-only");
+    let (a0ks, _) = map.aura_ext_rows.get("A0KS").copied().expect("A0KS");
+    assert!(a0ks.targets_enemies, "A0KS atar targets enemies");
+
+    // Live combat check: `h003` beside `H098` (A0AY +20,000 flat) gains ~20k flat, NOT 20,001x!
+    let measure = |carrier: Option<(&str, (f64, f64), Option<(&str, u32)>)>| -> f64 {
+        let mut state = autonomous_state(Difficulty::Easy, 701);
+        state.army.units.clear();
+        let mut attacker = state.make_unit("h003");
+        attacker.ready = 0.0;
+        state.army.add(attacker).unwrap();
+        if let Some((raw, pos, ab_lv)) = carrier {
+            let mut c = state.make_unit(raw);
+            c.ready = 999.0; // carrier does not swing; only projects aura
+            c.position = pos;
+            if let Some((ab, lv)) = ab_lv {
+                c.ability_levels.insert(ab.to_owned(), lv);
+            }
+            state.army.add(c).unwrap();
+        }
+        seed_dummy_lane(&mut state, 2176.0, 0.0, 0);
+        let before = state.line[0].hp;
+        let mut combat = RoundCombat::new(&mut state);
+        if state.army.units.len() > 1 {
+            // Suppress the carrier's own swing AFTER RoundCombat::new (which zeroes `ready`).
+            state.army.units[1].ready = 999.0;
+        }
+        step_one_tick(&mut combat, &mut state);
+        before - state.line[0].hp
+    };
+
+    let bare = measure(None);
+    let with_a0ay = measure(Some(("H098", LC, None)));
+    let delta = with_a0ay - bare;
+    // H098 brings A0AY (+20,000 flat) + A0B0 (-45 armor => ~1.60x armor factor), so h003's swing
+    // jumps from ~31 to ~32,000 (NOT ~620,000+ from the old 20,001x bug!).
+    assert!(
+        (15_000.0..=50_000.0).contains(&delta),
+        "H098 A0AY must add ~20k flat damage (typed), NOT 20,001x: bare={bare}, with={with_a0ay}, delta={delta}"
+    );
+
+    // Carrier outside 850 radius from attacker adds 0.
+    let far_a0ay = measure(Some(("H098", (LC.0 + 1000.0, LC.1), None)));
+    assert!(
+        (far_a0ay - bare).abs() < 1e-6,
+        "A0AY carrier 1000 away (>850) must not buff attacker: {far_a0ay} vs {bare}"
+    );
+
+    // Self-only aura carrier (`h0CP` with `A1CU`) must NOT buff `h003`'s attack speed.
+    let mut s_plain = autonomous_state(Difficulty::Easy, 702);
+    s_plain.army.units.clear();
+    let mut a1 = s_plain.make_unit("h003");
+    a1.ready = 0.0;
+    s_plain.army.add(a1).unwrap();
+    seed_dummy_lane(&mut s_plain, 2176.0, 0.0, 0);
+    let mut c_plain = RoundCombat::new(&mut s_plain);
+    step_one_tick(&mut c_plain, &mut s_plain);
+    let ready_plain = s_plain.army.units[0].ready;
+
+    let mut s_self = autonomous_state(Difficulty::Easy, 702);
+    s_self.army.units.clear();
+    let mut a2 = s_self.make_unit("h003");
+    a2.ready = 0.0;
+    s_self.army.add(a2).unwrap();
+    let mut carrier = s_self.make_unit("h0CP");
+    carrier.ready = 999.0;
+    s_self.army.add(carrier).unwrap();
+    seed_dummy_lane(&mut s_self, 2176.0, 0.0, 0);
+    let mut c_self = RoundCombat::new(&mut s_self);
+    step_one_tick(&mut c_self, &mut s_self);
+    assert!(
+        (s_self.army.units[0].ready - ready_plain).abs() < 1e-9,
+        "self-only A1CU on h0CP must not buff h003 attack speed"
+    );
+
+    // Multi-level A0NL on h05A: lv6 (+15,000) > lv1 (+10,000).
+    let with_a0nl_lv1 = measure(Some(("h05A", LC, Some(("A0NL", 1)))));
+    let with_a0nl_lv6 = measure(Some(("h05A", LC, Some(("A0NL", 6)))));
+    assert!(
+        with_a0nl_lv6 > with_a0nl_lv1 + 2_000.0,
+        "A0NL lv6 (+15k) must deal strictly more flat damage than lv1 (+10k): {with_a0nl_lv6} vs {with_a0nl_lv1}"
+    );
+}
+
+/// Finding #2: Story Stage HP scales on Hard/Hell/God/Nightmare; R50 `M0o` retires `H0AO..H0AU`,
+/// grants `Gp` `e015` wisps (`2/2/1/0`); God/Nightmare R51+ Gorosei `Fft` applies `uQ=1..3`
+/// modifiers until Nika `ET02` (`nv == 2`).
+#[test]
+fn finding_2_story_hp_r50_m0o_and_gorosei_modifiers() {
+    // Wano `n00B` (stage 12, uhpm = 190,000,000) & Egghead `n009` (stage 13, uhpm = 288,800,000).
+    let expected_mult = [
+        (Difficulty::Easy, 0.45),
+        (Difficulty::Normal, 0.55),
+        (Difficulty::Hard, 0.75),
+        (Difficulty::Hell, 1.08),
+        (Difficulty::God, 1.18),
+        (Difficulty::Nightmare, 1.18),
+    ];
+    for (diff, mult) in expected_mult {
+        let state = autonomous_state(diff, 710);
+        let (wano_hp, _) = state.story_stats(12);
+        let (egg_hp, _) = state.story_stats(13);
+        assert!(
+            (wano_hp - 190_000_000.0 * mult).abs() < 1.0,
+            "{diff:?} Wano HP expected {}, got {wano_hp}",
+            190_000_000.0 * mult
+        );
+        assert!(
+            (egg_hp - 288_800_000.0 * mult).abs() < 1.0,
+            "{diff:?} Egghead HP expected {}, got {egg_hp}",
+            288_800_000.0 * mult
+        );
+    }
+
+    // R50 M0o: retires H0AO..H0AU and grants held_e015 += 2/2/1/0 on Hard/Hell/God/Nightmare.
+    for (diff, gp) in [
+        (Difficulty::Hard, 2),
+        (Difficulty::Hell, 2),
+        (Difficulty::God, 1),
+        (Difficulty::Nightmare, 0),
+    ] {
+        let mut state = autonomous_state(diff, 711);
+        state.round = 49;
+        state.gorosei_drawn = 1;
+        let e015_before = state.held_e015;
+        advance_end(&mut state);
+        assert_eq!(state.round, 50);
+        assert_eq!(state.deaths, 0);
+        assert_eq!(state.held_e015 - e015_before, gp, "{diff:?} R50 Gp e015 grant");
+        for ticket in ["H0AO", "H0AP", "H0AQ", "H0AR", "H0AS", "H0AT", "H0AU"] {
+            assert!(
+                state.mission_retired.contains(ticket),
+                "{diff:?} R50 must retire {ticket}"
+            );
+        }
+    }
+
+    // Gorosei uQ=1 (Warcury), uQ=2 (Saturn), uQ=3 (Nusjuro) on God & Nightmare + ET02 clear.
+    for (diff, warcury_iv, warcury_armor, saturn_lp, saturn_dmg, nusjuro_as, nusjuro_ms) in [
+        (Difficulty::God, 10, 10.0, 7, -0.20, -0.10, 0.10),
+        (Difficulty::Nightmare, 15, 15.0, 10, -0.30, -0.15, 0.15),
+    ] {
+        // Warcury (uQ=1)
+        let mut w = autonomous_state(diff, 712);
+        let iv0 = w.iv[0];
+        let rv0 = w.effective_rv();
+        w.gorosei_drawn = 1;
+        w.activate_gorosei();
+        assert_eq!(w.gorosei_active, 1);
+        assert_eq!(w.iv[0], iv0 - warcury_iv);
+        assert_eq!(w.effective_rv(), (rv0 as i32 - warcury_iv as i32).max(1) as u32);
+        assert_eq!(w.gorosei_enemy_armor(), warcury_armor);
+        assert!(w.gorosei_flat_hp("o024") >= 5_000_000.0);
+        assert!(w.gorosei_flat_hp("o001") >= 15_000_000.0);
+        w.clear_gorosei();
+        assert_eq!(w.gorosei_active, 0);
+        assert_eq!(w.iv[0], iv0);
+        assert_eq!(w.effective_rv(), rv0);
+        assert_eq!(w.gorosei_enemy_armor(), 0.0);
+
+        // Saturn (uQ=2)
+        let mut s = autonomous_state(diff, 713);
+        let lp0 = s.a11s_level;
+        s.gorosei_drawn = 2;
+        s.activate_gorosei();
+        assert_eq!(s.a11s_level, lp0 - saturn_lp);
+        assert!((s.gorosei_player_damage() - saturn_dmg).abs() < 1e-9);
+        assert!(s.gorosei_enemy_regen() >= 500_000.0);
+        s.clear_gorosei();
+        assert_eq!(s.a11s_level, lp0);
+        assert_eq!(s.gorosei_player_damage(), 0.0);
+
+        // Nusjuro (uQ=3)
+        let mut n = autonomous_state(diff, 714);
+        let base_gf = n.gf_enemy_speed();
+        n.gorosei_drawn = 3;
+        n.activate_gorosei();
+        assert!((n.gorosei_player_as() - nusjuro_as).abs() < 1e-9);
+        assert!((n.gf_enemy_speed() - (base_gf + nusjuro_ms)).abs() < 1e-9);
+        n.clear_gorosei();
+        assert_eq!(n.gorosei_player_as(), 0.0);
+
+        // Nika already fused before R50 (nv == 2): Emet banishes Gorosei.
+        let mut nika = autonomous_state(diff, 715);
+        nika.nv = 2;
+        nika.gorosei_drawn = 1;
+        nika.activate_gorosei();
+        assert_eq!(nika.gorosei_active, 0, "nv==2 must prevent Gorosei activation");
+    }
+}
+
+/// Finding #3: `buy_mission` spawns mission bosses (`o00J` Burgess etc.) with `boss_raw`,
+/// `is_mission = true`, `a11s = 1`, `A911` in `spell_world`, and triggers Sabo's 5M anti-Burgess hit.
+#[test]
+fn finding_3_mission_boss_burgess_carries_a911_and_triggers_sabo_5m() {
+    let mut state = autonomous_state(Difficulty::Easy, 720);
+    state.a11s_level = 35;
+    state.mission_techs.insert("R00I".to_owned());
+    assert!(state.buy_mission("H0AO"), "buy Burgess ticket");
+    let row = state.line.last().expect("Burgess row");
+    assert_eq!(row.boss_raw.as_deref(), Some("o00J"));
+    assert!(row.is_mission);
+    assert_eq!(row.a11s, 1, "YZo does not set A11S to lp");
+    assert_eq!(row.a04q, state.iv[0]);
+
+    // Sabo Hidden (`h03M` `J4o` `:16656-16662`) attacking Burgess (`o00J`) must trigger the
+    // 5,000,000 CHAOS/UNIVERSAL anti-Burgess hit (requires both `A911` and `type_id == o00J`!).
+    state.army.units.clear();
+    let mut sabo = state.make_unit("h03M");
+    sabo.ready = 0.0;
+    state.army.add(sabo).unwrap();
+    state.line[0].position = 2176.0;
+    state.line[0].hp = 50_000_000.0;
+    state.line[0].max_hp = 50_000_000.0;
+    state.line[0].regen = 0.0;
+    state.line[0].speed = 0;
+
+    let mut combat = RoundCombat::new(&mut state);
+    let mut max_hit = 0.0f64;
+    for _ in 0..80 {
+        state.line[0].hp = 50_000_000.0;
+        state.army.units[0].ready = 0.0;
+        let before = state.line[0].hp;
+        step_one_tick(&mut combat, &mut state);
+        let dealt = before - state.line[0].hp;
+        if dealt > max_hit {
+            max_hit = dealt;
+        }
+        if max_hit >= 5_000_000.0 {
+            break;
+        }
+    }
+    assert!(
+        max_hit >= 5_000_000.0,
+        "Sabo Hidden (h03M) must trigger its 5,000,000 anti-Burgess (o00J) hit, got max_hit={max_hit}"
+    );
+}
+
+/// Finding #4: `Iv` (`A04Q`) initializes by difficulty (26/21/16), scales lane magic hits, and
+/// `A04R` (`AIsr`) amplifies magic damage (`1.0 - isr2`, lv26 => `1.25x`) on lane & Story Stage.
+#[test]
+fn finding_4_a04r_amplifies_magic_and_iv_scales_lane_magic() {
+    let easy = autonomous_state(Difficulty::Easy, 732);
+    let hell = autonomous_state(Difficulty::Hell, 732);
+    let mut nm = autonomous_state(Difficulty::Nightmare, 732);
+    assert_eq!(easy.iv[0], 26);
+    assert_eq!(hell.iv[0], 21);
+    assert_eq!(nm.iv[0], 16);
+
+    seed_dummy_lane(&mut nm, 2176.0, 0.0, 0);
+    nm.line[0].a04q = nm.iv[0];
+    let nm_scale = nm.lane_taken_scale(nm.map, 0, IncomingAttack::Magic);
+    assert!(
+        (nm_scale - 0.90).abs() < 1e-6,
+        "Nightmare Iv=16 must give 0.90x magic taken on lane, got {nm_scale}"
+    );
+
+    // Stamp A04R lv26 on lane row -> 0.90 * (1.0 - (-0.25)) = 0.90 * 1.25 = 1.125!
+    let key = or_ordr_core::spell::lane_key(0, nm.line[0].sid);
+    nm.spell_ability_levels
+        .entry(key)
+        .or_default()
+        .insert(or_ordr_core::spell::A04R, 26);
+    let amp_scale = nm.lane_taken_scale(nm.map, 0, IncomingAttack::Magic);
+    assert!(
+        (amp_scale - 0.90 * 1.25).abs() < 1e-6,
+        "A04R lv26 must amplify magic by 1.25x (not 0.75x): expected 1.125, got {amp_scale}"
+    );
+
+    // Stamp A04R lv26 on Story Stage -> stage_a04r_scale == 1.25!
+    let stage_key = or_ordr_core::spell::stage_body_key(0);
+    nm.spell_ability_levels
+        .entry(stage_key)
+        .or_default()
+        .insert(or_ordr_core::spell::A04R, 26);
+    let stage_amp = nm.stage_a04r_scale(nm.map, IncomingAttack::Magic);
+    assert!(
+        (stage_amp - 1.25).abs() < 1e-6,
+        "A04R lv26 must amplify Story Stage magic by 1.25x, got {stage_amp}"
+    );
+}
+
+/// Finding #5: R55/60/65 bosses carry `A0RR` (+10 armor) & `A12E` (+500k HP/s regen);
+/// R51+ God/Nightmare spawns `Xk==15` enraged creep (`A08S`/`A08T`/`A128`/`A0RT`);
+/// `GF` applies `+12%` (Hell) / `+25%` (God/Nightmare) enemy move speed.
+#[test]
+fn finding_5_new_world_boss_auras_enraged_creeps_and_gf_speed() {
+    // R55 boss (`o001`): +10 armor aura (`A0RR`) and +500,000/s regen (`A12E`, 550,000/s total).
+    let mut s55 = autonomous_state(Difficulty::God, 740);
+    s55.round = 55;
+    s55.army.units.clear();
+    let mut c55 = RoundCombat::new(&mut s55);
+    c55.advance_to(&mut s55, 1.2);
+    assert!(s55.line.len() >= 2, "R55 boss + wave creep spawned");
+    assert!(s55.line[0].has_boss_auras, "R55 boss carries A0RR + A12E");
+    let boss_base_armor = s55.line[0].armor;
+    assert!(
+        (s55.lane_armor(s55.map, 0, c55.t) - (boss_base_armor + 10.0)).abs() < 1e-6,
+        "R55 boss lane_armor must include +10 from A0RR"
+    );
+    let creep_base_armor = s55.line[1].armor;
+    assert!(
+        (s55.lane_armor(s55.map, 1, c55.t) - (creep_base_armor + 10.0)).abs() < 1e-6,
+        "wave creep within 900 of R55 boss must receive +10 armor from A0RR"
+    );
+
+    // R51 God & Nightmare: enraged creep at Xk==15 (t=7.5s) carries A08T/A08S or A0RT/A128.
+    for (diff, expected_armor_bonus, expected_regen) in [
+        (Difficulty::God, 5.0, 1_000_000.0),
+        (Difficulty::Nightmare, 10.0, 1_200_000.0),
+    ] {
+        let mut s51 = autonomous_state(diff, 741);
+        s51.round = 51;
+        s51.army.units.clear();
+        let mut c51 = RoundCombat::new(&mut s51);
+        c51.advance_to(&mut s51, 7.6);
+        let enraged_idx = s51
+            .line
+            .iter()
+            .position(|row| row.is_enraged)
+            .expect("enraged creep must spawn at Xk==15 on R51");
+        assert_eq!(s51.line[enraged_idx].a11s, 1);
+        let base_armor = s51.line[enraged_idx].armor;
+        assert!(
+            (s51.lane_armor(s51.map, enraged_idx, c51.t) - (base_armor + expected_armor_bonus))
+                .abs()
+                < 1e-6,
+            "{diff:?} enraged creep must add +{expected_armor_bonus} armor aura"
+        );
+        let pool = s51.line[enraged_idx].max_hp;
+        s51.line[enraged_idx].hp = pool - 2_000_000.0;
+        let before = s51.line[enraged_idx].hp;
+        let dt = s51.config.dt;
+        step_one_tick(&mut c51, &mut s51);
+        let healed = s51.line[enraged_idx].hp - before;
+        assert!(
+            (healed - expected_regen * dt).abs() < 1.0,
+            "{diff:?} enraged creep regen expected {}, got {healed}",
+            expected_regen * dt
+        );
+    }
+
+    // GF move speed aura: +12% Hell, +25% God/Nightmare.
+    for (diff, mult) in [
+        (Difficulty::Easy, 1.0),
+        (Difficulty::Hell, 1.12),
+        (Difficulty::God, 1.25),
+        (Difficulty::Nightmare, 1.25),
+    ] {
+        let mut s = autonomous_state(diff, 742);
+        s.army.units.clear();
+        seed_dummy_lane(&mut s, 0.0, 0.0, 200);
+        let dt = s.config.dt;
+        let mut c = RoundCombat::new(&mut s);
+        step_one_tick(&mut c, &mut s);
+        let moved = s.line[0].position;
+        assert!(
+            (moved - 200.0 * mult * dt).abs() < 1e-6,
+            "{diff:?} GF speed expected {}, got {moved}",
+            200.0 * mult * dt
+        );
+    }
+}
+
+/// Finding #6: `h0C8` `A0II` rider uses `AttackKind::Chaos` (1.0x vs boss/hero armor), Lv2 4th-hit
+/// applies `1.6s` AoE stun (`A0Q6`), Story Stage takes `0.33x` rider damage, and `spell_user_data`
+/// stays synced with `a0ii_hits`.
+#[test]
+fn finding_6_h0c8_a0ii_chaos_lv2_stun_story_hit_and_userdata_sync() {
+    // 1. Lv2 4th hit stuns enemies in 650 radius for 1.6s and syncs `spell_user_data`.
+    let mut state = autonomous_state(Difficulty::Easy, 750);
+    state.army.units.clear();
+    let mut leo = state.make_unit("h0C8");
+    leo.static_abilities.retain(|ab| ab != "A0QF" && ab != "A0VI");
+    leo.ability_levels.insert("A0II".to_owned(), 2);
+    leo.a0ii_hits = 3; // next hit is the 4th-hit finisher!
+    leo.ready = 0.0;
+    let uid = state.army.add(leo).unwrap();
+    seed_dummy_lane(&mut state, 2176.0, 0.0, 200);
+    state.line[0].boss_raw = Some("o01V".to_owned()); // boss armor type
+
+    let before_hp = state.line[0].hp;
+    let mut combat = RoundCombat::new(&mut state);
+    step_one_tick(&mut combat, &mut state);
+    let dealt = before_hp - state.line[0].hp;
+    // Chaos 1.0x on 1,200,000 finisher (vs Spells 0.70x = 840,000).
+    assert!(
+        dealt >= 1_200_000.0,
+        "Lv2 4th-hit A0II rider must use AttackKind::Chaos (1.0x => >=1.2M), got {dealt}"
+    );
+    assert!(
+        state.line[0].a11y.stunned_until >= 1.6 - 1e-6,
+        "Lv2 4th-hit A0II must apply 1.6s AoE stun, got {}",
+        state.line[0].a11y.stunned_until
+    );
+    assert_eq!(state.army.units[0].a0ii_hits, 0);
+    assert_eq!(
+        state.spell_user_data.get(&body_key(Body::Army(uid))).copied(),
+        Some(0),
+        "a0ii_hits must sync with spell_user_data"
+    );
+
+    // 2. Story Stage hit: Lv1 `h0C8` deals `300,000 * 0.33 = 99,000` rider damage on Story Stage.
+    let mut story_s = autonomous_state(Difficulty::Easy, 751);
+    story_s.army.units.clear();
+    let mut leo_s = story_s.make_unit("h0C8");
+    leo_s.static_abilities.retain(|ab| ab != "A0QF" && ab != "A0VI");
+    leo_s.ability_levels.insert("A0II".to_owned(), 1);
+    leo_s.ready = 0.0;
+    story_s.army.add(leo_s).unwrap();
+    story_s.story_travel = 999.0; // already arrived at Story Stage
+    story_s.story_hp = 10_000_000.0;
+    let hp_before = story_s.story_hp;
+    let mut story_c = RoundCombat::new(&mut story_s);
+    // At t = 0.0 (before SPAWN_TICK = 0.5), lane is empty so Leo hits Story Stage.
+    step_one_tick(&mut story_c, &mut story_s);
+    let story_dealt = hp_before - story_s.story_hp;
+    assert!(
+        story_dealt >= 99_000.0,
+        "h0C8 A0II Lv1 must deal 0.33x (99,000) Chaos/Universal rider on Story Stage, got {story_dealt}"
+    );
+}
+
+/// Finding #7: `AUau` adds flat HP/s (`regen + aura_life`), army/item `AHab` & `AUau` auras
+/// (respecting `notself` on `A0E3`) feed `spell_aura_mana_regen` / `spell_aura_life_regen`, and
+/// `AI15`/`AI18` grant `h08A` passive mana regen.
+#[test]
+fn finding_7_auau_flat_regen_army_item_auras_notself_and_ai15_ai18() {
+    let mut state = autonomous_state(Difficulty::Easy, 760);
+    state.army.units.clear();
+    // `h08M` carries `A10K` (`AUau` +2.0/s flat HP regen) and has `uhpr == 0.0`.
+    let h08m = state.make_unit("h08M");
+    state.army.add(h08m).unwrap();
+    // `H0BV` carries `A0E3` (`AHab` +5.0/s mana regen, `atar` = `notself`).
+    let h0bv = state.make_unit("H0BV");
+    state.army.add(h0bv).unwrap();
+    // `H0AY` carries `A0P5` (`AHab` +3.0/s mana regen, `atar` = `self,friend`).
+    let h0ay = state.make_unit("H0AY");
+    state.army.add(h0ay).unwrap();
+    state.army.assign_ids().unwrap();
+    let uid_m = state.army.units[0].uid;
+    let uid_bv = state.army.units[1].uid;
+    let uid_ay = state.army.units[2].uid;
+
+    // `spell_life_now` on `h08M` (uhpr = 0): flat +2.0/s from A10K yields +20 HP over 10s!
+    state.spell_life.insert(uid_m, (1.0, 0.0));
+    let (life_after, _) = state
+        .spell_life_now(state.map, uid_m, "h08M", LC.0, LC.1, 10.0, None)
+        .expect("h08M life");
+    assert!(
+        (f64::from(life_after) - 21.0).abs() < 1e-4,
+        "AUau A10K must add +2.0/s flat HP regen even when uhpr==0: expected 21.0, got {life_after}"
+    );
+
+    // `A0E3` (`notself`, +5.0/s) must buff `H0AY`, NOT its own carrier `H0BV`!
+    // (Note: `h08M` also carries `A10M` +1.75/s mana regen, so baseline is 3.0 + 1.75 = 4.75.)
+    let mana_for_bv = state.spell_aura_mana_regen_for(LC.0, LC.1, 0.0, Some(uid_bv));
+    let mana_for_ay = state.spell_aura_mana_regen_for(LC.0, LC.1, 0.0, Some(uid_ay));
+    assert!(
+        (mana_for_bv - 4.75).abs() < 1e-6,
+        "H0BV gets only A0P5 (+3.0) + A10M (+1.75), NOT its own notself A0E3: got {mana_for_bv}"
+    );
+    assert!(
+        (mana_for_ay - 9.75).abs() < 1e-6,
+        "H0AY gets A0P5 (+3.0) + A10M (+1.75) + H0BV's A0E3 (+5.0) = 9.75: got {mana_for_ay}"
+    );
+
+    // Item `AI15` (+0.2/s `R035`) and `AI18` (+0.5/s `R03A`) credit `h08A` mana at round end.
+    let mut env_plain = EpisodeEnv::new(EpisodeConfig {
+        profile: "autonomous".to_owned(),
+        ..EpisodeConfig::default()
+    });
+    env_plain.reset(761, Difficulty::Easy);
+    env_plain.state.kc.mana = 0.0;
+    advance_end(&mut env_plain.state);
+    let plain_kc = env_plain.state.kc.mana;
+
+    let mut env_items = EpisodeEnv::new(EpisodeConfig {
+        profile: "autonomous".to_owned(),
+        ..EpisodeConfig::default()
+    });
+    env_items.reset(761, Difficulty::Easy);
+    env_items.state.kc.mana = 0.0;
+    env_items.state.techs.insert("R035".to_owned());
+    env_items.state.techs.insert("R03A".to_owned());
+    advance_end(&mut env_items.state);
+    let expected_extra = 0.7 * f64::from(env_items.state.config.round_seconds(1));
+    assert!(
+        ((env_items.state.kc.mana - plain_kc) - expected_extra).abs() < 1e-6,
+        "AI15+AI18 must add +0.7/s * round_seconds to h08A mana: {} vs {}",
+        env_items.state.kc.mana - plain_kc,
+        expected_extra
+    );
+}
+
+/// Finding #8: `AHad` reads carrier's own ability level (`A0QJ` lv11 = -50) and live position,
+/// and is folded into `EpisodeState::lane_armor`.
+#[test]
+fn finding_8_ahad_carrier_level_pos_and_lane_armor() {
+    let mut state = autonomous_state(Difficulty::Easy, 770);
+    state.army.units.clear();
+    let mut carrier = state.make_unit("h0C2"); // carries A0QJ (lv1=0 .. lv11=-50)
+    carrier.ability_levels.insert("A0QJ".to_owned(), 11);
+    state.army.add(carrier).unwrap();
+    let attacker = state.make_unit("h003"); // has NO A0QJ
+    state.army.add(attacker).unwrap();
+    seed_dummy_lane(&mut state, 2176.0, 100.0, 0);
+
+    let armor_in = state.lane_armor(state.map, 0, 0.0);
+    assert!(
+        (armor_in - 50.0).abs() < 1e-6,
+        "A0QJ lv11 carrier at LC must reduce lane_armor by -50 (100 -> 50), got {armor_in}"
+    );
+
+    // Move carrier far away -> shred disappears.
+    state.army.units[0].position = (LC.0 + 3000.0, LC.1);
+    let armor_out = state.lane_armor(state.map, 0, 0.0);
+    assert!(
+        (armor_out - 100.0).abs() < 1e-6,
+        "A0QJ carrier outside radius must not shred lane_armor, got {armor_out}"
+    );
+}
+
+/// Finding #9: `A11S` (`lp`) does NOT multiply basic auto-attacks under `autonomous` (only under
+/// `compat`), and `h041`/`h048` grant `a11s_level += 10` on any army entry under `autonomous`.
+#[test]
+fn finding_9_a11s_compat_only_and_h041_entry_grants_lp() {
+    let swing_damage = |profile: &str, a11s: i64| -> f64 {
+        let mut state = EpisodeState::new(EpisodeConfig {
+            profile: profile.to_owned(),
+            seed: 780,
+            ..EpisodeConfig::default()
+        });
+        state.reset(780);
+        state.army.units.clear();
+        let mut u = state.make_unit("h003");
+        u.ready = 0.0;
+        state.army.add(u).unwrap();
+        seed_dummy_lane(&mut state, 2176.0, 0.0, 0);
+        state.line[0].hp = 1.0e6;
+        state.line[0].max_hp = 1.0e6;
+        state.line[0].a11s = a11s;
+        let before = state.line[0].hp;
+        let mut combat = RoundCombat::new(&mut state);
+        step_one_tick(&mut combat, &mut state);
+        before - state.line[0].hp
+    };
+
+    let auto_21 = swing_damage("autonomous", 21);
+    let auto_41 = swing_damage("autonomous", 41);
+    assert!(
+        (auto_41 - auto_21).abs() < 1e-9,
+        "autonomous basic auto-attacks must NOT scale with A11S: {auto_41} vs {auto_21}"
+    );
+
+    let compat_21 = swing_damage("compat", 21);
+    let compat_41 = swing_damage("compat", 41);
+    assert!(
+        (compat_41 - compat_21 * 1.20).abs() < 1e-6,
+        "compat basic auto-attacks must preserve 1.20x A11S scaling for golden parity: {compat_41} vs {}",
+        compat_21 * 1.20
+    );
+
+    // Non-fusion entry of `h041` and `h048` grants `+10` to `a11s_level` under `autonomous`.
+    let mut state = autonomous_state(Difficulty::Easy, 781);
+    let lp0 = state.a11s_level;
+    let u1 = state.make_unit("h041");
+    state.grant_army_unit(u1).unwrap();
+    assert_eq!(state.a11s_level, lp0 + 10);
+    let u2 = state.make_unit("h048");
+    state.grant_army_unit(u2).unwrap();
+    assert_eq!(state.a11s_level, lp0 + 20);
+}
+
+/// Finding #10: `army_orb_splash` (`AIfb` Orb of Fire on `h02D` `A03T`) queries the attacker's
+/// rawcode so splash damage actually fires on neighboring lane enemies.
+#[test]
+fn finding_10_h02d_orb_of_fire_splash_fires() {
+    let mut state = autonomous_state(Difficulty::Easy, 790);
+    state.army.units.clear();
+    let mut h02d = state.make_unit("h02D");
+    h02d.ready = 0.0;
+    state.army.add(h02d).unwrap();
+    // Two lane units within 225 radius (`A03T` aare = 225) near `LC`.
+    seed_dummy_lane(&mut state, 2176.0, 0.0, 0);
+    seed_dummy_lane(&mut state, 2100.0, 0.0, 0);
+    let before_neighbor = state.line[1].hp;
+    let mut combat = RoundCombat::new(&mut state);
+    step_one_tick(&mut combat, &mut state);
+    assert!(
+        state.line[1].hp < before_neighbor,
+        "h02D A03T Orb of Fire splash must damage neighboring lane enemy within 225: before={before_neighbor}, after={}",
+        state.line[1].hp
+    );
+}
+
+/// Finding #11: `parse.rs` `AEme` morph maps `normal = Emeu` and `alternate = Eme1`, and
+/// `hidden_hp` scales by `Player(5)` difficulty techs under `autonomous`.
+#[test]
+fn finding_11_aeme_normal_alternate_and_hidden_hp_difficulty_scaling() {
+    let map = MapData::global().expect("map");
+    let a0on = map.morphs.get(&type_id("A0ON")).expect("A0ON morph");
+    // In `war3map.w3a`, A0ON@1 has `Emeu = H0B6` (normal) and `Eme1 = H091` (alternate).
+    assert_eq!(a0on.levels[0].normal, type_id("H0B6"), "normal must read Emeu");
+    assert_eq!(
+        a0on.levels[0].alternate,
+        type_id("H091"),
+        "alternate must read Eme1"
+    );
+
+    let easy = autonomous_state(Difficulty::Easy, 795);
+    let god = autonomous_state(Difficulty::God, 795);
+    let compat = EpisodeState::new(EpisodeConfig::golden(795));
+    // Dressrosa (`n00C`, uhpm = 140,000,000): 0.45x on Easy (63M), 1.18x on God (165.2M).
+    assert!(
+        (easy.hidden_hp["dressrosa"] - 140_000_000.0 * 0.45).abs() < 1.0,
+        "Easy dressrosa hidden_hp expected 63M, got {}",
+        easy.hidden_hp["dressrosa"]
+    );
+    assert!(
+        (god.hidden_hp["dressrosa"] - 140_000_000.0 * 1.18).abs() < 1.0,
+        "God dressrosa hidden_hp expected 165.2M, got {}",
+        god.hidden_hp["dressrosa"]
+    );
+    assert_eq!(
+        compat.hidden_hp["dressrosa"], 140_000_000.0,
+        "compat hidden_hp must remain static for golden parity"
+    );
+}

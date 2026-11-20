@@ -171,6 +171,24 @@ pub struct EpisodeState {
     /// builds; the autonomous combat model reads it, nothing in the compat path does.
     #[serde(skip)]
     pub item_aura_extents: Vec<(String, DataAuraExtent, f64)>,
+    /// Friendly `AHab` / `AUau` regeneration auras granted by player items (`AI05` `A0O2`,
+    /// `AI06` `A0O3`, etc.). Runtime-only so serialized state stays unchanged.
+    #[serde(skip)]
+    pub item_regen_auras: Vec<(String, DataRegenAura)>,
+    /// Live combat positions of army units synced from `RoundCombat::bpos` during ticks, used by
+    /// `lane_armor` / regen aura radius tests so moving units project auras from their live point.
+    #[serde(skip)]
+    pub army_live_pos: BTreeMap<u32, (f64, f64)>,
+    /// Gorosei drawn at start on God/Nightmare (`ZQ` `Mto(1,3)` `:36501/:36524`):
+    /// `0` = none, `1` = Warcury (`o02E`), `2` = Saturn (`o031`), `3` = Nusjuro (`o032`).
+    #[serde(skip)]
+    pub gorosei_drawn: u8,
+    /// Active Gorosei curse (`uQ` in `Fft` `:12485-12574`, cleared by `Teo` Nika `ET02` `:28787-28830`).
+    #[serde(skip)]
+    pub gorosei_active: u8,
+    /// Delta applied to Story Stage `Rv` (`A04Q` level) by Warcury (`-10` God / `-15` Nightmare).
+    #[serde(skip)]
+    pub story_rv_delta: i32,
     /// Units currently detached into a hidden mission (skip lane attacks).
     pub hidden_air_raid: BTreeSet<UnitId>,
     /// Live combat engine in event step mode.
@@ -519,6 +537,60 @@ pub(crate) fn default_shared() -> SharedOi {
     SharedOi::new(1)
 }
 
+/// `Player(5)` techs researched at start (`r7F` `:68388-:68410` solo trio + `A5t` `:5008-:5141`
+/// difficulty pair), shared by `story_stats` and `hidden_hp`.
+pub fn player5_techs(difficulty: Difficulty) -> [(&'static str, f64); 5] {
+    let (diff_a, diff_b) = match difficulty {
+        Difficulty::Easy => ("R01D", "R00Y"),
+        Difficulty::Normal => ("R01E", "R00Z"),
+        Difficulty::Hard => ("R01C", "R010"),
+        Difficulty::Hell => ("R01B", "R011"),
+        Difficulty::God | Difficulty::Nightmare => ("R01A", "R012"),
+    };
+    [
+        ("R02K", 1.0),
+        ("R02R", 1.0),
+        ("R021", 1.0),
+        (diff_a, 1.0),
+        (diff_b, 1.0),
+    ]
+}
+
+/// Initial `Iv[0..4]` (`A04Q` line magic resist/amp level): `:57268` `26` (Easy..Hard),
+/// `:5062/:5095` `21` (Hell/God), `:5130` `16` (Nightmare).
+pub fn initial_iv(difficulty: Difficulty) -> [i64; 4] {
+    let v = match difficulty {
+        Difficulty::Easy | Difficulty::Normal | Difficulty::Hard => 26,
+        Difficulty::Hell | Difficulty::God => 21,
+        Difficulty::Nightmare => 16,
+    };
+    [v; 4]
+}
+
+fn initial_hidden_hp(
+    map: &MapData,
+    difficulty: Difficulty,
+    autonomous: bool,
+) -> BTreeMap<String, f64> {
+    let techs = player5_techs(difficulty);
+    HIDDEN_TARGETS
+        .iter()
+        .map(|(name, hp, _, _, _)| {
+            let scaled = if autonomous {
+                if let Some(raw) = crate::hidden::target_raw(name) {
+                    let (hp_mult, _) = map.tech_mods(raw, &techs);
+                    *hp * hp_mult
+                } else {
+                    *hp
+                }
+            } else {
+                *hp
+            };
+            ((*name).to_owned(), scaled)
+        })
+        .collect()
+}
+
 /// The `Teo` (니카 `ET02`) hero snapshot: the STR/AGI/INT and XP `:28766-:28777` captures and
 /// `:28832-:28835` re-applies.
 ///
@@ -675,6 +747,11 @@ impl EpisodeState {
             item_as: 0.0,
             item_auras: Vec::new(),
             item_aura_extents: Vec::new(),
+            item_regen_auras: Vec::new(),
+            army_live_pos: BTreeMap::new(),
+            gorosei_drawn: 0,
+            gorosei_active: 0,
+            story_rv_delta: 0,
             hidden_air_raid: BTreeSet::new(),
             rc: None,
             line_gold_mult: 0.0,
@@ -697,7 +774,7 @@ impl EpisodeState {
             archaeologist_assigned: [false; 4],
             archaeologist_done: [false; 4],
             treasure_maps: [5; 4],
-            iv: [26; 4],
+            iv: initial_iv(config.difficulty),
             traits: 0,
             nv: 0,
             player_disabled_abilities: BTreeSet::new(),
@@ -713,10 +790,7 @@ impl EpisodeState {
             quests: BTreeMap::new(),
             quests_done: 0,
             quest_log: Vec::new(),
-            hidden_hp: HIDDEN_TARGETS
-                .iter()
-                .map(|(name, hp, _, _, _)| ((*name).to_owned(), *hp))
-                .collect(),
+            hidden_hp: initial_hidden_hp(map, config.difficulty, config.profile == "autonomous"),
             hidden_done: BTreeSet::new(),
             shared_missions: 0,
             hero_aa: 0,
@@ -888,6 +962,11 @@ impl EpisodeState {
         self.item_as = 0.0;
         self.item_auras.clear();
         self.item_aura_extents.clear();
+        self.item_regen_auras.clear();
+        self.army_live_pos.clear();
+        self.gorosei_drawn = 0;
+        self.gorosei_active = 0;
+        self.story_rv_delta = 0;
         self.hidden_air_raid.clear();
         self.rc = None;
         self.line_gold_mult = 0.0;
@@ -910,7 +989,7 @@ impl EpisodeState {
         self.archaeologist_assigned = [false; 4];
         self.archaeologist_done = [false; 4];
         self.treasure_maps = [5; 4];
-        self.iv = [26; 4];
+        self.iv = initial_iv(self.config.difficulty);
         self.unique_pool = crate::nav::UNIQUE_ITEM_POOL
             .iter()
             .map(|item| (*item).to_owned())
@@ -936,10 +1015,11 @@ impl EpisodeState {
         self.quests.clear();
         self.quests_done = 0;
         self.quest_log.clear();
-        self.hidden_hp = HIDDEN_TARGETS
-            .iter()
-            .map(|(name, hp, _, _, _)| ((*name).to_owned(), *hp))
-            .collect();
+        self.hidden_hp = initial_hidden_hp(
+            self.map,
+            self.config.difficulty,
+            self.config.profile == "autonomous",
+        );
         self.hidden_done.clear();
         self.shared_missions = 0;
         self.hero_aa = 0;
@@ -1226,9 +1306,15 @@ impl EpisodeState {
         let Some(mission) = crate::mission::mission_for(ticket) else {
             return false;
         };
-        let Ok((_, hp, armor, speed)) = self.map.spawn_row(mission.boss, self.config.difficulty)
+        let Ok((_, base_hp, armor, speed)) = self.map.spawn_row(mission.boss, self.config.difficulty)
         else {
             return false;
+        };
+        let armed = self.config.profile == "autonomous";
+        let hp = if armed {
+            base_hp + self.gorosei_flat_hp(mission.boss)
+        } else {
+            base_hp
         };
         self.lane_sid += 1;
         let sid = self.lane_sid;
@@ -1239,14 +1325,16 @@ impl EpisodeState {
             // `GetRectCenterX/Y(cJ[mZo])` is `Dc`'s centre for player 0, which is the loop's
             // distance 0 (`episode::pos_at(0.0)`), the point the wave spawns at.
             position: 0.0,
-            boss_raw: None,
-            a11s: self.a11s_level,
+            // `YZo` (`:8581-8599`) spawns `mission.boss` with `A911` (`#미션유닛`), `H9F(gZo, Iv)`,
+            // and leaves `A11S` at level 1 (does not set `A11S` to `lp`).
+            boss_raw: Some(mission.boss.to_owned()),
+            a11s: 1,
             a9a1: LANE_ZERO_TAG,
             a04m: 0,
             a11y: Default::default(),
             max_hp: hp,
             // Checkpoint 59: the same own rate the lane's own spawn path reads.
-            regen: if self.config.profile == "autonomous" {
+            regen: if armed {
                 self.map
                     .spell_life(mission.boss)
                     .map(|(_, regen)| regen)
@@ -1255,6 +1343,10 @@ impl EpisodeState {
                 0.0
             },
             sid,
+            is_mission: true,
+            is_enraged: false,
+            a04q: if armed { self.iv[0] } else { 0 },
+            has_boss_auras: false,
         });
         self.mission_restock_at
             .insert(ticket.to_owned(), self.game_time + crate::mission::RESTOCK_SECONDS);
@@ -1589,7 +1681,8 @@ impl EpisodeState {
             Some(hero) => map.spell_life_hero(raw, hero)?,
             None => map.spell_life(raw)?,
         };
-        let regen = regen * (1.0 + self.spell_aura_life_regen(x, y, now));
+        // WC3 `AUau` default `Uau3 == 0` is flat HP/s added to the body's own `uhpr` (`regen + aura_life`).
+        let regen = regen + self.spell_aura_life_regen_for(x, y, now, Some(uid));
         let (life, at) = *self.spell_life.get(&uid)?;
         Some(((life + regen * (now - at).max(0.0)).min(max) as f32, max as f32))
     }
@@ -1886,6 +1979,285 @@ impl EpisodeState {
         (p.0 + dx, p.1 + dy)
     }
 
+    /// Effective lane-combat position of an army unit: live combat position (`army_live_pos`) if
+    /// moved during the current round, else `unit.position` if explicitly placed away from the
+    /// spawn anchor `army_xy`, else the lane anchor `LC`.
+    pub fn army_unit_pos(&self, unit: &Attacker) -> (f64, f64) {
+        if let Some(&p) = self.army_live_pos.get(&unit.uid) {
+            return p;
+        }
+        if unit.position != (0.0, 0.0) && unit.position != self.army_xy {
+            unit.position
+        } else {
+            LC
+        }
+    }
+
+    /// Helper: live ability level of an army unit, honoring both script `spell_ability_levels`
+    /// writes and the unit's own `ability_levels` map (defaulting to 1).
+    pub fn army_ability_level(&self, unit: &Attacker, ability: &str) -> u32 {
+        let key = crate::spell::body_key(crate::spell::Body::Army(unit.uid));
+        if let Some(level) = self
+            .spell_ability_levels
+            .get(&key)
+            .and_then(|m| m.get(&crate::spell::type_id(ability)))
+            .copied()
+        {
+            return level.max(1) as u32;
+        }
+        unit.ability_level(ability)
+    }
+
+    /// Add `unit` to the player's army, applying `fNo` (`:51647-51660`) `lp += 10` on `h041`/`h048`
+    /// entry under `autonomous` (so non-fused `e015`/`e019`/`h06D` draws match WC3).
+    pub fn grant_army_unit(
+        &mut self,
+        unit: Attacker,
+    ) -> Result<UnitId, crate::unit::ArmyError> {
+        let is_lp_unit = matches!(unit.raw.as_str(), "h041" | "h048");
+        let uid = self.army.add(unit)?;
+        if self.config.profile == "autonomous" && is_lp_unit {
+            self.a11s_level += 10;
+        }
+        Ok(uid)
+    }
+
+    /// Whether a lane row still carries an enraged aura (`A08S`/`A08T`/`A128`/`A0RT`), allowing
+    /// script `UnitRemoveAbility` (`:64815-64820`) to strip it via `spell_ability_levels` == 0.
+    pub(crate) fn lane_enraged_aura_active(&self, index: usize, ability: i32) -> bool {
+        let Some(row) = self.line.get(index) else {
+            return false;
+        };
+        if !row.is_enraged {
+            return false;
+        }
+        let key = crate::spell::lane_key(index, row.sid);
+        match self
+            .spell_ability_levels
+            .get(&key)
+            .and_then(|m| m.get(&ability))
+            .copied()
+        {
+            Some(lv) => lv > 0,
+            None => true,
+        }
+    }
+
+    /// Activate the round-50 New World Gorosei curse (`Fft` `:12432-12574`) on God/Nightmare
+    /// unless Nika (`nv == 2`) is already on the board (`Emet` banishes Gorosei at `:12447`).
+    pub fn activate_gorosei(&mut self) {
+        if self.config.profile != "autonomous"
+            || !matches!(self.config.difficulty, Difficulty::God | Difficulty::Nightmare)
+            || self.nv == 2
+            || self.gorosei_active != 0
+        {
+            return;
+        }
+        let which = if self.gorosei_drawn != 0 {
+            self.gorosei_drawn
+        } else {
+            let drawn = self.shared.mto(1, 3) as u8;
+            self.gorosei_drawn = drawn;
+            drawn
+        };
+        self.gorosei_active = which;
+        let nightmare = self.config.difficulty == Difficulty::Nightmare;
+        match which {
+            // Warcury (`o02E`, `:12485-12517`): Rv/Iv -= 10 (God) or -15 (Nightmare).
+            1 => {
+                let delta = if nightmare { 15 } else { 10 };
+                self.story_rv_delta -= delta;
+                for iv in &mut self.iv {
+                    *iv -= i64::from(delta);
+                }
+            }
+            // Saturn (`o031`, `:12518-12548`): lp -= 7 (God) or -10 (Nightmare).
+            2 => {
+                let delta = if nightmare { 10 } else { 7 };
+                self.a11s_level -= delta;
+            }
+            // Nusjuro (`o032`, `:12549-12573`): aura/tech only (read dynamically via helpers).
+            _ => {}
+        }
+    }
+
+    /// Clear active Gorosei curse when Nika (`ET02`) is fused (`Teo` `:28787-28830`).
+    pub fn clear_gorosei(&mut self) {
+        if self.gorosei_active == 0 {
+            return;
+        }
+        let nightmare = self.config.difficulty == Difficulty::Nightmare;
+        match self.gorosei_active {
+            1 => {
+                let delta = if nightmare { 15 } else { 10 };
+                self.story_rv_delta += delta;
+                for iv in &mut self.iv {
+                    *iv += i64::from(delta);
+                }
+            }
+            2 => {
+                let delta = if nightmare { 10 } else { 7 };
+                self.a11s_level += delta;
+            }
+            _ => {}
+        }
+        self.gorosei_active = 0;
+    }
+
+    /// Gorosei `R00S` (lane creep) and `R01W` (boss) flat HP tech levels (`:12499-12572`).
+    pub fn gorosei_hp_tech_levels(&self) -> (u32, u32) {
+        if self.config.profile != "autonomous" || self.gorosei_active == 0 {
+            return (0, 0);
+        }
+        let nightmare = self.config.difficulty == Difficulty::Nightmare;
+        match (self.gorosei_active, nightmare) {
+            (1, false) => (5, 15),
+            (1, true) => (10, 25),
+            (2, false) => (5, 5),
+            (2, true) => (10, 10),
+            (3, false) => (15, 5),
+            (3, true) => (25, 10),
+            _ => (0, 0),
+        }
+    }
+
+    /// Flat HP bonus from active Gorosei `R00S`/`R01W` for a spawned `Player(6)` unit.
+    pub fn gorosei_flat_hp(&self, raw: &str) -> f64 {
+        let (r00s, r01w) = self.gorosei_hp_tech_levels();
+        self.map.gorosei_flat_hp(raw, r00s, r01w)
+    }
+
+    /// Global enemy armor bonus from Warcury `A13D` (`+10` God / `+15` Nightmare).
+    pub fn gorosei_enemy_armor(&self) -> f64 {
+        if self.config.profile != "autonomous" || self.gorosei_active != 1 {
+            return 0.0;
+        }
+        if self.config.difficulty == Difficulty::Nightmare {
+            15.0
+        } else {
+            10.0
+        }
+    }
+
+    /// Global enemy HP/s regen from `GF`'s `A0Z2`/`A0Z3` lv2-3 under Gorosei (`:12502-12568`).
+    pub fn gorosei_enemy_regen(&self) -> f64 {
+        if self.config.profile != "autonomous" || self.gorosei_active == 0 {
+            return 0.0;
+        }
+        let nightmare = self.config.difficulty == Difficulty::Nightmare;
+        match (self.gorosei_active, nightmare) {
+            (1 | 3, false) => 250_000.0,
+            (1 | 3, true) => 500_000.0,
+            (2, false) => 500_000.0,
+            (2, true) => 900_000.0,
+            _ => 0.0,
+        }
+    }
+
+    /// Global `GF` enemy move speed bonus (`A0Z1` +12% Hell, `A0Z2`/`A0Z3` +25% God/Nightmare,
+    /// plus Nusjuro `A13F` +10% God / +15% Nightmare).
+    pub fn gf_enemy_speed(&self) -> f64 {
+        if self.config.profile != "autonomous" {
+            return 0.0;
+        }
+        let base = match self.config.difficulty {
+            Difficulty::Hell => 0.12,
+            Difficulty::God | Difficulty::Nightmare => 0.25,
+            _ => 0.0,
+        };
+        let nusjuro = if self.gorosei_active == 3 {
+            if self.config.difficulty == Difficulty::Nightmare {
+                0.15
+            } else {
+                0.10
+            }
+        } else {
+            0.0
+        };
+        base + nusjuro
+    }
+
+    /// Global player attack-damage penalty from Saturn `A13G` (`-20%` God / `-30%` Nightmare).
+    pub fn gorosei_player_damage(&self) -> f64 {
+        if self.config.profile != "autonomous" || self.gorosei_active != 2 {
+            return 0.0;
+        }
+        if self.config.difficulty == Difficulty::Nightmare {
+            -0.30
+        } else {
+            -0.20
+        }
+    }
+
+    /// Global player attack-speed penalty from Nusjuro `A13E` (`-10%` God / `-15%` Nightmare).
+    pub fn gorosei_player_as(&self) -> f64 {
+        if self.config.profile != "autonomous" || self.gorosei_active != 3 {
+            return 0.0;
+        }
+        if self.config.difficulty == Difficulty::Nightmare {
+            -0.15
+        } else {
+            -0.10
+        }
+    }
+
+    /// Live Story Stage `Rv` (`A04Q` level), incorporating Warcury's `-10` / `-15` modifier.
+    pub fn effective_rv(&self) -> u32 {
+        let base = crate::story::rv_level(self.config.difficulty) as i32;
+        (base + self.story_rv_delta).max(1) as u32
+    }
+
+    /// Combined `A04Q` (line `Iv` magic resist/amp) and `A04R` (`AIsr` `1.0 - isr2` magic amp)
+    /// multiplier on lane row `index`.
+    pub fn lane_taken_scale(
+        &self,
+        map: &MapData,
+        index: usize,
+        incoming: IncomingAttack,
+    ) -> f64 {
+        let Some(row) = self.line.get(index) else {
+            return 1.0;
+        };
+        let key = crate::spell::lane_key(index, row.sid);
+        let levels = self.spell_ability_levels.get(&key);
+        let a04q = levels
+            .and_then(|m| m.get(&crate::spell::A04Q))
+            .copied()
+            .unwrap_or(row.a04q as i32)
+            .max(0) as u32;
+        let mut taken = if a04q == 0 {
+            1.0
+        } else {
+            crate::story::a04q_damage_scale(a04q, incoming)
+        };
+        if incoming == IncomingAttack::Magic {
+            let a04r = levels
+                .and_then(|m| m.get(&crate::spell::A04R))
+                .copied()
+                .unwrap_or(0)
+                .max(0) as u32;
+            // WC3 `AIsr`: damage_taken = 1.0 - isr2 (negative isr2 = magic amplification).
+            taken *= 1.0 - map.a04r_taken(a04r);
+        }
+        taken
+    }
+
+    /// `A04R` (`AIsr` `1.0 - isr2`) magic amplification multiplier on the live Story Stage.
+    pub fn stage_a04r_scale(&self, map: &MapData, incoming: IncomingAttack) -> f64 {
+        if incoming != IncomingAttack::Magic || !(0..14).contains(&self.story_stage) {
+            return 1.0;
+        }
+        let key = crate::spell::stage_body_key(self.story_stage as usize);
+        let a04r = self
+            .spell_ability_levels
+            .get(&key)
+            .and_then(|m| m.get(&crate::spell::A04R))
+            .copied()
+            .unwrap_or(0)
+            .max(0) as u32;
+        1.0 - map.a04r_taken(a04r)
+    }
+
     pub fn lane_armor(&self, map: &MapData, index: usize, now: f64) -> f64 {
         let Some(row) = self.line.get(index) else { return 0.0 };
         let key = crate::spell::lane_key(index, row.sid);
@@ -1898,13 +2270,88 @@ impl EpisodeState {
                 .max(0) as u32
         };
         let p = self.lane_point(index);
-        row.armor
+        let mut total = row.armor
             + map.ladder_armor(crate::spell::A04M, row.a04m)
             + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
             + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
             + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
             + self.spell_buff_armor(key, now)
-            + self.spell_aura_armor(p.0, p.1, now)
+            + self.spell_aura_armor(p.0, p.1, now);
+        if self.config.profile == "autonomous" {
+            // Army + item `AHad` armor shred (carrier's own ability level + carrier's live position,
+            // deduplicated by ability id so identical carriers never stack).
+            let mut seen: Vec<(&str, f64)> = Vec::new();
+            fn record_min<'a>(seen: &mut Vec<(&'a str, f64)>, ability: &'a str, val: f64) {
+                if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability) {
+                    if val < slot.1 {
+                        slot.1 = val;
+                    }
+                } else {
+                    seen.push((ability, val));
+                }
+            }
+            for aura in &self.item_auras {
+                if dist(p, LC) <= aura.radius {
+                    record_min(&mut seen, &aura.ability, aura_level_value(aura, 1));
+                }
+            }
+            for carrier in &self.army.units {
+                let Some(rows) = map.auras.get(&carrier.raw) else {
+                    continue;
+                };
+                let cpos = self.army_unit_pos(carrier);
+                for aura in rows {
+                    let level = self.army_ability_level(carrier, &aura.ability);
+                    let radius = aura_level_radius(aura, level);
+                    if dist(p, cpos) <= radius {
+                        record_min(&mut seen, &aura.ability, aura_level_value(aura, level));
+                    }
+                }
+            }
+            for (_, val) in seen {
+                total += val;
+            }
+            // Enemy friendly armor auras (`A0RR` +10 on R55/60/65 bosses, `A08T` +5 on God
+            // enraged creeps, `A0RT` +10 on Nightmare enraged creeps, 900 radius, non-stacking).
+            let mut has_a0rr = false;
+            let mut has_a08t = false;
+            let mut has_a0rt = false;
+            let diff = self.config.difficulty;
+            for (j, other) in self.line.iter().enumerate() {
+                if !other.has_boss_auras && !other.is_enraged {
+                    continue;
+                }
+                if dist(p, self.lane_point(j)) > 900.0 {
+                    continue;
+                }
+                if other.has_boss_auras {
+                    has_a0rr = true;
+                }
+                if other.is_enraged {
+                    if diff == Difficulty::God
+                        && self.lane_enraged_aura_active(j, crate::spell::type_id("A08T"))
+                    {
+                        has_a08t = true;
+                    } else if diff == Difficulty::Nightmare
+                        && self.lane_enraged_aura_active(j, crate::spell::type_id("A0RT"))
+                    {
+                        has_a0rt = true;
+                    }
+                }
+            }
+            if has_a0rr {
+                total += 10.0;
+            }
+            if has_a08t {
+                total += 5.0;
+            }
+            if has_a0rt {
+                total += 10.0;
+            }
+            // Gorosei Warcury `A13D` global enemy armor (+10 God / +15 Nightmare).
+            total += self.gorosei_enemy_armor();
+        }
+        total
     }
 
     /// FOUNDATION checkpoint 48: the armour `BlzGetUnitArmor` (common.j :27000) answers for a body -
@@ -1974,35 +2421,138 @@ impl EpisodeState {
             .sum()
     }
 
-    /// FOUNDATION checkpoint 54: the **life-regeneration increase fraction** of every friendly
-    /// `AUau` aura covering `(x, y)` at `now` (`Uau2`, `ABILITY_RLF_LIFE_REGENERATION_INCREASE_PERCENT`).
-    /// A body's own rate is multiplied by `1 + this`, so a carrier of the map's `A10K`
-    /// (`Uau2` 2.0) triples the `uhpr` rate of the bodies it covers. The pool reads
-    /// ([`Self::spell_life_now`] and the script-body presentation in `spell_bridge`) apply it; a
-    /// lane row's pool is its own row's and no number this port keeps.
+    /// Flat HP/s regeneration of every friendly `AUau` aura covering `(x, y)` at `now`
+    /// (`Uau2`, `Uau3 == 0`), summing script dummies plus (under `autonomous`) item and army
+    /// `AUau` carriers, deduplicated by ability id and respecting `self_only`/`not_self`.
     pub fn spell_aura_life_regen(&self, x: f64, y: f64, now: f64) -> f64 {
-        if self.spell_auras.is_empty() {
-            return 0.0;
-        }
-        self.spell_auras
+        self.spell_aura_life_regen_for(x, y, now, None)
+    }
+
+    pub fn spell_aura_life_regen_for(
+        &self,
+        x: f64,
+        y: f64,
+        now: f64,
+        receiver_uid: Option<u32>,
+    ) -> f64 {
+        let mut total: f64 = self
+            .spell_auras
             .values()
             .filter(|a| a.covers(x, y, now))
             .map(|a| a.life_regen)
-            .sum()
+            .sum();
+        if self.config.profile == "autonomous" {
+            let mut seen: Vec<(&str, f64)> = Vec::new();
+            fn record_max<'a>(seen: &mut Vec<(&'a str, f64)>, ab: &'a str, val: f64) {
+                if val <= 0.0 {
+                    return;
+                }
+                if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ab) {
+                    if val > slot.1 {
+                        slot.1 = val;
+                    }
+                } else {
+                    seen.push((ab, val));
+                }
+            }
+            for (ab, aura) in &self.item_regen_auras {
+                if aura.life_regen > 0.0 && !aura.self_only && dist((x, y), LC) <= aura.radius {
+                    record_max(&mut seen, ab, aura.life_regen);
+                }
+            }
+            for carrier in &self.army.units {
+                let Some(rows) = self.map.unit_regen_auras.get(&carrier.raw) else {
+                    continue;
+                };
+                let cpos = self.army_unit_pos(carrier);
+                for (ab, aura) in rows {
+                    if aura.life_regen <= 0.0 {
+                        continue;
+                    }
+                    let same = carrier.uid != 0 && receiver_uid == Some(carrier.uid);
+                    if aura.self_only && !same {
+                        continue;
+                    }
+                    if aura.not_self && same {
+                        continue;
+                    }
+                    if aura.self_only || dist((x, y), cpos) <= aura.radius {
+                        record_max(&mut seen, ab, aura.life_regen);
+                    }
+                }
+            }
+            for (_, val) in seen {
+                total += val;
+            }
+        }
+        total
     }
 
-    /// FOUNDATION checkpoint 54: the **mana per second** of every friendly `AHab` aura covering
-    /// `(x, y)` at `now` (`Hab1`, `ABILITY_RLF_MANA_REGENERATION_INCREASE`), added to the body's own
-    /// `umpr`. Distinct carriers add, the same way the delta readers above do.
+    /// Flat mana/s regeneration of every friendly `AHab` aura covering `(x, y)` at `now` (`Hab1`),
+    /// summing script dummies plus (under `autonomous`) item and army `AHab` carriers, deduplicated
+    /// by ability id and respecting `self_only`/`not_self` (`A0E3` excludes its carrier).
     pub fn spell_aura_mana_regen(&self, x: f64, y: f64, now: f64) -> f64 {
-        if self.spell_auras.is_empty() {
-            return 0.0;
-        }
-        self.spell_auras
+        self.spell_aura_mana_regen_for(x, y, now, None)
+    }
+
+    pub fn spell_aura_mana_regen_for(
+        &self,
+        x: f64,
+        y: f64,
+        now: f64,
+        receiver_uid: Option<u32>,
+    ) -> f64 {
+        let mut total: f64 = self
+            .spell_auras
             .values()
             .filter(|a| a.covers(x, y, now))
             .map(|a| a.mana_regen)
-            .sum()
+            .sum();
+        if self.config.profile == "autonomous" {
+            let mut seen: Vec<(&str, f64)> = Vec::new();
+            fn record_max<'a>(seen: &mut Vec<(&'a str, f64)>, ab: &'a str, val: f64) {
+                if val <= 0.0 {
+                    return;
+                }
+                if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ab) {
+                    if val > slot.1 {
+                        slot.1 = val;
+                    }
+                } else {
+                    seen.push((ab, val));
+                }
+            }
+            for (ab, aura) in &self.item_regen_auras {
+                if aura.mana_regen > 0.0 && !aura.self_only && dist((x, y), LC) <= aura.radius {
+                    record_max(&mut seen, ab, aura.mana_regen);
+                }
+            }
+            for carrier in &self.army.units {
+                let Some(rows) = self.map.unit_regen_auras.get(&carrier.raw) else {
+                    continue;
+                };
+                let cpos = self.army_unit_pos(carrier);
+                for (ab, aura) in rows {
+                    if aura.mana_regen <= 0.0 {
+                        continue;
+                    }
+                    let same = carrier.uid != 0 && receiver_uid == Some(carrier.uid);
+                    if aura.self_only && !same {
+                        continue;
+                    }
+                    if aura.not_self && same {
+                        continue;
+                    }
+                    if aura.self_only || dist((x, y), cpos) <= aura.radius {
+                        record_max(&mut seen, ab, aura.mana_regen);
+                    }
+                }
+            }
+            for (_, val) in seen {
+                total += val;
+            }
+        }
+        total
     }
 
     /// The attack speed bonus of army unit `uid`'s active `Ablo` buffs at `now` (distinct buff
@@ -2031,7 +2581,7 @@ impl EpisodeState {
         let (_, max, regen) = map.spell_mana(raw)?;
         let regen = regen
             + int.map_or(0.0, |int| int as f64 * map.misc.int_regen_bonus())
-            + self.spell_aura_mana_regen(x, y, now);
+            + self.spell_aura_mana_regen_for(x, y, now, Some(uid));
         let (mana, at) = *self.spell_mana.get(&uid)?;
         Some(((mana + regen * (now - at).max(0.0)).min(max) as f32, max as f32))
     }
@@ -2056,12 +2606,7 @@ impl EpisodeState {
             return (0.0, 0.0);
         };
         let raw = stage.unit;
-        let mut techs: Vec<(&str, f64)> = vec![("R02K", 1.0), ("R02R", 1.0), ("R021", 1.0)];
-        match self.config.difficulty {
-            Difficulty::Easy => techs.extend([("R014", 1.0), ("R00Y", 1.0)]),
-            Difficulty::Normal => techs.extend([("R01E", 1.0), ("R00Z", 1.0)]),
-            _ => {}
-        }
+        let techs = player5_techs(self.config.difficulty);
         let (hp_mult, armor_add) = self.map.tech_mods(raw, &techs);
         (
             self.map.real_or(raw, "uhpm", 0.0) * hp_mult,
@@ -2269,7 +2814,7 @@ impl EpisodeState {
         if !self.story_enabled() || self.lost || self.story_stage >= 14 || self.story_pending >= 0 {
             return false;
         }
-        let rv = crate::story::rv_level(self.config.difficulty);
+        let rv = self.effective_rv();
         // The map credits the raw `GetEventDamage` (`b7F` :36286-36301); overkill is clamped at
         // payout, so the running total is kept uncapped here like `episode.story_damage`.
         self.story_credit += amount;

@@ -192,7 +192,7 @@ pub fn apply_action_with(
                     let picked = gamble_pick(&mut state.rng, state.map);
                     if let Some(raw) = picked {
                         let unit = state.make_unit(&raw);
-                        state.army.add(unit).expect("gamble unit");
+                        state.grant_army_unit(unit).expect("gamble unit");
                     } else {
                         state.gamble_fails += 1;
                         // `OLo` :22502 gates `Q004` on `opo($51303034, pLo, vLo)` when quests are
@@ -230,7 +230,7 @@ pub fn apply_action_with(
                     }
                     if let Some(raw) = picked {
                         let unit = state.make_unit(&raw);
-                        state.army.add(unit).expect("h06C unit");
+                        state.grant_army_unit(unit).expect("h06C unit");
                     }
                 }
                 "h06D" => {
@@ -260,17 +260,17 @@ pub fn apply_action_with(
                         if branch == "CU" {
                             unit.abilities.insert("A0YE".to_owned());
                         }
-                        state.army.add(unit).expect("h06D unit");
+                        state.grant_army_unit(unit).expect("h06D unit");
                     } else {
                         state.high_gamble_fails += 1;
                         // :33801 always creates the 행운의 토큰; :33804-:33808 adds one more and
                         // +1 lumber only under pv==2.
                         let token = state.make_unit("h06G");
-                        state.army.add(token).expect("h06G token");
+                        state.grant_army_unit(token).expect("h06G token");
                         if pv == 2 {
                             state.lumber += 1;
                             let bonus = state.make_unit("h06G");
-                            state.army.add(bonus).expect("h06G bonus token");
+                            state.grant_army_unit(bonus).expect("h06G bonus token");
                         }
                         // `vso` :74361 gates `Q006` on `opo($51303036, Aso, pso)` when quests are dealt.
                         if dealt.is_none() && state.high_gamble_fails >= 4 && !state.high_fail_done
@@ -281,7 +281,7 @@ pub fn apply_action_with(
                             let pool = state.map.pool(if n_u { "nU" } else { "kU" });
                             let raw = state.rng.choice(&pool);
                             let unit = state.make_unit(&raw);
-                            state.army.add(unit).expect("h06D fail reward");
+                            state.grant_army_unit(unit).expect("h06D fail reward");
                         }
                     }
                 }
@@ -370,7 +370,7 @@ pub fn apply_action_with(
             };
             let mut unit = state.make_unit(&raw);
             unit.abilities.insert("A0YE".to_owned());
-            state.army.add(unit).expect("reroll unit");
+            state.grant_army_unit(unit).expect("reroll unit");
         }
         ActionKind::IsekaiReroll => {
             let uid = action.uid_argument().unwrap_or(0);
@@ -427,7 +427,7 @@ pub fn apply_action_with(
             let pool = state.map.pool("KE");
             let raw = state.rng.choice(&pool);
             let unit = state.make_unit(&raw);
-            state.army.add(unit).expect("open e017");
+            state.grant_army_unit(unit).expect("open e017");
         }
         ActionKind::OpenE019 => {
             state.held_e019 -= 1;
@@ -442,21 +442,21 @@ pub fn apply_action_with(
                 let raw = state.rng.choice(&pool);
                 state.make_unit(&raw)
             };
-            state.army.add(raw).expect("open e019");
+            state.grant_army_unit(raw).expect("open e019");
         }
         ActionKind::OpenE016 => {
             state.held_e016 -= 1;
             let pool = state.map.pool("oS");
             let raw = state.rng.choice(&pool);
             let unit = state.make_unit(&raw);
-            state.army.add(unit).expect("open e016");
+            state.grant_army_unit(unit).expect("open e016");
         }
         ActionKind::OpenE015 => {
             state.held_e015 -= 1;
             let pool = state.map.pool("cW");
             let raw = state.rng.choice(&pool);
             let unit = state.make_unit(&raw);
-            state.army.add(unit).expect("open e015");
+            state.grant_army_unit(unit).expect("open e015");
         }
         ActionKind::OpenE01A => {
             state.held_e01a -= 1;
@@ -476,14 +476,14 @@ pub fn apply_action_with(
             }
             let raw = unit.raw.clone();
             let clone = state.make_unit(&raw);
-            state.army.add(clone).expect("wildcard clone");
+            state.grant_army_unit(clone).expect("wildcard clone");
             state.wildcard_charges -= 1;
         }
         // RcF :26749 clones a Player(7) board unit (:26741 legality); one charge spent.
         ActionKind::WildcardBoard => {
             if let Some(raw) = token.strip_prefix("wildcard_board:") {
                 let clone = state.make_unit(raw);
-                state.army.add(clone).expect("wildcard board clone");
+                state.grant_army_unit(clone).expect("wildcard board clone");
                 state.wildcard_charges -= 1;
             }
         }

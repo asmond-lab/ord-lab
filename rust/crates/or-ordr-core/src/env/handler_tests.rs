@@ -1585,6 +1585,7 @@ fn a11y_phase_effects_berserk_stun_and_lock_a_deep_armour_break_body() {
             max_hp: 0.0,
             regen: 0.0,
             sid: 0,
+            ..Default::default()
         });
     }
     let mut combat = crate::episode::RoundCombat::new(&mut env.state);
@@ -1737,6 +1738,7 @@ fn the_a11y_trait_drives_the_o3o_pulse_through_the_combat_clock() {
             max_hp: 0.0,
             regen: 0.0,
             sid: 0,
+            ..Default::default()
         });
         let mut combat = crate::episode::RoundCombat::new(&mut env.state);
         let row = |env: &EpisodeEnv| {

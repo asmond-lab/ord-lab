@@ -256,7 +256,7 @@ pub fn fuse_one(state: &mut EpisodeState, ability: &str) -> i64 {
     for (raw, count) in &recipe.results {
         for _ in 0..*count {
             let unit = state.make_unit(raw);
-            state.army.add(unit).expect("fusion output");
+            state.grant_army_unit(unit).expect("fusion output");
         }
     }
     let mut delta = match ability {
@@ -265,13 +265,21 @@ pub fn fuse_one(state: &mut EpisodeState, ability: &str) -> i64 {
         "TR29" => -10,
         _ => 0,
     };
-    for (raw, count) in &recipe.results {
-        delta += match raw.as_str() {
-            "h041" | "h048" => 10 * *count,
-            _ => 0,
-        };
+    // Under `autonomous`, `grant_army_unit` already applies `fNo` (`:51647-51660`) `+10` on any
+    // `h041`/`h048` army entry; keep the fusion-only delta for `compat` golden-replay parity.
+    if state.config.profile != "autonomous" {
+        for (raw, count) in &recipe.results {
+            delta += match raw.as_str() {
+                "h041" | "h048" => 10 * *count,
+                _ => 0,
+            };
+        }
     }
     state.a11s_level += delta;
+    // `fZt` (`:51918`, `:51941`): Brook (`TR12`) adds `+3` to `Iv` (line magic defense -3%).
+    if ability == "TR12" {
+        state.iv[0] += 3;
+    }
     if gated {
         // `env._gated_ok` spends the gate the oracle does: 특성포인트 (`SNo` :27490), the held 조합
         // 아이템 flag (`bvo` :73821-:73824) and the Nv write (`Teo` :28787).
@@ -282,6 +290,9 @@ pub fn fuse_one(state: &mut EpisodeState, ability: &str) -> i64 {
         );
         if let Some(nv) = crate::item_flags::nv_after_fusion(ability) {
             state.nv = nv;
+            if nv == 2 {
+                state.clear_gorosei();
+            }
         }
     }
     1

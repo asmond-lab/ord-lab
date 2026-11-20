@@ -562,6 +562,7 @@ fn a_stunned_lane_row_is_still_readable_by_every_lane_reader() {
         max_hp: 0.0,
         regen: 0.0,
         sid: 0,
+        ..Default::default()
     };
     let mut stuns = LaneStuns::new();
     stuns.push();

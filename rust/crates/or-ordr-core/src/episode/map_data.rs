@@ -40,6 +40,13 @@ pub struct MapData {
     /// Every `AOae` / `ACac` ability row of `war3map.w3a`, so the One Piece grants are read from the
     /// table instead of restating magnitudes in code.
     pub aura_ext_rows: BTreeMap<String, (DataAuraExtent, f64)>,
+    /// Per-level `AOae` / `ACac` rows (`index 0` = level 1) for multi-level auras (`A0NL`, `A0Q1`,
+    /// `A1CU`, `A0S1`, etc.).
+    pub aura_ext_levels: BTreeMap<String, Vec<(DataAuraExtent, f64)>>,
+    /// Every friendly `AHab` (mana/s) and `AUau` (flat HP/s) regeneration aura by ability id.
+    pub regen_aura_rows: BTreeMap<String, DataRegenAura>,
+    /// Friendly `AHab` / `AUau` regeneration auras carried by each unit rawcode (`war3map.w3u` `uabi`).
+    pub unit_regen_auras: BTreeMap<String, Vec<(String, DataRegenAura)>>,
     pub skills: BTreeMap<String, ProcSkill>,
     /// `traits.handlers()`: the map's 60 `Kdt(12)` trait-use rows (`traits.py` TRAIT_HANDLERS).
     pub traits: TraitBook,
@@ -184,14 +191,23 @@ impl MapData {
         let army_abilities = build_army_abilities(&units, &abilities);
         let army_kits = ArmyKits::build(&units, &abilities);
         let mut aura_ext_rows = BTreeMap::new();
+        let mut aura_ext_levels = BTreeMap::new();
+        let mut regen_aura_rows = BTreeMap::new();
         for (ability, (original, _)) in &abilities {
-            if original != "AOae" && original != "ACac" {
-                continue;
-            }
-            if let Some(row) = data_aura_ext(&abilities, ability) {
-                aura_ext_rows.insert(ability.clone(), row);
+            if original == "AOae" || original == "ACac" {
+                if let Some(row) = data_aura_ext(&abilities, ability) {
+                    aura_ext_rows.insert(ability.clone(), row);
+                }
+                if let Some(levels) = data_aura_ext_levels(&abilities, ability) {
+                    aura_ext_levels.insert(ability.clone(), levels);
+                }
+            } else if original == "AHab" || original == "AUau" {
+                if let Some(row) = data_regen_aura(&abilities, ability) {
+                    regen_aura_rows.insert(ability.clone(), row);
+                }
             }
         }
+        let unit_regen_auras = build_unit_regen_auras(&units, &abilities);
         let traits = TraitBook::from_entries(&script, &entries);
         // FOUNDATION checkpoint 37: every `AId1` armour ladder a lane row can carry, plus `A04R`'s
         // `isr2` magic-taken ladder. Same shape as the `A04M` table checkpoint 12 built, one reader
@@ -397,6 +413,9 @@ impl MapData {
             auras,
             aura_extents: extents,
             aura_ext_rows,
+            aura_ext_levels,
+            regen_aura_rows,
+            unit_regen_auras,
             multis,
             skills,
             traits,
@@ -981,15 +1000,45 @@ impl MapData {
         values.get(index).copied().unwrap_or(0.0)
     }
 
-    /// FOUNDATION checkpoint 37: `A04R`'s `isr2` at `level` - the magic damage-taken delta `oUt`
-    /// (`:8094`) stacks, 0 when the row does not carry it. The engine adds it to the 1.0 a magic hit
-    /// already takes (a negative number is a reduction).
+    /// FOUNDATION checkpoint 37: `A04R`'s `isr2` at `level` - the `AIsr` ("Runed Bracers")
+    /// magic-damage reduction fraction `oUt` (`:8094`) stacks (`0.0..-0.25`), 0 when absent.
+    /// In WC3 `AIsr`, damage taken is `1.0 - isr2`, so negative `isr2` amplifies magic damage
+    /// (level 26 `isr2 = -0.25` => `1.25x` magic damage taken).
     pub fn a04r_taken(&self, level: u32) -> f64 {
         if level == 0 {
             return 0.0;
         }
         let index = (level as usize - 1).min(self.a04r_isr2.len().saturating_sub(1));
         self.a04r_isr2.get(index).copied().unwrap_or(0.0)
+    }
+
+    /// Look up an `AOae` / `ACac` aura row at 1-based `level` (clamped to the table's max level).
+    pub fn aura_ext_at(&self, ability: &str, level: u32) -> Option<(DataAuraExtent, f64)> {
+        if let Some(levels) = self.aura_ext_levels.get(ability) {
+            if !levels.is_empty() {
+                let idx = (level.max(1) as usize - 1).min(levels.len() - 1);
+                return levels.get(idx).copied();
+            }
+        }
+        self.aura_ext_rows.get(ability).copied()
+    }
+
+    /// Flat HP bonus from Gorosei `R00S` (lane creeps, +1M/level) and `R01W` (bosses, +1M/level)
+    /// researched on `Player(6)` (`war3map-recovered.j:12499-12572`, `war3map.w3q` `Robs` `rhpx`).
+    pub fn gorosei_flat_hp(&self, raw: &str, r00s_level: u32, r01w_level: u32) -> f64 {
+        if r00s_level == 0 && r01w_level == 0 {
+            return 0.0;
+        }
+        let upgrades = self.text(raw, "upgr");
+        let mut flat = 0.0;
+        for up in upgrades.split(',').map(str::trim) {
+            if up == "R00S" && r00s_level > 0 {
+                flat += f64::from(r00s_level) * 1_000_000.0;
+            } else if up == "R01W" && r01w_level > 0 {
+                flat += f64::from(r01w_level) * 1_000_000.0;
+            }
+        }
+        flat
     }
 
     /// `LEt(unit, 1)` (`:5994-:5999`) on a unit at `A04M` level `level`: an absent ability is added

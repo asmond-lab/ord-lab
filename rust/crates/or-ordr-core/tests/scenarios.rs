@@ -35,6 +35,8 @@ mod autonomous_actions;
 mod berry;
 #[path = "scenarios/bounty.rs"]
 mod bounty;
+#[path = "scenarios/carbon_parity.rs"]
+mod carbon_parity;
 #[path = "scenarios/clock.rs"]
 mod clock;
 #[path = "scenarios/entity.rs"]

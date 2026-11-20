@@ -33,6 +33,7 @@ fn seed_lane(state: &mut EpisodeState, count: usize, hp: f64) {
             max_hp: 0.0,
             regen: 0.0,
             sid: 0,
+            ..Default::default()
         });
     }
 }

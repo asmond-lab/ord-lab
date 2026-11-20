@@ -78,8 +78,37 @@ pub struct DataAuraExtent {
     pub movement_speed: f64,
     /// `Oae2`: attack-speed delta (A0KT is +0.3).
     pub attack_speed: f64,
-    /// `Cac1`: damage delta (A0KR is +0.3).
+    /// `Cac1` when `Ear4 == 0`: percentage attack-damage delta (A0KR is +0.3).
     pub damage_taken: f64,
+    /// `Cac1` when `Ear4 != 0`: flat attack-damage bonus added to `base` before multipliers
+    /// (e.g., `A0AY` +20,000, `A0NL` +10,000..+15,000, `A0O6` +5,000).
+    #[serde(default)]
+    pub flat_damage: f64,
+    /// `atar` contains `enemies`: never enters friendly attack-speed / damage sums.
+    #[serde(default)]
+    pub targets_enemies: bool,
+    /// `atar` contains `self` without `friend`/`player`/`allies`/`enemies`: applies only to carrier.
+    #[serde(default)]
+    pub self_only: bool,
+    /// `atar` contains `notself`: applies to allies other than the carrier.
+    #[serde(default)]
+    pub not_self: bool,
+}
+
+/// Friendly `AHab` (Brilliance Aura, mana/s) or `AUau` (Unholy Aura, flat HP/s when `Uau3 == 0`)
+/// regeneration aura carried by an army unit or player item.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct DataRegenAura {
+    /// `Hab1`: flat mana per second (`AHab`).
+    pub mana_regen: f64,
+    /// `Uau2` (with `Uau3 == 0`): flat HP per second (`AUau`).
+    pub life_regen: f64,
+    /// `aare`: aura radius (defaults to WC3 base 900.0 when omitted).
+    pub radius: f64,
+    /// `atar` names `self` only (without `friend`/`player`/`allies`).
+    pub self_only: bool,
+    /// `atar` names `notself` (e.g., `A0E3`).
+    pub not_self: bool,
 }
 
 /// One **engine damage ability** an army body carries in its own `w3u` `uabi` list: the row, the
