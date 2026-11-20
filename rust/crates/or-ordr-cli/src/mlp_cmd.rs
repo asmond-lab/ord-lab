@@ -49,6 +49,8 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) sample_temp: f32,
     pub(crate) sil_top_k: usize,
     pub(crate) sil_steps: usize,
+    pub(crate) rft_attempts: usize,
+    pub(crate) grpo_group: usize,
     pub(crate) no_grade_truncated: bool,
     pub(crate) init: Option<&'a Path>,
     pub(crate) out: &'a Path,
@@ -111,6 +113,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         sample_temp,
         sil_top_k,
         sil_steps,
+        rft_attempts,
+        grpo_group,
         no_grade_truncated,
         init,
         out,
@@ -447,6 +451,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         sample_temp,
         sil_top_k,
         sil_steps,
+        rft_attempts,
+        grpo_group,
         ..PpoConfig::default()
     };
     // Where a best score goes, decided before the run starts: the run hands each new best over as it
