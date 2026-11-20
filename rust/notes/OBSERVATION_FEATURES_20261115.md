@@ -3,16 +3,16 @@
 Source: `FeatureSchema::v28()` in `crates/or-ordr-learn/src/linear.rs` (frozen v28 oracle names from
 `data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` / `action:kind:*` / `alchemy:*` / `state:*` / `tree:*` tail).
 
-- Count: **1079** (`FEATURE_WIDTH`)
-- Fingerprint: `ea508bac6aa67552aba7df0b413d33a2d5aa20e5a972453b5ca6b0e34b0afb49` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
+- Count: **1114** (`FEATURE_WIDTH`)
+- Fingerprint: `3857a5ed4a6501b260ebdb9d05d2c6e531d11cd6eaf7de3c74f21494c50b2e57` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
 - Pinned by `crates/or-ordr-learn/tests/learning_contract.rs::the_observation_feature_list_is_pinned`.
 - Regenerate: `cargo test -p or-ordr-learn --test learning_contract -- --ignored --nocapture dump_observation_feature_list`
 
 Any change to this list is a learning-contract change: update this file, the pin and the width together,
 and re-audit every new name for observation leaks (hidden state the player cannot see in-game).
 
-Families by prefix: action 647, state 329, obs 31, interaction 19, select_wisp 12, fuse_output 7, trait 5,
-fuse 4, reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
+Families by prefix: action 647, state 344, obs 31, fuse 24, interaction 19, select_wisp 12, fuse_output 7, trait 5,
+reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
 
 ## Open audit items (not changed in FOUNDATION; for the DeepSeek/OmO handoff)
 
@@ -1106,6 +1106,53 @@ fuse 4, reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamb
 | 1076 | `tree:fuse_completes_or_steps_high` |
 | 1077 | `state:closest_legend_completion` |
 | 1078 | `state:closest_mythic_completion` |
+| 1079 | `fuse:new_armor_shred` |
+| 1080 | `fuse:stun_power` |
+| 1081 | `fuse:slow_power` |
+| 1082 | `fuse:aoe_line_clear` |
+| 1083 | `fuse:is_magic_or_univ` |
+| 1084 | `state:army_stun_power` |
+| 1085 | `state:army_slow_power` |
+| 1086 | `state:army_aoe_dps_frac` |
+| 1087 | `state:army_physical_dps_frac` |
+| 1088 | `fuse:proc_armor_shred` |
+| 1089 | `state:army_proc_armor_shred` |
+| 1090 | `fuse:new_as_aura` |
+| 1091 | `state:army_as_aura` |
+| 1092 | `fuse:new_dmg_aura` |
+| 1093 | `state:army_dmg_aura` |
+| 1094 | `fuse:magic_amp` |
+| 1095 | `state:army_magic_amp` |
+| 1096 | `fuse:all_dmg_amp` |
+| 1097 | `state:army_all_dmg_amp` |
+| 1098 | `fuse:pct_hp_or_execute` |
+| 1099 | `fuse:single_hit_burst` |
+| 1100 | `state:army_burst_power` |
+| 1101 | `fuse:mana_regen_aura` |
+| 1102 | `state:army_mana_regen` |
+| 1103 | `fuse:uses_mana` |
+| 1104 | `state:army_mana_users_frac` |
+| 1105 | `fuse:hp_regen_aura` |
+| 1106 | `state:army_hp_regen_aura` |
+| 1107 | `fuse:economy_skill` |
+| 1108 | `fuse:is_air` |
+| 1109 | `state:has_air_unit` |
+| 1110 | `fuse:is_hero_xp` |
+| 1111 | `fuse:range_norm` |
+| 1112 | `fuse:speed_norm` |
+| 1113 | `state:army_min_speed` |
+
+
+## Leak Audit — Exhaustive Map-Native Unit-Card & Skill Specs (2026-11-20, 1079 -> 1114)
+
+- Strictly appended 35 pure, map-visible unit-card & skill spec features (`1079..=1113`) after `state:closest_mythic_completion` (`1078`), preserving `0..1079` as an exact prefix so `LinearSoftmaxPolicy::from_json` and `or_ordr_mlp::Checkpoint::upgrade_prefix` zero-pad v5 checkpoints (including `checkpoints/easy-off-v5.json`) seamlessly with bit-identical logits and values.
+- **Data sources (100% map-visible, leak-free):** precomputed ONCE at `tables()` load time from static `MapData::global()` (`war3map.w3u`, `war3map.w3a`, `skills`, `morphs`, and `war3map-recovered.j` `OcF` / `Kdt(12)` skill handlers) and combined with the player's currently visible army multiset (`observation.army`):
+  1. **Distinct-ID Aura Bitmasks (`AuraMask`, O(1) non-duplicate checks):** `AHad` armor shred (`1079`), `AOae` attack-speed aura (`1090`/`1091`), `ACac` % damage aura (`1092`/`1093`), `AHab` brilliance mana-regen aura (`1101`/`1102`), and `AUau` unholy life-regen aura (`1105`/`1106`), including symmetric `AEme` metamorphosis `(normal, alternate)` union so base forms expose alternate-form auras and skills.
+  2. **Skill-Derived Combat Debuffs & Amplifiers (from `OcF` / `Kdt(12)` call graphs + `w3a`):** stacking/proc armor shred (`LEt`/`HEt`/`lEt`/`A04P`/`ANab`/`Afae`/dummy `AHad`, `1088`/`1089`), magic damage amp (`oUt`/`OUt`/`AHbn` Banish, `1094`/`1095`), all-damage amp (`qEt`/`A11Y`/`A11Z`/`Absk`, `1096`/`1097`), stun/sleep/purge CC (`1080`/`1084`), slow (`1081`/`1085`), AoE/DoT/multi/splash (`1082`/`1086`), and physical vs magic/universal split (`1083`/`1087`).
+  3. **Burst, %HP & Execute (`1098..=1100`):** all 34 JASS `%HP` dealers + `h0CK`, `EGF` instant execute (`h02S`/`h049`/`h05B`), and single-hit burst / high crit / flat bonus (e.g. `h03M` 사보 히든 5M burst against high-regen Burgess `o00J`).
+  4. **Mana, Life-Counter, Economy, Air, Hero XP & Mobility (`1103..=1113`):** mana consumers (`umpm > 0` / `UNIT_STATE_MANA`), `uhpr` life-counters, economy skills (`A0P5` fortune + gold/lumber procs), air flag (`umvt == "fly"` / `A1BE` gating `hidden:*` raids), Hero XP scalers (`H*` / `A07O`), attack range (`ua1r`), and movement speed / army min-speed bottleneck (`umvs`).
+- **No hidden-state leak:** none of the 35 features reads RNG state, future spawns, hidden enemy internals, or `boss_timeout`, verified by `v6_unit_card_synergy_specs_work`.
+- Updated `FEATURE_WIDTH` (`1016 + INTERACTION_TERMS.len() + 79 = 1114`), `PINNED_FEATURE_COUNT = 1114`, and `PINNED_FEATURE_FINGERPRINT = 3857a5ed4a6501b260ebdb9d05d2c6e531d11cd6eaf7de3c74f21494c50b2e57`.
 
 
 ## Leak Audit — Recursive Combination-Tree ("조합도우미") Tail Features (2026-11-20, 1073 -> 1079)
