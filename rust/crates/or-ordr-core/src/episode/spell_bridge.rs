@@ -139,14 +139,38 @@ impl RoundCombat {
             // a script `SetUnitX`/`SetUnitY` wrote ([`EpisodeState::lane_point`]).
             let (x, y) = state.lane_point(index);
             let mut abilities = BTreeMap::new();
-            // `:8592-:8593` A901 = lane tag, `:57269`-stamped A11S, `:52245-:52247` A902 on the
-            // boss, and the `LEt` stack.
+            // `:8592-:8593` A901 = lane tag, `:57269`-stamped A11S, `:8598-:8599` A911 on mission
+            // bosses, `:52283-:52294` A903/A08R/A08S/A08T/A0RT/A128 on enraged creeps,
+            // `:52245-:52250` A902/A0RR/A12E on round bosses, `H9F` A04Q, and the `LEt` stack.
             abilities.insert(type_id("A901"), i32::from(row.a9a1));
             if row.a11s > 0 {
                 abilities.insert(type_id("A11S"), effective_a11s_level(row.a11s) as i32);
             }
-            if row.boss_raw.is_some() {
+            if row.is_mission {
+                abilities.insert(type_id("A911"), i32::from(row.a9a1));
+            } else if row.is_enraged {
+                abilities.insert(type_id("A903"), i32::from(row.a9a1));
+                abilities.insert(type_id("A08R"), 1);
+                match state.config.difficulty {
+                    Difficulty::God => {
+                        abilities.insert(type_id("A08T"), 1);
+                        abilities.insert(type_id("A08S"), 1);
+                    }
+                    Difficulty::Nightmare => {
+                        abilities.insert(type_id("A0RT"), 1);
+                        abilities.insert(type_id("A128"), 1);
+                    }
+                    _ => {}
+                }
+            } else if row.boss_raw.is_some() {
                 abilities.insert(type_id("A902"), i32::from(row.a9a1));
+                if row.has_boss_auras {
+                    abilities.insert(type_id("A0RR"), 1);
+                    abilities.insert(type_id("A12E"), 1);
+                }
+            }
+            if row.a04q > 0 {
+                abilities.insert(crate::spell::A04Q, row.a04q as i32);
             }
             if row.a04m > 0 {
                 abilities.insert(crate::spell::A04M, row.a04m as i32);
@@ -156,7 +180,17 @@ impl RoundCombat {
             // FOUNDATION checkpoint 29: a level the script wrote to this row (`A04P`, `A04R`,
             // `A11S`) is part of the row's abilities from then on.
             if let Some(levels) = state.spell_ability_levels.get(&lane_key(index, row.sid)) {
-                abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
+                for (id, level) in levels {
+                    if *level <= 0 {
+                        abilities.remove(id);
+                    } else {
+                        abilities.insert(*id, *level);
+                    }
+                }
+            }
+            let mut classes = map.spell_classes(raw);
+            if row.is_enraged {
+                classes.insert("sapper".to_owned());
             }
             units.push(WorldUnit {
                 body: Body::Lane(index),
@@ -170,7 +204,7 @@ impl RoundCombat {
                 life_known: true,
                 max_life: if row.max_hp > 0.0 { row.max_hp } else { row.hp } as f32,
                 abilities,
-                classes: map.spell_classes(raw),
+                classes,
                 mana: None,
                 buffs,
                 hero: None,
@@ -191,9 +225,9 @@ impl RoundCombat {
             let index = state.story_stage as usize;
             let raw = crate::story::STAGES[index].unit;
             let mut abilities = BTreeMap::new();
-            // `Z7F` `:34050-:34051`: A904, then A04Q at `Rv`.
+            // `Z7F` `:34050-:34051`: A904, then A04Q at live `Rv`.
             abilities.insert(type_id("A904"), 1);
-            abilities.insert(type_id("A04Q"), crate::story::rv_level(state.config.difficulty) as i32);
+            abilities.insert(type_id("A04Q"), state.effective_rv() as i32);
             let buffs = state.spell_buffs_now(crate::spell::stage_body_key(index), now);
             abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
             if let Some(levels) = state.spell_ability_levels.get(&crate::spell::stage_body_key(index)) {
@@ -257,30 +291,11 @@ impl RoundCombat {
                 Effect::Damage { target: Body::Lane(index), amount, attack, damage } => {
                     if let Some(row) = state.line.get(index) {
                         let key = crate::spell::lane_key(index, row.sid);
-                        // FOUNDATION checkpoint 37: the two ladders `lEt` (`:9947`) and `OUt`
-                        // (`:8512`) stack on this row when a dispatch writes them. FOUNDATION
-                        // checkpoint 48: the row's armour is the one sum every site reads
-                        // ([`EpisodeState::lane_armor`]) - its own number, the `A04M`/`A04N`/`A04O`/
-                        // `A04P` ladders, an armour-cut buff and a dummy's `AHad` aura - so this
-                        // hit and `BlzGetUnitArmor` cannot disagree. `A04Q` is the `Aegr`
-                        // damage-taken row the stage carries (`story::a04q_damage_scale`), and a
-                        // row that does not carry it (level 0) takes the hit unscaled. `Def1` is
-                        // 1.0 at every level, so the piercing multiplier it names is a no-op and
-                        // only `Def5` moves a number.
-                        let level_of = |id: i32| {
-                            state.spell_ability_levels.get(&key).and_then(|m| m.get(&id)).copied().unwrap_or(0).max(0) as u32
-                        };
                         let armor = state.lane_armor(map, index, now);
-                        // FOUNDATION checkpoint 37: the two damage-taken rows. `A04Q` is the `Aegr`
-                        // row the stage carries (`Def1` for a piercing hit, `Def5` for a spells/magic
-                        // one), `A04R` the `isr2` magic reduction `oUt` stacks; a row that carries
-                        // neither (level 0 on both) takes the hit unscaled.
-                        let a04q = level_of(crate::spell::A04Q);
+                        // FOUNDATION checkpoint 37: `A04Q` (`Iv` magic resist/amp) and `A04R`
+                        // (`AIsr` `1.0 - isr2`, negative `isr2` = magic amplification).
                         let incoming = spell_incoming(attack);
-                        let mut taken = if a04q == 0 { 1.0 } else { crate::story::a04q_damage_scale(a04q, incoming) };
-                        if incoming == crate::story::IncomingAttack::Magic {
-                            taken *= 1.0 + map.a04r_taken(level_of(crate::spell::A04R));
-                        }
+                        let taken = state.lane_taken_scale(map, index, incoming);
                         // FOUNDATION checkpoint 31: a body's own `berserk` buff raises what it
                         // takes, the way the A11Y machine's `A11Z` mark does for the same base.
                         let scale = 1.0 + state.spell_damage_increase(key, now);
@@ -300,15 +315,16 @@ impl RoundCombat {
                         let key = crate::spell::stage_body_key(state.story_stage as usize);
                         let scale = 1.0 + state.spell_damage_increase(key, now);
                         let ethereal = state.spell_ethereal_taken(map, key, now, spell_attack_kind(attack), damage);
-                        state.note_hit(key);
-                        let dealt = spell_damage(map, amount, attack, damage, raw, state.story_armor) * scale * ethereal;
                         // `ATTACK_TYPE_NORMAL` is the spell type and `ATTACK_TYPE_MAGIC` magic:
-                        // both take `Def5`; `ATTACK_TYPE_PIERCE` takes `Def1`.
+                        // both take `Def5` and `A04R`; `ATTACK_TYPE_PIERCE` takes `Def1`.
                         let incoming = match spell_attack_kind(attack) {
                             Some(crate::misc::AttackKind::Spells | crate::misc::AttackKind::Magic) => crate::story::IncomingAttack::Magic,
                             Some(crate::misc::AttackKind::Pierce) => crate::story::IncomingAttack::Piercing,
                             _ => crate::story::IncomingAttack::Other,
                         };
+                        let a04r = state.stage_a04r_scale(map, incoming);
+                        state.note_hit(key);
+                        let dealt = spell_damage(map, amount, attack, damage, raw, state.story_armor) * scale * ethereal * a04r;
                         // FOUNDATION checkpoint 24: the damage event comes first (the body's own
                         // script subscription), with the raw dispatched amount.
                         self.spell_stage_damaged(state, source, f64::from(amount), now);
@@ -650,7 +666,7 @@ impl RoundCombat {
         });
         let life = map.spell_life_start(&raw).map(|(max, regen)| {
             let (value, at) = state.spell_life.get(&uid).copied().unwrap_or((max, now));
-            ((value + regen * (1.0 + aura_life) * (now - at).max(0.0)).min(max) as f32, max as f32)
+            ((value + (regen + aura_life) * (now - at).max(0.0)).min(max) as f32, max as f32)
         });
         let life_known = life.is_some();
         let (life, max_life) = life.unwrap_or((1.0, 1.0));

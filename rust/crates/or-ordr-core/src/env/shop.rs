@@ -138,7 +138,7 @@ pub(crate) fn buy_rare(state: &mut EpisodeState) {
     if n_u && raw != "h05X" {
         unit.abilities.insert("A0YE".to_owned());
     }
-    state.army.add(unit).expect("rare shop unit");
+    state.grant_army_unit(unit).expect("rare shop unit");
 }
 
 /// `Vso` `:31721-:31760`: the `A0P5` fortune cast, registered `Kdt(12,$41305045,u1)` `:82163` and
@@ -191,5 +191,5 @@ pub(crate) fn buy_h0aw(state: &mut EpisodeState) {
         "h06G".to_owned()
     };
     let unit = state.make_unit(&raw);
-    state.army.add(unit).expect("h0aw unit");
+    state.grant_army_unit(unit).expect("h0aw unit");
 }

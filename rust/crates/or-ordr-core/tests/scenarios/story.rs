@@ -153,12 +153,20 @@ fn story_starts_at_stage_zero_with_rv_one() {
     assert_eq!(state.story_rv, 1, "Z7F pays :34059 at game start");
     assert!(state.story_hp > 0.0, "n000 uhpm");
     assert!(state.story_armor >= 10.0, "n000 udef=10");
-    // Exact stats: `ordr/episode.py:929-934` for n000 with the story techs.
+    // Exact stats: n000 uhpm=70,200 with solo techs (-0.40) + Player(5) difficulty techs
+    // (`:5008-5141`): Easy R00Y (-0.15 => 0.45x = 31,590), Hard R010 (+0.15 => 0.75x = 52,650),
+    // Hell R011 (+0.48 => 1.08x = 75,816), God/Nightmare R012 (+0.58 => 1.18x = 82,836).
     let easy = story_state(Difficulty::Easy);
     assert!((easy.story_hp - 31_590.0).abs() < 1e-6, "easy n000 HP");
     assert_eq!(easy.story_armor, 10.0);
     let hard = story_state(Difficulty::Hard);
-    assert!((hard.story_hp - 42_120.0).abs() < 1e-6, "hard n000 HP");
+    assert!((hard.story_hp - 52_650.0).abs() < 1e-6, "hard n000 HP");
+    let hell = story_state(Difficulty::Hell);
+    assert!((hell.story_hp - 75_816.0).abs() < 1e-6, "hell n000 HP");
+    let god = story_state(Difficulty::God);
+    assert!((god.story_hp - 82_836.0).abs() < 1e-6, "god n000 HP");
+    let nightmare = story_state(Difficulty::Nightmare);
+    assert!((nightmare.story_hp - 82_836.0).abs() < 1e-6, "nightmare n000 HP");
 }
 
 #[test]

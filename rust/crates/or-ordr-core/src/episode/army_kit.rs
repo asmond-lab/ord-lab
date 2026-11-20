@@ -518,15 +518,12 @@ pub(crate) fn army_orb_bonus(map: &MapData, raw: &str) -> f64 {
 pub(crate) fn army_orb_splash(
     map: &MapData,
     state: &EpisodeState,
+    attacker_raw: &str,
     target: usize,
     now: f64,
     round: u32,
 ) -> Vec<(usize, f64)> {
-    let raw = state.line[target]
-        .boss_raw
-        .as_deref()
-        .unwrap_or_else(|| map.round_unit(round).unwrap_or_default());
-    let rows = match map.army_orb_fires.get(raw) {
+    let rows = match map.army_orb_fires.get(attacker_raw) {
         Some(rows) => rows,
         None => return Vec::new(),
     };

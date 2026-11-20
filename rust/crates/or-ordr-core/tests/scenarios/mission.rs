@@ -334,7 +334,13 @@ fn buying_a_ticket_spawns_the_boss_at_the_line_rect_and_arms_both_timers() {
     assert_eq!(row.armor, armor);
     assert_eq!(row.speed, speed);
     assert_eq!(row.a9a1, 1, "`SetUnitAbilityLevel(gZo,A901,mZo+1)` :8592-:8593");
-    assert!(row.boss_raw.is_none(), "a mission boss is not a round boss");
+    assert_eq!(
+        row.boss_raw.as_deref(),
+        Some("o02D"),
+        "a mission boss carries its own rawcode for spell/armor/anti-boss checks"
+    );
+    assert!(row.is_mission, "a mission boss is stamped with A911, not round-boss A902");
+    assert_eq!(row.a11s, 1, "YZo leaves A11S at level 1 on mission bosses");
     // Both timers: 60 s one-shot and the 0.5 s poll, both from the purchase's game time.
     let run = state.missions.last().expect("live mission");
     assert_eq!(run.ticket, "H0AU");

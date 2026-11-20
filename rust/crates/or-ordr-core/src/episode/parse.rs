@@ -544,8 +544,8 @@ pub(crate) fn spell_morphs(abilities: &AbilTable) -> BTreeMap<i32, crate::spell:
                         .unwrap_or(0)
                 };
                 MorphLevel {
-                    normal: form("Eme1"),
-                    alternate: form("Emeu"),
+                    normal: form("Emeu"),
+                    alternate: form("Eme1"),
                     duration: num("ahdu", l, 0.0),
                     take_off: num("adur", l, 0.0),
                     cost: num("amcs", l, 0.0),
@@ -1209,6 +1209,14 @@ pub(crate) fn aura_level_value(aura: &DataAura, level: u32) -> f64 {
     aura.armor_levels[index]
 }
 
+pub(crate) fn aura_level_radius(aura: &DataAura, level: u32) -> f64 {
+    if aura.radius_levels.is_empty() {
+        return aura.radius;
+    }
+    let index = (level as usize).saturating_sub(1).min(aura.radius_levels.len() - 1);
+    aura.radius_levels[index]
+}
+
 pub(crate) fn data_aura(abilities: &AbilTable, ability: &str) -> Option<DataAura> {
     let (original, rows) = abilities.get(ability)?;
     if original != "AHad" {
@@ -1229,7 +1237,7 @@ pub(crate) fn data_aura(abilities: &AbilTable, ability: &str) -> Option<DataAura
         );
     }
     let armor = *armor_levels.first()?;
-    if armor >= 0.0 || !data_aura_targets_enemies(abilities, ability) {
+    if !armor_levels.iter().any(|&v| v < 0.0) || !data_aura_targets_enemies(abilities, ability) {
         return None;
     }
     let radius = *radius_levels.first().unwrap_or(&0.0);
@@ -1253,45 +1261,222 @@ pub(crate) fn data_aura_targets_enemies(abilities: &AbilTable, ability: &str) ->
     })
 }
 
-/// `AOae` / `ACac` rows: the deltas [`DataAura`] has no field for. `AHad` rows stay in
-/// [`data_aura`], which keeps the armour-only table the compat armour sum reads byte-identical.
-pub(crate) fn data_aura_ext(abilities: &AbilTable, ability: &str) -> Option<(DataAuraExtent, f64)> {
+/// Parse `atar` target-filter words into `(targets_enemies, self_only, not_self)`.
+///
+/// An omitted/empty `atar` inherits WC3's friendly aura default (`friend,self`), i.e.
+/// `(false, false, false)`.
+pub(crate) fn parse_atar_flags(target: &str) -> (bool, bool, bool) {
+    if target.trim().is_empty() {
+        return (false, false, false);
+    }
+    let mut targets_enemies = false;
+    let mut has_self = false;
+    let mut not_self = false;
+    let mut has_ally = false;
+    for raw_word in target.split(',') {
+        match raw_word.trim() {
+            "enemies" | "enemy" => targets_enemies = true,
+            "self" => has_self = true,
+            "notself" => not_self = true,
+            "friend" | "player" | "allies" => has_ally = true,
+            _ => {}
+        }
+    }
+    let self_only = has_self && !has_ally && !targets_enemies;
+    (targets_enemies, self_only, not_self)
+}
+
+/// `AOae` / `ACac` row at 1-based `level`: decodes `Oae1` (move speed), `Oae2` (attack speed),
+/// `Cac1` (percent when `Ear4 == 0`, flat damage bonus when `Ear4 != 0`), `atar` filter flags,
+/// and `aare` radius (defaulting to WC3's 900.0 base aura radius when omitted).
+pub(crate) fn data_aura_ext_at_level(
+    abilities: &AbilTable,
+    ability: &str,
+    level: i32,
+) -> Option<(DataAuraExtent, f64)> {
     let (original, _) = abilities.get(ability)?;
     if original != "AOae" && original != "ACac" {
         return None;
     }
-    let attack_speed = abil_value(abilities, ability, "Oae2", 1)
+    let level_val = |field: &str| {
+        abil_value(abilities, ability, field, level)
+            .or_else(|| if level != 1 { abil_value(abilities, ability, field, 1) } else { None })
+    };
+    let attack_speed = level_val("Oae2")
         .and_then(AbilValue::as_f64)
         .unwrap_or(0.0);
-    let movement_speed = abil_value(abilities, ability, "Oae1", 1)
+    let movement_speed = level_val("Oae1")
         .and_then(AbilValue::as_f64)
         .unwrap_or(0.0);
-    let damage_taken = abil_value(abilities, ability, "Cac1", 1)
+    let cac1 = level_val("Cac1")
         .and_then(AbilValue::as_f64)
         .unwrap_or(0.0);
-    if attack_speed == 0.0 && movement_speed == 0.0 && damage_taken == 0.0 {
+    let is_flat = level_val("Ear4")
+        .and_then(AbilValue::as_f64)
+        .unwrap_or(0.0)
+        != 0.0;
+    let (damage_taken, flat_damage) = if is_flat {
+        (0.0, cac1)
+    } else {
+        (cac1, 0.0)
+    };
+    if attack_speed == 0.0 && movement_speed == 0.0 && damage_taken == 0.0 && flat_damage == 0.0 {
         return None;
     }
-    // A negative delta is a debuff, so the row must target enemies. The buffs target allies
-    // (`player` / `friend` in `atar`), which is why A0KT and A0KR carry no `enemies`.
-    let debuff = attack_speed < 0.0 || movement_speed < 0.0 || damage_taken < 0.0;
-    let target = abil_value(abilities, ability, "atar", 1)
-        .map(AbilValue::as_str)
-        .unwrap_or_default();
-    if debuff && !target.contains("enemies") {
-        return None;
-    }
-    let radius = abil_value(abilities, ability, "aare", 1)
+    let target = level_val("atar").map(AbilValue::as_str).unwrap_or_default();
+    let (targets_enemies, self_only, not_self) = parse_atar_flags(&target);
+    let radius = level_val("aare")
         .and_then(AbilValue::as_f64)
-        .unwrap_or(0.0);
+        .unwrap_or(900.0);
     Some((
         DataAuraExtent {
             movement_speed,
             attack_speed,
             damage_taken,
+            flat_damage,
+            targets_enemies,
+            self_only,
+            not_self,
         },
         radius,
     ))
+}
+
+/// All levels `1..=alev` of an `AOae` / `ACac` row (index `0` = level 1).
+pub(crate) fn data_aura_ext_levels(
+    abilities: &AbilTable,
+    ability: &str,
+) -> Option<Vec<(DataAuraExtent, f64)>> {
+    let (original, fields) = abilities.get(ability)?;
+    if original != "AOae" && original != "ACac" {
+        return None;
+    }
+    let alev = abil_value(abilities, ability, "alev", 0)
+        .and_then(AbilValue::as_f64)
+        .map_or(1, |v| v as i32)
+        .max(1);
+    let max_seen = fields
+        .keys()
+        .map(|(_, lvl)| *lvl)
+        .max()
+        .unwrap_or(1)
+        .max(alev)
+        .min(MAX_ABILITY_LEVEL);
+    let mut rows = Vec::with_capacity(max_seen as usize);
+    let mut any_nonzero = false;
+    for lvl in 1..=max_seen {
+        if let Some(row) = data_aura_ext_at_level(abilities, ability, lvl) {
+            any_nonzero = true;
+            rows.push(row);
+        } else {
+            let target = abil_value(abilities, ability, "atar", lvl)
+                .or_else(|| abil_value(abilities, ability, "atar", 1))
+                .map(AbilValue::as_str)
+                .unwrap_or_default();
+            let (targets_enemies, self_only, not_self) = parse_atar_flags(&target);
+            let radius = abil_value(abilities, ability, "aare", lvl)
+                .or_else(|| abil_value(abilities, ability, "aare", 1))
+                .and_then(AbilValue::as_f64)
+                .unwrap_or(900.0);
+            rows.push((
+                DataAuraExtent {
+                    targets_enemies,
+                    self_only,
+                    not_self,
+                    ..DataAuraExtent::default()
+                },
+                radius,
+            ));
+        }
+    }
+    any_nonzero.then_some(rows)
+}
+
+/// `AOae` / `ACac` rows: the deltas [`DataAura`] has no field for. `AHad` rows stay in
+/// [`data_aura`], which keeps the armour-only table the compat armour sum reads byte-identical.
+pub(crate) fn data_aura_ext(abilities: &AbilTable, ability: &str) -> Option<(DataAuraExtent, f64)> {
+    data_aura_ext_at_level(abilities, ability, 1)
+}
+
+/// Friendly `AHab` (Brilliance Aura, mana/s) or `AUau` (Unholy Aura, flat HP/s when `Uau3 == 0`)
+/// row at level 1, excluding enemy-targeted rows and `GF`'s global enemy auras (`A0Z1..A0Z3`).
+pub(crate) fn data_regen_aura(abilities: &AbilTable, ability: &str) -> Option<DataRegenAura> {
+    if matches!(ability, "A0Z1" | "A0Z2" | "A0Z3") {
+        return None;
+    }
+    let (original, _) = abilities.get(ability)?;
+    if original != "AHab" && original != "AUau" {
+        return None;
+    }
+    let target = abil_value(abilities, ability, "atar", 1)
+        .map(AbilValue::as_str)
+        .unwrap_or_default();
+    let (targets_enemies, self_only, not_self) = parse_atar_flags(&target);
+    if targets_enemies {
+        return None;
+    }
+    let radius = abil_value(abilities, ability, "aare", 1)
+        .and_then(AbilValue::as_f64)
+        .unwrap_or(900.0);
+    if original == "AHab" {
+        let mana_regen = abil_value(abilities, ability, "Hab1", 1)
+            .and_then(AbilValue::as_f64)
+            .unwrap_or(0.0);
+        if mana_regen <= 0.0 {
+            return None;
+        }
+        Some(DataRegenAura {
+            mana_regen,
+            life_regen: 0.0,
+            radius,
+            self_only,
+            not_self,
+        })
+    } else {
+        let is_percent = abil_value(abilities, ability, "Uau3", 1)
+            .and_then(AbilValue::as_f64)
+            .unwrap_or(0.0)
+            != 0.0;
+        if is_percent {
+            return None;
+        }
+        let life_regen = abil_value(abilities, ability, "Uau2", 1)
+            .and_then(AbilValue::as_f64)
+            .unwrap_or(0.0);
+        if life_regen <= 0.0 {
+            return None;
+        }
+        Some(DataRegenAura {
+            mana_regen: 0.0,
+            life_regen,
+            radius,
+            self_only,
+            not_self,
+        })
+    }
+}
+
+/// Build per-unit friendly `AHab` / `AUau` regeneration auras from `war3map.w3u` `uabi`.
+pub(crate) fn build_unit_regen_auras(
+    units: &UnitFields,
+    abilities: &AbilTable,
+) -> BTreeMap<String, Vec<(String, DataRegenAura)>> {
+    let mut out = BTreeMap::new();
+    for (raw, fields) in units {
+        let Some(FieldValue::Str(abis)) = fields.get("uabi") else {
+            continue;
+        };
+        let mut rows = Vec::new();
+        for ability in abis.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+            if let Some(aura) = data_regen_aura(abilities, ability) {
+                rows.push((ability.to_owned(), aura));
+            }
+        }
+        if !rows.is_empty() {
+            out.insert(raw.clone(), rows);
+        }
+    }
+    out
 }
 
 /// `build_data_skills`' sibling for the army body's **own engine damage abilities** (FOUNDATION

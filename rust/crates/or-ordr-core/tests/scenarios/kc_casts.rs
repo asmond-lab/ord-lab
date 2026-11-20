@@ -256,6 +256,7 @@ fn the_a07t_nuke_clears_lane_rows_inside_625_and_spares_the_rest() {
             max_hp: 0.0,
             regen: 0.0,
             sid: 0,
+            ..Default::default()
         });
     }
     let key = keys(&mut env, "kc_cast:A07T:")

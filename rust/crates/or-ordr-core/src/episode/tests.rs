@@ -746,6 +746,7 @@ fn a_stunned_unit_skips_its_attack_until_the_stun_expires() {
         max_hp: 0.0,
         regen: 0.0,
         sid: 0,
+        ..Default::default()
     });
     let mut combat = RoundCombat::new(&mut state);
     let hp_before = state.line[0].hp;
@@ -793,6 +794,7 @@ fn a_non_stunned_unit_is_unaffected() {
         max_hp: 0.0,
         regen: 0.0,
         sid: 0,
+        ..Default::default()
     });
     let mut combat = RoundCombat::new(&mut state);
     let hp_before = state.line[0].hp;
@@ -847,6 +849,7 @@ fn boss_surviving_its_round_ends_the_run() {
         max_hp: 0.0,
         regen: 0.0,
         sid: 0,
+        ..Default::default()
     });
     combat.loop_done = true;
     combat.finish(&mut state);
@@ -971,6 +974,7 @@ fn lane_at(state: &mut EpisodeState, position: f64) {
         max_hp: 0.0,
         regen: 0.0,
         sid: 0,
+        ..Default::default()
     });
 }
 
@@ -1967,6 +1971,7 @@ fn moving_lane_at(state: &mut EpisodeState, position: f64, speed: i64) {
         max_hp: 0.0,
         regen: 0.0,
         sid: 0,
+        ..Default::default()
     });
 }
 
@@ -2136,53 +2141,68 @@ fn one_piece_damage_aura_raises_the_damage_taken() {
     );
 }
 
-/// The radius gate is inclusive, measured exactly as the oracle measures it (`ds[i] <=
-/// au.radius`, the target's distance from the LC waypoint). All four One Piece radii
-/// (1850/1850/99999/99999) cover the attacker's whole 420 range, so no One Piece row can be
-/// out of range; the gate is proved with a real sub-range row from the same table instead,
-/// `A0WQ` (`ACac`, `Cac1@1` = 0.05, `aare@1` = 50).
+/// The radius gate is inclusive, measured from carrier to attacker (`dist(attacker_pos,
+/// carrier_pos) <= radius`), and `self_only` auras (`A0WQ`, `atar = invulnerable,self`) apply only
+/// to their carrier, never to other units.
 #[test]
 fn auras_outside_their_radius_leave_the_target_untouched() {
     let map = map();
     let (a0wq, a0wq_radius) = map.aura_ext_rows.get("A0WQ").copied().expect("A0WQ row");
     assert!((a0wq.damage_taken - 0.05).abs() < 1e-7, "Cac1@1");
     assert_eq!(a0wq_radius, 50.0, "aare@1");
-    // `pos_at` walks DC->LC first: DC is 2176.235 from LC, so position 2176 is ~0.2 away and
-    // 2076 is ~100.2 away, still inside the 420 attack range but outside 50.
-    let probe = dist(pos_at(2076.0), LC);
-    assert!(
-        (100.0..420.0).contains(&probe),
-        "the probe is in range but past radius 50: {probe}"
-    );
+    assert!(a0wq.self_only, "A0WQ atar is invulnerable,self");
+
+    // 1. A self-only aura (`A0WQ`) carried by `y[0]` (`item_aura_extents`) must NOT buff `h003`.
+    let mut self_only = aura_state("h003");
+    lane_at(&mut self_only, 2176.0);
+    self_only
+        .item_aura_extents
+        .push(("A0WQ".to_owned(), a0wq, a0wq_radius));
+    let hp_so = self_only.line[0].hp;
+    let mut so_combat = RoundCombat::new(&mut self_only);
+    so_combat.tick(&mut self_only);
+    let self_only_damage = hp_so - self_only.line[0].hp;
+
+    // 2. A friendly 50-radius aura at `LC` buffs `h003` at `LC` (dist = 0 <= 50),
+    //    and leaves `h003` untouched when `h003` stands 100 units away from `LC` (dist = 100 > 50).
+    let ally_50 = DataAuraExtent {
+        damage_taken: 0.05,
+        ..DataAuraExtent::default()
+    };
+
+    let mut plain = aura_state("h003");
+    lane_at(&mut plain, 2176.0);
+    let hp_plain = plain.line[0].hp;
+    let mut plain_combat = RoundCombat::new(&mut plain);
+    plain_combat.tick(&mut plain);
+    let plain_damage = hp_plain - plain.line[0].hp;
 
     let mut inside = aura_state("h003");
     lane_at(&mut inside, 2176.0);
     inside
         .item_aura_extents
-        .push(("A0WQ".to_owned(), a0wq, a0wq_radius));
+        .push(("ALLY50".to_owned(), ally_50, 50.0));
     let hp_inside = inside.line[0].hp;
     let mut inside_combat = RoundCombat::new(&mut inside);
     inside_combat.tick(&mut inside);
     let inside_damage = hp_inside - inside.line[0].hp;
 
     let mut outside = aura_state("h003");
-    lane_at(&mut outside, 2076.0);
+    outside.army.units[0].position = (LC.0 + 100.0, LC.1);
+    lane_at(&mut outside, 2176.0);
     outside
         .item_aura_extents
-        .push(("A0WQ".to_owned(), a0wq, a0wq_radius));
+        .push(("ALLY50".to_owned(), ally_50, 50.0));
     let hp_outside = outside.line[0].hp;
     let mut outside_combat = RoundCombat::new(&mut outside);
     outside_combat.tick(&mut outside);
     let outside_damage = hp_outside - outside.line[0].hp;
 
-    let mut plain = aura_state("h003");
-    lane_at(&mut plain, 2076.0);
-    let hp_plain = plain.line[0].hp;
-    let mut plain_combat = RoundCombat::new(&mut plain);
-    plain_combat.tick(&mut plain);
-    let plain_damage = hp_plain - plain.line[0].hp;
-
-    assert!(plain_damage > 0.0, "the unit reaches a body 100 away");
+    assert!(plain_damage > 0.0, "the unit reaches the lane body");
+    assert!(
+        (self_only_damage - plain_damage).abs() < 1e-9,
+        "self-only A0WQ on y[0] must not buff h003: {self_only_damage} == {plain_damage}"
+    );
     assert!(
         (inside_damage - plain_damage * 1.05).abs() < 1e-3,
         "inside radius 50 the 5% applies: {inside_damage} == {plain_damage} * 1.05"
@@ -4178,17 +4198,19 @@ fn a_lane_row_regenerates_at_its_own_rate_on_the_round_tick() {
          itself is unscaled: the map's hp upgrade adds a hit-point percentage (`rhpo`), not a \
          regeneration term"
     );
-    // A hit the row survives is healed back at its own rate for one tick.
+    // A hit the row survives is healed back at its own rate plus `A12E` (+500,000/s on R55/60/65
+    // bosses, `:52249`) for one tick.
+    let expected_rate = rate + if state.line[index].has_boss_auras { 500_000.0 } else { 0.0 };
     state.line[index].hp = pool - 1_000_000.0;
     let before = state.line[index].hp;
     combat.tick(&mut state);
     let healed = state.line[index].hp - before;
     assert!(
-        (healed - rate * dt).abs() < 1e-6,
-        "one {dt} s tick credits {rate}/s, got {healed}"
+        (healed - expected_rate * dt).abs() < 1e-6,
+        "one {dt} s tick credits {expected_rate}/s, got {healed}"
     );
     // The rate caps at the spawn pool and never overfills it.
-    state.line[index].hp = pool - rate * dt / 2.0;
+    state.line[index].hp = pool - expected_rate * dt / 2.0;
     combat.tick(&mut state);
     assert_eq!(state.line[index].hp, pool, "regeneration stops at `max_hp`");
 }
@@ -4345,4 +4367,79 @@ fn a_stage_that_falls_inside_the_army_loop_ends_the_story_phase() {
     state.story_pending = -1;
     state.story_stage = tick_stage + 1;
     assert!(story_phase_open(&state, tick_stage + 1));
+}
+
+#[test]
+fn spell_world_stamps_a911_on_mission_boss_and_a04r_amplifies_lane_and_stage_magic() {
+    use crate::spell::{lane_key, stage_body_key, type_id, Body, Effect, A04R, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_UNIVERSAL};
+
+    // 1. Mission boss (`o00J` Burgess) gets `A911` (not `A902`) and `type_id == o00J` in `spell_world`.
+    let mut state = aura_state("h03M");
+    state.mission_techs.insert("R00I".to_owned());
+    assert!(state.buy_mission("H0AO"));
+    let layer = state.map.spell_layer().expect("layer");
+    let combat = RoundCombat::new(&mut state);
+    let world = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 0.0);
+    let burgess = world.iter().find(|u| u.body == Body::Lane(0)).expect("Burgess");
+    assert_eq!(burgess.type_id, type_id("o00J"));
+    assert!(burgess.abilities.get(&type_id("A911")).copied().unwrap_or(0) > 0);
+    assert!(!burgess.abilities.contains_key(&type_id("A902")));
+
+    // 2. `spell_apply` with `A04R` lv26 (`isr2 = -0.25`) amplifies magic damage by `1.25x` on BOTH
+    // `Body::Lane` and `Body::Stage` (NOT `0.75x`).
+    let mut plain = aura_state("h003");
+    plain.config.story_track = "cited-route".to_owned();
+    plain.story_spawn(0);
+    lane_at(&mut plain, 2176.0);
+    let c_plain = RoundCombat::new(&mut plain);
+    let mut lane_plain = BTreeMap::new();
+    let hp_stage_0 = plain.story_hp;
+    c_plain.spell_apply(
+        &mut plain,
+        vec![
+            Effect::Damage { target: Body::Lane(0), amount: 100_000.0, attack: ATTACK_TYPE_SPELLS, damage: DAMAGE_TYPE_UNIVERSAL },
+            Effect::Damage { target: Body::Stage, amount: 10_000.0, attack: ATTACK_TYPE_SPELLS, damage: DAMAGE_TYPE_UNIVERSAL },
+        ],
+        &mut lane_plain,
+        0.0,
+        "plain",
+        None,
+    );
+    let stage_plain = hp_stage_0 - plain.story_hp;
+
+    let mut amp = aura_state("h003");
+    amp.config.story_track = "cited-route".to_owned();
+    amp.story_spawn(0);
+    lane_at(&mut amp, 2176.0);
+    let lkey = lane_key(0, amp.line[0].sid);
+    amp.spell_ability_levels.entry(lkey).or_default().insert(A04R, 26);
+    amp.spell_ability_levels.entry(stage_body_key(0)).or_default().insert(A04R, 26);
+    let c_amp = RoundCombat::new(&mut amp);
+    let mut lane_amp = BTreeMap::new();
+    let hp_stage_1 = amp.story_hp;
+    c_amp.spell_apply(
+        &mut amp,
+        vec![
+            Effect::Damage { target: Body::Lane(0), amount: 100_000.0, attack: ATTACK_TYPE_SPELLS, damage: DAMAGE_TYPE_UNIVERSAL },
+            Effect::Damage { target: Body::Stage, amount: 10_000.0, attack: ATTACK_TYPE_SPELLS, damage: DAMAGE_TYPE_UNIVERSAL },
+        ],
+        &mut lane_amp,
+        0.0,
+        "amp",
+        None,
+    );
+    let stage_amp = hp_stage_1 - amp.story_hp;
+
+    assert!(
+        (lane_amp[&0] - lane_plain[&0] * 1.25).abs() < 1e-3,
+        "A04R lv26 must deal 1.25x on Body::Lane: {} vs {}",
+        lane_amp[&0],
+        lane_plain[&0] * 1.25
+    );
+    assert!(
+        (stage_amp - stage_plain * 1.25).abs() < 1e-3,
+        "A04R lv26 must deal 1.25x on Body::Stage: {} vs {}",
+        stage_amp,
+        stage_plain * 1.25
+    );
 }

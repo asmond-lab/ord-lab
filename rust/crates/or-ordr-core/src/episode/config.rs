@@ -386,7 +386,7 @@ impl A11yMarks {
 }
 
 /// One line unit: `[hp, armor, speed, position, boss_raw]` plus the stamped A11S/A9A1 levels.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LaneRow {
     pub hp: f64,
     pub armor: f64,
@@ -422,6 +422,22 @@ pub struct LaneRow {
     /// handle by it, so a timer started on one row never lands on a row that shifted into its index.
     #[serde(skip, default)]
     pub sid: u64,
+    /// `true` on 미션 bosses spawned by `YZo` (`buy_mission`): stamped with `A911` (`#미션유닛`)
+    /// rather than round-boss `A902` (`:8598-:8599`).
+    #[serde(skip, default)]
+    pub is_mission: bool,
+    /// `true` on `Xk==15` 광폭화 enraged creeps (`g0o` `:52274-:52301`): stamped with `A903`,
+    /// `UNIT_TYPE_SAPPER`, `A08R`, and God (`A08T`/`A08S`) / Nightmare (`A0RT`/`A128`) auras.
+    #[serde(skip, default)]
+    pub is_enraged: bool,
+    /// `A04Q` level stamped via `H9F(u, Iv[0])` at spawn (`26` Easy..Hard, `21` Hell/God, `16`
+    /// Nightmare, modified by `AI19`/Brook/One Piece/Warcury). `0` on hand-built / `compat` rows.
+    #[serde(skip, default)]
+    pub a04q: i64,
+    /// `true` on R55/R60/R65 bosses (`g0o` `:52248-:52249`): carries `A0RR` (+10 armor aura, 900)
+    /// and `A12E` (+500,000 HP/s regen aura, 900).
+    #[serde(skip, default)]
+    pub has_boss_auras: bool,
 }
 
 /// One live 미션 purchase: the two map timers `YZo` arms (`:8611-:8612`) and the row they watch.

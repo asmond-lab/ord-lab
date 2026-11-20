@@ -87,10 +87,10 @@ pub(crate) fn isekai_gamble(state: &mut EpisodeState) {
                 .unwrap_or_else(|| "h06G".to_owned());
             let mut unit = state.make_unit(&raw);
             unit.abilities.insert("A0YE".to_owned());
-            state.army.add(unit).expect("isekai casino unit");
+            state.grant_army_unit(unit).expect("isekai casino unit");
         } else {
             let unit = state.make_unit("h06G");
-            state.army.add(unit).expect("isekai consolation");
+            state.grant_army_unit(unit).expect("isekai consolation");
         }
     } else {
         state.isekai_bx = 0;
@@ -103,7 +103,7 @@ pub(crate) fn isekai_gamble(state: &mut EpisodeState) {
         state.isekai_successes += 1;
         let mut unit = state.make_unit(&raw);
         unit.abilities.insert("A0YZ".to_owned());
-        state.army.add(unit).expect("isekai unit");
+        state.grant_army_unit(unit).expect("isekai unit");
     }
 }
 
@@ -162,7 +162,7 @@ pub(crate) fn isekai_reroll(state: &mut EpisodeState, uid: u32) -> bool {
         }
     };
     let unit = state.make_unit(&raw);
-    state.army.add(unit).expect("isekai reroll unit");
+    state.grant_army_unit(unit).expect("isekai reroll unit");
     true
 }
 

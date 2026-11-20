@@ -178,7 +178,7 @@ pub(crate) fn apply_quest_reward(state: &mut EpisodeState, code: &str) {
                     let pool = state.map.pool(if n_u { "nU" } else { "kU" });
                     let raw = state.rng.choice(&pool);
                     let unit = state.make_unit(&raw);
-                    state.army.add(unit).expect("h06D fail reward");
+                    state.grant_army_unit(unit).expect("h06D fail reward");
                 }
             }
         }
@@ -434,7 +434,7 @@ pub(crate) fn use_trait(state: &mut EpisodeState, token: &str) {
             // `A0VO` :10353, `A0PF`), so it joins the army exactly like a wisp does.
             for raw in &plan.creates {
                 let unit = state.make_unit(raw);
-                state.army.add(unit).expect("trait-created unit");
+                state.grant_army_unit(unit).expect("trait-created unit");
             }
         }
         if lifecycle.removes_cast {

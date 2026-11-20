@@ -626,7 +626,29 @@ pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
                 radius_levels: vec![1850.0],
             });
         }
+        // `Gvo` `:15188-15191`: `AI05` grants `A0O2` (`AHab` +0.5/s mana regen), `AI06` grants
+        // `A0O3` (`AUau` +0.3/s flat HP regen), both 99,999 radius on `y[mvo]`.
+        "AI05" if state.config.profile == "autonomous" => {
+            if let Some(&aura) = state.map.regen_aura_rows.get("A0O2") {
+                state.item_regen_auras.push(("A0O2".to_owned(), aura));
+            }
+        }
+        "AI06" if state.config.profile == "autonomous" => {
+            if let Some(&aura) = state.map.regen_aura_rows.get("A0O3") {
+                state.item_regen_auras.push(("A0O3".to_owned(), aura));
+            }
+        }
         "AI10" => state.search_cooldown = Some(80.0),
+        // `Gvo` `:15211-15216`: `AI15` researches `R035` (+0.2/s 도움소 mana regen) and `AI18`
+        // researches `R03A` (+0.5/s 도움소 mana regen).
+        "AI15" => {
+            state.techs.insert("R035".to_owned());
+        }
+        "AI18" => {
+            state.techs.insert("R03A".to_owned());
+        }
+        // `Gvo` `:15217-15219`: `AI19` adds `+5` to `Iv` (line magic defense -5%).
+        "AI19" => state.iv[0] += 5,
         "AI20" => state.a11s_level += 5,
         "AI13" => {
             state.line_gold_mult += 1.0;
