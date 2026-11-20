@@ -202,6 +202,12 @@ pub struct SummaryRecord {
     pub catalog_census: [usize; 4],
     /// `--allow-unordered` was used: the log says the ordering gate was skipped.
     pub unordered: bool,
+    /// Episode mode the run measured (`"off"` or `"isekai"`).
+    #[serde(default)]
+    pub mode: String,
+    /// `true` when the run or evaluated checkpoint bypassed fidelity gates (`--allow-open-gates`).
+    #[serde(default)]
+    pub diagnostic_only: bool,
     /// Which behaviour this number measures. `"sample"` is the stochastic policy a policy-gradient
     /// update differentiates; `"argmax"` is the deterministic priority order CEM and the hand
     /// ladder score. Without this field a clear rate cannot be compared with the number that
@@ -454,6 +460,12 @@ fn summarize(spec: &EvalSpec, clears: usize, wins: usize, rounds_total: f64) -> 
         evidence_sha256: provenance().evidence_sha256.clone(),
         catalog_census: provenance().catalog_census,
         unordered: spec.unordered,
+        mode: if difficulty as u8 >= 5 {
+            "isekai".to_owned()
+        } else {
+            "off".to_owned()
+        },
+        diagnostic_only: false,
         selection: spec.selection.as_str().to_owned(),
         created_unix_s: unix_now(),
     }
@@ -646,6 +658,8 @@ struct MlpSummaryRecord {
     backend: String,
     difficulty: String,
     difficulty_id: u8,
+    #[serde(default)]
+    mode: String,
     selection: String,
     seed_start: u64,
     episodes: usize,
@@ -656,6 +670,18 @@ struct MlpSummaryRecord {
     mean_rounds: f64,
     threshold: f64,
     passes_threshold: bool,
+    #[serde(default)]
+    unordered: bool,
+    #[serde(default)]
+    diagnostic_only: bool,
+    #[serde(default)]
+    golden_sha256: String,
+    #[serde(default)]
+    map_sha256: String,
+    #[serde(default)]
+    evidence_sha256: String,
+    #[serde(default)]
+    catalog_census: [usize; 4],
 }
 
 impl MlpSummaryRecord {
@@ -676,11 +702,13 @@ impl MlpSummaryRecord {
             threshold: self.threshold,
             passes_threshold: self.passes_threshold,
             forbidden_ranges: [[0, 299], [500, 699], [10000, 10299]],
-            golden_sha256: String::new(),
-            map_sha256: String::new(),
-            evidence_sha256: String::new(),
-            catalog_census: [0; 4],
-            unordered: false,
+            golden_sha256: self.golden_sha256,
+            map_sha256: self.map_sha256,
+            evidence_sha256: self.evidence_sha256,
+            catalog_census: self.catalog_census,
+            unordered: self.unordered,
+            mode: self.mode,
+            diagnostic_only: self.diagnostic_only,
             selection: self.selection,
             created_unix_s: 0,
         }
@@ -688,12 +716,19 @@ impl MlpSummaryRecord {
 }
 
 fn is_mlp_log(lines: &[String]) -> bool {
-    lines.first().is_some_and(|line| {
-        serde_json::from_str::<serde_json::Value>(line)
-            .ok()
-            .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(|k| k == "mlp-episode" || k == "mlp-summary"))
-            .unwrap_or(false)
-    })
+    lines
+        .iter()
+        .find(|line| !line.trim().is_empty())
+        .is_some_and(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .and_then(|v| {
+                    v.get("kind")
+                        .and_then(|k| k.as_str())
+                        .map(|k| k == "mlp-episode" || k == "mlp-summary")
+                })
+                .unwrap_or(false)
+        })
 }
 
 fn is_summary_line(line: &str) -> bool {
@@ -737,6 +772,28 @@ fn verify_mlp_log(lines: &[String]) -> Result<VerifyReport, LearnError> {
     }
     if summary.schema != 1 {
         return Err(log_bad(format!("mlp summary schema {} != 1", summary.schema)));
+    }
+    if summary.backend != "ordr" {
+        return Err(log_bad(format!(
+            "mlp summary backend {:?} != \"ordr\" (non-ordr logs are not promotion evidence)",
+            summary.backend
+        )));
+    }
+    if summary.unordered {
+        return Err(log_bad(
+            "mlp summary is marked unordered (--allow-unordered): not promotion evidence",
+        ));
+    }
+    if summary.diagnostic_only {
+        return Err(log_bad(
+            "mlp summary is marked diagnostic_only (--allow-open-gates): not promotion evidence",
+        ));
+    }
+    if summary.difficulty_id >= 5 && !summary.mode.eq_ignore_ascii_case("isekai") {
+        return Err(log_bad(format!(
+            "mlp summary for difficulty {} requires mode \"isekai\", got {:?}",
+            summary.difficulty_id, summary.mode
+        )));
     }
     if summary.episodes != rows.len() {
         return Err(log_bad(format!(
@@ -828,30 +885,55 @@ fn verify_mlp_log(lines: &[String]) -> Result<VerifyReport, LearnError> {
         episodes: rows.len(),
         clears,
         difficulty_id: summary.difficulty_id,
-        unordered: false,
+        unordered: summary.unordered,
     })
 }
 
-/// Decode the `summary` (or `mlp-summary`) lines of a JSONL eval log.
-pub fn summaries_from_log(lines: &[String]) -> Result<Vec<SummaryRecord>, LearnError> {
-    if is_mlp_log(lines) {
-        let mut summaries = Vec::new();
-        for line in lines {
+fn decode_segment_summaries(
+    segment: &[String],
+    out: &mut Vec<SummaryRecord>,
+) -> Result<(), LearnError> {
+    if segment.is_empty() {
+        return Ok(());
+    }
+    if is_mlp_log(segment) {
+        for line in segment {
             let decoded: MlpEvalLine = serde_json::from_str(line)
                 .map_err(|error| LearnError::Serialization(error.to_string()))?;
             if let MlpEvalLine::Summary(summary) = decoded {
-                summaries.push(summary.into_summary_record());
+                out.push(summary.into_summary_record());
             }
         }
-        return Ok(summaries);
-    }
-    let mut summaries = Vec::new();
-    for line in lines {
-        let decoded: EvalLine = serde_json::from_str(line)
-            .map_err(|error| LearnError::Serialization(error.to_string()))?;
-        if let EvalLine::Summary(summary) = decoded {
-            summaries.push(summary);
+    } else {
+        for line in segment {
+            let decoded: EvalLine = serde_json::from_str(line)
+                .map_err(|error| LearnError::Serialization(error.to_string()))?;
+            if let EvalLine::Summary(summary) = decoded {
+                out.push(summary);
+            }
         }
+    }
+    Ok(())
+}
+
+/// Decode the `summary` (or `mlp-summary`) lines of a JSONL eval log (including mixed linear+MLP
+/// concatenated logs and logs with blank lines).
+pub fn summaries_from_log(lines: &[String]) -> Result<Vec<SummaryRecord>, LearnError> {
+    let non_empty: Vec<String> = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .cloned()
+        .collect();
+    let mut summaries = Vec::new();
+    let mut start = 0usize;
+    for (idx, line) in non_empty.iter().enumerate() {
+        if is_summary_line(line) {
+            decode_segment_summaries(&non_empty[start..=idx], &mut summaries)?;
+            start = idx + 1;
+        }
+    }
+    if start < non_empty.len() {
+        decode_segment_summaries(&non_empty[start..], &mut summaries)?;
     }
     Ok(summaries)
 }
@@ -874,8 +956,11 @@ pub fn require_prior_stages_passed(
         // training or selection seeds is not evidence, and neither is an unordered run.
         let passed = summaries.iter().any(|summary| {
             summary.difficulty_id == stage as u8
+                && summary.backend == "ordr"
                 && summary.passes_threshold
                 && !summary.unordered
+                && !summary.diagnostic_only
+                && (summary.difficulty_id < 5 || summary.mode.eq_ignore_ascii_case("isekai"))
                 && summary_is_on_the_holdout(summary)
         });
         if !passed {
@@ -922,22 +1007,27 @@ pub fn require_ordered_start(
 ) -> Result<OrderDecision, LearnError> {
     let prior_summaries = match prior_log {
         Some(lines) => {
-            if lines.is_empty() {
+            let non_empty: Vec<String> = lines
+                .iter()
+                .filter(|line| !line.trim().is_empty())
+                .cloned()
+                .collect();
+            if non_empty.is_empty() {
                 return Err(log_bad("the log is empty"));
             }
             let mut all = Vec::new();
             let mut start = 0usize;
-            for (idx, line) in lines.iter().enumerate() {
+            for (idx, line) in non_empty.iter().enumerate() {
                 if is_summary_line(line) {
-                    let segment = &lines[start..=idx];
+                    let segment = &non_empty[start..=idx];
                     verify_log(segment)?;
                     all.extend(summaries_from_log(segment)?);
                     start = idx + 1;
                 }
             }
-            if start < lines.len() {
-                verify_log(&lines[start..])?;
-                all.extend(summaries_from_log(&lines[start..])?);
+            if start < non_empty.len() {
+                verify_log(&non_empty[start..])?;
+                all.extend(summaries_from_log(&non_empty[start..])?);
             }
             all
         }
@@ -995,14 +1085,19 @@ fn is_placeholder_hash(hash: &str) -> bool {
 /// summary's counters are recomputable from the rows; the threshold and `passes_threshold` are
 /// consistent; the content hashes and catalog census are present and well-formed.
 pub fn verify_log(lines: &[String]) -> Result<VerifyReport, LearnError> {
-    if lines.is_empty() {
+    let non_empty: Vec<String> = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .cloned()
+        .collect();
+    if non_empty.is_empty() {
         return Err(log_bad("the log is empty"));
     }
-    if is_mlp_log(lines) {
-        return verify_mlp_log(lines);
+    if is_mlp_log(&non_empty) {
+        return verify_mlp_log(&non_empty);
     }
-    let mut decoded = Vec::with_capacity(lines.len());
-    for (index, line) in lines.iter().enumerate() {
+    let mut decoded = Vec::with_capacity(non_empty.len());
+    for (index, line) in non_empty.iter().enumerate() {
         decoded.push(serde_json::from_str::<EvalLine>(line).map_err(|error| {
             log_bad(format!(
                 "line {} is not a valid log record: {error}",
@@ -1038,6 +1133,23 @@ pub fn verify_log(lines: &[String]) -> Result<VerifyReport, LearnError> {
             summary.schema
         )));
     }
+    if summary.backend != "ordr" {
+        return Err(log_bad(format!(
+            "summary backend {:?} != \"ordr\" (non-ordr logs are not promotion evidence)",
+            summary.backend
+        )));
+    }
+    if summary.diagnostic_only {
+        return Err(log_bad(
+            "summary is marked diagnostic_only (--allow-open-gates): not promotion evidence",
+        ));
+    }
+    if summary.difficulty_id >= 5 && !summary.mode.eq_ignore_ascii_case("isekai") {
+        return Err(log_bad(format!(
+            "summary for difficulty {} requires mode \"isekai\", got {:?}",
+            summary.difficulty_id, summary.mode
+        )));
+    }
     if summary.episodes != rows.len() {
         return Err(log_bad(format!(
             "summary episodes {} != {} rows",
@@ -1068,6 +1180,12 @@ pub fn verify_log(lines: &[String]) -> Result<VerifyReport, LearnError> {
         )));
     }
     for (index, row) in rows.iter().enumerate() {
+        if row.backend != summary.backend {
+            return Err(log_bad(format!(
+                "row {index} backend {:?} disagrees with summary {:?}",
+                row.backend, summary.backend
+            )));
+        }
         validate_eval_seeds(&[row.seed])?;
         if row.episode != index + 1 {
             return Err(log_bad(format!(
@@ -1232,8 +1350,15 @@ fn difficulty_label(id: u8) -> String {
 
 fn summary_of(lines: &[String]) -> Option<SummaryRecord> {
     for line in lines.iter().rev() {
-        if let Ok(EvalLine::Summary(summary)) = serde_json::from_str::<EvalLine>(line) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(EvalLine::Summary(summary)) = serde_json::from_str::<EvalLine>(trimmed) {
             return Some(summary);
+        }
+        if let Ok(MlpEvalLine::Summary(summary)) = serde_json::from_str::<MlpEvalLine>(trimmed) {
+            return Some(summary.into_summary_record());
         }
     }
     None
@@ -2925,12 +3050,16 @@ mod tests {
         );
     }
 
-    fn make_mlp_log(
+    fn make_mlp_log_with(
+        backend: &str,
         difficulty: &str,
         difficulty_id: u8,
+        mode: &str,
         seed_start: u64,
         episodes: usize,
         clears: usize,
+        unordered: bool,
+        diagnostic_only: bool,
     ) -> Vec<String> {
         let mut lines = Vec::with_capacity(episodes + 1);
         for i in 0..episodes {
@@ -2939,9 +3068,10 @@ mod tests {
                 serde_json::json!({
                     "kind": "mlp-episode",
                     "schema": 1,
-                    "backend": "ordr",
+                    "backend": backend,
                     "difficulty": difficulty,
                     "difficulty_id": difficulty_id,
+                    "mode": mode,
                     "selection": "argmax",
                     "device": "gpu",
                     "seed": seed_start + i as u64,
@@ -2958,6 +3088,7 @@ mod tests {
                     "reversal_blocks": 0,
                     "actions": [],
                     "forced": [],
+                    "final_army": {},
                 })
                 .to_string(),
             );
@@ -2969,9 +3100,10 @@ mod tests {
             serde_json::json!({
                 "kind": "mlp-summary",
                 "schema": 1,
-                "backend": "ordr",
+                "backend": backend,
                 "difficulty": difficulty,
                 "difficulty_id": difficulty_id,
+                "mode": mode,
                 "selection": "argmax",
                 "device": "gpu",
                 "seed_start": seed_start,
@@ -2985,6 +3117,8 @@ mod tests {
                 "mean_rounds": mean_rounds,
                 "threshold": threshold,
                 "passes_threshold": clear_rate >= threshold,
+                "unordered": unordered,
+                "diagnostic_only": diagnostic_only,
                 "forced_advances": 0,
                 "guard_steps": 0,
                 "reversal_blocks": 0,
@@ -2992,6 +3126,27 @@ mod tests {
             .to_string(),
         );
         lines
+    }
+
+    fn make_mlp_log(
+        difficulty: &str,
+        difficulty_id: u8,
+        seed_start: u64,
+        episodes: usize,
+        clears: usize,
+    ) -> Vec<String> {
+        let mode = if difficulty_id >= 5 { "isekai" } else { "off" };
+        make_mlp_log_with(
+            "ordr",
+            difficulty,
+            difficulty_id,
+            mode,
+            seed_start,
+            episodes,
+            clears,
+            false,
+            false,
+        )
     }
 
     #[test]
@@ -3032,9 +3187,117 @@ mod tests {
         );
 
         // 5) Multi-stage concatenated MLP holdout logs (Easy + Normal) unlock Hard!
-        let mut combined = easy_pass;
+        let mut combined = easy_pass.clone();
         combined.extend(make_mlp_log("보통", 2, 3000, 20, 19));
         require_ordered_start(Difficulty::Hard, Some(&combined), false)
             .expect("verified Easy + Normal holdout logs must unlock Hard");
+
+        // 6) Finding #12: backend != "ordr", unordered, diagnostic_only, and non-isekai God/Nightmare
+        //    are ALL refused by verify_log and require_ordered_start.
+        let bandit_mlp = make_mlp_log_with("bandit", "쉬움", 1, "off", 3000, 20, 20, false, false);
+        assert!(
+            verify_log(&bandit_mlp).is_err(),
+            "bandit-backend mlp log must be refused"
+        );
+        assert!(
+            require_ordered_start(Difficulty::Normal, Some(&bandit_mlp), false).is_err(),
+            "bandit-backend mlp log must not unlock Normal"
+        );
+
+        let unordered_mlp = make_mlp_log_with("ordr", "쉬움", 1, "off", 3000, 20, 20, true, false);
+        assert!(
+            verify_log(&unordered_mlp).is_err(),
+            "unordered mlp log must be refused"
+        );
+
+        let diag_mlp = make_mlp_log_with("ordr", "쉬움", 1, "off", 3000, 20, 20, false, true);
+        assert!(
+            verify_log(&diag_mlp).is_err(),
+            "diagnostic_only mlp log must be refused"
+        );
+
+        let god_off = make_mlp_log_with("ordr", "신(이세계)", 5, "off", 3000, 20, 20, false, false);
+        assert!(
+            verify_log(&god_off).is_err(),
+            "God (difficulty_id 5) with mode=off must be refused"
+        );
+        let god_empty_mode =
+            make_mlp_log_with("ordr", "신(이세계)", 5, "", 3000, 20, 20, false, false);
+        assert!(
+            verify_log(&god_empty_mode).is_err(),
+            "God (difficulty_id 5) with missing/empty mode must be refused"
+        );
+        let god_isekai =
+            make_mlp_log_with("ordr", "신(이세계)", 5, "isekai", 3000, 20, 19, false, false);
+        verify_log(&god_isekai).expect("God with mode=isekai must verify");
+
+        let nm_off =
+            make_mlp_log_with("ordr", "악몽(이세계)", 6, "off", 3000, 100, 100, false, false);
+        assert!(
+            verify_log(&nm_off).is_err(),
+            "Nightmare (difficulty_id 6) with mode=off must be refused"
+        );
+        let nm_isekai =
+            make_mlp_log_with("ordr", "악몽(이세계)", 6, "isekai", 3000, 100, 99, false, false);
+        verify_log(&nm_isekai).expect("Nightmare with mode=isekai must verify");
+
+        // 7) Finding #14: status_from_logs accepts verified eval-mlp logs and attributes rejected
+        //    eval-mlp logs to their difficulty row instead of `rejected_files`.
+        let status = status_from_logs(&[
+            ("easy-mlp.jsonl".to_owned(), easy_pass.clone()),
+            ("god-off.jsonl".to_owned(), god_off),
+        ]);
+        assert!(status.rejected_files.is_empty(), "mlp logs must not fall into rejected_files: {:?}", status.rejected_files);
+        assert_eq!(status.rows[0].verdict, StatusVerdict::Pass);
+        assert!(status.rows[0].log.is_some());
+        assert_eq!(status.rows[4].rejected.len(), 1, "rejected God MLP log must attach to God row");
+
+        // 8) Finding #14: trailing/interleaved blank lines in concatenated prior logs are skipped cleanly.
+        let mut with_blanks = vec![String::new(), "   ".to_owned()];
+        with_blanks.extend(easy_pass);
+        with_blanks.push(String::new());
+        with_blanks.extend(make_mlp_log("보통", 2, 3000, 20, 19));
+        with_blanks.push("  \t  ".to_owned());
+        let parsed = summaries_from_log(&with_blanks).expect("summaries with blanks");
+        assert_eq!(parsed.len(), 2);
+        require_ordered_start(Difficulty::Hard, Some(&with_blanks), false)
+            .expect("concatenated MLP logs with blank lines must unlock Hard");
+    }
+
+    #[test]
+    fn mixed_linear_and_mlp_logs_parse_and_verify_per_segment() {
+        // Construct a minimal linear summary + episode segment concatenated with an MLP segment.
+        let policy = LinearSoftmaxPolicy::new();
+        let spec = EvalSpec {
+            difficulty: Difficulty::Easy,
+            seed_start: 3000,
+            episodes: 20,
+            backend: "ordr".to_owned(),
+            max_steps: 4,
+            profile_requested: "autonomous".to_owned(),
+            profile_ran: "autonomous".to_owned(),
+            unordered: false,
+            selection: Selection::Sample,
+        };
+        let mut uniform = || 0.5;
+        let mut mixed = Vec::new();
+        run_eval_jsonl(
+            &policy,
+            &spec,
+            &mut uniform,
+            |_seed| BanditSim::new(),
+            &mut mixed,
+        )
+        .expect("linear eval");
+        mixed.push(String::new());
+        mixed.extend(make_mlp_log("보통", 2, 3000, 20, 19));
+        mixed.push("   ".to_owned());
+
+        let summaries = summaries_from_log(&mixed).expect("mixed linear+MLP summaries");
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].difficulty_id, 1);
+        assert_eq!(summaries[1].difficulty_id, 2);
+        assert_eq!(summaries[0].backend, "ordr");
+        assert_eq!(summaries[1].backend, "ordr");
     }
 }

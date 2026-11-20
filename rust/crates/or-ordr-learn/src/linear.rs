@@ -489,7 +489,6 @@ struct UnitCardSpec {
     pct_hp_or_execute: f64,
     single_hit_burst: f64,
     uses_mana: bool,
-    has_life_counter: bool,
     economy_skill: bool,
     is_air: bool,
     is_hero_xp: bool,
@@ -514,7 +513,6 @@ impl UnitCardSpec {
         self.pct_hp_or_execute = self.pct_hp_or_execute.max(other.pct_hp_or_execute);
         self.single_hit_burst = self.single_hit_burst.max(other.single_hit_burst);
         self.uses_mana |= other.uses_mana;
-        self.has_life_counter |= other.has_life_counter;
         self.economy_skill |= other.economy_skill;
         self.is_air |= other.is_air;
         self.is_hero_xp |= other.is_hero_xp;
@@ -1296,14 +1294,35 @@ fn analyze_ocf_scripts(
         }
     }
 
-    // Attach `Kdt(12)` active spell handlers carried in each unit's own `uabi` list.
+    // Shared sell / recycle / reroll / exchange / system `Kdt(12)` buttons carried in `uabi`
+    // across hundreds of units: never attach their script bodies to unit combat/economy specs.
+    const EXCLUDED_KDT12_ABILITIES: &[&str] = &[
+        // Sell / recycle / consume-self buttons
+        "A0B8", "A0B9", "A0BA", "A0BB", "A080", "A09G", "A0SF", "A0KQ", "A0K9", "A0KA",
+        // Reroll / alchemy / exchange / dig / search / shop / upgrade-token buttons
+        "A0YE", "A0YZ", "A0BV", "A0MA", "A07U", "A0CI", "A0EZ", "A05D", "AG01", "A0DI", "A0LQ",
+        "A0YO", "A0KB", "A0KC", "A10P", "A10V", "A0N2", "A0G7", "A0LD", "AI12", "A12N", "A12O",
+        "A12Q", "A12R", "A14A", "A14B", "A14C", "A14D", "A14E", "A14F", "A14G", "A14H", "A14I",
+        "A14J",
+    ];
+
+    // Attach `Kdt(12)` active spell handlers carried in each unit's own `uabi` list, excluding
+    // shared sell/recycle/reroll/exchange/system buttons and 4-point trait buttons (`FOOD_USED`).
     for unit_raw in map.units.keys() {
         for ab in map.unit_abilities(unit_raw) {
+            if EXCLUDED_KDT12_ABILITIES.contains(&ab.as_str()) {
+                continue;
+            }
             if let Some(vars) = ability_to_roots.get(&ab) {
-                unit_to_roots
-                    .entry(unit_raw.clone())
-                    .or_default()
-                    .extend(vars.iter().copied());
+                for &v in vars {
+                    let fn_name = var_to_fn.get(v).copied().unwrap_or(v);
+                    let is_trait_or_sell = fns.get(fn_name).is_some_and(|body| {
+                        body.contains("PLAYER_STATE_RESOURCE_FOOD_USED")
+                    });
+                    if !is_trait_or_sell {
+                        unit_to_roots.entry(unit_raw.clone()).or_default().push(v);
+                    }
+                }
             }
         }
     }
@@ -1396,10 +1415,13 @@ fn analyze_ocf_scripts(
                 if line.contains("UNIT_STATE_MANA") {
                     summary.uses_mana = true;
                 }
-                if line.contains("SetPlayerState")
-                    || line.contains("CuF(")
-                    || line.contains("Z6F(")
-                {
+                let is_positive_resource_grant = line.contains("SetPlayerState")
+                    && (line.contains("PLAYER_STATE_RESOURCE_GOLD")
+                        || line.contains("PLAYER_STATE_RESOURCE_LUMBER"))
+                    && line.contains('+');
+                let is_helper_grant = (line.contains("CuF(") || line.contains("Z6F("))
+                    && !line.contains(",-");
+                if is_positive_resource_grant || is_helper_grant {
                     summary.has_economy = true;
                 }
                 if line.contains("aVo(") || line.contains("UnitDamageTarget(") {
@@ -1513,15 +1535,29 @@ fn push_aura_entry(entries: &mut Vec<(String, f64)>, ab: &str, val: f64) {
     }
 }
 
-fn load_w3a_regen_auras() -> (HashMap<String, f64>, HashMap<String, f64>) {
+#[derive(Default)]
+struct W3aAuraMeta {
+    mana_auras: HashMap<String, f64>,
+    life_auras: HashMap<String, f64>,
+    /// `AOae`/`ACac` rows that only buff the carrier itself (`aare <= 50` or `atar` self-only
+    /// without `friend`/`player`/`allies`): credit `as_buff_credit`/`dmg_buff_credit`, not team auras.
+    self_only_auras: HashSet<String>,
+    /// `AOae`/`ACac` rows targeting `enemies`/`enemy`: never admit into friendly `as_auras`/`dmg_auras`.
+    enemy_auras: HashSet<String>,
+    /// `ACac` rows with `Ear4 != 0` (flat damage bonus, not `%` multiplier).
+    flat_cmd_auras: HashSet<String>,
+    /// Ability IDs with positive level-1 mana cost (`amcs > 0`).
+    mana_cost_abilities: HashSet<String>,
+}
+
+fn load_w3a_aura_meta() -> W3aAuraMeta {
     use or_ordr_core::objects::{parse_w3a, ObjectValue};
     use std::path::PathBuf;
 
-    let mut mana: HashMap<String, f64> = HashMap::new();
-    let mut life: HashMap<String, f64> = HashMap::new();
+    let mut meta = W3aAuraMeta::default();
 
     let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(env_dir) = std::env::var("OR_ORDR_UNPACK_DIR") {
+    if let Ok(env_dir) = std::env::var("OR_ORDR_MAP_UNPACK") {
         roots.push(PathBuf::from(env_dir));
     }
     if let Ok(cwd) = std::env::current_dir() {
@@ -1548,33 +1584,45 @@ fn load_w3a_regen_auras() -> (HashMap<String, f64>, HashMap<String, f64>) {
     });
 
     let Some(path) = w3a_path else {
-        return (mana, life);
+        return meta;
     };
     let Ok(bytes) = std::fs::read(path) else {
-        return (mana, life);
+        return meta;
     };
     let Ok(table) = parse_w3a(&bytes) else {
-        return (mana, life);
+        return meta;
     };
 
-    let field_f64 = |fields: &BTreeMap<String, ObjectValue>, prefix: &str| -> Option<f64> {
-        let mut best: Option<f64> = None;
-        for (k, v) in fields {
-            if k == prefix || k.starts_with(&format!("{prefix}@")) {
-                let num = match *v {
-                    ObjectValue::Real(x) | ObjectValue::Unreal(x) => Some(f64::from(x)),
-                    ObjectValue::Int(x) => Some(f64::from(x)),
-                    _ => None,
-                };
-                if let Some(val) = num {
-                    if val > 0.0 {
-                        best = Some(best.map_or(val, |b| b.max(val)));
-                    }
-                }
-            }
+    let field_f64_lv1 = |fields: &BTreeMap<String, ObjectValue>, prefix: &str| -> Option<f64> {
+        let lv1 = format!("{prefix}@1");
+        let v = fields.get(&lv1).or_else(|| fields.get(prefix))?;
+        match *v {
+            ObjectValue::Real(x) | ObjectValue::Unreal(x) => Some(f64::from(x)),
+            ObjectValue::Int(x) => Some(f64::from(x)),
+            _ => None,
         }
-        best
     };
+    fn field_str_lv1<'a>(
+        fields: &'a BTreeMap<String, ObjectValue>,
+        prefix: &str,
+    ) -> Option<&'a str> {
+        let lv1 = format!("{prefix}@1");
+        let v = fields.get(&lv1).or_else(|| fields.get(prefix))?;
+        match v {
+            ObjectValue::String(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+    let parse_atar = |atar: Option<&str>| -> Vec<String> {
+        atar.unwrap_or("")
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+
+    // Enemy/boss-only HP regen auras (Gorosei R51+ / R55+ bosses): never admit as player team auras.
+    const ENEMY_REGEN_AURAS: &[&str] = &["A0Z2", "A0Z3", "A12E"];
 
     for entry in &table.entries {
         let id = if entry.modified && !entry.new_id.trim_matches('\0').is_empty() {
@@ -1582,29 +1630,67 @@ fn load_w3a_regen_auras() -> (HashMap<String, f64>, HashMap<String, f64>) {
         } else {
             entry.original.as_str()
         };
+        if field_f64_lv1(&entry.fields, "amcs").is_some_and(|cost| cost > 0.0) {
+            meta.mana_cost_abilities.insert(id.to_owned());
+        }
+        let tokens = parse_atar(field_str_lv1(&entry.fields, "atar"));
+        let targets_enemy = tokens.iter().any(|t| t == "enemies" || t == "enemy");
+        let targets_none = tokens.iter().any(|t| t == "none");
+        let targets_ally = tokens
+            .iter()
+            .any(|t| matches!(t.as_str(), "friend" | "player" | "allies"));
+        let targets_self = tokens.iter().any(|t| t == "self");
+        let aare = field_f64_lv1(&entry.fields, "aare");
+
         match entry.original.as_str() {
             "AHab" => {
-                if let Some(v) = field_f64(&entry.fields, "Hab1") {
-                    mana.insert(id.to_owned(), v);
+                let friendly = !targets_enemy
+                    && !targets_none
+                    && (tokens.is_empty() || targets_ally || targets_self);
+                if friendly {
+                    if let Some(v) = field_f64_lv1(&entry.fields, "Hab1") {
+                        if v > 0.0 {
+                            meta.mana_auras.insert(id.to_owned(), v);
+                        }
+                    }
                 }
             }
             "AUau" => {
-                if let Some(v) = field_f64(&entry.fields, "Uau2") {
-                    life.insert(id.to_owned(), v);
+                let friendly = !ENEMY_REGEN_AURAS.contains(&id)
+                    && !targets_enemy
+                    && !targets_none
+                    && (tokens.is_empty() || targets_ally || targets_self);
+                if friendly {
+                    if let Some(v) = field_f64_lv1(&entry.fields, "Uau2") {
+                        if v > 0.0 {
+                            meta.life_auras.insert(id.to_owned(), v);
+                        }
+                    }
+                }
+            }
+            "AOae" | "ACac" => {
+                if targets_enemy {
+                    meta.enemy_auras.insert(id.to_owned());
+                } else if aare.is_some_and(|r| r <= 50.0) || (targets_self && !targets_ally) {
+                    meta.self_only_auras.insert(id.to_owned());
+                }
+                if entry.original == "ACac"
+                    && field_f64_lv1(&entry.fields, "Ear4").is_some_and(|f| f != 0.0)
+                {
+                    meta.flat_cmd_auras.insert(id.to_owned());
                 }
             }
             _ => {}
         }
     }
-    (mana, life)
+    meta
 }
 
 fn derive_unit_card_spec(
     map: &or_ordr_core::episode::MapData,
     unit_raw: &str,
     ocf: Option<&OcfSummary>,
-    w3a_mana_auras: &HashMap<String, f64>,
-    w3a_life_auras: &HashMap<String, f64>,
+    w3a_meta: &W3aAuraMeta,
 ) -> (UnitCardSpec, DerivedUnitAuras) {
     use or_ordr_core::spell::{type_id, CastKind};
 
@@ -1655,22 +1741,38 @@ fn derive_unit_card_spec(
             if ext.movement_speed < 0.0 {
                 slow = slow.max((-ext.movement_speed / 0.50).clamp(0.0, 1.0));
             }
-            if ext.attack_speed > 0.0 && *radius > 0.0 {
-                push_aura_entry(&mut auras.as_auras, ab, ext.attack_speed);
+            if w3a_meta.enemy_auras.contains(ab) {
+                continue;
             }
-            if ext.damage_taken > 0.0 && ext.damage_taken < 100.0 && *radius > 0.0 {
-                push_aura_entry(&mut auras.dmg_auras, ab, ext.damage_taken);
-            } else if ext.damage_taken >= 100.0 {
+            let is_self_only = w3a_meta.self_only_auras.contains(ab) || *radius <= 50.0;
+            if ext.attack_speed > 0.0 && *radius > 0.0 {
+                if is_self_only {
+                    as_buff = as_buff.max((ext.attack_speed / 0.60).clamp(0.0, 1.0));
+                } else {
+                    push_aura_entry(&mut auras.as_auras, ab, ext.attack_speed);
+                }
+            }
+            let is_flat_cmd = w3a_meta.flat_cmd_auras.contains(ab) || ext.damage_taken >= 100.0;
+            if is_flat_cmd && ext.damage_taken > 0.0 {
                 // Flat `Ear4=1` Command Aura (e.g. H098 A0AY +20k, h05A A0NL +10k).
                 dmg_buff = dmg_buff.max(0.35);
+            } else if ext.damage_taken > 0.0 && *radius > 0.0 {
+                if is_self_only {
+                    dmg_buff = dmg_buff.max((ext.damage_taken / 0.60).clamp(0.0, 1.0));
+                } else {
+                    push_aura_entry(&mut auras.dmg_auras, ab, ext.damage_taken);
+                }
             }
         }
     }
 
+    let has_mana_pool = map.spell_mana(unit_raw).is_some_and(|(_, max, _)| max > 0.0);
+    let mut has_mana_costing_cast = false;
+
     for (ab, from_ocf) in &all_ability_ids {
         if !*from_ocf {
-            if ab == "A0P5" {
-                economy = true;
+            if has_mana_pool && w3a_meta.mana_cost_abilities.contains(ab) {
+                has_mana_costing_cast = true;
             }
             if ab == "A1BE" {
                 is_air = true;
@@ -1703,10 +1805,10 @@ fn derive_unit_card_spec(
             }
         }
 
-        if let Some(&hab1) = w3a_mana_auras.get(ab) {
+        if let Some(&hab1) = w3a_meta.mana_auras.get(ab) {
             push_aura_entry(&mut auras.mana_regen_auras, ab, hab1);
         }
-        if let Some(&uau2) = w3a_life_auras.get(ab) {
+        if let Some(&uau2) = w3a_meta.life_auras.get(ab) {
             push_aura_entry(&mut auras.hp_regen_auras, ab, uau2);
         }
         let tid = type_id(ab);
@@ -1757,6 +1859,9 @@ fn derive_unit_card_spec(
         }
         if let Some(cast) = map.casts.get(&tid) {
             if let Some(lvl) = cast.levels.first() {
+                if !*from_ocf && has_mana_pool && lvl.cost > 0.0 {
+                    has_mana_costing_cast = true;
+                }
                 if !lvl.targets.iter().any(|t| t == "none") {
                     match cast.kind {
                         CastKind::Firebolt
@@ -1812,8 +1917,15 @@ fn derive_unit_card_spec(
                         CastKind::Bloodlust => {
                             as_buff = as_buff.max(0.25);
                         }
-                        CastKind::Roar | CastKind::HowlOfTerror | CastKind::BattleRoar => {
-                            dmg_buff = dmg_buff.max(0.25);
+                        CastKind::Roar | CastKind::HowlOfTerror => {
+                            if lvl.damage_fraction > 0.0 {
+                                dmg_buff = dmg_buff.max(0.25);
+                            }
+                        }
+                        CastKind::BattleRoar => {
+                            if lvl.data_a > 0.0 {
+                                dmg_buff = dmg_buff.max(0.25);
+                            }
                         }
                         CastKind::CarrionSwarm
                         | CastKind::FanOfKnives
@@ -1902,7 +2014,7 @@ fn derive_unit_card_spec(
 
     // JASS `OcF` skill-derived signals.
     let mut pct_hp_or_exec = 0.0f64;
-    let mut uses_mana = map.spell_mana(unit_raw).is_some_and(|(_, max, _)| max > 0.0);
+    let mut uses_mana = has_mana_costing_cast;
     let mut is_magic_or_univ = has_aliq_aspo;
 
     if let Some(skill) = map.skills.get(unit_raw) {
@@ -1973,9 +2085,6 @@ fn derive_unit_card_spec(
         }
     }
 
-    let has_life_counter = map
-        .spell_life_start(unit_raw)
-        .is_some_and(|(_, regen)| regen > 0.5);
     let range_norm = (map.real_or(unit_raw, "ua1r", 0.0) / 2000.0).clamp(0.0, 1.5);
     let raw_speed = map
         .spell_move_speed_resolved(unit_raw)
@@ -2000,7 +2109,6 @@ fn derive_unit_card_spec(
         pct_hp_or_execute: pct_hp_or_exec.clamp(0.0, 1.5),
         single_hit_burst: burst.clamp(0.0, 1.5),
         uses_mana,
-        has_life_counter,
         economy_skill: economy,
         is_air,
         is_hero_xp,
@@ -2011,18 +2119,30 @@ fn derive_unit_card_spec(
     (spec, auras)
 }
 
-fn union_aura_maps(map: &mut HashMap<String, Vec<(String, f64)>>, a: &str, b: &str) {
+fn union_aura_maps(map: &mut HashMap<String, Vec<(String, f64)>>, a: &str, b: &str) -> bool {
     let entries_a = map.get(a).cloned().unwrap_or_default();
     let entries_b = map.get(b).cloned().unwrap_or_default();
     if entries_a.is_empty() && entries_b.is_empty() {
-        return;
+        return false;
     }
-    let mut merged = entries_a;
-    for (ab, val) in entries_b {
-        push_aura_entry(&mut merged, &ab, val);
+    let mut merged = Vec::with_capacity(entries_a.len() + entries_b.len());
+    for (ab, val) in &entries_a {
+        push_aura_entry(&mut merged, ab, *val);
+    }
+    for (ab, val) in &entries_b {
+        push_aura_entry(&mut merged, ab, *val);
+    }
+    merged.sort_by(|x, y| x.0.cmp(&y.0));
+    let mut norm_a = entries_a;
+    norm_a.sort_by(|x, y| x.0.cmp(&y.0));
+    let mut norm_b = entries_b;
+    norm_b.sort_by(|x, y| x.0.cmp(&y.0));
+    if merged == norm_a && merged == norm_b {
+        return false;
     }
     map.insert(a.to_owned(), merged.clone());
     map.insert(b.to_owned(), merged);
+    true
 }
 
 fn build_aura_bits(
@@ -2090,7 +2210,7 @@ fn tables() -> &'static Tables {
 
         if let Ok(map) = or_ordr_core::episode::MapData::global() {
             let ocf_summaries = analyze_ocf_scripts(map);
-            let (w3a_mana_auras, w3a_life_auras) = load_w3a_regen_auras();
+            let w3a_meta = load_w3a_aura_meta();
             for (unit_raw, ups) in &map.upgrades.applies {
                 if unit_raw.trim_matches('\0').trim().is_empty() {
                     continue;
@@ -2137,8 +2257,7 @@ fn tables() -> &'static Tables {
                     map,
                     unit_raw,
                     ocf_summaries.get(unit_raw),
-                    &w3a_mana_auras,
-                    &w3a_life_auras,
+                    &w3a_meta,
                 );
                 if spec != UnitCardSpec::default() {
                     unit_card_specs.insert(unit_raw.clone(), spec);
@@ -2156,8 +2275,10 @@ fn tables() -> &'static Tables {
                     hp_regen_auras.insert(unit_raw.clone(), derived_auras.hp_regen_auras);
                 }
             }
-            // Symmetric `AEme` metamorphosis union: base forms inherit alternate-form specs and auras
-            // (e.g. `H09E` inherits `H09D`'s `-60` armor shred, `H0BL` inherits `H0BO`'s slow).
+            // Fixed-point symmetric `AEme` metamorphosis union for v6 specs + v6 aura maps
+            // (keeps legacy `0..1079` `armor_shred_auras` / `boss_pct_units` prefix bit-identical
+            // to v5 checkpoints while closing multi-hop morph chains on v6 slots `1079..1114`).
+            let mut morph_pairs: Vec<(String, String)> = Vec::new();
             for morph in map.morphs.values() {
                 for lvl in &morph.levels {
                     let Some(normal) = decode_fourcc_u32(lvl.normal as u32) else {
@@ -2166,21 +2287,31 @@ fn tables() -> &'static Tables {
                     let Some(alt) = decode_fourcc_u32(lvl.alternate as u32) else {
                         continue;
                     };
-                    if normal == alt {
-                        continue;
+                    if normal != alt {
+                        morph_pairs.push((normal, alt));
                     }
-                    let mut spec_n = unit_card_specs.get(&normal).copied().unwrap_or_default();
-                    let spec_a = unit_card_specs.get(&alt).copied().unwrap_or_default();
-                    spec_n.union_with(spec_a);
-                    if spec_n != UnitCardSpec::default() {
-                        unit_card_specs.insert(normal.clone(), spec_n);
-                        unit_card_specs.insert(alt.clone(), spec_n);
+                }
+            }
+            loop {
+                let mut changed = false;
+                for (normal, alt) in &morph_pairs {
+                    let old_n = unit_card_specs.get(normal).copied().unwrap_or_default();
+                    let old_a = unit_card_specs.get(alt).copied().unwrap_or_default();
+                    let mut merged = old_n;
+                    merged.union_with(old_a);
+                    if merged != UnitCardSpec::default() && (merged != old_n || merged != old_a) {
+                        unit_card_specs.insert(normal.clone(), merged);
+                        unit_card_specs.insert(alt.clone(), merged);
+                        changed = true;
                     }
-                    union_aura_maps(&mut v6_shred_auras, &normal, &alt);
-                    union_aura_maps(&mut as_auras, &normal, &alt);
-                    union_aura_maps(&mut dmg_auras, &normal, &alt);
-                    union_aura_maps(&mut mana_regen_auras, &normal, &alt);
-                    union_aura_maps(&mut hp_regen_auras, &normal, &alt);
+                    changed |= union_aura_maps(&mut v6_shred_auras, normal, alt);
+                    changed |= union_aura_maps(&mut as_auras, normal, alt);
+                    changed |= union_aura_maps(&mut dmg_auras, normal, alt);
+                    changed |= union_aura_maps(&mut mana_regen_auras, normal, alt);
+                    changed |= union_aura_maps(&mut hp_regen_auras, normal, alt);
+                }
+                if !changed {
+                    break;
                 }
             }
         } else {
@@ -3493,6 +3624,25 @@ fn accumulate_distinct_aura(
             }
         }
     }
+}
+
+#[inline]
+fn marginal_aura_gain_unit(
+    raw: &str,
+    bits_map: &HashMap<String, Vec<(usize, f64)>>,
+    owned: AuraMask,
+) -> f64 {
+    let mut seen_mask = owned;
+    let mut added = 0.0f64;
+    if let Some(bits) = bits_map.get(raw) {
+        for &(bit_id, val) in bits {
+            if !seen_mask.contains(bit_id) {
+                seen_mask.set(bit_id);
+                added += val;
+            }
+        }
+    }
+    added
 }
 
 #[inline]
@@ -5012,9 +5162,18 @@ fn fill<const ACTION_PASS: bool>(
 
     // 1079..1114: v6 exhaustive map-native unit-card & skill specs.
     // All army-level synergy aggregation ran once in `compute_state_features` -> `synergy`;
-    // each action row below performs only O(1) bitmask and hash lookups.
+    // each action row below performs only O(1) bitmask and hash lookups with zero heap allocation.
+    let acquired_unit: Option<&str> = if ACTION_PASS {
+        outputs
+            .first()
+            .map(|(raw, _)| raw.as_str())
+            .or_else(|| action.strip_prefix("select_wisp:"))
+            .or_else(|| action.strip_prefix("wildcard_board:"))
+    } else {
+        None
+    };
     let v6_spec = if ACTION_PASS {
-        fuse_output
+        acquired_unit
             .and_then(|raw| tables.unit_card_specs.get(raw).copied())
             .unwrap_or_default()
     } else {
@@ -5026,68 +5185,65 @@ fn fill<const ACTION_PASS: bool>(
         fuse_new_dmg_aura,
         fuse_mana_regen_aura,
         fuse_hp_regen_aura,
-    ) = if ACTION_PASS && !outputs.is_empty() {
-        let shred = (marginal_aura_gain(outputs, &tables.armor_shred_bits, synergy.owned_shred_abilities)
-            / 60.0)
+    ) = if ACTION_PASS && (!outputs.is_empty() || acquired_unit.is_some()) {
+        let gain = |bits_map: &HashMap<String, Vec<(usize, f64)>>, owned: AuraMask| -> f64 {
+            if !outputs.is_empty() {
+                marginal_aura_gain(outputs, bits_map, owned)
+            } else if let Some(raw) = acquired_unit {
+                marginal_aura_gain_unit(raw, bits_map, owned)
+            } else {
+                0.0
+            }
+        };
+        let shred = (gain(&tables.armor_shred_bits, synergy.owned_shred_abilities) / 60.0)
             .clamp(0.0, 1.0);
-        let as_added =
-            marginal_aura_gain(outputs, &tables.as_aura_bits, synergy.owned_as_auras);
+        let as_added = gain(&tables.as_aura_bits, synergy.owned_as_auras);
         let as_val = ((as_added / 0.60).max(v6_spec.as_buff_credit)).clamp(0.0, 1.5);
-        let dmg_added =
-            marginal_aura_gain(outputs, &tables.dmg_aura_bits, synergy.owned_dmg_auras);
+        let dmg_added = gain(&tables.dmg_aura_bits, synergy.owned_dmg_auras);
         let dmg_val = ((dmg_added / 0.60).max(v6_spec.dmg_buff_credit)).clamp(0.0, 1.5);
-        let mana_added = marginal_aura_gain(
-            outputs,
-            &tables.mana_regen_aura_bits,
-            synergy.owned_mana_regen_auras,
-        );
+        let mana_added = gain(&tables.mana_regen_aura_bits, synergy.owned_mana_regen_auras);
         let mana_val = (mana_added / 5.0).clamp(0.0, 1.5);
-        let hp_added = marginal_aura_gain(
-            outputs,
-            &tables.hp_regen_aura_bits,
-            synergy.owned_hp_regen_auras,
-        );
-        let hp_base = if v6_spec.has_life_counter { 0.2 } else { 0.0 };
-        let hp_val = ((hp_added / 3.0).max(hp_base)).clamp(0.0, 1.5);
+        let hp_added = gain(&tables.hp_regen_aura_bits, synergy.owned_hp_regen_auras);
+        let hp_val = (hp_added / 3.0).clamp(0.0, 1.5);
         (shred, as_val, dmg_val, mana_val, hp_val)
     } else {
         (0.0, 0.0, 0.0, 0.0, 0.0)
     };
-    let is_fuse_action = ACTION_PASS && fuse_output.is_some();
+    let is_acquired_action = ACTION_PASS && acquired_unit.is_some();
     act!(fuse_new_shred);
-    act!(if is_fuse_action { v6_spec.stun_power } else { 0.0 });
-    act!(if is_fuse_action { v6_spec.slow_power } else { 0.0 });
-    act!(if is_fuse_action { v6_spec.aoe_line_clear } else { 0.0 });
-    act!(if is_fuse_action && v6_spec.is_magic_or_univ { 1.0 } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.stun_power } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.slow_power } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.aoe_line_clear } else { 0.0 });
+    act!(if is_acquired_action && v6_spec.is_magic_or_univ { 1.0 } else { 0.0 });
     state!(synergy.army_stun_power);
     state!(synergy.army_slow_power);
     state!(synergy.army_aoe_dps_frac);
     state!(synergy.army_physical_dps_frac);
-    act!(if is_fuse_action { v6_spec.proc_armor_shred } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.proc_armor_shred } else { 0.0 });
     state!(synergy.army_proc_armor_shred);
     act!(fuse_new_as_aura);
     state!(synergy.army_as_aura);
     act!(fuse_new_dmg_aura);
     state!(synergy.army_dmg_aura);
-    act!(if is_fuse_action { v6_spec.magic_amp } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.magic_amp } else { 0.0 });
     state!(synergy.army_magic_amp);
-    act!(if is_fuse_action { v6_spec.all_dmg_amp } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.all_dmg_amp } else { 0.0 });
     state!(synergy.army_all_dmg_amp);
-    act!(if is_fuse_action { v6_spec.pct_hp_or_execute } else { 0.0 });
-    act!(if is_fuse_action { v6_spec.single_hit_burst } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.pct_hp_or_execute } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.single_hit_burst } else { 0.0 });
     state!(synergy.army_burst_power);
     act!(fuse_mana_regen_aura);
     state!(synergy.army_mana_regen);
-    act!(if is_fuse_action && v6_spec.uses_mana { 1.0 } else { 0.0 });
+    act!(if is_acquired_action && v6_spec.uses_mana { 1.0 } else { 0.0 });
     state!(synergy.army_mana_users_frac);
     act!(fuse_hp_regen_aura);
     state!(synergy.army_hp_regen_aura);
-    act!(if is_fuse_action && v6_spec.economy_skill { 1.0 } else { 0.0 });
-    act!(if is_fuse_action && v6_spec.is_air { 1.0 } else { 0.0 });
+    act!(if is_acquired_action && v6_spec.economy_skill { 1.0 } else { 0.0 });
+    act!(if is_acquired_action && v6_spec.is_air { 1.0 } else { 0.0 });
     state!(synergy.has_air_unit);
-    act!(if is_fuse_action && v6_spec.is_hero_xp { 1.0 } else { 0.0 });
-    act!(if is_fuse_action { v6_spec.range_norm } else { 0.0 });
-    act!(if is_fuse_action { v6_spec.speed_norm } else { 0.0 });
+    act!(if is_acquired_action && v6_spec.is_hero_xp { 1.0 } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.range_norm } else { 0.0 });
+    act!(if is_acquired_action { v6_spec.speed_norm } else { 0.0 });
     state!(synergy.army_min_speed);
 
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
@@ -7220,17 +7376,17 @@ mod tests {
         assert_eq!(fv(&owns_h09c, "fuse:TR20")[1079], 0.0);
         assert!((fv(&owns_h09c, "fuse:TR23")[1079] - 50.0 / 60.0).abs() < 1e-12);
 
-        // Non-fuse actions always report 0.0 for all v6 action slots.
+        // Non-acquisition actions always report 0.0 for all v6 action slots.
         let v6_action_slots = [
             1079, 1080, 1081, 1082, 1083, 1088, 1090, 1092, 1094, 1096, 1098, 1099, 1101, 1103,
             1105, 1107, 1108, 1110, 1111, 1112,
         ];
-        for non_fuse in ["advance", "open_wisp", "select_wisp:h001", "research:R000"] {
-            let v = fv(&empty, non_fuse);
+        for non_acq in ["advance", "open_wisp", "research:R000"] {
+            let v = fv(&empty, non_acq);
             for &slot in &v6_action_slots {
                 assert_eq!(
                     v[slot], 0.0,
-                    "{non_fuse} must leave action slot {slot} at 0.0"
+                    "{non_acq} must leave action slot {slot} at 0.0"
                 );
             }
         }
@@ -7302,9 +7458,67 @@ mod tests {
             assert!(fv(&empty, "fuse:A011")[1105] >= 0.9, "h08O AUau must give hp_regen_aura >= 0.9");
             assert!(fv(&empty, "fuse:A0S0")[1105] >= 0.8, "h07I AUau must give hp_regen_aura >= 0.8");
 
-            // 경제 스킬: H09A (TR22, A0P5 fortune), H08V (TR01, on-attack gold/lumber).
-            assert_eq!(fv(&empty, "fuse:TR22")[1107], 1.0, "H09A A0P5 fortune must set economy_skill=1.0");
+            // 경제 스킬: H08V (TR01, 나미 on-attack gold/lumber) fires economy_skill=1.0,
+            // while H09A (TR22, 징베 A0P5 is +3.0/s mana regen AHab aura!) must NOT be flagged
+            // as economy_skill and instead reports mana_regen_aura > 0.5.
             assert_eq!(fv(&empty, "fuse:TR01")[1107], 1.0, "H08V gold/lumber proc must set economy_skill=1.0");
+            assert_eq!(fv(&empty, "fuse:TR22")[1107], 0.0, "H09A A0P5 is mana regen aura, NOT economy_skill");
+            assert!(
+                fv(&empty, "fuse:TR22")[1101] >= 0.5,
+                "H09A A0P5 +3.0/s AHab aura must report mana_regen_aura >= 0.5, got {}",
+                fv(&empty, "fuse:TR22")[1101]
+            );
+            // Finding #13: sellable/trait units must NOT be falsely marked economy_skill!
+            let economy_units: Vec<&String> = tables()
+                .unit_card_specs
+                .iter()
+                .filter(|(_, s)| s.economy_skill)
+                .map(|(k, _)| k)
+                .collect();
+            assert!(
+                economy_units.iter().any(|u| u.as_str() == "H08V")
+                    && economy_units.iter().any(|u| u.as_str() == "H08B")
+                    && economy_units.iter().any(|u| u.as_str() == "h0AC"),
+                "genuine economy units H08V/H08B/h0AC must be detected; got {economy_units:?}"
+            );
+            assert!(
+                economy_units.len() <= 20,
+                "sell/trait Kdt(12) buttons must not pollute economy_skill (got {} units: {economy_units:?})",
+                economy_units.len()
+            );
+            assert_eq!(fv(&empty, "fuse:TR23")[1107], 0.0, "H091 is not an economy unit");
+            assert_eq!(fv(&empty, "fuse:TR20")[1107], 0.0, "H09B is not an economy unit");
+
+            // Finding #15: enemy AUau auras (A0Z2/A0Z3) must not enter w3a_meta.life_auras,
+            // self-only AOae auras (A1CU/A0I1/A0I5/A0XK/A0Z4/A1BE) must not enter team as_auras,
+            // and non-AUau units with uhpr > 0.5 must not falsely get 0.2 in fuse:hp_regen_aura.
+            let meta = load_w3a_aura_meta();
+            assert!(!meta.life_auras.contains_key("A0Z2"), "enemy A0Z2 must be excluded from life_auras");
+            assert!(!meta.life_auras.contains_key("A0Z3"), "enemy A0Z3 must be excluded from life_auras");
+            for self_aura in ["A1CU", "A0I1", "A0I5", "A0XK", "A0Z4", "A1BE"] {
+                assert!(
+                    meta.self_only_auras.contains(self_aura),
+                    "self-only AOae/ACac {self_aura} must be classified as self_only_auras"
+                );
+            }
+            // Finding #16: non-fuse acquisition actions (`select_wisp:<raw>`, `wildcard_board:<raw>`)
+            // score v6_spec on the acquired unit!
+            let v_sw_h001 = fv(&empty, "select_wisp:h001");
+            assert!(
+                v_sw_h001[1111] > 0.0,
+                "select_wisp:h001 must score range_norm on slot 1111, got {}",
+                v_sw_h001[1111]
+            );
+            let v_wb_h091 = fv(&empty, "wildcard_board:H091");
+            assert!(
+                (v_wb_h091[1079] - 50.0 / 60.0).abs() < 1e-12,
+                "wildcard_board:H091 must score marginal armor shred (50/60) on slot 1079, got {}",
+                v_wb_h091[1079]
+            );
+            assert!(
+                v_wb_h091[1090] > 0.5 && v_wb_h091[1092] > 0.5,
+                "wildcard_board:H091 must score AS and DMG aura gains on slots 1090/1092"
+            );
 
             // 공중 & 영웅 경험치: H08U (TR16, 시라호시).
             let v_shirahoshi = fv(&empty, "fuse:TR16");
@@ -7399,6 +7613,8 @@ mod tests {
                 "fuse:YY11",
                 "fuse:IM11",
                 "fuse:TR04",
+                "select_wisp:h001",
+                "wildcard_board:H091",
                 "open_wisp",
             ] {
                 let row = state.vector(&mixed_army, action);

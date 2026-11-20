@@ -761,6 +761,11 @@ pub struct TrainProvenance {
     /// keeps every earlier checkpoint loadable.
     #[serde(default)]
     pub diagnostic_only: bool,
+    /// `true` when `--allow-unordered` skipped requirement (3)'s difficulty ordering gate: the
+    /// checkpoint is not promotion evidence. `#[serde(default)]` keeps every earlier checkpoint
+    /// loadable.
+    #[serde(default)]
+    pub unordered: bool,
     /// The update whose weights this file holds, when it is the best-measured checkpoint of its run
     /// rather than the last one: `0` is the run's starting point (the `--init` policy or the BC warm
     /// start), `n` is after update `n`. `updates` still describes the whole run, so the file reads as
@@ -804,6 +809,7 @@ impl TrainProvenance {
             device: "cpu".to_owned(),
             created_unix_s,
             diagnostic_only: false,
+            unordered: false,
             best_update: None,
             best_selection: None,
         }
@@ -1488,5 +1494,35 @@ mod tests {
             extra_slab.validate(),
             Err(MlpError::BadCheckpoint(ref msg)) if msg.contains("expected 20")
         ));
+    }
+
+    #[test]
+    fn provenance_lineage_fields_round_trip_and_v5_checkpoint_loads_cleanly() {
+        let policy = CpuPolicy::fresh().expect("fresh");
+        let mut prov = TrainProvenance::now("lineage-test");
+        prov.mode = "isekai".to_owned();
+        prov.unordered = true;
+        prov.diagnostic_only = true;
+        let checkpoint = Checkpoint::new(policy.params(), prov);
+        let json = checkpoint.to_json().expect("serialize");
+        let decoded = Checkpoint::from_json(&json).expect("deserialize");
+        assert_eq!(decoded.provenance.mode, "isekai");
+        assert!(decoded.provenance.unordered);
+        assert!(decoded.provenance.diagnostic_only);
+
+        // Existing v5 (1079-wide) checkpoint without `unordered` loads and zero-pads to 1114.
+        let v5_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("checkpoints")
+            .join("easy-off-v5.json");
+        if v5_path.is_file() {
+            let v5 = Checkpoint::load(&v5_path).expect("easy-off-v5.json must load cleanly");
+            assert_eq!(v5.feature_width, FEATURE_WIDTH);
+            assert_eq!(v5.provenance.mode, "off");
+            assert!(!v5.provenance.unordered);
+            assert!(!v5.provenance.diagnostic_only);
+        }
     }
 }

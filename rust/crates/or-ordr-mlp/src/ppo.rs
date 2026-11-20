@@ -1283,6 +1283,8 @@ where
         base_provenance.bc_episodes = init.provenance.bc_episodes;
         base_provenance.bc_epochs = init.provenance.bc_epochs;
         base_provenance.bc_dataset = init.provenance.bc_dataset.clone();
+        base_provenance.diagnostic_only |= init.provenance.diagnostic_only;
+        base_provenance.unordered |= init.provenance.unordered;
     }
     // The best score so far, with the weights that took it: update `0` is the run's starting point,
     // so `--init <the kept policy>` can never emit something worse than the file it was handed.
