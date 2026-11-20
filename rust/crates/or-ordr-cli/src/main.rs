@@ -621,6 +621,64 @@ mod mlp_cli_tests {
         assert!(DeviceRequest::parse("auto").is_ok());
     }
 
+    #[test]
+    fn eval_mlp_refuses_mode_mismatch_and_non_isekai_god_on_holdout() {
+        let policy = or_ordr_mlp::CpuPolicy::fresh().expect("fresh");
+        let mut prov = or_ordr_mlp::TrainProvenance::now("cli-mode-test");
+        prov.mode = "off".to_owned();
+        let ckpt = or_ordr_mlp::Checkpoint::new(policy.params(), prov);
+        let dir = std::env::temp_dir().join(format!(
+            "ordr-cli-mode-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("off-ckpt.json");
+        ckpt.save(&path).expect("save ckpt");
+
+        // 1) Provenance mode="off" evaluated with --mode isekai on holdout 3000..3002 -> hard error.
+        let err = run_eval_mlp_command(MlpEvalArgs {
+            policy: &path,
+            difficulty: "hell",
+            mode: "isekai",
+            seed_start: 3000,
+            episodes: 2,
+            max_steps: 4,
+            threads: 1,
+            device: "cpu",
+            selection: "argmax",
+            keep_actions: false,
+            out: None,
+        })
+        .expect_err("holdout eval with mismatched checkpoint mode must error");
+        assert!(
+            err.to_string().contains("refusing holdout eval"),
+            "unexpected error: {err}"
+        );
+
+        // 2) God (difficulty_id 5) with --mode off on holdout 3000..3002 -> hard error.
+        let err = run_eval_mlp_command(MlpEvalArgs {
+            policy: &path,
+            difficulty: "god",
+            mode: "off",
+            seed_start: 3000,
+            episodes: 2,
+            max_steps: 4,
+            threads: 1,
+            device: "cpu",
+            selection: "argmax",
+            keep_actions: false,
+            out: None,
+        })
+        .expect_err("holdout God eval with mode=off must error");
+        assert!(
+            err.to_string().contains("requires --mode isekai"),
+            "unexpected error: {err}"
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
     /// The one-shot lane (`command: train-bc-then-mlp` in `docs/ci/github-actions-train.yml`) is two
     /// CLI invocations. These are the argument vectors the workflow builds for its two halves, so a
     /// flag renamed on either side of the bridge fails here instead of an hour into a GPU job.

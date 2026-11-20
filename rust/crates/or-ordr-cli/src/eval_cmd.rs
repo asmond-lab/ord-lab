@@ -9,8 +9,8 @@ use or_ordr_learn::{BanditSim, EvalSpec, LinearSoftmaxPolicy};
 use or_ordr_learn::eval::{Selection, memory_plan, run_eval_jsonl, run_eval_parallel_jsonl_capped};
 
 use crate::common::{
-    order_config, parse_difficulty, parse_selection, read_prior_log, require_backend,
-    require_family_gaps, resolve_memory_plan, resolve_threads, training_pool,
+    order_config, order_config_with_mode, parse_difficulty, parse_selection, read_prior_log,
+    require_backend, require_family_gaps, resolve_memory_plan, resolve_threads, training_pool,
 };
 
 pub(crate) fn run_episode(
@@ -281,7 +281,8 @@ pub(crate) fn run_eval_command(
         }
         "ordr" => {
             // No shaping on the eval path: a logged clear rate must measure the map's own win/loss.
-            let make = |seed: u64| EpisodeEnv::new(order_config(difficulty, seed));
+            let mode = if (difficulty as u8) >= 5 { "isekai" } else { "off" };
+            let make = |seed: u64| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode));
             run_eval_parallel_jsonl_capped(&policy, &spec, memory_budget_gb, make, &mut rendered)
                 .map(|(summary, _plan)| summary)
         }

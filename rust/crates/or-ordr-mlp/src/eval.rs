@@ -6,6 +6,8 @@
 //! linear lane logs: win, loss, truncated, rounds reached, and the unit-count-0 clear
 //! (`win and len(line) == 0`), which is what the promotion threshold is stated in.
 
+use std::collections::BTreeMap;
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +24,8 @@ use crate::{Checkpoint, MlpError};
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvalSpec {
     pub difficulty: Difficulty,
+    /// Episode mode the eval drives (`"off"` or `"isekai"`), recorded in the JSONL log.
+    pub mode: String,
     pub seed_start: u64,
     pub episodes: usize,
     pub max_steps: usize,
@@ -61,6 +65,9 @@ pub struct MlEpisodeReport {
     pub actions: Vec<String>,
     /// One flag per action in `actions`: true where that step was the clock's, not the policy's.
     pub forced: Vec<bool>,
+    /// Final army unit counts at episode end (`rawcode -> count`), for direct composition audit.
+    #[serde(default)]
+    pub final_army: BTreeMap<String, usize>,
 }
 
 /// The whole evaluation.
@@ -69,6 +76,9 @@ pub struct EvalReport {
     pub device: String,
     pub difficulty: String,
     pub difficulty_id: u8,
+    /// Episode mode the eval drove (`"off"` or `"isekai"`).
+    #[serde(default)]
+    pub mode: String,
     pub selection: String,
     pub seed_start: u64,
     pub episodes: usize,
@@ -81,6 +91,12 @@ pub struct EvalReport {
     pub mean_rounds: f64,
     pub threshold: f64,
     pub passes_threshold: bool,
+    /// Inherited from the evaluated checkpoint's provenance (`--allow-unordered`).
+    #[serde(default)]
+    pub unordered: bool,
+    /// Inherited from the evaluated checkpoint's provenance (`--allow-open-gates`).
+    #[serde(default)]
+    pub diagnostic_only: bool,
     /// Sum of the rows' clock plays: 0 means every step of every episode was a policy decision.
     pub forced_advances: usize,
     /// Sum of the rows' free-action guard steps.
@@ -103,6 +119,7 @@ impl EvalReport {
                 "backend": "ordr",
                 "difficulty": self.difficulty,
                 "difficulty_id": self.difficulty_id,
+                "mode": self.mode,
                 "selection": self.selection,
                 "device": self.device,
                 "seed": row.seed,
@@ -119,6 +136,7 @@ impl EvalReport {
                 "reversal_blocks": row.reversal_blocks,
                 "actions": row.actions,
                 "forced": row.forced,
+                "final_army": row.final_army,
             }))?);
             out.push('\n');
         }
@@ -128,6 +146,7 @@ impl EvalReport {
             "backend": "ordr",
             "difficulty": self.difficulty,
             "difficulty_id": self.difficulty_id,
+            "mode": self.mode,
             "selection": self.selection,
             "device": self.device,
             "seed_start": self.seed_start,
@@ -141,6 +160,8 @@ impl EvalReport {
             "mean_rounds": self.mean_rounds,
             "threshold": self.threshold,
             "passes_threshold": self.passes_threshold,
+            "unordered": self.unordered,
+            "diagnostic_only": self.diagnostic_only,
             "forced_advances": self.forced_advances,
             "guard_steps": self.guard_steps,
             "reversal_blocks": self.reversal_blocks,
@@ -181,6 +202,12 @@ where
             .map(|seed| {
                 let mut sim = make(*seed);
                 let run = run_episode(&mut sim, &policy, *seed, spec.max_steps, spec.selection, false)?;
+                let final_army: BTreeMap<String, usize> = sim
+                    .observe()
+                    .army_counts()
+                    .into_iter()
+                    .map(|(raw, count)| (raw, count as usize))
+                    .collect();
                 let actions = if keep_actions {
                     run.samples
                         .iter()
@@ -209,6 +236,7 @@ where
                     reversal_blocks: run.reversal_blocks,
                     actions,
                     forced,
+                    final_army,
                 })
             })
             .collect::<Result<Vec<_>, MlpError>>()
@@ -234,6 +262,7 @@ where
         device: device.to_owned(),
         difficulty: spec.difficulty.stage_label().to_owned(),
         difficulty_id: spec.difficulty as u8,
+        mode: spec.mode.clone(),
         selection: match spec.selection {
             Selection::Argmax => "argmax",
             Selection::Sample => "sample",
@@ -254,6 +283,8 @@ where
         mean_rounds,
         threshold,
         passes_threshold: clear_rate >= threshold,
+        unordered: checkpoint.provenance.unordered,
+        diagnostic_only: checkpoint.provenance.diagnostic_only,
         forced_advances: rows.iter().map(|row| row.forced_advances).sum(),
         guard_steps: rows.iter().map(|row| row.guard_steps).sum(),
         reversal_blocks: rows.iter().map(|row| row.reversal_blocks).sum(),
@@ -269,7 +300,10 @@ mod tests {
     struct Clears;
     impl Sim for Clears {
         fn observe(&mut self) -> Observation {
-            Observation::default()
+            Observation {
+                army: vec!["H091".to_owned(), "H091".to_owned(), "h03M".to_owned()],
+                ..Observation::default()
+            }
         }
         fn legal_actions(&mut self) -> Vec<ActionId> {
             vec![ActionId::from("advance")]
@@ -297,6 +331,7 @@ mod tests {
         );
         let spec = EvalSpec {
             difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
             seed_start: 3000,
             episodes: 4,
             max_steps: 8,
@@ -326,6 +361,16 @@ mod tests {
             // field has to be there: a reader has to be able to tell a policy's own play from a
             // round the map's clock had to play.
             assert_eq!(value["forced_advances"], serde_json::json!(0));
+            assert_eq!(value["mode"], serde_json::json!("off"));
+            if value["kind"] == "mlp-episode" {
+                assert_eq!(
+                    value["final_army"],
+                    serde_json::json!({ "H091": 2, "h03M": 1 })
+                );
+            } else {
+                assert_eq!(value["unordered"], serde_json::json!(false));
+                assert_eq!(value["diagnostic_only"], serde_json::json!(false));
+            }
         }
     }
 
@@ -338,6 +383,7 @@ mod tests {
         );
         let spec = EvalSpec {
             difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
             seed_start: 3000,
             episodes: 0,
             max_steps: 8,
@@ -349,5 +395,41 @@ mod tests {
             .expect("pool");
         let error = run_eval(&checkpoint, &spec, &pool, "cpu", false, |_seed| Clears).unwrap_err();
         assert!(matches!(error, MlpError::Config(_)));
+    }
+
+    #[test]
+    fn eval_report_preserves_checkpoint_lineage_and_final_army() {
+        let policy = CpuPolicy::fresh().expect("policy");
+        let mut prov = crate::net::TrainProvenance::now("eval-lineage-test");
+        prov.mode = "isekai".to_owned();
+        prov.unordered = true;
+        prov.diagnostic_only = true;
+        let checkpoint = Checkpoint::new(policy.params(), prov);
+        let spec = EvalSpec {
+            difficulty: Difficulty::God,
+            mode: "isekai".to_owned(),
+            seed_start: 3000,
+            episodes: 2,
+            max_steps: 8,
+            selection: Selection::Argmax,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let report =
+            run_eval(&checkpoint, &spec, &pool, "cpu (ndarray)", false, |_| Clears).expect("eval");
+        assert_eq!(report.mode, "isekai");
+        assert!(report.unordered);
+        assert!(report.diagnostic_only);
+        assert_eq!(report.rows[0].final_army.get("H091"), Some(&2));
+        assert_eq!(report.rows[0].final_army.get("h03M"), Some(&1));
+        let jsonl = report.to_jsonl().expect("jsonl");
+        let last: serde_json::Value =
+            serde_json::from_str(jsonl.lines().last().unwrap()).expect("summary json");
+        assert_eq!(last["backend"], serde_json::json!("ordr"));
+        assert_eq!(last["mode"], serde_json::json!("isekai"));
+        assert_eq!(last["unordered"], serde_json::json!(true));
+        assert_eq!(last["diagnostic_only"], serde_json::json!(true));
     }
 }

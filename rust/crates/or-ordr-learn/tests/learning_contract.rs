@@ -58,9 +58,9 @@ fn summary(difficulty_id: u8, seed_start: u64, episodes: usize, unordered: bool)
     let clears = episodes; // a perfect pass, so only the seed band / ordering can refuse it
     SummaryRecord {
         schema: LOG_SCHEMA_VERSION,
-        backend: "bandit".to_owned(),
-        profile_requested: "bandit".to_owned(),
-        profile_ran: "bandit".to_owned(),
+        backend: "ordr".to_owned(),
+        profile_requested: "autonomous".to_owned(),
+        profile_ran: "autonomous".to_owned(),
         difficulty: "fixture".to_owned(),
         difficulty_id,
         seed_start,
@@ -77,6 +77,12 @@ fn summary(difficulty_id: u8, seed_start: u64, episodes: usize, unordered: bool)
         evidence_sha256: "0".repeat(64),
         catalog_census: [35, 9, 19, 2],
         unordered,
+        mode: if difficulty_id >= 5 {
+            "isekai".to_owned()
+        } else {
+            "off".to_owned()
+        },
+        diagnostic_only: false,
         selection: "sample".to_owned(),
         created_unix_s: 0,
     }

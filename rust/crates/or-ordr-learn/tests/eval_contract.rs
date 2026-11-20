@@ -73,10 +73,10 @@ fn spec(difficulty: Difficulty, seed_start: u64, episodes: usize, max_steps: usi
         difficulty,
         seed_start,
         episodes,
-        backend: "bandit".to_owned(),
+        backend: "ordr".to_owned(),
         max_steps,
-        profile_requested: "bandit".to_owned(),
-        profile_ran: "bandit".to_owned(),
+        profile_requested: "autonomous".to_owned(),
+        profile_ran: "autonomous".to_owned(),
         unordered: false,
         selection: Selection::Sample,
     }
@@ -110,9 +110,9 @@ fn episode_rows(lines: &[String]) -> Vec<EpisodeRecord> {
 fn manual_summary(difficulty_id: u8, passes: bool) -> SummaryRecord {
     SummaryRecord {
         schema: LOG_SCHEMA_VERSION,
-        backend: "bandit".to_owned(),
-        profile_requested: "bandit".to_owned(),
-        profile_ran: "bandit".to_owned(),
+        backend: "ordr".to_owned(),
+        profile_requested: "autonomous".to_owned(),
+        profile_ran: "autonomous".to_owned(),
         difficulty: "fixture".to_owned(),
         difficulty_id,
         // A promotion log is only accepted on the exact holdout 3000..=3019 (FOUNDATION 2026-11-15).
@@ -130,6 +130,12 @@ fn manual_summary(difficulty_id: u8, passes: bool) -> SummaryRecord {
         evidence_sha256: "0".repeat(64),
         catalog_census: [29, 18, 16, 2],
         unordered: false,
+        mode: if difficulty_id >= 5 {
+            "isekai".to_owned()
+        } else {
+            "off".to_owned()
+        },
+        diagnostic_only: false,
         selection: "sample".to_owned(),
         created_unix_s: 0,
     }
@@ -988,4 +994,53 @@ fn selection_mode_changes_the_measured_behaviour() {
     let decoded: serde_json::Value =
         serde_json::from_str(sink.last().expect("summary line")).expect("json");
     assert_eq!(decoded["selection"], serde_json::json!("argmax"));
+}
+
+#[test]
+fn non_ordr_backend_and_diagnostic_logs_are_refused_as_promotion_evidence() {
+    // 1) A `bandit`-backend summary must NEVER unlock a higher stage.
+    let mut bandit_summary = manual_summary(1, true);
+    bandit_summary.backend = "bandit".to_owned();
+    assert!(
+        require_prior_stages_passed(Difficulty::Normal, &[bandit_summary]).is_err(),
+        "bandit-backend summary must not unlock Normal"
+    );
+
+    // 2) A `diagnostic_only` summary must NEVER unlock a higher stage.
+    let mut diag_summary = manual_summary(1, true);
+    diag_summary.diagnostic_only = true;
+    assert!(
+        require_prior_stages_passed(Difficulty::Normal, &[diag_summary]).is_err(),
+        "diagnostic_only summary must not unlock Normal"
+    );
+
+    // 3) God (difficulty_id 5) in mode `off` must NEVER unlock Nightmare.
+    let mut stages: Vec<SummaryRecord> = (1..=5u8).map(|id| manual_summary(id, true)).collect();
+    stages[4].mode = "off".to_owned();
+    assert!(
+        require_prior_stages_passed(Difficulty::Nightmare, &stages).is_err(),
+        "God summary in mode=off must not unlock Nightmare"
+    );
+
+    // 4) A linear JSONL log produced with backend="bandit" is refused by verify_log and status_from_logs.
+    let policy = LinearSoftmaxPolicy::new();
+    let mut bandit_spec = spec(Difficulty::Easy, 3000, 20, 4);
+    bandit_spec.backend = "bandit".to_owned();
+    let mut sink = Vec::new();
+    run_eval_jsonl(
+        &policy,
+        &bandit_spec,
+        &mut wins_then_losses(20),
+        |_seed| BanditSim::new(),
+        &mut sink,
+    )
+    .expect("bandit mechanics eval still runs");
+    assert!(
+        verify_log(&sink).is_err(),
+        "verify_log must refuse backend != ordr"
+    );
+    let report = status_from_logs(&[("bandit.jsonl".to_owned(), sink)]);
+    assert!(!report.pass);
+    assert!(report.rows[0].log.is_none());
+    assert_eq!(report.rows[0].rejected.len(), 1);
 }

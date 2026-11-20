@@ -163,8 +163,9 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     // stays a hard refusal. This exists so the 3080 Ti GPU lane be pre-flighted end to end before
     // the spell layer closes the last families.
     let open_gaps: Vec<&'static str> = if allow_open_gates {
-        let gaps =
-            or_ordr_core::audit::family_gaps_for(difficulty, or_ordr_core::audit::Mode::Off);
+        let audit_mode = or_ordr_core::audit::Mode::from_token(mode)
+            .unwrap_or(or_ordr_core::audit::Mode::Off);
+        let gaps = or_ordr_core::audit::family_gaps_for(difficulty, audit_mode);
         if !gaps.is_empty() {
             eprintln!(
                 "warning: DIAGNOSTIC ONLY -- training with {} open fidelity family(ies) ({}): the \
@@ -207,6 +208,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         Some(path) => Some(MlpCheckpoint::load(path)?),
         None => None,
     };
+    let init_unordered = starting
+        .as_ref()
+        .is_some_and(|ckpt| ckpt.provenance.unordered);
+    let init_diagnostic_only = starting
+        .as_ref()
+        .is_some_and(|ckpt| ckpt.provenance.diagnostic_only);
+    let effective_unordered = decision.unordered || init_unordered;
+    let effective_diagnostic_only = !open_gaps.is_empty() || init_diagnostic_only;
     let pool = training_pool(threads)?;
     eprintln!(
         "threads: {threads} of {available}; device requested {} resolved {}",
@@ -259,6 +268,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         // without a reader having to hold the run's stdout.
         checkpoint.provenance.mode = mode.to_owned();
         checkpoint.provenance.bc_dataset = bc_dataset.map(|path| path.display().to_string());
+        checkpoint.provenance.unordered = effective_unordered;
+        checkpoint.provenance.diagnostic_only = effective_diagnostic_only;
         println!(
             "bc: {} episodes ({} skipped) / {} decision(s) ({} target, {} filler) / {} epochs, \
              ce {:.4} -> {:.4}, accuracy {:.3} -> {:.3} on {}",
@@ -344,7 +355,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         checkpoint.provenance.seed_start = seed_start;
         checkpoint.provenance.bc_dataset = Some(replay_path.display().to_string());
         checkpoint.provenance.init_checkpoint = init.map(|path| path.display().to_string());
-        checkpoint.provenance.diagnostic_only = !open_gaps.is_empty();
+        checkpoint.provenance.unordered = effective_unordered;
+        checkpoint.provenance.diagnostic_only = effective_diagnostic_only;
         for ep in &report.epochs {
             println!(
                 "replay-bc epoch {:>2}: decisions={} labelled={} mean_rounds={:.1} wins={} clears0={} mean_loss={:.4}",
@@ -550,6 +562,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     let mut on_best = |best: &or_ordr_mlp::BestSelection| {
         let mut checkpoint = best.checkpoint.clone();
         checkpoint.provenance.init_checkpoint = init_path.clone();
+        checkpoint.provenance.unordered |= effective_unordered;
+        checkpoint.provenance.diagnostic_only |= effective_diagnostic_only;
         // Atomic on purpose: this file is written while the run is still going, and the reason it is
         // written is that the run may be killed. A half-written checkpoint would be worse than none.
         match checkpoint.save_atomic(&best_path) {
@@ -593,8 +607,12 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     drop(hooks);
     let mut final_checkpoint = final_checkpoint;
     final_checkpoint.provenance.init_checkpoint = init_path.clone();
+    final_checkpoint.provenance.unordered |= effective_unordered;
+    final_checkpoint.provenance.diagnostic_only |= effective_diagnostic_only;
     let best = best.map(|mut best| {
         best.checkpoint.provenance.init_checkpoint = init_path.clone();
+        best.checkpoint.provenance.unordered |= effective_unordered;
+        best.checkpoint.provenance.diagnostic_only |= effective_diagnostic_only;
         best
     });
     // Which weights `<out>` holds: the run's best score when it measured one, and the last update's
@@ -840,11 +858,31 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
         }
     };
     let checkpoint = MlpCheckpoint::load(policy)?;
+    let touches_holdout = seeds.iter().any(|&s| (3000..=3099).contains(&s));
+    if touches_holdout && (difficulty as u8) >= 5 && !mode.eq_ignore_ascii_case("isekai") {
+        return Err(format!(
+            "refusing holdout eval for {}: difficulty_id >= 5 requires --mode isekai, got {:?}",
+            difficulty.stage_label(),
+            mode
+        )
+        .into());
+    }
     if !checkpoint.provenance.mode.is_empty() && !checkpoint.provenance.mode.eq_ignore_ascii_case(mode)
     {
         // The mode changes which actions exist, so measuring an `off` policy in `isekai` (or the
-        // reverse) scores a game it never played. Every checkpoint written before the field existed
-        // says nothing, and an empty provenance is not a mismatch.
+        // reverse) scores a game it never played. On holdout seeds (3000..=3099) this is a hard
+        // refusal so a mode-mismatched checkpoint can never produce promotion evidence.
+        if touches_holdout {
+            return Err(format!(
+                "refusing holdout eval: {} was trained in mode {:?} but this eval runs mode {:?}; \
+                 re-run with --mode {}",
+                policy.display(),
+                checkpoint.provenance.mode,
+                mode,
+                checkpoint.provenance.mode
+            )
+            .into());
+        }
         eprintln!(
             "warning: {} was trained in mode {:?} but this eval runs mode {:?}; the number below \
              describes a game the policy did not learn",
@@ -868,6 +906,7 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
     for selection in selections {
         let spec = MlpEvalSpec {
             difficulty,
+            mode: mode.to_owned(),
             seed_start,
             episodes,
             max_steps,
@@ -1074,6 +1113,7 @@ fn dump_policy_actions(
     // can warm-start the next one from what it already does.
     let spec = MlpEvalSpec {
         difficulty,
+        mode: mode.to_owned(),
         seed_start,
         episodes,
         max_steps,
