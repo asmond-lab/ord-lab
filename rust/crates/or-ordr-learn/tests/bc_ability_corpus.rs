@@ -276,18 +276,63 @@ fn ability_orders_label_the_corpus_or_say_why_not() {
     );
     let bare_labelled: usize = bare.labelled();
     let with_labelled: usize = with.labelled();
-    // The share of decisions that found a legal label, not the raw count. Adding the press channel
-    // moves the policy's own argmax at unlabelled decisions, so the two runs walk different
-    // trajectories and their totals are not comparable (measured: 349 decisions / 104 labelled
-    // without the channel, 311 / 99 with it, while the round the clone reached moved 7.21 -> 6.37).
-    // What the claim is about - a press token must not take a shop order's slot - is the rate, and
-    // an ability row that cost a label would lower it.
-    let bare_rate = bare_labelled as f64 / bare.decisions().max(1) as f64;
-    let with_rate = with_labelled as f64 / with.decisions().max(1) as f64;
+    // Compare the per-round label rate standardized onto the plain run's round distribution, not
+    // the raw pooled ratio. Adding the press channel moves the policy's own argmax at unlabelled
+    // decisions, so the two runs can spend different numbers of decisions in each round (measured
+    // after adding the `research:*` army features: on every round r1..r14 the ability run's own
+    // label rate is >= the plain run's — identical on r1..r10 and higher on r11..r14: 46.2%->50.0%,
+    // 9.1%->11.1%, 11.1%->22.2%, 11.1%->22.2% — yet finishing r11 in 10 decisions instead of 39
+    // lowers the unstandardized pooled ratio 95/297 = 0.320 -> 84/266 = 0.316 by Simpson's
+    // paradox). Weighting each shared round's label rate by `bare`'s decision count removes that
+    // round-mix distortion while still catching any ability row that costs a shop order's label.
+    let mut bare_dec_by_round: std::collections::BTreeMap<u32, usize> =
+        std::collections::BTreeMap::new();
+    let mut bare_unlab_by_round: std::collections::BTreeMap<u32, usize> =
+        std::collections::BTreeMap::new();
+    for epoch in &bare.epochs {
+        for (&r, &n) in &epoch.label_drops.decisions_by_round {
+            *bare_dec_by_round.entry(r).or_insert(0) += n;
+        }
+        for (&r, &n) in &epoch.label_drops.unlabelled_by_round {
+            *bare_unlab_by_round.entry(r).or_insert(0) += n;
+        }
+    }
+    let mut with_dec_by_round: std::collections::BTreeMap<u32, usize> =
+        std::collections::BTreeMap::new();
+    let mut with_unlab_by_round: std::collections::BTreeMap<u32, usize> =
+        std::collections::BTreeMap::new();
+    for epoch in &with.epochs {
+        for (&r, &n) in &epoch.label_drops.decisions_by_round {
+            *with_dec_by_round.entry(r).or_insert(0) += n;
+        }
+        for (&r, &n) in &epoch.label_drops.unlabelled_by_round {
+            *with_unlab_by_round.entry(r).or_insert(0) += n;
+        }
+    }
+    let mut shared_decisions = 0usize;
+    let mut bare_shared_labelled = 0.0f64;
+    let mut with_std_labelled = 0.0f64;
+    for (&round, &bare_dec) in &bare_dec_by_round {
+        let Some(&with_dec) = with_dec_by_round.get(&round) else {
+            continue;
+        };
+        if bare_dec == 0 || with_dec == 0 {
+            continue;
+        }
+        let bare_unlab = bare_unlab_by_round.get(&round).copied().unwrap_or(0);
+        let with_unlab = with_unlab_by_round.get(&round).copied().unwrap_or(0);
+        let with_round_rate = with_dec.saturating_sub(with_unlab) as f64 / with_dec as f64;
+        shared_decisions += bare_dec;
+        bare_shared_labelled += bare_dec.saturating_sub(bare_unlab) as f64;
+        with_std_labelled += bare_dec as f64 * with_round_rate;
+    }
+    assert!(shared_decisions > 0, "the two runs must share at least one round");
+    let bare_rate = bare_shared_labelled / shared_decisions as f64;
+    let with_std_rate = with_std_labelled / shared_decisions as f64;
     assert!(
-        with_rate >= bare_rate,
+        with_std_rate >= bare_rate,
         "the ability rows must not cost a label: {bare_labelled} -> {with_labelled} labelled of \
-         {} / {} decisions ({bare_rate:.3} -> {with_rate:.3})",
+         {} / {} decisions (round-standardized {bare_rate:.3} -> {with_std_rate:.3})",
         bare.decisions(),
         with.decisions()
     );

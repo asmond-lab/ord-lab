@@ -1,10 +1,10 @@
 # Observation feature list (pinned 2026-11-15)
 
 Source: `FeatureSchema::v28()` in `crates/or-ordr-learn/src/linear.rs` (frozen v28 oracle names from
-`data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:held_frac` tail).
+`data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:held_frac` / `research:*` tail).
 
-- Count: **1043** (`FEATURE_WIDTH`)
-- Fingerprint: `86b1997a79d9ef5635e46648079c1cdf95004685d844307ba1c7564f0d65f2b9` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
+- Count: **1045** (`FEATURE_WIDTH`)
+- Fingerprint: `24d2d05d8ec2a08c6d4198c4c7cc7938dbaa66bc3dc5b6ba6c393b16536f647e` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
 - Pinned by `crates/or-ordr-learn/tests/learning_contract.rs::the_observation_feature_list_is_pinned`.
 - Regenerate: `cargo test -p or-ordr-learn --test learning_contract -- --ignored --nocapture dump_observation_feature_list`
 
@@ -12,7 +12,7 @@ Any change to this list is a learning-contract change: update this file, the pin
 and re-audit every new name for observation leaks (hidden state the player cannot see in-game).
 
 Families by prefix: action 635, state 319, obs 31, interaction 19, select_wisp 10, fuse_output 7, trait 5,
-reroll 4, quest_swap 3, spatial 3, gamble_h06D 2, deprecated 2, navi_ppo 1, wildcard 1, recycle 1.
+reroll 4, quest_swap 3, spatial 3, gamble_h06D 2, deprecated 2, research 2, navi_ppo 1, wildcard 1, recycle 1.
 
 ## Open audit items (not changed in FOUNDATION; for the DeepSeek/OmO handoff)
 
@@ -1070,6 +1070,19 @@ reroll 4, quest_swap 3, spatial 3, gamble_h06D 2, deprecated 2, navi_ppo 1, wild
 | 1040 | `fuse_output:potential` |
 | 1041 | `select_wisp:held_frac` |
 | 1042 | `fuse_output:gold_affordable` |
+| 1043 | `research:army_affected_count` |
+| 1044 | `research:army_dmg_gain_log` |
+
+
+## Leak Audit — Research Army Features (2026-11-20, 1043 -> 1045)
+
+- Added two strictly appended tail action features (`1043`: `research:army_affected_count`, `1044`: `research:army_dmg_gain_log`) after `fuse_output:gold_affordable`, preserving every prior schema (including the 1043-wide schema) as a strict prefix.
+- **No hidden-state leak:** both features are computed strictly from:
+  1. the player's currently visible army (`observation.army`),
+  2. the player's currently visible upgrade levels (`observation.upgrades`), and
+  3. the static map unit-card bonus table extracted from `war3map.w3q` (`upgrade_bonus` in `data/learner_v28.json`, the same static table already used for `shown_damage`).
+- Neither feature reads RNG state, future spawns, enemy internals, or round-boundary diagnostics (`boss_timeout`), and both evaluate to `0.0` for all non-`research:*` actions.
+- Updated `FEATURE_WIDTH` (`1016 + INTERACTION_TERMS.len() + 10 = 1045`), `PINNED_FEATURE_COUNT = 1045`, and `PINNED_FEATURE_FINGERPRINT = 24d2d05d8ec2a08c6d4198c4c7cc7938dbaa66bc3dc5b6ba6c393b16536f647e`. Older 1043-wide MLP checkpoints load via strict-prefix zero-padding on `q1.weight` and `v1.weight` with bit-identical logits and values.
 
 
 ## Checkpoint 19 (2026-11-15, 누설 검사)
