@@ -214,6 +214,8 @@ pub(crate) fn observation_from_core(env: &EpisodeEnv, core: CoreObservation) -> 
         held_e019: state.held_e019 as f64, // env.py:~504
         held_e016: state.held_e016 as f64, // env.py:~503
         held_e01a: state.held_e01a as f64, // env.py:~505
+        h0aw_tickets: state.h0aw_tickets as f64,
+        held_e015: state.held_e015 as f64,
         item_flags: state.item_flags.iter().cloned().collect(), // env.py:~524
         pv: state.pv,                  // env.py:567 `'pv': self.pv`
         ao: state.ao,                  // env.py:1121-1133 `A0TJ` when Ao is on
@@ -221,8 +223,29 @@ pub(crate) fn observation_from_core(env: &EpisodeEnv, core: CoreObservation) -> 
         navigation: state.navigation.clone().unwrap_or_default(), // env.py:629 `'navigation': self.navigation`
         story_stage: f64::from(state.story_rv.max(0) as u32), // env.py:1108-1120 `k = int(live.story_k)`
         story_hp_frac: story_hp_fraction(env), // env.py:1120 `max(0.0, hp / ep.story_stats(k, difficulty)[0])`
+        story_egghead_urgency: story_egghead_urgency(env),
         boss: state.line.iter().any(|row| row.boss_raw.is_some()),
         ..Observation::default()
+    }
+}
+
+/// Egghead (`n009`) urgency derived strictly from map-visible timers:
+/// - `0.0` when Egghead is neither armed nor live (or story is off),
+/// - `0.5` while the 120 s spawn timer (`story_egghead_at`) is armed waiting for `n009`,
+/// - `0.5 + 0.5 * (1.0 - (remaining / 240.0).clamp(0.0, 1.0))` once `n009` is live with the 240 s
+///   kill deadline (`story_egghead_deadline`).
+fn story_egghead_urgency(env: &EpisodeEnv) -> f64 {
+    let state = &env.state;
+    if !state.story_enabled() {
+        return 0.0;
+    }
+    if let Some(deadline) = state.story_egghead_deadline {
+        let remaining = (deadline - state.game_time).max(0.0);
+        0.5 + 0.5 * (1.0 - (remaining / 240.0).clamp(0.0, 1.0))
+    } else if state.story_egghead_at.is_some() {
+        0.5
+    } else {
+        0.0
     }
 }
 
@@ -452,5 +475,45 @@ mod tests {
         assert!(!step.info.accepted, "dispatch refused it as unmodelled");
         assert_eq!(step.reward, 0.0);
         assert!(!step.done);
+    }
+
+    #[test]
+    fn h0aw_tickets_held_e015_and_egghead_urgency_are_observed() {
+        let config = EpisodeConfig {
+            difficulty: Difficulty::Nightmare,
+            seed: 500,
+            profile: "autonomous".to_owned(),
+            control_mode: "policy".to_owned(),
+            story_track: "cited-route".to_owned(),
+            ..EpisodeConfig::default()
+        };
+        let mut env = EpisodeEnv::new(config);
+        env.state.h0aw_tickets = 3;
+        env.state.held_e015 = 2;
+        env.state.game_time = 1000.0;
+        env.state.story_egghead_at = None;
+        env.state.story_egghead_deadline = None;
+
+        let idle = Sim::observe(&mut env);
+        assert_eq!(idle.h0aw_tickets, 3.0);
+        assert_eq!(idle.held_e015, 2.0);
+        assert_eq!(idle.story_egghead_urgency, 0.0);
+
+        env.state.story_egghead_at = Some(1120.0);
+        let armed = Sim::observe(&mut env);
+        assert_eq!(armed.story_egghead_urgency, 0.5);
+
+        env.state.story_egghead_at = None;
+        env.state.story_egghead_deadline = Some(1240.0);
+        let live_start = Sim::observe(&mut env);
+        assert!((live_start.story_egghead_urgency - 0.5).abs() < 1e-12);
+
+        env.state.game_time = 1120.0;
+        let live_half = Sim::observe(&mut env);
+        assert!((live_half.story_egghead_urgency - 0.75).abs() < 1e-12);
+
+        env.state.game_time = 1240.0;
+        let live_end = Sim::observe(&mut env);
+        assert!((live_end.story_egghead_urgency - 1.0).abs() < 1e-12);
     }
 }
