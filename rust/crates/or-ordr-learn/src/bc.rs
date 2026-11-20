@@ -440,8 +440,10 @@ impl RoundBucket {
     }
 
     /// Observation-aware variant of [`Self::soft_primary_or_advance`] that also skips
-    /// `research:<uid>` matches when the current army in `observation` owns zero units benefiting
-    /// from `<uid>`.
+    /// `warehouse:store:*`, `warehouse:take:*`, and `warehouse:ao_toggle` (which human replays
+    /// spam for screen tidiness, but which strip common units from lane combat in the simulator)
+    /// and skips `research:<uid>` matches when the current army in `observation` owns zero units
+    /// benefiting from `<uid>`.
     pub fn soft_primary_or_advance_obs(
         &self,
         map: &OrderMap,
@@ -495,6 +497,12 @@ impl RoundBucket {
                         return None;
                     }
                     if let Some(obs) = observation {
+                        if token.starts_with("warehouse:store:")
+                            || token.starts_with("warehouse:take:")
+                            || token == "warehouse:ao_toggle"
+                        {
+                            return None;
+                        }
                         if let Some(uid) = token.strip_prefix("research:") {
                             if !crate::linear::research_benefits_army(uid, obs) {
                                 return None;
@@ -833,8 +841,9 @@ impl TimelineBuckets {
     }
 
     /// Observation-aware variant of [`Self::soft_primary_or_advance`] that reads `round` from
-    /// `observation` and skips `research:<uid>` orders when `observation.army` owns zero units
-    /// benefiting from `<uid>`.
+    /// `observation`, skips `warehouse:store:*` / `warehouse:take:*` / `warehouse:ao_toggle`,
+    /// and skips `research:<uid>` orders when `observation.army` owns zero units benefiting from
+    /// `<uid>`.
     pub fn soft_primary_or_advance_obs(
         &self,
         observation: &Observation,
@@ -4213,5 +4222,116 @@ mod tests {
         assert!((matched[0].1 - 0.01).abs() < 1e-6);
         assert_eq!(matched[1].0, 1);
         assert!((matched[1].1 - 0.99).abs() < 1e-6);
+    }
+
+    #[test]
+    fn soft_primary_or_advance_obs_skips_warehouse_while_keeping_real_primaries_and_non_obs_unchanged()
+    {
+        let timelines = vec![ReplayTimeline::from_orders(
+            "fixture",
+            vec![
+                ReplayOrder {
+                    time_ms: 1_000,
+                    player_id: 0,
+                    order: "h06F".to_owned(),
+                },
+                ReplayOrder {
+                    time_ms: 1_100,
+                    player_id: 0,
+                    order: "A005".to_owned(),
+                },
+            ],
+        )
+        .with_abilities(vec![
+            ReplayOrder {
+                time_ms: 1_200,
+                player_id: 0,
+                order: "A07Y".to_owned(),
+            },
+            ReplayOrder {
+                time_ms: 1_250,
+                player_id: 0,
+                order: "A07Y".to_owned(),
+            },
+            ReplayOrder {
+                time_ms: 1_300,
+                player_id: 0,
+                order: "A0TJ".to_owned(),
+            },
+            ReplayOrder {
+                time_ms: 1_350,
+                player_id: 0,
+                order: "A0AO".to_owned(),
+            },
+        ])];
+        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let mut map = OrderMap::simulator_with_all_orders();
+        map.extend_with_fusions_and_traits(["A005".to_owned()], std::iter::empty());
+        map.insert("A0AO", "warehouse:ao_toggle");
+
+        let obs = Observation {
+            round: 1.0,
+            ..Observation::default()
+        };
+
+        // 1. With real primary actions (`buy_h06f`, `fuse:A005`) alongside warehouse actions,
+        // `soft_primary_or_advance_obs` assigns ZERO mass to `warehouse:*` and keeps all primary
+        // mass on `buy_h06f` and `fuse:A005` (+ advance reserve).
+        let legal_mixed = vec![
+            ActionId::from("advance"),
+            ActionId::from("buy_h06f"),
+            ActionId::from("fuse:A005"),
+            ActionId::from("warehouse:store:1"),
+            ActionId::from("warehouse:take:2"),
+            ActionId::from("warehouse:ao_toggle"),
+        ];
+        let obs_dist = buckets
+            .soft_primary_or_advance_obs(&obs, &map, &legal_mixed, 3, 1.0, DEFAULT_ADVANCE_RESERVE)
+            .expect("obs dist with real primaries");
+        assert_eq!(
+            obs_dist.len(),
+            3,
+            "warehouse actions must get 0 mass under soft_primary_or_advance_obs: {obs_dist:?}"
+        );
+        assert_eq!(obs_dist[0].0, 0);
+        assert!((obs_dist[0].1 - 0.01).abs() < 1e-6);
+        assert_eq!(obs_dist[1].0, 1);
+        assert!((obs_dist[1].1 - 0.5 * 0.99).abs() < 1e-6);
+        assert_eq!(obs_dist[2].0, 2);
+        assert!((obs_dist[2].1 - 0.5 * 0.99).abs() < 1e-6);
+
+        // 2. When ONLY warehouse actions + `advance` are legal, `soft_primary_or_advance_obs`
+        // skips the warehouse orders and falls back cleanly to pure `"advance"`.
+        let legal_wh_only = vec![
+            ActionId::from("advance"),
+            ActionId::from("warehouse:store:1"),
+            ActionId::from("warehouse:take:2"),
+            ActionId::from("warehouse:ao_toggle"),
+        ];
+        assert_eq!(
+            buckets.soft_primary_or_advance_obs(
+                &obs,
+                &map,
+                &legal_wh_only,
+                3,
+                1.0,
+                DEFAULT_ADVANCE_RESERVE,
+            ),
+            Some(vec![(0, 1.0f32)]),
+            "warehouse-only legal set must fall back to advance under _obs"
+        );
+
+        // 3. Non-obs `soft_primary_or_advance` stays unchanged and still matches `warehouse:*`.
+        let non_obs_dist = buckets
+            .soft_primary_or_advance(1, &map, &legal_wh_only, 3, 1.0, DEFAULT_ADVANCE_RESERVE)
+            .expect("non-obs dist still matches warehouse orders");
+        assert_eq!(
+            non_obs_dist.len(),
+            4,
+            "non-obs soft_primary_or_advance must keep matching warehouse actions: {non_obs_dist:?}"
+        );
+        assert!(non_obs_dist.iter().any(|&(idx, p)| idx == 1 && p > 0.0));
+        assert!(non_obs_dist.iter().any(|&(idx, p)| idx == 2 && p > 0.0));
+        assert!(non_obs_dist.iter().any(|&(idx, p)| idx == 3 && p > 0.0));
     }
 }

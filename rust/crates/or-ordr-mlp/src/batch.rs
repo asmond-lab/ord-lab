@@ -154,6 +154,26 @@ impl FeatureRows {
             + self.spans.len() * std::mem::size_of::<(u32, u32)>()
             + self.slots.len() * std::mem::size_of::<(u16, f32)>()
     }
+
+    /// Return a new [`FeatureRows`] containing only the action rows at `indices`, in order.
+    ///
+    /// Preserves the shared state template and each selected action's exact override slots.
+    pub fn select_rows(&self, indices: &[usize]) -> Self {
+        let mut spans = Vec::with_capacity(indices.len());
+        let total_overrides: usize = indices.iter().map(|&idx| self.overrides(idx).len()).sum();
+        let mut slots = Vec::with_capacity(total_overrides);
+        for &idx in indices {
+            let overrides = self.overrides(idx);
+            let start = slots.len() as u32;
+            slots.extend_from_slice(overrides);
+            spans.push((start, overrides.len() as u32));
+        }
+        Self {
+            state: self.state.clone(),
+            spans,
+            slots,
+        }
+    }
 }
 
 /// The compressed rows of one decision: the state pass once, then one row per legal action.
