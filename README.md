@@ -55,9 +55,9 @@
 
 | | |
 |---|---|
-| **100% Pure Rust**<br>순수 Rust 스택 | 시뮬레이터·학습기·CLI·리플레이 분석기·CI까지 전부 Rust입니다. 초기 포팅에 쓰인 Python 오라클은 저장소에서 제거되었고, 남은 것은 그때 동결된 JSON 고정물(`rust/oracle/*.json`)뿐입니다. `or-ordr-core`와 `or-ordr-learn`은 `#![forbid(unsafe_code)]`입니다. |
-| **Map-Cited Rules**<br>원문 인용 규칙 | 규칙마다 `war3map-recovered.j:LINE`, 엔진 동작마다 `docs/engine-external-evidence.md`의 인용을 답니다. `or-ordr-cli audit`이 인용문을 원문과 다시 대조하고, 한 줄이라도 어긋나면 non-zero로 종료합니다. |
-| **Replay + RL Pipeline**<br>리플레이·RL 파이프라인 | `replay-probe`가 실제 악몽 클리어 리플레이(`replays/`)의 주문 로그를 집계하고, `or-ordr-learn::replay_prior`가 그 빈도를 정책의 편향으로 옮깁니다. 학습 자체는 고정 폭 특징 스키마 위에서 CEM(기본) 또는 REINFORCE로 돌고, 보상은 오직 승/패입니다. |
+| **100% Pure Rust**<br>순수 Rust 스택 | 시뮬레이터·학습기(선형 & Burn/WGPU MLP)·CLI·리플레이 분석기·CI까지 전부 Rust입니다. 초기 포팅에 쓰인 Python 오라클은 저장소에서 제거되었고, 남은 것은 그때 동결된 JSON 고정물(`rust/oracle/*.json`)뿐입니다. `or-ordr-core`, `or-ordr-learn`, `or-ordr-mlp`는 모두 `#![forbid(unsafe_code)]`입니다. |
+| **Map-Cited Rules**<br>원문 인용 규칙 | 규칙마다 `war3map-recovered.j:LINE`, 엔진 동작마다 `docs/engine-external-evidence.md`의 인용을 답니다. 65개 액션 패밀리의 정합성 게이트(`Off` 및 `Isekai` 모드 전체 오픈)와 272개 내장 JASS VM 스펠 핸들러 핀이 통과해야만 학습·평가가 실행됩니다. |
+| **GPU PPO + Replay DAgger + SIL**<br>신경망·리플레이 파이프라인 | `replay-probe`와 `or-ordr-learn::bc`가 악몽(이세계) 클리어 리플레이 15개의 상점·연구·조합(`fuse:*` 129종)·특성(`trait:*`)·스킬·이동을 199개 액션으로 추출하고, `or-ordr-mlp`가 CPU 멀티스레드 롤아웃 + WGPU(RTX 3080 Ti) 위에서 Soft-Label Replay-DAgger, GAE(`λ=0.95`), Self-Imitation Learning(SIL), Best-Ratchet PPO로 학습합니다. 커리큘럼 승급 기준은 홀드아웃 유닛카운트 0 클리어율 Easy~God **90% 이상**, 최종 Nightmare(이세계) **99% 이상**(`3000..3100` 100시드 지원)입니다. |
 | **Self-Hosted CI**<br>셀프호스팅 CI | `docs/ci/`의 순수 Rust 워크플로를 Windows PC의 self-hosted runner에 연결하면, `cargo test --workspace`와 학습 실행을 그 PC에서 돌리고 체크포인트·로그를 아티팩트로 회수합니다. |
 
 ---
@@ -66,24 +66,27 @@
 
 ```
 rust/
-├── crates/or-ordr-core/   시뮬레이터 — JASS 정수·RNG 의미론, 맵 규칙, 인용, 환경
-├── crates/or-ordr-learn/  학습기 — 선형 소프트맥스 정책, CEM·REINFORCE, 6단계 커리큘럼
-├── crates/or-ordr-cli/    CLI — audit, train, eval, episode, play, status, diff …
-├── crates/replay-probe/   .w3g 리플레이 주문 집계기 (w3grs)
+├── crates/or-ordr-core/   시뮬레이터 — JASS 정수·RNG 의미론, 내장 JASS VM(272 스펠), 맵 규칙, 인용 감사
+├── crates/or-ordr-learn/  학습 계약·선형/BC — 1,043차원 스키마, LoopWatch, 199종 리플레이 매핑, 6단계 커리큘럼
+├── crates/or-ordr-mlp/    GPU 신경망 학습기 — Burn/WGPU Policy/Value MLP, PPO + GAE + SIL + Replay-DAgger
+├── crates/or-ordr-cli/    CLI — audit, train, train-bc, train-mlp, eval, eval-mlp, play, golden-* …
+├── crates/replay-probe/   .w3g 리플레이 선택·주문·버튼 프레스 추출기 (w3grs)
 ├── oracle/                동결된 golden fixture (JSON) — 정합성 기준
-└── notes/                 설계·정합성 노트 (FOUNDATION, SPELL_LAYER, 범위 갭)
+└── notes/                 설계·정합성 노트 (FOUNDATION, SPELL_LAYER, PPO_SIGNAL 등)
 
+checkpoints/               이어서 학습할 수 있는 기준 MLP 체크포인트 (easy-off 등)
 waves/ordr-2331-rules/     맵 원문 추출물(unpack/)과 규칙 노트
-replays/                   클리어 리플레이 표본
+replays/                   악몽(이세계) 클리어 리플레이 표본 15개
 docs/ci/                   CI 워크플로와 self-hosted runner 안내
 ```
 
 | 크레이트 | 역할 |
 |---|---|
-| `or-ordr-core` | 맵 로더(w3u·w3a·wts·w3e…), JASS VM, 공유 OI 스트림, 라운드·경제·조합·상점·스펠 규칙, 인용 감사 |
-| `or-ordr-learn` | 관측 인코더, 합법 행동 카탈로그, 선형 소프트맥스 정책, CEM, REINFORCE, 커리큘럼·평가 계약 |
-| `or-ordr-cli` | 위 둘을 묶는 실행 진입점. `train`·`eval`·`audit`·`play` 등 |
-| `replay-probe` | 리플레이 주문 빈도 집계 — 전략이 아니라 측정 도구 |
+| `or-ordr-core` | 맵 로더(w3u·w3a·wts·w3e·wpm…), 내장 JASS VM, 공유 OI 스트림, 라운드·경제·조합·상점·퀘스트·스펠 규칙, 인용 감사 |
+| `or-ordr-learn` | 관측 인코더(1,043차원), 합법 행동 카탈로그, LoopWatch 가드, 선형 정책(CEM/REINFORCE), 리플레이 BC, 커리큘럼·평가 계약 |
+| `or-ordr-mlp` | Burn/WGPU 기반 Policy/Value MLP(`1043 → 128 → 64 → 1`), CPU 병렬 롤아웃 + GPU PPO, GAE, SIL 엘리트 버퍼, Soft-Label Replay-DAgger |
+| `or-ordr-cli` | 위 크레이트들을 묶는 실행 진입점. `train-mlp`·`eval-mlp`·`train-bc`·`train`·`eval`·`audit`·`play` 등 |
+| `replay-probe` | `.w3g` 리플레이 선택 스트림·주문·커맨드카드 프레스 타임라인 추출 |
 
 ---
 
@@ -98,18 +101,30 @@ cd rust
 cargo build --workspace
 cargo test --workspace
 
-# 맵 원문 인용 재검증
-cargo run -p or-ordr-cli -- audit
+# 맵 원문 인용 및 골든 정합성 재검증
+cargo run --release -p or-ordr-cli -- audit
+cargo run --release -p or-ordr-cli -- golden-episodes
+cargo run --release -p or-ordr-cli -- golden-actions
 
-# 학습 (CEM이 기본: 0 정책에서도 배울 수 있는 알고리즘)
+# GPU 신경망 학습 (PPO + GAE + SIL + Best-Ratchet, 기존 체크포인트에서 연속 학습)
+cargo run --release -p or-ordr-cli -- train-mlp \
+  --difficulty easy --mode off \
+  --init ../checkpoints/easy-off-44219973651.json \
+  --seed-start 2000 --episodes 64 --episodes-per-update 16 --updates 20 \
+  --max-steps 6000 --lr 0.00003 --gae-lambda 0.95 --sil-top-k 16 --sil-steps 4 \
+  --device gpu --best-seeds 20 --best-seed-start 4000 --best-every 2 \
+  --out train-mlp-easy.json
+
+# GPU 신경망 평가 — 모델 선택 밴드(4000..4019) 또는 홀드아웃(3000..3019 / 악몽 3000..3099)
+cargo run --release -p or-ordr-cli -- eval-mlp \
+  --difficulty easy --mode off --policy ../checkpoints/easy-off-44219973651.json \
+  --seed-start 4000 --episodes 20 --max-steps 6000 --selection argmax --device gpu \
+  --out eval-mlp-easy.jsonl
+
+# 선형 정책 학습 (CEM이 기본: 0 정책에서도 배울 수 있는 알고리즘)
 cargo run --release -p or-ordr-cli -- train \
   --difficulty easy --algorithm cem --episodes 20 --generations 30 \
   --out train-easy.json
-
-# 평가 — 모델 선택 밴드(4000..4019)에서 argmax 행동으로 측정
-cargo run --release -p or-ordr-cli -- eval \
-  --difficulty easy --policy train-easy.json --seed-start 4000 --selection argmax \
-  --out eval-easy.jsonl
 
 # 사람이 직접 플레이하며 정책과 같은 관측을 본다
 cargo run --release -p or-ordr-cli -- play
