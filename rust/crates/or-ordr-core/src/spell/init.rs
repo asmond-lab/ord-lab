@@ -308,7 +308,11 @@ pub(crate) fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellL
             unit_types.insert(v.int(), class);
         }
     }
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), stage_ability_levels: BTreeMap::new(), unit_types, berserks: BTreeMap::new(), bashes: BTreeMap::new(), orbs: BTreeMap::new(), phoenix_fires: BTreeMap::new(), auras: BTreeMap::new(), self_auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), armed: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    let plain_lane_abilities = [
+        crate::jass_vm::AbilityMap::from(BTreeMap::from([(type_id("A901"), 0)])),
+        crate::jass_vm::AbilityMap::from(BTreeMap::from([(type_id("A901"), 1)])),
+    ];
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), stage_ability_levels: BTreeMap::new(), unit_types, plain_lane_abilities, berserks: BTreeMap::new(), bashes: BTreeMap::new(), orbs: BTreeMap::new(), phoenix_fires: BTreeMap::new(), auras: BTreeMap::new(), self_auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), armed: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,

@@ -28,6 +28,31 @@ impl SpellLayer {
     /// Present the world units to the VM (interned by key, refreshed each call).
     pub(crate) fn present(vm: &mut VmState, units: &[WorldUnit]) {
         for u in units {
+            let order = u.order.unwrap_or(0);
+            if let Some(&h) = vm.host_units.get(&u.key) {
+                if let HandleObj::Unit(idx) = vm.handles[h as usize] {
+                    let cur = &vm.units[idx as usize];
+                    if cur.host_key == Some(u.key)
+                        && cur.type_id == u.type_id
+                        && cur.owner == u.owner
+                        && cur.x == u.x
+                        && cur.y == u.y
+                        && cur.facing == u.facing
+                        && cur.user_data == u.user_data
+                        && !cur.removed
+                        && cur.timed_life.is_none()
+                        && cur.order == order
+                        && cur.order_target == u.order_target
+                        && cur.fly_height == 0.0
+                        && cur.move_speed.is_none()
+                        && !cur.dead
+                        && cur.born == f64::NEG_INFINITY
+                        && cur.abilities == u.abilities
+                    {
+                        continue;
+                    }
+                }
+            }
             let view = VmUnit {
                 host_key: None,
                 type_id: u.type_id,
@@ -43,7 +68,7 @@ impl SpellLayer {
                 timed_life: None,
                 // FOUNDATION checkpoint 26: the order the episode can claim for this body
                 // (`WorldUnit::order`); `None` keeps a read unmodelled.
-                order: u.order.unwrap_or(0),
+                order,
                 // FOUNDATION checkpoint 55: the order's explicit target, as the episode holds it
                 // (`WorldUnit::order_target`); an order that named no body leaves it `None`.
                 order_target: u.order_target,
@@ -332,9 +357,7 @@ impl SpellLayer {
         }
         let group = vm.global_elem(&self.prog, "cO", slot).unwrap_or(Value::Null);
         let Some(g) = group.handle() else { return Ok(()) };
-        if let Some(HandleObj::Group(v)) = vm.handle_mut(g) {
-            v.clear();
-        }
+        let mut new_members: Vec<u32> = Vec::new();
         for u in units {
             if u.owner != 0 || !u.classes.contains("hero") {
                 continue;
@@ -343,7 +366,15 @@ impl SpellLayer {
                 continue;
             }
             if let Some(&h) = vm.host_units.get(&u.key) {
-                vm.group_add_unit(&group, &Value::Handle(h));
+                if !new_members.contains(&h) {
+                    new_members.push(h);
+                }
+            }
+        }
+        let unchanged = matches!(vm.handles.get(g as usize), Some(HandleObj::Group(v)) if *v == new_members);
+        if !unchanged {
+            if let Some(HandleObj::Group(v)) = vm.handle_mut(g) {
+                *v = new_members;
             }
         }
         Ok(())
@@ -427,7 +458,7 @@ impl SpellLayer {
             let mut ex = Exec { prog: &self.prog };
             let (r, stop): (Result<(), VmError>, Option<u32>) = if use_delayed {
                 let (i, due, _) = delayed.expect("delayed");
-                let (_, _, args) = vm.delayed.remove(i);
+                let (_, _, args) = vm.remove_delayed(i);
                 vm.now = vm.now.max(due);
                 (host.native(&mut ex, vm, "UnitDamagePoint", &args).map(|_| ()), None)
             } else {

@@ -182,6 +182,8 @@ pub struct Func {
     pub returns: Option<Ty>,
     /// Local slot types (params first), array flag and name.
     pub locals: Vec<(Ty, bool, String)>,
+    /// Pre-built default local frame (`clone_from` into a pooled `Vec<Slot>` on call).
+    pub default_frame: Vec<Slot>,
     pub body: Vec<Stmt>,
 }
 
@@ -604,6 +606,7 @@ impl Program {
                             params: Vec::new(),
                             returns: None,
                             locals: Vec::new(),
+                            default_frame: Vec::new(),
                             body: Vec::new(),
                         });
                     }
@@ -693,10 +696,21 @@ impl Program {
                         let mut scope = Scope { prog: &mut prog, locals };
                         let (body, end) = parse_block(lines, &mut i, &mut scope, &["endfunction"]).map_err(|(l, m)| perr(l, m))?;
                         let locals = std::mem::take(&mut scope.locals);
+                        let default_frame = locals
+                            .iter()
+                            .map(|(ty, arr, _)| {
+                                if *arr {
+                                    Slot::Array(BTreeMap::new(), ty.default())
+                                } else {
+                                    Slot::Scalar(ty.default())
+                                }
+                            })
+                            .collect();
                         let f = &mut prog.funcs[fid];
                         f.params = params;
                         f.returns = returns;
                         f.locals = locals;
+                        f.default_frame = default_frame;
                         f.body = body;
                         f.end_line = lines[end].0;
                         i = end + 1;
@@ -1021,6 +1035,12 @@ pub struct VmState {
     /// Child keys indexed by `(table_handle, parent_key)` -> `(store_table, child_key)`, turning
     /// `FlushChildHashtable` from an `O(|tables|)` linear scan into `O(|child_keys|)`.
     table_children: HashMap<(u32, i32), BTreeSet<(u32, i32)>>,
+    /// Handle ids currently holding a [`HandleObj::Trigger`], in ascending handle order, turning
+    /// [`Exec::player_unit_triggers`] from `O(|handles|)` into `O(|triggers|)`.
+    pub(crate) trigger_handles: BTreeSet<u32>,
+    /// Subset of `trigger_handles` with non-empty `unit_events`, turning [`Exec::unit_triggers`]
+    /// from `O(|handles|)` into `O(|unit_event_triggers|)`.
+    pub(crate) unit_event_triggers: BTreeSet<u32>,
     pub ctx: EventCtx,
     pub ops: u64,
     pub op_limit: u64,
@@ -1078,6 +1098,11 @@ pub struct VmState {
     /// position. The engine's own pathing search is this answer's residual
     /// ([`crate::spell::Caps::dummy_march`]).
     pub marches: BTreeMap<u32, March>,
+    /// Reusable undo buffer across [`Self::begin`] / [`Self::commit`] / [`Self::rollback`].
+    undo_buf: Vec<Undo>,
+    /// Reusable local-frame and argument-list pools across [`Exec::call`] and [`Exec::invoke`].
+    pub(crate) frame_pool: Vec<Vec<Slot>>,
+    pub(crate) arg_pool: Vec<Vec<Value>>,
 }
 
 /// FOUNDATION checkpoint 52: one walking script dummy ([`VmState::marches`]).
@@ -1112,11 +1137,7 @@ impl March {
 pub struct Journal {
     handles_len: usize,
     units_len: usize,
-    free: Vec<u32>,
-    armed: BTreeSet<u32>,
-    marches: BTreeMap<u32, March>,
     timer_seq: u64,
-    delayed: Vec<(f64, u64, Vec<Value>)>,
     undo: Vec<Undo>,
 }
 
@@ -1132,6 +1153,13 @@ enum Undo {
     PlayerState((i32, i32), Option<i32>),
     /// FOUNDATION checkpoint 35: a `SetPlayerTechResearched` write.
     PlayerTech((i32, i32), Option<i32>),
+    FreePop(u32),
+    FreePush,
+    ArmedInsert(u32),
+    ArmedRemove(u32),
+    March(u32, Option<March>),
+    DelayedPush,
+    DelayedRemove(usize, (f64, u64, Vec<Value>)),
 }
 
 /// The world behind the VM.
@@ -1167,6 +1195,8 @@ impl VmState {
             tables: HashMap::new(),
             table_handle_refs: HashMap::new(),
             table_children: HashMap::new(),
+            trigger_handles: BTreeSet::new(),
+            unit_event_triggers: BTreeSet::new(),
             ctx: EventCtx::default(),
             ops: 0,
             op_limit: 200_000_000,
@@ -1187,6 +1217,9 @@ impl VmState {
             player_states: BTreeMap::new(),
             player_techs: BTreeMap::new(),
             marches: BTreeMap::new(),
+            undo_buf: Vec::new(),
+            frame_pool: Vec::new(),
+            arg_pool: Vec::new(),
         };
         for p in 0..PLAYER_SLOTS {
             st.alloc(HandleObj::Player(p));
@@ -1197,26 +1230,27 @@ impl VmState {
     /// Start a speculative dispatch: every later write is logged until [`Self::commit`] or
     /// [`Self::rollback`].
     pub fn begin(&mut self) {
+        let mut undo = std::mem::take(&mut self.undo_buf);
+        undo.clear();
         self.journal = Some(Journal {
             handles_len: self.handles.len(),
             units_len: self.units.len(),
-            free: self.free.clone(),
-            armed: self.armed.clone(),
-            marches: self.marches.clone(),
             timer_seq: self.timer_seq,
-            delayed: self.delayed.clone(),
-            undo: Vec::new(),
+            undo,
         });
     }
 
     pub fn commit(&mut self) {
-        self.journal = None;
+        if let Some(mut j) = self.journal.take() {
+            j.undo.clear();
+            self.undo_buf = j.undo;
+        }
     }
 
     /// Undo every write since [`Self::begin`].
     pub fn rollback(&mut self) {
-        let Some(j) = self.journal.take() else { return };
-        for u in j.undo.into_iter().rev() {
+        let Some(mut j) = self.journal.take() else { return };
+        for u in j.undo.drain(..).rev() {
             match u {
                 Undo::Scalar(g, v) => self.globals[g as usize] = Slot::Scalar(v),
                 Undo::Elem(g, i, v) => {
@@ -1228,8 +1262,20 @@ impl VmState {
                     }
                 }
                 Undo::Handle(h, obj) => {
+                    let is_trig = matches!(&obj, HandleObj::Trigger(_));
+                    let has_ue = matches!(&obj, HandleObj::Trigger(tr) if !tr.unit_events.is_empty());
                     if (h as usize) < self.handles.len() {
                         self.handles[h as usize] = obj;
+                    }
+                    if is_trig {
+                        self.trigger_handles.insert(h);
+                    } else {
+                        self.trigger_handles.remove(&h);
+                    }
+                    if has_ue {
+                        self.unit_event_triggers.insert(h);
+                    } else {
+                        self.unit_event_triggers.remove(&h);
                     }
                 }
                 Undo::Unit(u, view) => {
@@ -1255,15 +1301,83 @@ impl VmState {
                 Undo::HostUnit(k) => {
                     self.host_units.remove(&k);
                 }
+                Undo::FreePop(h) => {
+                    self.free.push(h);
+                }
+                Undo::FreePush => {
+                    self.free.pop();
+                }
+                Undo::ArmedInsert(t) => {
+                    self.armed.remove(&t);
+                }
+                Undo::ArmedRemove(t) => {
+                    self.armed.insert(t);
+                }
+                Undo::March(u, prev) => {
+                    match prev {
+                        Some(m) => self.marches.insert(u, m),
+                        None => self.marches.remove(&u),
+                    };
+                }
+                Undo::DelayedPush => {
+                    self.delayed.pop();
+                }
+                Undo::DelayedRemove(i, item) => {
+                    if i <= self.delayed.len() {
+                        self.delayed.insert(i, item);
+                    }
+                }
             }
         }
+        let cut = j.handles_len as u32;
+        let _ = self.trigger_handles.split_off(&cut);
+        let _ = self.unit_event_triggers.split_off(&cut);
         self.handles.truncate(j.handles_len);
         self.units.truncate(j.units_len);
-        self.free = j.free;
-        self.armed = j.armed;
-        self.marches = j.marches;
         self.timer_seq = j.timer_seq;
-        self.delayed = j.delayed;
+        self.undo_buf = j.undo;
+    }
+
+    pub fn arm_timer(&mut self, t: u32) {
+        if self.armed.insert(t) {
+            self.log(|_| Some(Undo::ArmedInsert(t)));
+        }
+    }
+
+    pub fn disarm_timer(&mut self, t: u32) {
+        if self.armed.remove(&t) {
+            self.log(|_| Some(Undo::ArmedRemove(t)));
+        }
+    }
+
+    pub fn insert_march(&mut self, u: u32, march: March) {
+        let prev = self.marches.get(&u).copied();
+        self.log(|_| Some(Undo::March(u, prev)));
+        self.marches.insert(u, march);
+    }
+
+    pub fn push_delayed(&mut self, item: (f64, u64, Vec<Value>)) {
+        self.log(|_| Some(Undo::DelayedPush));
+        self.delayed.push(item);
+    }
+
+    pub fn remove_delayed(&mut self, i: usize) -> (f64, u64, Vec<Value>) {
+        let item = self.delayed.remove(i);
+        if let Some(j) = self.journal.as_mut() {
+            j.undo.push(Undo::DelayedRemove(i, item.clone()));
+        }
+        item
+    }
+
+    pub fn register_unit_event(&mut self, t: u32, u: u32, event: i32) {
+        let mut added = false;
+        if let Some(HandleObj::Trigger(tr)) = self.handle_mut(t) {
+            tr.unit_events.push((u, event));
+            added = true;
+        }
+        if added {
+            self.unit_event_triggers.insert(t);
+        }
     }
 
     /// FOUNDATION checkpoint 52: charge every walking script dummy's straight line up to `now` -
@@ -1441,14 +1555,29 @@ impl VmState {
     }
 
     pub fn alloc(&mut self, obj: HandleObj) -> u32 {
-        if let Some(h) = self.free.pop() {
+        let is_trig = matches!(&obj, HandleObj::Trigger(_));
+        let has_ue = matches!(&obj, HandleObj::Trigger(tr) if !tr.unit_events.is_empty());
+        let h = if let Some(h) = self.free.pop() {
+            self.log(|_| Some(Undo::FreePop(h)));
             if let Some(slot) = self.handle_mut(h) {
                 *slot = obj;
             }
-            return h;
+            h
+        } else {
+            self.handles.push(obj);
+            (self.handles.len() - 1) as u32
+        };
+        if is_trig {
+            self.trigger_handles.insert(h);
+        } else {
+            self.trigger_handles.remove(&h);
         }
-        self.handles.push(obj);
-        (self.handles.len() - 1) as u32
+        if has_ue {
+            self.unit_event_triggers.insert(h);
+        } else {
+            self.unit_event_triggers.remove(&h);
+        }
+        h
     }
 
     /// Free a handle slot (`RemoveLocation`, `DestroyGroup`, ...).
@@ -1458,11 +1587,14 @@ impl VmState {
         }
         if let Some(slot) = self.handle_mut(h) {
             *slot = HandleObj::Free;
+            self.trigger_handles.remove(&h);
+            self.unit_event_triggers.remove(&h);
             // The engine recycles a handle id only once nothing references it; a hashtable entry
             // holds a reference, so a destroyed object still saved in one keeps its id (a later
             // `Load*Handle` sees the dead object, not an unrelated new one). Ids referenced from
             // a hashtable at release time are therefore not reused.
             if !self.table_handle_refs.contains_key(&h) {
+                self.log(|_| Some(Undo::FreePush));
                 self.free.push(h);
             }
         }
@@ -1661,22 +1793,23 @@ impl Exec<'_> {
     /// call goes through: the core natives first, then the host's (`GroupAddUnit`, `ForGroup`,
     /// `GroupEnumUnitsInRangeOfLoc` are core natives; the world ones fall through to `Host`).
     pub fn run_native(&mut self, host: &mut dyn Host, st: &mut VmState, name: &str, args: Vec<Value>) -> Result<Value, VmError> {
-        self.native(host, st, name, args)
+        self.native(host, st, name, &args)
     }
 
     pub fn call(&mut self, host: &mut dyn Host, st: &mut VmState, f: FnId, args: Vec<Value>) -> Result<Value, VmError> {
+        self.call_slice(host, st, f, &args)
+    }
+
+    pub fn call_slice(&mut self, host: &mut dyn Host, st: &mut VmState, f: FnId, args: &[Value]) -> Result<Value, VmError> {
         let func = &self.prog.funcs[f as usize];
         if st.depth > 400 {
             return Err(st.rt("call depth"));
         }
-        let mut frame: Vec<Slot> = func
-            .locals
-            .iter()
-            .map(|(ty, arr, _)| if *arr { Slot::Array(BTreeMap::new(), ty.default()) } else { Slot::Scalar(ty.default()) })
-            .collect();
-        for (i, a) in args.into_iter().enumerate() {
+        let mut frame = st.frame_pool.pop().unwrap_or_default();
+        frame.clone_from(&func.default_frame);
+        for (i, a) in args.iter().enumerate() {
             if let Some(ty) = func.params.get(i) {
-                frame[i] = Slot::Scalar(ty.coerce(a));
+                frame[i] = Slot::Scalar(ty.coerce(a.clone()));
             }
         }
         st.depth += 1;
@@ -1686,6 +1819,7 @@ impl Exec<'_> {
             st.cur_fn = caller;
         }
         st.depth -= 1;
+        st.frame_pool.push(frame);
         match r? {
             Flow::Return(v) => Ok(match func.returns {
                 Some(ty) => ty.coerce(v),
@@ -1775,17 +1909,26 @@ impl Exec<'_> {
     }
 
     fn invoke(&mut self, host: &mut dyn Host, st: &mut VmState, frame: &mut Vec<Slot>, c: Callee, args: &[Expr]) -> Result<Value, VmError> {
-        let mut vals = Vec::with_capacity(args.len());
+        let mut vals = st.arg_pool.pop().unwrap_or_default();
+        vals.clear();
         for a in args {
-            vals.push(self.eval(host, st, frame, a)?);
-        }
-        match c {
-            Callee::Func(f) => self.call(host, st, f, vals),
-            Callee::Native(n) => {
-                let prog = self.prog;
-                self.native(host, st, &prog.natives[n as usize], vals)
+            match self.eval(host, st, frame, a) {
+                Ok(v) => vals.push(v),
+                Err(e) => {
+                    st.arg_pool.push(vals);
+                    return Err(e);
+                }
             }
         }
+        let res = match c {
+            Callee::Func(f) => self.call_slice(host, st, f, &vals),
+            Callee::Native(n) => {
+                let prog = self.prog;
+                self.native(host, st, &prog.natives[n as usize], &vals)
+            }
+        };
+        st.arg_pool.push(vals);
+        res
     }
 
     /// Evaluate one expression outside any function (global initialisers).
@@ -1868,7 +2011,7 @@ impl Exec<'_> {
             _ => return Err(st.rt("not a boolexpr")),
         };
         Ok(match be {
-            BoolExpr::Func(f) => self.call(host, st, f, Vec::new())?.truthy(),
+            BoolExpr::Func(f) => self.call_slice(host, st, f, &[])?.truthy(),
             BoolExpr::And(a, b) => self.eval_boolexpr(host, st, &Value::Handle(a))? && self.eval_boolexpr(host, st, &Value::Handle(b))?,
             BoolExpr::Or(a, b) => self.eval_boolexpr(host, st, &Value::Handle(a))? || self.eval_boolexpr(host, st, &Value::Handle(b))?,
             BoolExpr::Not(a) => !self.eval_boolexpr(host, st, &Value::Handle(a))?,
@@ -1901,7 +2044,7 @@ impl Exec<'_> {
         };
         let saved = st.ctx.triggering_trigger.replace(t);
         for a in acts {
-            self.call(host, st, a, Vec::new())?;
+            self.call_slice(host, st, a, &[])?;
         }
         st.ctx.triggering_trigger = saved;
         Ok(())
@@ -1909,12 +2052,12 @@ impl Exec<'_> {
 
     /// Triggers registered for a player-unit `event` on `player`, in registration order.
     pub fn player_unit_triggers(st: &VmState, event: i32, player: i32) -> Vec<u32> {
-        st.handles
+        st.trigger_handles
             .iter()
-            .enumerate()
-            .filter_map(|(i, h)| match h {
-                HandleObj::Trigger(t) if t.enabled && t.player_unit_events.iter().any(|e| e.0 == event && (e.1 == player || e.1 == -1)) => Some(i as u32),
-                _ => None,
+            .copied()
+            .filter(|&i| match st.handles.get(i as usize) {
+                Some(HandleObj::Trigger(t)) => t.enabled && t.player_unit_events.iter().any(|e| e.0 == event && (e.1 == player || e.1 == -1)),
+                _ => false,
             })
             .collect()
     }
@@ -1945,12 +2088,12 @@ impl Exec<'_> {
     /// (`TriggerRegisterUnitEvent`, common.j :15715): the unit-event half of
     /// [`Self::player_unit_triggers`]. FOUNDATION checkpoint 22.
     pub fn unit_triggers(st: &VmState, unit: u32, event: i32) -> Vec<u32> {
-        st.handles
+        st.unit_event_triggers
             .iter()
-            .enumerate()
-            .filter_map(|(i, h)| match h {
-                HandleObj::Trigger(t) if t.enabled && t.unit_events.iter().any(|e| e.0 == unit && e.1 == event) => Some(i as u32),
-                _ => None,
+            .copied()
+            .filter(|&i| match st.handles.get(i as usize) {
+                Some(HandleObj::Trigger(t)) => t.enabled && t.unit_events.iter().any(|e| e.0 == unit && e.1 == event),
+                _ => false,
             })
             .collect()
     }
@@ -1986,12 +2129,12 @@ impl Exec<'_> {
             }
         }
         if !rearm {
-            st.armed.remove(&t);
+            st.disarm_timer(t);
         }
         if let Some(f) = func {
             let saved = std::mem::take(&mut st.ctx);
             st.ctx.expired_timer = Some(t);
-            let r = self.call(host, st, f, Vec::new());
+            let r = self.call_slice(host, st, f, &[]);
             st.ctx = saved;
             r?;
         }
@@ -2018,7 +2161,7 @@ impl Exec<'_> {
         Ok(())
     }
 
-    fn native(&mut self, host: &mut dyn Host, st: &mut VmState, name: &str, a: Vec<Value>) -> Result<Value, VmError> {
+    fn native(&mut self, host: &mut dyn Host, st: &mut VmState, name: &str, a: &[Value]) -> Result<Value, VmError> {
         let r = |i: usize| a.get(i).map(|v| v.real()).unwrap_or(0.0);
         let n = |i: usize| a.get(i).map(|v| v.int()).unwrap_or(0);
         let h = |i: usize| a.get(i).and_then(|v| v.handle());
@@ -2237,6 +2380,7 @@ impl Exec<'_> {
                         tr.player_unit_events.clear();
                         tr.unit_events.clear();
                     }
+                    st.unit_event_triggers.remove(&t);
                 }
                 Value::Null
             }
@@ -2280,7 +2424,7 @@ impl Exec<'_> {
             "GetTriggeringTrigger" => st.ctx.triggering_trigger.map(Value::Handle).unwrap_or(Value::Null),
             "ExecuteFunc" => {
                 if let Some(f) = self.prog.func(&s(0)) {
-                    self.call(host, st, f, Vec::new())?;
+                    self.call_slice(host, st, f, &[])?;
                 }
                 Value::Null
             }
@@ -2302,6 +2446,7 @@ impl Exec<'_> {
                     let (now, live) = (st.now, st.timers_live);
                     st.timer_seq += 1;
                     let seq = st.timer_seq;
+                    let mut should_arm = false;
                     if let Some(HandleObj::Timer(tm)) = st.handle_mut(t) {
                         tm.timeout = r(1);
                         tm.periodic = a.get(2).map(Value::truthy).unwrap_or(false);
@@ -2310,9 +2455,10 @@ impl Exec<'_> {
                         tm.paused = None;
                         tm.seq = seq;
                         tm.due = if live { Some(now + f64::from(r(1).max(0.0))) } else { None };
-                        if live {
-                            st.armed.insert(t);
-                        }
+                        should_arm = live;
+                    }
+                    if should_arm {
+                        st.arm_timer(t);
                     }
                 }
                 Value::Null
@@ -2325,7 +2471,7 @@ impl Exec<'_> {
                             tm.paused = Some((d - now).max(0.0));
                         }
                     }
-                    st.armed.remove(&t);
+                    st.disarm_timer(t);
                 }
                 Value::Null
             }
@@ -2340,14 +2486,14 @@ impl Exec<'_> {
                         }
                     }
                     if armed {
-                        st.armed.insert(t);
+                        st.arm_timer(t);
                     }
                 }
                 Value::Null
             }
             "DestroyTimer" => {
                 if let Some(t) = h(0) {
-                    st.armed.remove(&t);
+                    st.disarm_timer(t);
                     st.release(t);
                 }
                 Value::Null
@@ -2436,7 +2582,7 @@ impl Exec<'_> {
                     let saved = st.ctx.enum_unit;
                     for u in members {
                         st.ctx.enum_unit = Some(u);
-                        let r = self.call(host, st, *f, Vec::new());
+                        let r = self.call_slice(host, st, *f, &[]);
                         if r.is_err() {
                             st.ctx.enum_unit = saved;
                             return r;
@@ -2447,7 +2593,7 @@ impl Exec<'_> {
                 Value::Null
             }
             // Everything else belongs to the world.
-            _ => return host.native(self, st, name, &a),
+            _ => return host.native(self, st, name, a),
         })
     }
 }
