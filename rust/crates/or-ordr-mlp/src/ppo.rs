@@ -118,9 +118,12 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
+#[cfg(test)]
 use burn::module::AutodiffModule;
-use burn::optim::{AdamConfig, GradientsParams, Optimizer};
+#[cfg(test)]
+use burn::optim::{GradientsParams, Optimizer};
 use burn::prelude::*;
+#[cfg(test)]
 use burn::tensor::activation::log_softmax;
 use burn::tensor::backend::AutodiffBackend;
 use rayon::prelude::*;
@@ -135,11 +138,13 @@ use or_ordr_learn::{
 };
 
 pub use crate::batch::Payload;
+#[cfg(test)]
+use crate::batch::{build_factored_payload_into, build_payload_into};
 use crate::batch::{
-    argmax_with_priority, argmax_with_priority_allowed, build_payload_into, decision_features,
-    episode_weight, log_prob_of, minibatch_chunks, sample_index, softmax_into, FeatureRows,
-    StepSample,
+    argmax_with_priority, argmax_with_priority_allowed, decision_features, episode_weight,
+    log_prob_of, minibatch_chunks, sample_index, softmax_into, FeatureRows, StepSample,
 };
+use crate::fast_train::HostTrainer;
 use crate::net::{
     Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyScratch, PolicyValueNet,
     SelectionRecord, TrainProvenance,
@@ -1249,18 +1254,19 @@ where
     S: Sim + Send,
     F: Fn(u64) -> S + Sync,
 {
-    let device = Device::<B>::default();
-    let mut model: PolicyValueNet<B> = match init {
-        Some(checkpoint) => PolicyValueNet::from_params(&checkpoint.params, &device)?,
-        None => PolicyValueNet::new(&device),
+    let mut trainer = match init {
+        Some(checkpoint) => HostTrainer::from_params(&checkpoint.params)?,
+        None => {
+            let device = Device::<B>::default();
+            let init_params = PolicyValueNet::<B>::new(&device).params();
+            HostTrainer::from_params(&init_params)?
+        }
     };
-    let mut optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
     let mut updates = Vec::with_capacity(spec.updates);
     let mut shuffle = Lcg::new(config.seed);
     let mut selections: Vec<PpoSelectionReport> = Vec::new();
     let mut elite_buffer = EliteBuffer::new(config.sil_top_k);
-    // One reusable payload across the entire run (PPO and SIL minibatches alike).
-    let mut payload = Payload::empty();
+    let mut adv_buf: Vec<f32> = Vec::with_capacity(config.minibatch);
     // Everything the files this run writes have to say about the run is known before the first
     // update: its difficulty, its mode, its seed band, its device and the clone it started from. It
     // is assembled once here so a best checkpoint handed over mid-run (`TrainHooks::on_best`) says
@@ -1290,7 +1296,7 @@ where
     // so `--init <the kept policy>` can never emit something worse than the file it was handed.
     let mut best: Option<BestSelection> = None;
     if let Some(selection) = &spec.selection {
-        let params: Vec<ParamRow> = model.clone().valid().params();
+        let params: Vec<ParamRow> = trainer.params();
         let score = score_selection(&params, selection, spec.max_steps, pool, &make)?;
         let report = PpoSelectionReport {
             update: 0,
@@ -1317,7 +1323,7 @@ where
         let preseed_count = config.sil_top_k.max(16).min(spec.seeds.len());
         let preseed_seeds = &spec.seeds[..preseed_count];
         let preseed_temp = config.sample_temp.min(0.5);
-        let init_params: Vec<ParamRow> = model.clone().valid().params();
+        let init_params: Vec<ParamRow> = trainer.params();
         let init_policy = CpuPolicy::from_params(&init_params)?;
         let preseed_runs: Vec<EpisodeRun> = pool.install(|| {
             preseed_seeds
@@ -1367,9 +1373,9 @@ where
                 })
                 .collect()
         };
-        // Device -> host once per update: the rollout threads share one flattened CPU copy of the
+        // Host weights once per update: the rollout threads share one flattened CPU copy of the
         // weights, so nothing tensor-shaped crosses a thread boundary and no episode rebuilds it.
-        let params: Vec<ParamRow> = model.clone().valid().params();
+        let params: Vec<ParamRow> = trainer.params();
         let policy = CpuPolicy::from_params(&params)?;
         let (runs, hard_rescues): (Vec<EpisodeRun>, Vec<bool>) = if config.rft_attempts > 0 {
             let pairs: Vec<(EpisodeRun, bool)> = pool.install(|| {
@@ -1622,21 +1628,20 @@ where
                         .unwrap_or(0);
                     padded_slots += batch.len() * widest;
                     real_rows += batch.iter().map(|sample| sample.features.len()).sum::<usize>();
-                    build_payload_into(&batch, &mut payload)?;
-                    // The payload carries `A` as measured (GAE or MC); the update's comparison is
+                    // The sample carries `A` as measured (GAE or MC); the update's comparison is
                     // between actions, so it reads the same advantage centred and in units of the
                     // batch's own spread. A batch whose episodes all ended the same way has no
                     // comparison in it at all and contributes `0.0` here, not a push.
-                    for (slot, sample) in batch.iter().enumerate() {
-                        payload.advantage[slot] = if use_grpo {
+                    adv_buf.clear();
+                    for sample in &batch {
+                        adv_buf.push(if use_grpo {
                             sample.advantage()
                         } else {
                             normalisation.apply(sample.advantage())
-                        };
+                        });
                     }
-                    let (next_model, metrics) =
-                        update_once::<B, _>(model, &mut optimizer, &payload, config, &device)?;
-                    model = next_model;
+                    let metrics =
+                        pool.install(|| trainer.step_ppo(&batch, &adv_buf, config))?;
                     optimizer_steps += 1;
                     kl_total += metrics.kl;
                     aggregate.absorb(&metrics, epoch);
@@ -1756,15 +1761,8 @@ where
                             .iter()
                             .map(|sample| sample.features.len())
                             .sum::<usize>();
-                        build_payload_into(&batch, &mut payload)?;
-                        let (next_model, loss) = bc_loss_once(
-                            model,
-                            &mut optimizer,
-                            &payload,
-                            config.learning_rate,
-                            &device,
-                        )?;
-                        model = next_model;
+                        let loss =
+                            pool.install(|| trainer.step_bc_hard(&batch, config.learning_rate))?;
                         sil_loss_sum += loss;
                         sil_steps_run += 1;
                         optimizer_steps += 1;
@@ -1796,10 +1794,7 @@ where
                         .iter()
                         .map(|index| elite_samples[*index])
                         .collect();
-                    build_payload_into(&batch, &mut payload)?;
-                    let (next_model, loss) =
-                        bc_loss_once(model, &mut optimizer, &payload, sil_lr, &device)?;
-                    model = next_model;
+                    let loss = pool.install(|| trainer.step_bc_hard(&batch, sil_lr))?;
                     sil_loss_sum += loss;
                     sil_steps_run += 1;
                 }
@@ -1822,9 +1817,9 @@ where
         } else {
             runs.iter().map(|run| f64::from(run.rounds)).sum::<f64>() / episodes as f64
         };
-        // Device -> host once: the same rows name this update's `|θ|` and, when the run scores
+        // Host weights once: the same rows name this update's `|θ|` and, when the run scores
         // itself here, are what a later score would have to beat to become the best.
-        let current_params: Vec<ParamRow> = model.clone().valid().params();
+        let current_params: Vec<ParamRow> = trainer.params();
         let params_l2 = current_params
             .iter()
             .flat_map(|row| row.values.iter())
@@ -1923,11 +1918,7 @@ where
                         let catastrophic = incumbent.score.clears >= 2
                             && score.clears.saturating_mul(2) < incumbent.score.clears;
                         if incumbent.score.better_than(&score) && catastrophic {
-                            model = PolicyValueNet::from_params(
-                                &incumbent.checkpoint.params,
-                                &device,
-                            )?;
-                            optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
+                            trainer = HostTrainer::from_params(&incumbent.checkpoint.params)?;
                         }
                     }
                 }
@@ -1935,7 +1926,7 @@ where
         }
     }
 
-    let params: Vec<ParamRow> = model.clone().valid().params();
+    let params: Vec<ParamRow> = trainer.params();
     let final_checkpoint = Checkpoint::new(params, base_provenance);
     let best_update = best.as_ref().map(|best| best.update);
     Ok(TrainOutcome {
@@ -2094,14 +2085,14 @@ impl AdvantageNormalisation {
 }
 
 #[derive(Debug, Clone)]
-struct UpdateMetrics {
-    policy_loss: f64,
-    value_loss: f64,
-    entropy: f64,
-    mean_ratio: f64,
-    clip_fraction: f64,
+pub(crate) struct UpdateMetrics {
+    pub(crate) policy_loss: f64,
+    pub(crate) value_loss: f64,
+    pub(crate) entropy: f64,
+    pub(crate) mean_ratio: f64,
+    pub(crate) clip_fraction: f64,
     /// `mean(ratio - 1 - log ratio)`: PPO's estimator of the KL from the behaviour policy.
-    kl: f64,
+    pub(crate) kl: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2138,11 +2129,13 @@ impl UpdateAggregate {
 }
 
 /// The tensors one update reads.
+#[cfg(test)]
 pub(crate) struct BatchTensors<B: Backend> {
     log_probs: Tensor<B, 2>,
     values: Tensor<B, 1>,
 }
 
+#[cfg(test)]
 pub(crate) fn forward_batch<B: Backend>(
     model: &PolicyValueNet<B>,
     payload: &Payload,
@@ -2151,6 +2144,7 @@ pub(crate) fn forward_batch<B: Backend>(
     forward_batch_with_temp(model, payload, 1.0, device)
 }
 
+#[cfg(test)]
 pub(crate) fn forward_batch_with_temp<B: Backend>(
     model: &PolicyValueNet<B>,
     payload: &Payload,
@@ -2158,15 +2152,11 @@ pub(crate) fn forward_batch_with_temp<B: Backend>(
     device: &Device<B>,
 ) -> BatchTensors<B> {
     let [batch, actions, width] = payload.shape();
-    let rows: Tensor<B, 3> = Tensor::from_data(
-        TensorData::new(payload.rows.clone(), [batch, actions, width]),
-        device,
-    );
     let state: Tensor<B, 2> = Tensor::from_data(
         TensorData::new(payload.state.clone(), [batch, width]),
         device,
     );
-    let logits = model.logits(rows).reshape([batch, actions]);
+    let logits = model.logits_payload(payload, device);
     let logits = if (sample_temp - 1.0).abs() > f32::EPSILON {
         logits.div_scalar(sample_temp)
     } else {
@@ -2183,6 +2173,7 @@ pub(crate) fn forward_batch_with_temp<B: Backend>(
 }
 
 /// `log π(a|s)` for the taken action of every row.
+#[cfg(test)]
 pub(crate) fn chosen_log_prob<B: Backend>(
     log_probs: &Tensor<B, 2>,
     payload: &Payload,
@@ -2196,6 +2187,7 @@ pub(crate) fn chosen_log_prob<B: Backend>(
     (log_probs.clone() * one_hot).sum_dim(1).reshape([batch])
 }
 
+#[cfg(test)]
 fn update_once<B, O>(
     model: PolicyValueNet<B>,
     optimizer: &mut O,
@@ -2238,44 +2230,72 @@ where
     let loss = policy_loss.clone() + value_loss.clone().mul_scalar(config.value_coef)
         - entropy.clone().mul_scalar(config.entropy_coef);
 
-    // Ratio and KL diagnostics are read before the step, so the numbers describe this minibatch's
-    // data. The KL is PPO's own estimator for sampled actions, `mean(ratio - 1 - log ratio)`: the
-    // number `target_kl` stops an update on.
-    let kl = host_scalar((ratio.clone() - 1.0 - ratio.clone().log()).mean());
-    let ratio_values = host_values(ratio);
-    let mean_ratio = mean_of(&ratio_values);
-    let clip_fraction = if ratio_values.is_empty() {
-        f64::NAN
+    // Pack all 4 scalar diagnostics + `ratio` into a single 1D readout and record `loss.backward()`
+    // before reading back to host memory, reducing WGPU command-queue syncs from 6 per minibatch to 1.
+    let packed = Tensor::cat(
+        vec![
+            policy_loss.reshape([1]),
+            value_loss.reshape([1]),
+            entropy.reshape([1]),
+            loss.clone().reshape([1]),
+            ratio,
+        ],
+        0,
+    );
+    let raw_grads = loss.backward();
+    let packed_values = host_values(packed);
+    if packed_values.len() < 4 {
+        return Err(MlpError::Config(
+            "the PPO loss readout was truncated; the update was refused and the weights kept"
+                .to_owned(),
+        ));
+    }
+    let policy_loss_val = f64::from(packed_values[0]);
+    let value_loss_val = f64::from(packed_values[1]);
+    let entropy_val = f64::from(packed_values[2]);
+    let loss_val = f64::from(packed_values[3]);
+    let ratio_values = &packed_values[4..];
+    let mean_ratio = mean_of(ratio_values);
+    let (kl, clip_fraction) = if ratio_values.is_empty() {
+        (f64::NAN, f64::NAN)
     } else {
         let high = (1.0 + config.clip) as f32;
         let low = (1.0 - config.clip) as f32;
-        ratio_values
-            .iter()
-            .filter(|value| **value > high || **value < low)
-            .count() as f64
-            / ratio_values.len() as f64
+        let mut kl_sum = 0.0f64;
+        let mut clipped_cnt = 0usize;
+        for &r in ratio_values {
+            kl_sum += f64::from(r - 1.0 - r.ln());
+            if r > high || r < low {
+                clipped_cnt += 1;
+            }
+        }
+        (
+            kl_sum / ratio_values.len() as f64,
+            clipped_cnt as f64 / ratio_values.len() as f64,
+        )
     };
     let metrics = UpdateMetrics {
-        policy_loss: host_scalar(policy_loss.clone()),
-        value_loss: host_scalar(value_loss),
-        entropy: host_scalar(entropy),
+        policy_loss: policy_loss_val,
+        value_loss: value_loss_val,
+        entropy: entropy_val,
         mean_ratio,
         clip_fraction,
         kl,
     };
 
-    if !host_scalar(loss.clone()).is_finite() {
+    if !loss_val.is_finite() {
         return Err(MlpError::Config(
             "the PPO loss became non-finite; the update was refused and the weights kept"
                 .to_owned(),
         ));
     }
-    let gradients = GradientsParams::from_grads(loss.backward(), &model);
+    let gradients = GradientsParams::from_grads(raw_grads, &model);
     let model = optimizer.step(config.learning_rate, model, gradients);
     Ok((model, metrics))
 }
 
 /// Every value of a tensor as host `f32`.
+#[cfg(test)]
 pub(crate) fn host_values<B: Backend, const D: usize>(tensor: Tensor<B, D>) -> Vec<f32> {
     tensor
         .into_data()
@@ -2284,6 +2304,7 @@ pub(crate) fn host_values<B: Backend, const D: usize>(tensor: Tensor<B, D>) -> V
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 fn mean_of(values: &[f32]) -> f64 {
     if values.is_empty() {
         return f64::NAN;
@@ -2292,6 +2313,7 @@ fn mean_of(values: &[f32]) -> f64 {
 }
 
 /// First value of a tensor as `f64`.
+#[cfg(test)]
 pub(crate) fn host_scalar<B: Backend, const D: usize>(tensor: Tensor<B, D>) -> f64 {
     tensor
         .into_data()
@@ -2304,6 +2326,7 @@ pub(crate) fn host_scalar<B: Backend, const D: usize>(tensor: Tensor<B, D>) -> f
 }
 
 /// Loss for one behaviour-cloning minibatch: cross-entropy on the taken action.
+#[cfg(test)]
 pub(crate) fn bc_loss_once<B, O>(
     model: PolicyValueNet<B>,
     optimizer: &mut O,
@@ -4275,6 +4298,195 @@ mod tests {
                 "step {idx}: temperature-scaled rollout log_prob ({old_lp}) must match \
                  forward_batch_with_temp ({nlp}) for strictly on-policy PPO/GRPO"
             );
+        }
+    }
+
+    #[test]
+    fn factored_update_matches_dense_update_and_gradients() {
+        use burn::optim::AdamConfig;
+        use or_ordr_learn::BanditSim;
+        let device = Device::<CpuAutodiff>::default();
+        let net_dense: PolicyValueNet<CpuAutodiff> = PolicyValueNet::new(&device);
+        let params0: Vec<ParamRow> = net_dense.clone().valid().params();
+        let net_factored: PolicyValueNet<CpuAutodiff> =
+            PolicyValueNet::from_params(&params0, &device).expect("clone net");
+        let policy = CpuPolicy::from_params(&params0).expect("cpu policy");
+
+        let mut samples: Vec<StepSample> = Vec::new();
+        for seed in 2000..2004 {
+            let mut sim = BanditSim::new();
+            let mut run =
+                run_episode_with_temp(&mut sim, &policy, seed, 4, Selection::Sample, true, 0.7)
+                    .expect("rollout");
+            samples.append(&mut run.samples);
+        }
+        // Make the batch ragged by trimming one sample's action list to 1 legal action.
+        samples[0].features = samples[0].features.select_rows(&[samples[0].chosen]);
+        samples[0].chosen = 0;
+
+        let refs: Vec<&StepSample> = samples.iter().collect();
+        let mut dense_payload = Payload::empty();
+        let mut factored_payload = Payload::empty();
+        build_payload_into(&refs, &mut dense_payload).expect("dense");
+        build_factored_payload_into(&refs, &mut factored_payload).expect("factored");
+
+        let config = PpoConfig::default();
+        let mut opt_dense = AdamConfig::new().init();
+        let mut opt_factored = AdamConfig::new().init();
+        let (out_dense, m_dense) =
+            update_once(net_dense, &mut opt_dense, &dense_payload, &config, &device)
+                .expect("dense step");
+        let (out_factored, m_factored) = update_once(
+            net_factored,
+            &mut opt_factored,
+            &factored_payload,
+            &config,
+            &device,
+        )
+        .expect("factored step");
+
+        assert!((m_dense.policy_loss - m_factored.policy_loss).abs() < 1e-5);
+        assert!((m_dense.value_loss - m_factored.value_loss).abs() < 1e-5);
+        assert!((m_dense.entropy - m_factored.entropy).abs() < 1e-5);
+        assert!((m_dense.kl - m_factored.kl).abs() < 1e-5);
+
+        let p_dense = out_dense.valid().params();
+        let p_factored = out_factored.valid().params();
+        for (a, b) in p_dense.iter().zip(&p_factored) {
+            assert_eq!(a.name, b.name);
+            for (va, vb) in a.values.iter().zip(&b.values) {
+                assert!(
+                    (va - vb).abs() < 1e-5,
+                    "param {} diverged: {} vs {}",
+                    a.name,
+                    va,
+                    vb
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn host_trainer_matches_burn_autodiff_ppo_sil_and_soft_bc() {
+        use burn::optim::AdamConfig;
+        use crate::batch::{build_soft_payload_into, SoftBcSample};
+        use or_ordr_learn::BanditSim;
+
+        let device = Device::<CpuAutodiff>::default();
+        let mut net: PolicyValueNet<CpuAutodiff> = PolicyValueNet::new(&device);
+        let params0: Vec<ParamRow> = net.clone().valid().params();
+        let mut host = HostTrainer::from_params(&params0).expect("host trainer");
+        let mut opt = AdamConfig::new().init::<CpuAutodiff, PolicyValueNet<CpuAutodiff>>();
+        let policy = CpuPolicy::from_params(&params0).expect("cpu policy");
+
+        let mut samples: Vec<StepSample> = Vec::new();
+        for seed in 2000..2006 {
+            let mut sim = BanditSim::new();
+            let mut run =
+                run_episode_with_temp(&mut sim, &policy, seed, 4, Selection::Sample, true, 0.35)
+                    .expect("rollout");
+            samples.append(&mut run.samples);
+        }
+        // Make legal-set sizes ragged and episode weights heterogeneous.
+        samples[0].features = samples[0].features.select_rows(&[samples[0].chosen]);
+        samples[0].chosen = 0;
+        samples[1].episode_decisions = 17;
+        samples[2].episode_decisions = 5;
+
+        let refs: Vec<&StepSample> = samples.iter().collect();
+        let mut config = PpoConfig::default();
+        config.sample_temp = 0.35;
+        config.entropy_coef = 0.01;
+        config.learning_rate = 3e-4;
+
+        let mut payload = Payload::empty();
+        // Step 1 & Step 2: two PPO steps (second exercises clipped ratios + Adam momentum t=2).
+        for step in 0..2 {
+            build_payload_into(&refs, &mut payload).expect("dense payload");
+            let advs = payload.advantage.clone();
+            let (next_net, m_burn) =
+                update_once(net, &mut opt, &payload, &config, &device).expect("burn ppo");
+            net = next_net;
+            let m_host = host.step_ppo(&refs, &advs, &config).expect("host ppo");
+
+            assert!(
+                (m_burn.policy_loss - m_host.policy_loss).abs() < 1e-5,
+                "step {step} policy_loss: {} vs {}",
+                m_burn.policy_loss,
+                m_host.policy_loss
+            );
+            assert!(
+                (m_burn.value_loss - m_host.value_loss).abs() < 1e-5,
+                "step {step} value_loss: {} vs {}",
+                m_burn.value_loss,
+                m_host.value_loss
+            );
+            assert!(
+                (m_burn.entropy - m_host.entropy).abs() < 1e-5,
+                "step {step} entropy: {} vs {}",
+                m_burn.entropy,
+                m_host.entropy
+            );
+            assert!(
+                (m_burn.kl - m_host.kl).abs() < 1e-5,
+                "step {step} kl: {} vs {}",
+                m_burn.kl,
+                m_host.kl
+            );
+        }
+
+        // Step 3: hard-label SIL step (touches policy slabs 0..10 only, leaves value slabs 10..20 at t=2).
+        build_payload_into(&refs, &mut payload).expect("sil payload");
+        let (next_net, sil_burn) =
+            bc_loss_once(net, &mut opt, &payload, 1.5e-4, &device).expect("burn sil");
+        net = next_net;
+        let sil_host = host.step_bc_hard(&refs, 1.5e-4).expect("host sil");
+        assert!(
+            (sil_burn - sil_host).abs() < 1e-5,
+            "sil loss: {sil_burn} vs {sil_host}"
+        );
+
+        // Step 4: soft-label Replay-DAgger step followed by one more PPO step (proves value-head Adam t stayed synchronised!).
+        let soft_samples: Vec<SoftBcSample> = samples
+            .iter()
+            .filter(|s| s.features.len() >= 2)
+            .map(|s| SoftBcSample {
+                features: s.features.clone(),
+                targets: vec![(0, 0.7), (1, 0.3)],
+            })
+            .collect();
+        let soft_refs: Vec<&SoftBcSample> = soft_samples.iter().collect();
+        build_soft_payload_into(&soft_refs, &mut payload).expect("soft payload");
+        let (next_net, soft_burn) =
+            bc_loss_once(net, &mut opt, &payload, 2.0e-4, &device).expect("burn soft");
+        net = next_net;
+        let soft_host = host.step_bc_soft(&soft_refs, 2.0e-4).expect("host soft");
+        assert!(
+            (soft_burn - soft_host).abs() < 1e-5,
+            "soft bc loss: {soft_burn} vs {soft_host}"
+        );
+
+        // Step 5: final PPO step after SIL + soft-BC to verify value-head Adam t=3 matches Burn!
+        build_payload_into(&refs, &mut payload).expect("final ppo payload");
+        let advs = payload.advantage.clone();
+        let (next_net, _) =
+            update_once(net, &mut opt, &payload, &config, &device).expect("burn final ppo");
+        net = next_net;
+        host.step_ppo(&refs, &advs, &config).expect("host final ppo");
+
+        let p_burn = net.valid().params();
+        let p_host = host.params();
+        for (a, b) in p_burn.iter().zip(&p_host) {
+            assert_eq!(a.name, b.name);
+            for (idx, (va, vb)) in a.values.iter().zip(&b.values).enumerate() {
+                assert!(
+                    (va - vb).abs() < 1e-5,
+                    "param {}[{idx}] diverged after 5 mixed PPO/SIL/SoftBC steps: {} vs {}",
+                    a.name,
+                    va,
+                    vb
+                );
+            }
         }
     }
 }

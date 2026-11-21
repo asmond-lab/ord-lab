@@ -957,8 +957,22 @@ impl RoundCombat {
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
         let attacker = self.script_attacker_unit(state, channel, target, map, now);
-        let mut units = self.spell_world(state, None, layer, now);
-        units.insert(0, attacker);
+        let owned_units;
+        let units: &[crate::spell::WorldUnit] = if self.story_world_caching {
+            self.refresh_story_world_cache(state, layer, now);
+            self.attack_world_scratch.clear();
+            self.attack_world_scratch
+                .reserve(1 + self.story_world_cache.len());
+            self.attack_world_scratch.push(attacker);
+            self.attack_world_scratch
+                .extend_from_slice(&self.story_world_cache);
+            &self.attack_world_scratch
+        } else {
+            let mut v = self.spell_world(state, None, layer, now);
+            v.insert(0, attacker);
+            owned_units = v;
+            &owned_units
+        };
         let max_level = &layer.body_ability_levels;
         let mut oi = state.shared.state();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
@@ -969,7 +983,7 @@ impl RoundCombat {
         }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
-        let dispatch = layer.on_attack(vm, &units, target, max_level, &mut oi, now, &mut draw);
+        let dispatch = layer.on_attack(vm, units, target, max_level, &mut oi, now, &mut draw);
         state.spell_dispatches += 1;
         if let Some(native) = dispatch.unsupported {
             *state.spell_rollbacks.entry(native).or_insert(0) += 1;
