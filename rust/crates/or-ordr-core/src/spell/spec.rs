@@ -1065,6 +1065,11 @@ pub struct SpellLayer {
     /// (`A04M` 76, `A04N` 11, `A04O` 11, `A04P` 41, `A04Q` 41, `A04R` 26, `A11S` 46), from `war3map.w3a` via [`LayerTables`]. It is
     /// the `max_level` every host clamps a `SetUnitAbilityLevel` to.
     pub body_ability_levels: BTreeMap<i32, i32>,
+    /// Precomputed `body_ability_levels` with `A04Q` clamped to `story::A04Q_LEVELS`, avoiding a
+    /// map-wide `BTreeMap` clone on every stage spawn and stage-damaged event.
+    pub stage_ability_levels: BTreeMap<i32, i32>,
+    /// Precomputed `UNIT_TYPE_*` enum map read from `common.j` globals once at layer construction.
+    pub unit_types: BTreeMap<i32, &'static str>,
     /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row by ability id
     /// (`MapData::spell_berserks`): the fields a `berserk` cast needs.
     pub berserks: BTreeMap<i32, BerserkSpec>,

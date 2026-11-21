@@ -144,6 +144,26 @@ pub struct MapData {
     /// loaded `war3map.wpm` grid, or the `2,766.5160` chord fallback), avoiding repeated grid A*
     /// searches inside `story_walk_seconds` / `stage_armor`.
     pub story_walk_distance: f64,
+    /// Precomputed static per-unit spell metadata (`uabi`, `ClassSet`, life/mana pools, speed,
+    /// acquire range, and prop window), avoiding per-tick `w3u` field scans and heap clones.
+    pub spell_static: std::collections::HashMap<String, SpellUnitStatic>,
+}
+
+/// Precomputed static spell-layer properties for one unit rawcode from `war3map.w3u`.
+#[derive(Debug, Clone)]
+pub struct SpellUnitStatic {
+    pub classes_base: crate::spell::ClassSet,
+    pub classes_hero: crate::spell::ClassSet,
+    pub classes_sapper: crate::spell::ClassSet,
+    pub uabi: BTreeMap<i32, i32>,
+    pub uabi_arc: crate::jass_vm::AbilityMap,
+    pub life_row: Option<(f64, f64)>,
+    pub mana: Option<(f64, f64, f64)>,
+    pub umvs_f64: Option<f64>,
+    pub move_speed: Option<f32>,
+    pub acquire_range: Option<f32>,
+    pub prop_window_rad: Option<f32>,
+    pub prop_window_deg: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -404,7 +424,7 @@ impl MapData {
         let story_walk_distance = pathing
             .as_ref()
             .map_or_else(crate::story::story_route_walk, crate::story::story_route_walk_on);
-        Ok(Self {
+        let mut data = Self {
             script,
             entries,
             entry_index,
@@ -458,9 +478,12 @@ impl MapData {
             order_only_rows,
             pathing,
             story_walk_distance,
+            spell_static: std::collections::HashMap::new(),
             self_auras,
             noop_rows,
-        })
+        };
+        data.populate_spell_static();
+        Ok(data)
     }
 
     pub(crate) fn from_disk() -> Result<Self, EpisodeError> {
@@ -829,7 +852,68 @@ impl MapData {
     /// nonzero bonus gets `None` (attribute-dependent maximum, unmodelled). The hero's
     /// `INT * IntRegenBonus` regeneration term is added per unit by
     /// [`EpisodeState::spell_mana_now`].
+    pub(crate) fn populate_spell_static(&mut self) {
+        let raws: Vec<String> = self.entry_index.keys().cloned().collect();
+        let mut table = std::collections::HashMap::with_capacity(raws.len());
+        for raw in raws {
+            let base_set = self.compute_spell_classes(&raw);
+            let mut hero_set = base_set.clone();
+            hero_set.insert("hero".to_owned());
+            let mut sapper_set = base_set.clone();
+            sapper_set.insert("sapper".to_owned());
+            let classes_base = crate::spell::ClassSet::new(base_set);
+            let classes_hero = crate::spell::ClassSet::new(hero_set);
+            let classes_sapper = crate::spell::ClassSet::new(sapper_set);
+            let uabi = crate::spell::uabi_levels(&self.text(&raw, "uabi"));
+            let uabi_arc = crate::jass_vm::AbilityMap::new(uabi.clone());
+            let life_row = self.compute_spell_life_row(&raw);
+            let mana = self.compute_spell_mana(&raw);
+            let umvs_f64 = match self.field(&raw, "umvs") {
+                Some(FieldValue::Int(v)) => Some(f64::from(*v)),
+                Some(FieldValue::Float(v)) => Some(f64::from(*v)),
+                _ => None,
+            };
+            let move_speed = umvs_f64.map(|v| v as f32);
+            let acquire_range = self.compute_spell_acquire_range(&raw);
+            let prop_window_deg = self.compute_spell_prop_window_degrees(&raw);
+            let prop_window_rad = prop_window_deg.map(f32::to_radians);
+            table.insert(
+                raw,
+                SpellUnitStatic {
+                    classes_base,
+                    classes_hero,
+                    classes_sapper,
+                    uabi,
+                    uabi_arc,
+                    life_row,
+                    mana,
+                    umvs_f64,
+                    move_speed,
+                    acquire_range,
+                    prop_window_rad,
+                    prop_window_deg,
+                },
+            );
+        }
+        self.spell_static = table;
+    }
+
+    #[inline]
+    pub fn umvs_or(&self, raw: &str, default: f64) -> f64 {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.umvs_f64.unwrap_or(default);
+        }
+        self.real_or(raw, "umvs", default)
+    }
+
     pub fn spell_mana(&self, raw: &str) -> Option<(f64, f64, f64)> {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.mana;
+        }
+        self.compute_spell_mana(raw)
+    }
+
+    fn compute_spell_mana(&self, raw: &str) -> Option<(f64, f64, f64)> {
         // The engine treats an upper-case rawcode as a hero whatever its `w3u` parent.
         if raw.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && self.misc.int_mana_bonus() != 0.0 {
             return None;
@@ -916,6 +1000,13 @@ impl MapData {
 
     /// The type row behind [`Self::spell_life`], without the hero guard.
     pub(crate) fn spell_life_row(&self, raw: &str) -> Option<(f64, f64)> {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.life_row;
+        }
+        self.compute_spell_life_row(raw)
+    }
+
+    fn compute_spell_life_row(&self, raw: &str) -> Option<(f64, f64)> {
         const BASE_LIFE: &[(&str, f64, f64, &str)] = &[
             ("ewsp", 120.0, 0.5, "night"),
             ("hbla", 1200.0, 0.0, "none"),
@@ -958,6 +1049,9 @@ impl MapData {
     /// checkpoint 27 reads for a morph form's `uabi`); a row that leaves `uabi` to its parent is not
     /// resolved here, so such a body starts with none, which is the pre-checkpoint-30 answer.
     pub fn spell_uabi(&self, raw: &str) -> BTreeMap<i32, i32> {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.uabi.clone();
+        }
         crate::spell::uabi_levels(&self.text(raw, "uabi"))
     }
 
@@ -969,7 +1063,14 @@ impl MapData {
     /// which had left out `Hvwd`, the hero base, so no hero body could answer a targ word), and
     /// `invulnerable` when the own `uabi` holds `Avul` (Hive thread 370653: "Invulnerable is set
     /// via Invulnerability (Neutral Passive) ability").
-    pub fn spell_classes(&self, raw: &str) -> BTreeSet<String> {
+    pub fn spell_classes(&self, raw: &str) -> crate::spell::ClassSet {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.classes_base.clone();
+        }
+        crate::spell::ClassSet::new(self.compute_spell_classes(raw))
+    }
+
+    fn compute_spell_classes(&self, raw: &str) -> BTreeSet<String> {
         let mut out: BTreeSet<String> = self
             .text(raw, "utyp")
             .split(',')
@@ -1074,6 +1175,9 @@ impl MapData {
     /// does not carry - the same gap `docs/engine-external-evidence.md` Step43 records for the wave
     /// units' attack range - so the answer is `None` (unmodelled) rather than a guess.
     pub fn spell_move_speed(&self, raw: &str) -> Option<f32> {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.move_speed;
+        }
         match self.field(raw, "umvs") {
             Some(FieldValue::Int(value)) => Some(*value as f32),
             Some(FieldValue::Float(value)) => Some(*value as f32),
@@ -1102,6 +1206,13 @@ impl MapData {
     /// the base row *is* in the port here, so a type that overrides nothing still resolves. A
     /// parent whose row carries no `acquire` (a weaponless base such as `ewsp`) stays unmodelled.
     pub fn spell_acquire_range(&self, raw: &str) -> Option<f32> {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.acquire_range;
+        }
+        self.compute_spell_acquire_range(raw)
+    }
+
+    fn compute_spell_acquire_range(&self, raw: &str) -> Option<f32> {
         match self.field(raw, "uacq") {
             Some(FieldValue::Int(value)) => return Some(*value as f32),
             Some(FieldValue::Float(value)) => return Some(*value as f32),
@@ -1127,6 +1238,9 @@ impl MapData {
     /// 0.225 s - are animation timings, and `h013` carries `ucpt` 0.225 beside `ucbs` 0.2, the cast
     /// backswing), while the prop window is `uprw`, which the object editor writes in degrees.
     pub fn spell_prop_window(&self, raw: &str) -> Option<f32> {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.prop_window_rad;
+        }
         Some(self.spell_prop_window_degrees(raw)?.to_radians())
     }
 
@@ -1135,6 +1249,13 @@ impl MapData {
     /// takes. Split out so the native pair (radians) and the default read (degrees) resolve one
     /// row instead of converting back and forth.
     pub fn spell_prop_window_degrees(&self, raw: &str) -> Option<f32> {
+        if let Some(meta) = self.spell_static.get(raw) {
+            return meta.prop_window_deg;
+        }
+        self.compute_spell_prop_window_degrees(raw)
+    }
+
+    fn compute_spell_prop_window_degrees(&self, raw: &str) -> Option<f32> {
         match self.field(raw, "uprw") {
             Some(FieldValue::Int(value)) => Some(*value as f32),
             Some(FieldValue::Float(value)) => Some(*value as f32),

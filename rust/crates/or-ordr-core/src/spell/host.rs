@@ -489,7 +489,7 @@ impl WorldHost<'_> {
         // The order string is looked up among the unit's abilities, and the caster's type is what it
         // is *now*: the VM's own unit, so a second cast inside one dispatch - the map's pairs are
         // symmetric and both forms carry the row - reads the form the first cast produced.
-        let (type_now, abilities_now, held): (i32, BTreeMap<i32, i32>, Option<(i32, i32)>) = {
+        let (type_now, abilities_now, held): (i32, crate::jass_vm::AbilityMap, Option<(i32, i32)>) = {
             let Some(unit) = st.unit(caster_v) else {
                 return Ok(Value::Bool(false));
             };
@@ -547,8 +547,8 @@ impl WorldHost<'_> {
         // abilities through a morph; the form's own `uabi` is what it adds).
         if let Some(u) = st.unit_mut(caster_v) {
             u.type_id = to;
-            let mut abilities = form_abilities;
-            for (id, level) in &abilities_now {
+            let mut abilities = crate::jass_vm::AbilityMap::from(form_abilities);
+            for (id, level) in abilities_now.iter() {
                 abilities.insert(*id, *level);
             }
             u.abilities = abilities;
@@ -2789,7 +2789,7 @@ impl Host for WorldHost<'_> {
                 if !self.inert.contains(&ty) && kit.is_none() {
                     return Err(VmError::Unsupported(format!("dummy {} carries abilities", rawcode(ty))));
                 }
-                let abilities: BTreeMap<i32, i32> = kit.into_iter().flatten().map(|a| (*a, 1)).collect();
+                let abilities: crate::jass_vm::AbilityMap = kit.into_iter().flatten().map(|a| (*a, 1)).collect();
                 let (x, y, facing) = if name == "CreateUnit" {
                     (r(2), r(3), r(4))
                 } else {

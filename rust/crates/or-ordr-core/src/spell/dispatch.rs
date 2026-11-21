@@ -22,36 +22,11 @@ pub struct Dispatch {
 impl SpellLayer {
     /// `UNIT_TYPE_*` enum values the bridge answers, read from common.j's globals.
     pub fn unit_types(&self) -> BTreeMap<i32, &'static str> {
-        let mut out = BTreeMap::new();
-        for (name, class) in [
-            ("UNIT_TYPE_DEAD", "dead"),
-            ("UNIT_TYPE_HERO", "hero"),
-            ("UNIT_TYPE_ANCIENT", "ancient"),
-            ("UNIT_TYPE_MECHANICAL", "mechanical"),
-            ("UNIT_TYPE_STRUCTURE", "structure"),
-            ("UNIT_TYPE_UNDEAD", "undead"),
-            ("UNIT_TYPE_SUMMONED", "summoned"),
-            ("UNIT_TYPE_GIANT", "giant"),
-            ("UNIT_TYPE_TAUREN", "tauren"),
-            // FOUNDATION checkpoint 38: `UNIT_TYPE_SAPPER` (common.j :4687
-            // `ConvertUnitType(17)`). The map writes the word on 56 of its 1,408 types
-            // (`war3map.w3u` `utyp`: mechanical 869, giant 341, sapper 56, ancient 31, undead 9 - the
-            // five words the map uses, four of which the list above already answers), and
-            // `mJF`'s machine (`:60532`) tests it before its mana-200 branch. The class set the world
-            // presents is the type's own `utyp` words ([`crate::episode::MapData::spell_classes`]), so
-            // the answer is that word.
-            ("UNIT_TYPE_SAPPER", "sapper"),
-        ] {
-            if let Some(v) = self.init.global(&self.prog, name) {
-                out.insert(v.int(), class);
-            }
-        }
-        out
+        self.unit_types.clone()
     }
 
     /// Present the world units to the VM (interned by key, refreshed each call).
-    pub(crate) fn present(vm: &mut VmState, units: &[WorldUnit]) -> BTreeMap<u64, Value> {
-        let mut handles = BTreeMap::new();
+    pub(crate) fn present(vm: &mut VmState, units: &[WorldUnit]) {
         for u in units {
             let view = VmUnit {
                 host_key: None,
@@ -83,16 +58,15 @@ impl SpellLayer {
                 // world, and the aura scan looks for the carriers a handler makes (checkpoint 31).
                 born: f64::NEG_INFINITY,
             };
-            let h = vm.host_unit(u.key, view);
-            handles.insert(u.key, h);
+            vm.host_unit(u.key, view);
         }
-        handles
     }
 
     /// The VM handle of the world body `key`, presenting the units first (the same interned handles
     /// [`Self::on_attack`] uses). FOUNDATION checkpoint 22.
     pub fn body_handle(vm: &mut VmState, units: &[WorldUnit], key: u64) -> Option<u32> {
-        Self::present(vm, units).get(&key).and_then(Value::handle)
+        Self::present(vm, units);
+        vm.host_units.get(&key).copied()
     }
 
     /// Fire `EVENT_PLAYER_UNIT_ATTACKED` for `attacker` hitting `target` (a lane row or the
@@ -127,19 +101,19 @@ impl SpellLayer {
         now: f64,
         rng: &mut dyn FnMut() -> f64,
     ) -> Dispatch {
-        let unit_types = self.unit_types();
+        let unit_types = &self.unit_types;
         vm.now = vm.now.max(now);
         vm.begin();
-        let handles = Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
-        let attacker = units.first().map(|u| handles[&u.key].clone());
+        Self::present(vm, units);
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
+        let attacker = units.first().and_then(|u| vm.host_units.get(&u.key).copied());
         let target_unit = units.iter().find(|u| u.body == target);
-        let target_handle = target_unit.and_then(|u| handles.get(&u.key)).cloned();
+        let target_handle = target_unit.and_then(|u| vm.host_units.get(&u.key).copied());
         let owner = target_unit.map(|u| u.owner).unwrap_or(-1);
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         let ctx = EventCtx {
-            attacker: attacker.and_then(|v| v.handle()),
-            trigger_unit: target_handle.and_then(|v| v.handle()),
+            attacker,
+            trigger_unit: target_handle,
             ..Default::default()
         };
         vm.ops = 0;
@@ -203,7 +177,7 @@ impl SpellLayer {
         now: f64,
         rng: &mut dyn FnMut() -> f64,
     ) -> Dispatch {
-        let unit_types = self.unit_types();
+        let unit_types = &self.unit_types;
         vm.now = vm.now.max(now);
         let mut out = Dispatch::default();
         let Some(spawn) = crate::story::STAGES.get(index).and_then(|s| self.prog.func(s.spawn_fn)) else {
@@ -212,7 +186,7 @@ impl SpellLayer {
         };
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = match self.seed_hero_group(&mut host, vm, units) {
@@ -272,11 +246,11 @@ impl SpellLayer {
         now: f64,
         rng: &mut dyn FnMut() -> f64,
     ) -> Dispatch {
-        let unit_types = self.unit_types();
+        let unit_types = &self.unit_types;
         vm.now = vm.now.max(now);
         vm.begin();
         Self::present(vm, units);
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
         let r = match self.seed_hero_group(&mut host, vm, units) {
@@ -386,6 +360,11 @@ impl SpellLayer {
         !vm.armed.is_empty() || !vm.delayed.is_empty()
     }
 
+    /// Whether any armed timer or delayed `UnitDamagePoint` is actually due at or before `until`.
+    pub fn has_due(vm: &VmState, until: f64) -> bool {
+        vm.next_due(until).is_some() || vm.delayed.iter().any(|d| d.0 <= until + 1e-9)
+    }
+
     /// Run every timer callback and delayed `UnitDamagePoint` due at or before `until`, in expiry
     /// order (ties in start order), each journaled on its own. A callback that reaches an
     /// unmodelled native is rolled back and its timer stopped (recorded, never silent).
@@ -396,16 +375,16 @@ impl SpellLayer {
     /// [`Self::run_timers`] under an explicit [`Caps`] (see [`Self::on_attack_with`]).
     #[allow(clippy::too_many_arguments)]
     pub fn run_timers_with(&self, caps: Caps, vm: &mut VmState, units: &[WorldUnit], until: f64, max_level: &BTreeMap<i32, i32>, oi: &mut i32, rng: &mut dyn FnMut() -> f64) -> Dispatch {
-        let unit_types = self.unit_types();
+        let unit_types = &self.unit_types;
         let mut out = Dispatch::default();
-        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types: &unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
-        let mut presented = false;
+        let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         // FOUNDATION checkpoint 44: the hero group is part of the world snapshot, so it is
         // presented once for the whole call rather than inside a callback's journal. Its own
         // `begin`/`commit` means a failure leaves nothing behind and refuses the call the way a
         // rolled-back callback is refused (the same error channel, `rolled_back`/`error`).
         vm.begin();
         Self::present(vm, units);
+        let mut presented = true;
         match self.seed_hero_group(&mut host, vm, units) {
             Ok(()) => vm.commit(),
             Err(e) => {

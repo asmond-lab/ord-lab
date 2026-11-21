@@ -123,7 +123,10 @@ pub fn layer(script: &str, inert: &dyn Fn(&str) -> bool, tables: &dyn Fn() -> La
         l.dummy_kits = tables.dummy_kits;
         l.morphs = tables.morphs;
         l.forms = tables.forms;
+        let mut stage_levels = tables.body_ability_levels.clone();
+        stage_levels.insert(crate::spell::A04Q, crate::story::A04Q_LEVELS as i32);
         l.body_ability_levels = tables.body_ability_levels;
+        l.stage_ability_levels = stage_levels;
         l.berserks = tables.berserks;
         l.bashes = tables.bashes;
         l.orbs = tables.orbs;
@@ -288,7 +291,24 @@ pub(crate) fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellL
     }
     // Timers started from here on are the spell layer's own; the ones `main` started are not run.
     st.timers_live = true;
-    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), berserks: BTreeMap::new(), bashes: BTreeMap::new(), orbs: BTreeMap::new(), phoenix_fires: BTreeMap::new(), auras: BTreeMap::new(), self_auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), armed: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
+    let mut unit_types = BTreeMap::new();
+    for (name, class) in [
+        ("UNIT_TYPE_DEAD", "dead"),
+        ("UNIT_TYPE_HERO", "hero"),
+        ("UNIT_TYPE_ANCIENT", "ancient"),
+        ("UNIT_TYPE_MECHANICAL", "mechanical"),
+        ("UNIT_TYPE_STRUCTURE", "structure"),
+        ("UNIT_TYPE_UNDEAD", "undead"),
+        ("UNIT_TYPE_SUMMONED", "summoned"),
+        ("UNIT_TYPE_GIANT", "giant"),
+        ("UNIT_TYPE_TAUREN", "tauren"),
+        ("UNIT_TYPE_SAPPER", "sapper"),
+    ] {
+        if let Some(v) = st.global(&prog, name) {
+            unit_types.insert(v.int(), class);
+        }
+    }
+    Ok(SpellLayer { prog, init: Arc::new(st), handlers, attacked, damaged, init_natives: host.natives, stage_xy, attack_triggers, inert_types, casts: BTreeMap::new(), dummy_kits: BTreeMap::new(), morphs: BTreeMap::new(), forms: BTreeMap::new(), body_ability_levels: BTreeMap::new(), stage_ability_levels: BTreeMap::new(), unit_types, berserks: BTreeMap::new(), bashes: BTreeMap::new(), orbs: BTreeMap::new(), phoenix_fires: BTreeMap::new(), auras: BTreeMap::new(), self_auras: BTreeMap::new(), collisions: BTreeMap::new(), speeds: BTreeMap::new(), order_only_kits: BTreeMap::new(), order_only_rows: BTreeMap::new(), noop_kits: BTreeMap::new(), upgrades: BTreeSet::new(), armed: BTreeMap::new(), caps: LAYER_CAPS, order_names: order_names(script) })
 }
 
 /// Literal checks the static native set cannot express: created dummy types must be inert,

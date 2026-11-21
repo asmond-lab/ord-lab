@@ -27,10 +27,17 @@ impl RoundCombat {
             let key = body_key(Body::Army(unit.uid));
             let form = state.spell_morph_now(key, now);
             let raw = state.spell_morph_raw(key, &unit.raw, now);
-            let mut classes = map.spell_classes(&raw);
-            if unit.hero.is_some() {
-                classes.insert("hero".to_owned());
-            }
+            let meta = map.spell_static.get(raw.as_str());
+            let classes = match (meta, unit.hero.is_some()) {
+                (Some(m), true) => m.classes_hero.clone(),
+                (Some(m), false) => m.classes_base.clone(),
+                (None, true) => {
+                    let mut c = map.spell_classes(&raw);
+                    c.insert("hero".to_owned());
+                    c
+                }
+                (None, false) => map.spell_classes(&raw),
+            };
             let life = state.spell_life_now(map, unit.uid, &raw, at.0, at.1, now, unit.hero.as_ref()).or_else(|| {
                 // Checkpoint 56: a non-hero army body's pool is map data - its `uhpm` through
                 // [`MapData::spell_life`] - so a script hit has somewhere to land
@@ -47,25 +54,29 @@ impl RoundCombat {
                 .map(|(max, _regen)| (max as f32, max as f32))
             });
             let buffs = state.spell_buffs_now(key, now);
-            let mut abilities: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
-                // A form's own `uabi` at level 1: what a unit of that type starts with.
-                Some(form_abilities) => form_abilities.clone(),
-                // FOUNDATION checkpoint 30: a body of its own type starts with its type's own `uabi`
-                // at level 1, the same rule. Checkpoint 30 needs it because `H0BX`/`H0BY`'s handlers
-                // read `GetUnitAbilityLevel(u,$41305638)==2` and `IncUnitAbilityLevel` the row: with
-                // the type's list presented, the level starts at the engine's 1 and the increment
-                // makes it 2. The sample harness has always presented the attacker's `uabi` this way
-                // (`spell::tests::sample_world`), so this makes the episode match its own pin.
-                None => map.spell_uabi(&raw),
+            let has_nonzero_buff = buffs.keys().any(|&id| id != 0);
+            let extra_levels = state.spell_ability_levels.get(&key);
+            let abilities: crate::jass_vm::AbilityMap = if form.is_none()
+                && unit.ability_levels.is_empty()
+                && !has_nonzero_buff
+                && extra_levels.is_none()
+            {
+                match meta {
+                    Some(m) => m.uabi_arc.clone(),
+                    None => map.spell_uabi(&raw).into(),
+                }
+            } else {
+                let mut ab: BTreeMap<i32, i32> = match form.and_then(|form| map.forms.get(&form)) {
+                    Some(form_abilities) => form_abilities.clone(),
+                    None => map.spell_uabi(&raw),
+                };
+                ab.extend(unit.ability_levels.iter().map(|(id, level)| (type_id(id), *level as i32)));
+                ab.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
+                if let Some(levels) = extra_levels {
+                    ab.extend(levels.iter().map(|(id, level)| (*id, *level)));
+                }
+                ab.into()
             };
-            abilities.extend(unit.ability_levels.iter().map(|(id, level)| (type_id(id), *level as i32)));
-            abilities.extend(buffs.iter().filter(|(id, _)| **id != 0).map(|(id, b)| (*id, b.level)));
-            // FOUNDATION checkpoint 29: the levels a dispatch wrote to this body (`A04P`, `A04R`,
-            // `A11S`) win over what the type starts with, exactly as the engine keeps them on the
-            // unit; the VM handle of the attacking dispatch already saw the write in its own unit.
-            if let Some(levels) = state.spell_ability_levels.get(&key) {
-                abilities.extend(levels.iter().map(|(id, level)| (*id, *level)));
-            }
             WorldUnit {
                 body: Body::Army(unit.uid),
                 key,
@@ -110,7 +121,9 @@ impl RoundCombat {
                 armor: None,
             }
         };
-        let mut units = Vec::new();
+        let mut units = Vec::with_capacity(
+            state.army.units.len() + state.line.len() + usize::from(stage_up),
+        );
         if let Some((army_index, target)) = attack {
             let attacker = &state.army.units[army_index];
             let at = match target {
@@ -131,6 +144,7 @@ impl RoundCombat {
             units.push(army_unit(index, state.army.units[index].position, 0.0));
         }
         let lane_raw = self.lane_raw;
+        let lane_armors = state.lane_armors_all(map, now);
         for (index, row) in state.line.iter().enumerate() {
             // The row's own raw, borrowed from the line (the lane's is the round's): the
             // presentation used to build a `String` per row per decision.
@@ -188,10 +202,16 @@ impl RoundCombat {
                     }
                 }
             }
-            let mut classes = map.spell_classes(raw);
-            if row.is_enraged {
-                classes.insert("sapper".to_owned());
-            }
+            let classes = match (map.spell_static.get(raw), row.is_enraged) {
+                (Some(m), true) => m.classes_sapper.clone(),
+                (Some(m), false) => m.classes_base.clone(),
+                (None, true) => {
+                    let mut c = map.spell_classes(raw);
+                    c.insert("sapper".to_owned());
+                    c
+                }
+                (None, false) => map.spell_classes(raw),
+            };
             units.push(WorldUnit {
                 body: Body::Lane(index),
                 key: lane_key(index, row.sid),
@@ -203,7 +223,7 @@ impl RoundCombat {
                 life: row.hp as f32,
                 life_known: true,
                 max_life: if row.max_hp > 0.0 { row.max_hp } else { row.hp } as f32,
-                abilities,
+                abilities: abilities.into(),
                 classes,
                 mana: None,
                 buffs,
@@ -218,7 +238,7 @@ impl RoundCombat {
                 prop_window_default: map.spell_prop_window_degrees(raw),
                 // FOUNDATION checkpoint 48: the row's total armour, the same sum every damage site
                 // reduces with and `BlzGetUnitArmor` answers.
-                armor: Some(state.lane_armor(map, index, now)),
+                armor: Some(lane_armors[index]),
             });
         }
         if stage_up {
@@ -245,7 +265,7 @@ impl RoundCombat {
                 life: state.story_hp as f32,
                 life_known: true,
                 max_life: state.story_stats(index).0 as f32,
-                abilities,
+                abilities: abilities.into(),
                 classes: map.spell_classes(raw),
                 mana: None,
                 buffs,
@@ -280,8 +300,11 @@ impl RoundCombat {
     /// live stage body. The round's own stage loop has to know - a completion ends the tick's story
     /// phase - and an army body's ability hit goes through this same function (one a cast's damage
     /// takes), so the answer cannot be a side effect the caller guesses at.
-    pub(crate) fn spell_apply(&self, state: &mut EpisodeState, effects: Vec<crate::spell::Effect>, lane: &mut BTreeMap<usize, f64>, now: f64, label: &str, source: Option<usize>) -> bool {
+    pub(crate) fn spell_apply(&mut self, state: &mut EpisodeState, effects: Vec<crate::spell::Effect>, lane: &mut BTreeMap<usize, f64>, now: f64, label: &str, source: Option<usize>) -> bool {
         use crate::spell::{Body, Effect};
+        if !effects.is_empty() {
+            self.story_world_valid = false;
+        }
         let map = self.map;
         let lane_raw = self.lane_raw;
         let mut stage_killed = false;
@@ -686,7 +709,7 @@ impl RoundCombat {
             life,
             max_life,
             life_known,
-            abilities,
+            abilities: abilities.into(),
             classes: map.spell_classes(&raw),
             mana,
             buffs,
@@ -743,7 +766,7 @@ impl RoundCombat {
         let attacker = self.script_attacker_unit(state, channel, target, map, now);
         let mut units = self.spell_world(state, None, layer, now);
         units.insert(0, attacker);
-        let max_level = layer.body_ability_levels.clone();
+        let max_level = &layer.body_ability_levels;
         let mut oi = state.shared.state();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
@@ -753,7 +776,7 @@ impl RoundCombat {
         }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
-        let dispatch = layer.on_attack(vm, &units, target, &max_level, &mut oi, now, &mut draw);
+        let dispatch = layer.on_attack(vm, &units, target, max_level, &mut oi, now, &mut draw);
         state.spell_dispatches += 1;
         if let Some(native) = dispatch.unsupported {
             *state.spell_rollbacks.entry(native).or_insert(0) += 1;
@@ -813,8 +836,27 @@ impl RoundCombat {
         }
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
-        let units = self.spell_world(state, Some((army_index, target)), layer, now);
-        let max_level = layer.body_ability_levels.clone();
+        let use_story_cache = self.story_world_caching
+            && target == crate::spell::Body::Stage
+            && state.spell_auras.is_empty();
+        let owned_units;
+        let units: &[crate::spell::WorldUnit] = if use_story_cache {
+            self.refresh_story_world_cache(state, layer, now);
+            self.attack_world_scratch.clear();
+            self.attack_world_scratch.extend_from_slice(&self.story_world_cache);
+            if army_index < self.attack_world_scratch.len() {
+                self.attack_world_scratch[..=army_index].rotate_right(1);
+                let att = &mut self.attack_world_scratch[0];
+                att.x = layer.stage_xy.0;
+                att.y = layer.stage_xy.1;
+                att.facing = state.spell_facings.get(&att.key).copied().unwrap_or(0.0);
+            }
+            &self.attack_world_scratch
+        } else {
+            owned_units = self.spell_world(state, Some((army_index, target)), layer, now);
+            &owned_units
+        };
+        let max_level = &layer.body_ability_levels;
         let mut oi = state.shared.state();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
         // FOUNDATION checkpoint 33: the purse a dispatch reads is the episode's own. The map's player
@@ -832,7 +874,7 @@ impl RoundCombat {
         }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
-        let dispatch = layer.on_attack(vm, &units, target, &max_level, &mut oi, now, &mut draw);
+        let dispatch = layer.on_attack(vm, units, target, max_level, &mut oi, now, &mut draw);
         state.spell_dispatches += 1;
         if let Some(native) = dispatch.unsupported {
             *state.spell_rollbacks.entry(native).or_insert(0) += 1;
@@ -869,8 +911,25 @@ impl RoundCombat {
         let now = self.round_game_t0 + t;
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
+        // Fast path: when the hero group slot `gv[0]` is already allocated and no armed timer or
+        // delayed `UnitDamagePoint` is due at `now` (~90% of combat ticks), advance any marching
+        // dummies and clock without rebuilding the full `spell_world` / `VmUnit` snapshot.
+        let can_skip_snapshot = state.spell_vm.as_deref().is_some_and(|vm| {
+            let gv_ready = vm
+                .global_elem(&layer.prog, "gv", 0)
+                .map_or(true, |v| v.int() != 0);
+            gv_ready && !crate::spell::SpellLayer::has_due(vm, now)
+        });
+        if can_skip_snapshot {
+            if let Some(arc) = state.spell_vm.as_mut() {
+                let vm = std::sync::Arc::make_mut(arc);
+                vm.advance_marches(now);
+                vm.now = vm.now.max(now);
+            }
+            return;
+        }
         let units = self.spell_world(state, None, layer, now);
-        let max_level = layer.body_ability_levels.clone();
+        let max_level = &layer.body_ability_levels;
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else { return };
         let vm = std::sync::Arc::make_mut(arc);
@@ -883,7 +942,7 @@ impl RoundCombat {
         }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
-        let dispatch = layer.run_timers(vm, &units, now, &max_level, &mut oi, &mut draw);
+        let dispatch = layer.run_timers(vm, &units, now, max_level, &mut oi, &mut draw);
         state.shared = SharedOi::new(oi);
         state.spell_timer_fires += u64::from(dispatch.fired);
         for native in dispatch.rolled_back {
@@ -912,7 +971,39 @@ impl RoundCombat {
     /// it (no game clock, no VM at reset), so it leaves `spell_stage_script` and the first combat
     /// tick spends it here - before that tick's lane attacks, so the body's script-created
     /// `EVENT_UNIT_DAMAGED` subscription exists before any hit can land on it.
-    pub(crate) fn spell_stage_spawn(&self, state: &mut EpisodeState, t: f64) {
+    pub(crate) fn refresh_story_world_cache(
+        &mut self,
+        state: &EpisodeState,
+        layer: &crate::spell::SpellLayer,
+        now: f64,
+    ) {
+        let stage_up =
+            state.story_enabled() && (0..14).contains(&state.story_stage) && state.story_pending < 0;
+        if !self.story_world_valid {
+            self.story_world_cache = self.spell_world(state, None, layer, now);
+            self.story_world_valid = true;
+            return;
+        }
+        if stage_up {
+            let stage_key = crate::spell::stage_body_key(state.story_stage as usize);
+            if let Some(last) = self.story_world_cache.last_mut() {
+                if last.body == crate::spell::Body::Stage && last.key == stage_key {
+                    last.life = state.story_hp as f32;
+                    return;
+                }
+            }
+        } else if self
+            .story_world_cache
+            .last()
+            .is_none_or(|u| u.body != crate::spell::Body::Stage)
+        {
+            return;
+        }
+        self.story_world_cache = self.spell_world(state, None, layer, now);
+        self.story_world_valid = true;
+    }
+
+    pub(crate) fn spell_stage_spawn(&mut self, state: &mut EpisodeState, t: f64) {
         if state.config.profile != "autonomous" {
             return;
         }
@@ -927,15 +1018,12 @@ impl RoundCombat {
             return;
         };
         state.spell_stage_script = None;
+        self.story_world_valid = false;
         let now = self.round_game_t0 + t;
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
         let units = self.spell_world(state, None, layer, now);
-        let max_level = {
-            let mut m = layer.body_ability_levels.clone();
-            m.insert(crate::spell::A04Q, crate::story::A04Q_LEVELS as i32);
-            m
-        };
+        let max_level = &layer.stage_ability_levels;
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else {
             return;
@@ -943,7 +1031,7 @@ impl RoundCombat {
         let vm = std::sync::Arc::make_mut(arc);
         let rng = &mut state.rng;
         let mut draw = || rng.random();
-        let dispatch = layer.run_stage_spawn(layer.caps, vm, &units, &max_level, index, &mut oi, now, &mut draw);
+        let dispatch = layer.run_stage_spawn(layer.caps, vm, &units, max_level, index, &mut oi, now, &mut draw);
         state.shared = SharedOi::new(oi);
         if let Some(native) = dispatch.unsupported {
             *state.spell_rollbacks.entry(format!("stage-spawn:{native}")).or_insert(0) += 1;
@@ -977,7 +1065,7 @@ impl RoundCombat {
     /// A dispatch that reaches an unmodelled native is rolled back as always and counted under
     /// `stage:<native>`; its effects are applied through `spell_apply`, and a damage they deal to the
     /// stage does not open a second event (`spell_stage_event_open`).
-    pub(crate) fn spell_stage_damaged(&self, state: &mut EpisodeState, source: Option<usize>, amount: f64, now: f64) {
+    pub(crate) fn spell_stage_damaged(&mut self, state: &mut EpisodeState, source: Option<usize>, amount: f64, now: f64) {
         if state.config.profile != "autonomous" || state.spell_stage_event_open || !state.spell_stage_subscribed {
             return;
         }
@@ -992,33 +1080,40 @@ impl RoundCombat {
         let attacker = source.and_then(|i| state.army.units.get(i).map(|u| u.uid));
         state.spell_mana_init(map, now);
         state.spell_life_init(map, now);
-        let units = self.spell_world(state, None, layer, now);
-        let max_level = {
-            let mut m = layer.body_ability_levels.clone();
-            m.insert(crate::spell::A04Q, crate::story::A04Q_LEVELS as i32);
-            m
+        let uncached_units;
+        let units: &[crate::spell::WorldUnit] = if self.story_world_caching {
+            self.refresh_story_world_cache(state, layer, now);
+            &self.story_world_cache
+        } else {
+            uncached_units = self.spell_world(state, None, layer, now);
+            &uncached_units
         };
+        let max_level = &layer.stage_ability_levels;
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else {
             return;
         };
         let vm = std::sync::Arc::make_mut(arc);
-        let rng = &mut state.rng;
-        let mut draw = || rng.random();
-        let Some(stage) = crate::spell::SpellLayer::body_handle(vm, &units, crate::spell::stage_body_key(index)) else {
+        let stage_key = crate::spell::stage_body_key(index);
+        let attacker_key = attacker.map(|uid| crate::spell::body_key(crate::spell::Body::Army(uid)));
+        let need_pre_intern = !vm.host_units.contains_key(&stage_key)
+            || attacker_key.is_some_and(|k| !vm.host_units.contains_key(&k));
+        if need_pre_intern {
+            crate::spell::SpellLayer::present(vm, units);
+        }
+        let Some(&stage) = vm.host_units.get(&stage_key) else {
             return;
         };
-        let mut attacker_handle = None;
-        if let Some(uid) = attacker {
-            attacker_handle = crate::spell::SpellLayer::body_handle(vm, &units, crate::spell::body_key(crate::spell::Body::Army(uid)));
-        }
+        let attacker_handle = attacker_key.and_then(|k| vm.host_units.get(&k).copied());
+        let rng = &mut state.rng;
+        let mut draw = || rng.random();
         let ctx = crate::jass_vm::EventCtx {
             trigger_unit: Some(stage),
             damage: amount as f32,
             damage_source: attacker_handle,
             ..Default::default()
         };
-        let dispatch = layer.on_unit_event(layer.caps, vm, &units, &max_level, stage, layer.damaged, ctx, &mut oi, now, &mut draw);
+        let dispatch = layer.on_unit_event(layer.caps, vm, units, max_level, stage, layer.damaged, ctx, &mut oi, now, &mut draw);
         state.shared = SharedOi::new(oi);
         state.spell_stage_events += 1;
         if let Some(native) = dispatch.unsupported {
