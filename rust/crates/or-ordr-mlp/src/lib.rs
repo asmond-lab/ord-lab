@@ -46,15 +46,18 @@ pub mod batch;
 pub mod bc;
 pub mod device;
 pub mod eval;
+pub mod fast_train;
 pub mod net;
 pub mod ppo;
 
 use thiserror::Error;
 
 pub use batch::{
-    argmax, build_soft_payload_into, decision_features, log_prob_of, minibatch_chunks,
-    sample_index, softmax, softmax_into, FeatureRows, Payload, SoftBcSample, StepSample,
+    argmax, build_factored_payload_into, build_factored_soft_payload_into, build_soft_payload_into,
+    decision_features, log_prob_of, minibatch_chunks, sample_index, softmax, softmax_into,
+    FeatureRows, Payload, SoftBcSample, StepSample,
 };
+pub use fast_train::HostTrainer;
 pub use bc::{
     load_action_log, train_bc, train_replay_dagger, write_action_log, ActionLog, BcConfig,
     BcReport, ReplayDaggerConfig, ReplayDaggerEpoch, ReplayDaggerReport,

@@ -134,6 +134,45 @@ impl<B: Backend> PolicyValueNet<B> {
         self.q_out.forward(hidden)
     }
 
+    /// Factored legal-action logits, shape `[batch, actions]`, exploiting
+    /// `row_{b,a} = template_b + override_{b,a}` and running `ln_q1 -> q2 -> ln_q2 -> q_out` as
+    /// coalesced 2D `[batch * actions, D]` matrices.
+    pub fn logits_payload(&self, payload: &crate::Payload, device: &Device<B>) -> Tensor<B, 2> {
+        let [batch, actions, width] = payload.shape();
+        if !payload.is_factored {
+            let rows: Tensor<B, 3> = Tensor::from_data(
+                TensorData::new(payload.rows.clone(), [batch, actions, width]),
+                device,
+            );
+            return self.logits(rows).reshape([batch, actions]);
+        }
+        let templates: Tensor<B, 2> = Tensor::from_data(
+            TensorData::new(payload.templates.clone(), [batch, width]),
+            device,
+        );
+        let base_h = self.q1.forward(templates);
+        let active_k = payload.active_cols.len();
+        let h1_3d = if active_k > 0 {
+            let active_cols: Tensor<B, 1, Int> = Tensor::from_ints(
+                TensorData::new(payload.active_cols.clone(), [active_k]),
+                device,
+            );
+            let ov_2d: Tensor<B, 2> = Tensor::from_data(
+                TensorData::new(payload.overrides.clone(), [batch * actions, active_k]),
+                device,
+            );
+            let w_sub = self.q1.weight.val().select(0, active_cols);
+            let delta = ov_2d.matmul(w_sub).reshape([batch, actions, HIDDEN[0]]);
+            base_h.unsqueeze_dim::<3>(1) + delta
+        } else {
+            base_h.unsqueeze_dim::<3>(1).repeat_dim(1, actions)
+        };
+        let flat = h1_3d.reshape([batch * actions, HIDDEN[0]]);
+        let hidden = relu(self.ln_q1.forward(flat));
+        let hidden = relu(self.ln_q2.forward(self.q2.forward(hidden)));
+        self.q_out.forward(hidden).reshape([batch, actions])
+    }
+
     /// The state value, shape `[batch, 1]`, from a state vector `[batch, W]`.
     pub fn value(&self, state: Tensor<B, 2>) -> Tensor<B, 2> {
         let hidden = relu(self.ln_v1.forward(self.v1.forward(state)));

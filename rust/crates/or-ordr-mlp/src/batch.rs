@@ -120,6 +120,11 @@ impl FeatureRows {
         &self.slots[start as usize..(start + len) as usize]
     }
 
+    /// All `(slot, value)` overrides across every legal action in this decision.
+    pub fn all_overrides(&self) -> &[(u16, f32)] {
+        &self.slots
+    }
+
     /// One action's full row, written into `out` (`FEATURE_WIDTH` wide).
     pub fn row_into(&self, index: usize, out: &mut [f32]) {
         out.copy_from_slice(&self.state);
@@ -294,6 +299,15 @@ pub struct Payload {
     pub batch: usize,
     pub actions: usize,
     pub width: usize,
+    /// True when populated by [`build_factored_payload_into`] or [`build_factored_soft_payload_into`].
+    pub is_factored: bool,
+    /// `[batch, W]` state templates (`template_b`) when `is_factored` is true.
+    pub templates: Vec<f32>,
+    /// Sorted distinct override column indices `0..W` active in this minibatch (`K = len()`).
+    pub active_cols: Vec<i32>,
+    /// `[batch * actions, K]` compact action overrides when `is_factored` is true.
+    pub overrides: Vec<f32>,
+    col_remap: Vec<u16>,
 }
 
 impl Payload {
@@ -319,6 +333,11 @@ impl Payload {
             batch: 0,
             actions: 0,
             width: FEATURE_WIDTH,
+            is_factored: false,
+            templates: Vec::new(),
+            active_cols: Vec::new(),
+            overrides: Vec::new(),
+            col_remap: Vec::new(),
         }
     }
 
@@ -365,6 +384,51 @@ impl Payload {
         self.batch = batch;
         self.actions = actions;
         self.width = FEATURE_WIDTH;
+        self.is_factored = false;
+        self.templates.clear();
+        self.active_cols.clear();
+        self.overrides.clear();
+        self.col_remap.clear();
+        Ok(())
+    }
+
+    pub fn prepare_factored(
+        &mut self,
+        batch: usize,
+        actions: usize,
+        active_k: usize,
+    ) -> Result<(), MlpError> {
+        let slots = batch.checked_mul(actions).ok_or_else(|| {
+            MlpError::Config(format!("a {batch}×{actions} payload overflows usize"))
+        })?;
+        let states = batch.checked_mul(FEATURE_WIDTH).ok_or_else(|| {
+            MlpError::Config(format!(
+                "a {batch}-decision payload of width {FEATURE_WIDTH} overflows usize"
+            ))
+        })?;
+        let ov_len = slots.checked_mul(active_k).ok_or_else(|| {
+            MlpError::Config(format!(
+                "a {batch}×{actions}×{active_k} factored payload overflows usize"
+            ))
+        })?;
+        self.rows.clear();
+        fit(&mut self.templates, states, 0.0);
+        fit(&mut self.state, states, 0.0);
+        self.overrides.clear();
+        self.overrides.resize(ov_len, 0.0);
+        self.pad.clear();
+        self.pad.resize(slots, true);
+        self.chosen.clear();
+        self.chosen_one_hot.clear();
+        self.chosen_one_hot.resize(slots, 0.0);
+        self.old_log_prob.clear();
+        self.advantage.clear();
+        self.returns.clear();
+        self.weights.clear();
+        self.batch = batch;
+        self.actions = actions;
+        self.width = FEATURE_WIDTH;
+        self.is_factored = true;
         Ok(())
     }
 
@@ -469,6 +533,86 @@ pub fn build_payload_into(samples: &[&StepSample], payload: &mut Payload) -> Res
     Ok(())
 }
 
+/// Factored counterpart to [`build_payload_into`]: packs `[batch, FEATURE_WIDTH]` `templates` once
+/// per decision and `[batch * actions, K]` `overrides` over only the `K` feature columns where an
+/// action override is non-zero in this minibatch, avoiding `batch × actions × FEATURE_WIDTH` dense
+/// expansion and PCIe transfer.
+pub fn build_factored_payload_into(
+    samples: &[&StepSample],
+    payload: &mut Payload,
+) -> Result<(), MlpError> {
+    let (batch, actions) = payload_shape(samples)?;
+    let mut col_used = [false; FEATURE_WIDTH];
+    for (index, sample) in samples.iter().enumerate() {
+        let legal = sample.features.len();
+        if legal == 0 {
+            return Err(MlpError::EmptyActions);
+        }
+        if sample.chosen >= legal {
+            return Err(MlpError::Config(format!(
+                "sample {index} chose action {} of {} legal actions",
+                sample.chosen, legal
+            )));
+        }
+        for &(slot, value) in sample.features.all_overrides() {
+            if value != 0.0 {
+                col_used[slot as usize] = true;
+            }
+        }
+    }
+    payload.active_cols.clear();
+    if payload.col_remap.len() < FEATURE_WIDTH {
+        payload.col_remap.resize(FEATURE_WIDTH, 0);
+    }
+    for (col, &used) in col_used.iter().enumerate() {
+        if used {
+            payload.col_remap[col] = payload.active_cols.len() as u16;
+            payload.active_cols.push(col as i32);
+        }
+    }
+    let raw_k = payload.active_cols.len();
+    let active_k = if raw_k == 0 { 0 } else { (raw_k + 31) & !31 };
+    payload.active_cols.resize(active_k, 0);
+    let actions = (actions + 31) & !31;
+    payload.prepare_factored(batch, actions, active_k)?;
+
+    for (index, sample) in samples.iter().enumerate() {
+        let legal = sample.features.len();
+        let tmpl_base = index * FEATURE_WIDTH;
+        payload.templates[tmpl_base..tmpl_base + FEATURE_WIDTH]
+            .copy_from_slice(sample.features.template());
+        for action in 0..legal {
+            payload.pad[index * actions + action] = false;
+            if active_k > 0 {
+                let ov_base = (index * actions + action) * active_k;
+                let ov_row = &mut payload.overrides[ov_base..ov_base + active_k];
+                for &(slot, value) in sample.features.overrides(action) {
+                    if value != 0.0 {
+                        ov_row[payload.col_remap[slot as usize] as usize] = value;
+                    }
+                }
+            }
+        }
+        sample
+            .features
+            .mean_into(&mut payload.state[tmpl_base..tmpl_base + FEATURE_WIDTH]);
+        payload.chosen.push(sample.chosen);
+        payload.chosen_one_hot[index * actions + sample.chosen] = 1.0;
+        payload.old_log_prob.push(sample.log_prob);
+        payload.advantage.push(sample.advantage());
+        payload.returns.push(sample.episode_return as f32);
+        payload.weights.push(episode_weight(sample));
+    }
+    let total: f32 = payload.weights.iter().sum();
+    if total > 0.0 {
+        let scale = payload.weights.len() as f32 / total;
+        for weight in &mut payload.weights {
+            *weight *= scale;
+        }
+    }
+    Ok(())
+}
+
 /// Pack soft-labelled BC samples into `payload`, reusing the buffers it already owns.
 ///
 /// Populates `rows`, `pad`, and `state` identically to [`build_payload_into`], and writes the
@@ -539,6 +683,113 @@ pub fn build_soft_payload_into(
         sample
             .features
             .mean_into(&mut payload.state[state_base..state_base + FEATURE_WIDTH]);
+        let total = sums[index];
+        let mut best_action = sample.targets[0].0;
+        let mut best_prob = -1.0f32;
+        for &(action_idx, prob) in &sample.targets {
+            let norm = prob / total;
+            let slot = index * actions + action_idx;
+            payload.chosen_one_hot[slot] += norm;
+            if payload.chosen_one_hot[slot] > best_prob {
+                best_prob = payload.chosen_one_hot[slot];
+                best_action = action_idx;
+            }
+        }
+        payload.chosen.push(best_action);
+        payload.old_log_prob.push(0.0);
+        payload.advantage.push(0.0);
+        payload.returns.push(0.0);
+        payload.weights.push(1.0);
+    }
+    Ok(())
+}
+
+/// Factored counterpart to [`build_soft_payload_into`] for Replay-DAgger soft cross-entropy updates.
+pub fn build_factored_soft_payload_into(
+    batch: &[&SoftBcSample],
+    payload: &mut Payload,
+) -> Result<(), MlpError> {
+    if batch.is_empty() {
+        return Err(MlpError::NoSamples(
+            "the soft-BC batch holds no decision".to_owned(),
+        ));
+    }
+    let mut actions = 0usize;
+    let mut sums = Vec::with_capacity(batch.len());
+    let mut col_used = [false; FEATURE_WIDTH];
+    for (index, sample) in batch.iter().enumerate() {
+        let legal = sample.features.len();
+        if legal == 0 {
+            return Err(MlpError::EmptyActions);
+        }
+        actions = actions.max(legal);
+        if sample.targets.is_empty() {
+            return Err(MlpError::Config(format!(
+                "soft-BC sample {index} has an empty target distribution"
+            )));
+        }
+        let mut total = 0.0f32;
+        for &(action_idx, prob) in &sample.targets {
+            if action_idx >= legal {
+                return Err(MlpError::Config(format!(
+                    "soft-BC sample {index} targets action {action_idx} of {legal} legal actions"
+                )));
+            }
+            if !prob.is_finite() || prob < 0.0 {
+                return Err(MlpError::Config(format!(
+                    "soft-BC sample {index} has invalid target probability {prob}"
+                )));
+            }
+            total += prob;
+        }
+        if !total.is_finite() || total <= 0.0 {
+            return Err(MlpError::Config(format!(
+                "soft-BC sample {index} target probabilities sum to {total}"
+            )));
+        }
+        sums.push(total);
+        for &(slot, value) in sample.features.all_overrides() {
+            if value != 0.0 {
+                col_used[slot as usize] = true;
+            }
+        }
+    }
+    payload.active_cols.clear();
+    if payload.col_remap.len() < FEATURE_WIDTH {
+        payload.col_remap.resize(FEATURE_WIDTH, 0);
+    }
+    for (col, &used) in col_used.iter().enumerate() {
+        if used {
+            payload.col_remap[col] = payload.active_cols.len() as u16;
+            payload.active_cols.push(col as i32);
+        }
+    }
+    let raw_k = payload.active_cols.len();
+    let active_k = if raw_k == 0 { 0 } else { (raw_k + 31) & !31 };
+    payload.active_cols.resize(active_k, 0);
+    let actions = (actions + 31) & !31;
+    payload.prepare_factored(batch.len(), actions, active_k)?;
+
+    for (index, sample) in batch.iter().enumerate() {
+        let legal = sample.features.len();
+        let tmpl_base = index * FEATURE_WIDTH;
+        payload.templates[tmpl_base..tmpl_base + FEATURE_WIDTH]
+            .copy_from_slice(sample.features.template());
+        for action in 0..legal {
+            payload.pad[index * actions + action] = false;
+            if active_k > 0 {
+                let ov_base = (index * actions + action) * active_k;
+                let ov_row = &mut payload.overrides[ov_base..ov_base + active_k];
+                for &(slot, value) in sample.features.overrides(action) {
+                    if value != 0.0 {
+                        ov_row[payload.col_remap[slot as usize] as usize] = value;
+                    }
+                }
+            }
+        }
+        sample
+            .features
+            .mean_into(&mut payload.state[tmpl_base..tmpl_base + FEATURE_WIDTH]);
         let total = sums[index];
         let mut best_action = sample.targets[0].0;
         let mut best_prob = -1.0f32;
@@ -1030,6 +1281,11 @@ mod tests {
             batch,
             actions,
             width: FEATURE_WIDTH,
+            is_factored: false,
+            templates: Vec::new(),
+            active_cols: Vec::new(),
+            overrides: Vec::new(),
+            col_remap: Vec::new(),
         })
     }
 

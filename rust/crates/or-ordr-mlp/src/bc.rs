@@ -32,8 +32,8 @@
 
 use std::path::Path;
 
+#[cfg(test)]
 use burn::module::AutodiffModule;
-use burn::optim::AdamConfig;
 use burn::prelude::*;
 use burn::tensor::backend::AutodiffBackend;
 use rayon::prelude::*;
@@ -44,14 +44,15 @@ use or_ordr_learn::{
 };
 
 use crate::batch::{
-    build_payload_into, build_soft_payload_into, decision_features, minibatch_chunks, sample_index,
-    softmax_into, FeatureRows, SoftBcSample, StepSample,
+    decision_features, minibatch_chunks, sample_index, softmax_into, FeatureRows, SoftBcSample,
+    StepSample,
 };
+use crate::fast_train::HostTrainer;
 use crate::net::{
     Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyScratch, PolicyValueNet,
     TrainProvenance,
 };
-use crate::ppo::{bc_loss_once, filter_allowed_actions, RepeatWatch};
+use crate::ppo::{filter_allowed_actions, RepeatWatch};
 use crate::{MlpError, ResolvedDevice};
 
 /// One recorded episode.
@@ -345,18 +346,17 @@ fn train_bc_with<B: AutodiffBackend>(
     device_label: &str,
     init: Option<&Checkpoint>,
 ) -> Result<(Checkpoint, BcReport), MlpError> {
-    let device = Device::<B>::default();
-    let mut model: PolicyValueNet<B> = match init {
-        Some(checkpoint) => PolicyValueNet::from_params(&checkpoint.params, &device)?,
-        None => PolicyValueNet::new(&device),
+    let mut trainer = match init {
+        Some(checkpoint) => HostTrainer::from_params(&checkpoint.params)?,
+        None => {
+            let device = Device::<B>::default();
+            let init_params = PolicyValueNet::<B>::new(&device).params();
+            HostTrainer::from_params(&init_params)?
+        }
     };
-    let mut optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
     let mut rng = Lcg::new(config.seed);
     let mut loss_by_epoch = Vec::with_capacity(config.epochs);
     let mut accuracy_by_epoch = Vec::with_capacity(config.epochs);
-    // One payload for every minibatch of every epoch: the host tensors are allocated once
-    // (`batch::build_payload_into`).
-    let mut payload = crate::Payload::empty();
 
     for _epoch in 0..config.epochs {
         let mut order: Vec<usize> = (0..samples.len()).collect();
@@ -369,22 +369,12 @@ fn train_bc_with<B: AutodiffBackend>(
         let mut counted = 0usize;
         for chunk in order.chunks(config.minibatch) {
             let batch: Vec<&StepSample> = chunk.iter().map(|index| &samples[*index]).collect();
-            build_payload_into(&batch, &mut payload)?;
             // The value head is not trained by BC: there is no reward in an action log, and a
             // fabricated one would be exactly the designer signal the learning contract forbids.
-            let (next_model, loss) = bc_loss_once(
-                model,
-                &mut optimizer,
-                &payload,
-                config.learning_rate,
-                &device,
-            )?;
-            model = next_model;
+            let loss = trainer.step_bc_hard(&batch, config.learning_rate)?;
             losses.push(loss);
-            if let Some(accuracy) = batch_accuracy(&model.clone().valid(), &payload) {
-                correct += (accuracy * payload.batch as f64).round() as usize;
-                counted += payload.batch;
-            }
+            correct += trainer.count_greedy_correct(&batch);
+            counted += batch.len();
         }
         loss_by_epoch.push(if losses.is_empty() {
             f64::NAN
@@ -398,7 +388,7 @@ fn train_bc_with<B: AutodiffBackend>(
         });
     }
 
-    let params: Vec<ParamRow> = model.clone().valid().params();
+    let params: Vec<ParamRow> = trainer.params();
     let mut provenance = TrainProvenance::now("train-mlp --bc");
     provenance.episodes = episodes;
     provenance.bc_episodes = episodes;
@@ -419,40 +409,6 @@ fn train_bc_with<B: AutodiffBackend>(
             accuracy_by_epoch,
         },
     ))
-}
-
-/// How often the argmax of the current policy matches the recorded action.
-fn batch_accuracy<B: Backend>(model: &PolicyValueNet<B>, payload: &crate::Payload) -> Option<f64> {
-    let device = Device::<B>::default();
-    let [batch, actions, width] = payload.shape();
-    let rows: Tensor<B, 3> = Tensor::from_data(
-        TensorData::new(payload.rows.clone(), [batch, actions, width]),
-        &device,
-    );
-    let logits = model.logits(rows).reshape([batch, actions]);
-    let pad: Tensor<B, 2, Bool> = Tensor::from_bool(
-        TensorData::new(payload.pad.clone(), [batch, actions]),
-        &device,
-    );
-    let logits = logits.mask_fill(pad, -1.0e9f32);
-    let values = logits.into_data().convert::<f32>().to_vec::<f32>().ok()?;
-    if values.len() != batch * actions {
-        return None;
-    }
-    let mut correct = 0usize;
-    for row in 0..batch {
-        let base = row * actions;
-        let mut best = 0usize;
-        for column in 0..actions {
-            if values[base + column] > values[base + best] {
-                best = column;
-            }
-        }
-        if best == payload.chosen[row] {
-            correct += 1;
-        }
-    }
-    Some(correct as f64 / batch as f64)
 }
 
 /// Default maximum fraction of an episode's Replay-DAgger samples that may be pure
@@ -970,14 +926,15 @@ where
     F: Fn(u64) -> S + Sync,
     L: Fn(&Observation, &[ActionId]) -> Option<Vec<(usize, f32)>> + Sync,
 {
-    let device = Device::<B>::default();
-    let mut model: PolicyValueNet<B> = match init {
-        Some(checkpoint) => PolicyValueNet::from_params(&checkpoint.params, &device)?,
-        None => PolicyValueNet::new(&device),
+    let mut trainer = match init {
+        Some(checkpoint) => HostTrainer::from_params(&checkpoint.params)?,
+        None => {
+            let device = Device::<B>::default();
+            let init_params = PolicyValueNet::<B>::new(&device).params();
+            HostTrainer::from_params(&init_params)?
+        }
     };
-    let mut optimizer = AdamConfig::new().init::<B, PolicyValueNet<B>>();
     let mut shuffle = Lcg::new(config.seed);
-    let mut payload = crate::Payload::empty();
     let mut epoch_reports = Vec::with_capacity(config.epochs);
     let mut total_labelled = 0usize;
     let mut best_candidate: Option<(DaggerRank, usize, Vec<ParamRow>)> = None;
@@ -985,7 +942,7 @@ where
     for epoch in 0..config.epochs {
         // `prev_params` are the weights from the end of epoch `epoch - 1` (for `epoch > 0`), so
         // this epoch's rollout metrics directly measure `prev_params`.
-        let prev_params: Vec<ParamRow> = model.clone().valid().params();
+        let prev_params: Vec<ParamRow> = trainer.params();
         let policy = CpuPolicy::from_params(&prev_params)?;
         let effective_teacher_prob =
             config.teacher_force_prob * (1.0 - epoch as f64 / config.epochs as f64);
@@ -1056,15 +1013,7 @@ where
                     .iter()
                     .map(|index| &samples[*index])
                     .collect();
-                build_soft_payload_into(&batch, &mut payload)?;
-                let (next_model, loss) = bc_loss_once(
-                    model,
-                    &mut optimizer,
-                    &payload,
-                    config.learning_rate,
-                    &device,
-                )?;
-                model = next_model;
+                let loss = pool.install(|| trainer.step_bc_soft(&batch, config.learning_rate))?;
                 loss_sum += loss;
                 loss_steps += 1;
             }
@@ -1094,7 +1043,7 @@ where
     // Evaluate the final post-update weights on `seeds` (pure student, `teacher_force_prob = 0.0`)
     // so `train_replay_dagger_with` always returns the highest-scoring `(clears0, wins,
     // mean_rounds_x100)` post-update epoch rather than a collapsed final epoch.
-    let final_params: Vec<ParamRow> = model.clone().valid().params();
+    let final_params: Vec<ParamRow> = trainer.params();
     let final_policy = CpuPolicy::from_params(&final_params)?;
     let final_episodes: Vec<DaggerEpisode> = pool.install(|| {
         seeds

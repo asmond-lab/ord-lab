@@ -604,14 +604,27 @@ impl RoundCombat {
         let mut lane: BTreeMap<usize, f64> = BTreeMap::new();
         let mut stage: f64 = 0.0;
         let mut stage_type: i32 = 0;
-        let mut live: Vec<ScriptAttacker> = Vec::new();
+        state
+            .script_attackers
+            .retain(|c| now <= c.until + 1e-9 && c.next <= c.until + 1e-9 && c.next.is_finite());
+        if !state
+            .script_attackers
+            .iter()
+            .any(|c| c.next <= now + 1e-9)
+        {
+            return;
+        }
+        self.story_world_caching = true;
+        self.story_world_valid = false;
+        let mut live: Vec<ScriptAttacker> = Vec::with_capacity(state.script_attackers.len());
         // FOUNDATION checkpoint 47: the stuns a bash proc landed, and the bodies that took a hit.
         let mut stuns: BTreeMap<u64, crate::spell::Buff> = BTreeMap::new();
         // FOUNDATION checkpoint 50: the `AIcb` armour penalties an ordered orb swing left.
         let mut orbs: BTreeMap<u64, crate::spell::Buff> = BTreeMap::new();
         let mut woke: Vec<u64> = Vec::new();
         for mut channel in std::mem::take(&mut state.script_attackers) {
-            if now > channel.until + 1e-9 || channel.next > channel.until + 1e-9 {
+            if channel.next > now + 1e-9 {
+                live.push(channel);
                 continue;
             }
             let dummy_raw = crate::spell::rawcode(channel.type_id);
@@ -665,7 +678,8 @@ impl RoundCombat {
                         // reads ([`EpisodeState::lane_armor`]): its own number, the
                         // `A04M`/`A04N`/`A04O`/`A04P` ladders, an `ANab`/`Afae` armour cut, and a
                         // dummy's `AHad` aura covering it.
-                        let armor = state.lane_armor(map, index, now);
+                        self.ensure_lane_armors(state, now);
+                        let armor = self.lane_armors_cache[index];
                         let mut base = channel.dmg as f64;
                         for _ in 0..channel.dice {
                             base += state.rng.randint(1, channel.sides) as f64;
@@ -785,7 +799,12 @@ impl RoundCombat {
                 live.push(channel);
             }
         }
+        self.story_world_caching = false;
+        self.story_world_valid = false;
         state.script_attackers = live;
+        if !stuns.is_empty() || !orbs.is_empty() {
+            self.lane_armors_valid = false;
+        }
         for (key, buff) in stuns {
             state.spell_buffs.entry(key).or_default().insert(0, buff);
         }
@@ -805,6 +824,10 @@ impl RoundCombat {
             if state.line[index].hp <= 0.0 {
                 dead.push(index);
             }
+        }
+        if !dead.is_empty() {
+            self.lane_armors_valid = false;
+            self.story_world_valid = false;
         }
         for index in dead {
             let row = state.line.remove(index);
@@ -1031,7 +1054,8 @@ impl RoundCombat {
                             break;
                         };
                         // FOUNDATION checkpoint 48: the row's armour, the one helper's number.
-                        let armor = state.lane_armor(map, index, now);
+                        self.ensure_lane_armors(state, now);
+                        let armor = self.lane_armors_cache[index];
                         // FOUNDATION checkpoint 47: the ethereal table and the sleep wake rule.
                         let ethereal = state.spell_ethereal_taken(map, dot.key, now, crate::episode::spell_attack_kind(dot.attack), dot.damage);
                         let taken = state.lane_taken_scale(map, index, spell_incoming(dot.attack));
@@ -1050,6 +1074,8 @@ impl RoundCombat {
                             * taken;
                         state.line[index].hp -= dealt;
                         if state.line[index].hp <= 0.0 {
+                            self.lane_armors_valid = false;
+                            self.story_world_valid = false;
                             let row = state.line.remove(index);
                             self.lane_row_died(state, &row, t);
                         }
@@ -1246,6 +1272,8 @@ impl RoundCombat {
                     dead.sort_unstable_by(|a, b| b.cmp(a));
                     for index in dead {
                         let row = state.line.remove(index);
+                        self.lane_armors_valid = false;
+                        self.story_world_valid = false;
                         self.lane_row_died(state, &row, t);
                     }
                 }
@@ -1447,6 +1475,10 @@ impl RoundCombat {
             }
         }
 
+        if !state.spell_auras.is_empty() {
+            let now_tick = self.round_game_t0 + t;
+            state.spell_auras.retain(|_, a| a.active(now_tick));
+        }
         let gf_speed = state.gf_enemy_speed();
         if state.config.profile == "autonomous"
             && (!state.item_aura_extents.is_empty()
