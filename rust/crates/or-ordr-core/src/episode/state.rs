@@ -2354,9 +2354,80 @@ impl EpisodeState {
         total
     }
 
+    /// Effective armor of the live Story Stage body (`Body::Stage`) at `now`.
+    ///
+    /// Under `compat`, returns raw `self.story_armor` so golden replays stay bit-identical.
+    /// Under `autonomous`, folds `A04M..A04P` armor-shred ladders (carried by every `n000..n009`
+    /// stage in `war3map.w3u`), `BuffKind::Armor` (`faerie_fire` / `orb_corruption`), dummy
+    /// `AHad` auras at `Oc`, army + item `AHad` devotion/shred auras when engaged at the stage
+    /// (`story_contact` or explicit carrier placement within radius of `Oc`), and Gorosei Warcury
+    /// global enemy armor (`+10` God / `+15` Nightmare).
+    pub fn stage_armor(&self, map: &MapData, now: f64) -> f64 {
+        if self.config.profile != "autonomous" || !(0..14).contains(&self.story_stage) {
+            return self.story_armor;
+        }
+        let index = self.story_stage as usize;
+        let key = crate::spell::stage_body_key(index);
+        let level_of = |ab: i32| -> u32 {
+            self.spell_ability_levels
+                .get(&key)
+                .and_then(|m| m.get(&ab))
+                .copied()
+                .unwrap_or(0)
+                .max(0) as u32
+        };
+        let p = crate::story::STORY_OC_CENTER;
+        let mut total = self.story_armor
+            + map.ladder_armor(crate::spell::A04M, level_of(crate::spell::A04M))
+            + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
+            + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
+            + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
+            + self.spell_buff_armor(key, now)
+            + self.spell_aura_armor(p.0, p.1, now)
+            + self.gorosei_enemy_armor();
+
+        let engaged = self
+            .story_walk_seconds()
+            .is_some_and(|need| self.story_travel + 1e-9 >= need);
+        let mut seen: Vec<(&str, f64)> = Vec::new();
+        fn record_min<'a>(seen: &mut Vec<(&'a str, f64)>, ability: &'a str, val: f64) {
+            if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability) {
+                if val < slot.1 {
+                    slot.1 = val;
+                }
+            } else {
+                seen.push((ability, val));
+            }
+        }
+        if engaged {
+            for aura in &self.item_auras {
+                if aura.radius > 0.0 {
+                    record_min(&mut seen, &aura.ability, aura_level_value(aura, 1));
+                }
+            }
+        }
+        for carrier in &self.army.units {
+            let Some(rows) = map.auras.get(&carrier.raw) else {
+                continue;
+            };
+            let cpos = self.army_unit_pos(carrier);
+            for aura in rows {
+                let level = self.army_ability_level(carrier, &aura.ability);
+                let radius = aura_level_radius(aura, level);
+                if radius > 0.0 && (engaged || dist(p, cpos) <= radius) {
+                    record_min(&mut seen, &aura.ability, aura_level_value(aura, level));
+                }
+            }
+        }
+        for (_, val) in seen {
+            total += val;
+        }
+        total
+    }
+
     /// FOUNDATION checkpoint 48: the armour `BlzGetUnitArmor` (common.j :27000) answers for a body -
-    /// [`Self::lane_armor`] for a lane row, the stage's own `udef`-plus-tech number
-    /// ([`Self::story_stats`]) for the stage body, and `None` for an army body.
+    /// [`Self::lane_armor`] for a lane row, [`Self::stage_armor`] for the stage body, and `None`
+    /// for an army body.
     ///
     /// An army body's defence is a number the port prices **nowhere**: a lane row deals no damage in
     /// the port's model (the lane bodies take every hit and deal none, the residual checkpoints 44-47
@@ -2366,7 +2437,7 @@ impl EpisodeState {
     pub fn body_armor(&self, map: &MapData, body: crate::spell::Body, now: f64) -> Option<f64> {
         match body {
             crate::spell::Body::Lane(index) => self.line.get(index).map(|_| self.lane_armor(map, index, now)),
-            crate::spell::Body::Stage => Some(self.story_armor),
+            crate::spell::Body::Stage => Some(self.stage_armor(map, now)),
             crate::spell::Body::Army(_) => None,
         }
     }
@@ -2748,13 +2819,36 @@ impl EpisodeState {
     /// Read fresh each round, like `self.story_need` (`ordr/episode.py:2095`), so a slow unit bought
     /// after the round starts is not retro-charged.
     pub fn story_walk_seconds(&self) -> Option<f64> {
-        let min_speed = self
-            .army
-            .units
-            .iter()
-            .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
-            .filter(|speed| *speed > 0.0)
-            .reduce(f64::min)?;
+        let min_speed = if self.config.profile == "autonomous" {
+            // Exclude non-combat bundle boxes (`h0BR`, `umvs=300`) and immobile/totem/stand
+            // bodies (`umvs <= 50`, e.g. `h09S` Jotaro stand `umvs=1`, `h056` decoy `umvs=10`)
+            // when mobile combatants exist, so a single stand/totem never freezes the army's
+            // walk for 2,922 seconds. If the army holds ONLY `0 < umvs <= 50` units, fall back
+            // to those positive speeds so an immobile-only army still behaves consistently.
+            self.army
+                .units
+                .iter()
+                .filter(|unit| unit.raw != crate::entity::H0BR_RAW)
+                .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
+                .filter(|speed| *speed > 50.0)
+                .reduce(f64::min)
+                .or_else(|| {
+                    self.army
+                        .units
+                        .iter()
+                        .filter(|unit| unit.raw != crate::entity::H0BR_RAW)
+                        .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
+                        .filter(|speed| *speed > 0.0)
+                        .reduce(f64::min)
+                })?
+        } else {
+            self.army
+                .units
+                .iter()
+                .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
+                .filter(|speed| *speed > 0.0)
+                .reduce(f64::min)?
+        };
         // The engine walks the army over `war3map.wpm`, so the grid route is charged whenever the
         // map's grid is loaded; the oracle's straight chord is the fallback for a partial unpack
         // (`story::story_route_walk_on`).

@@ -759,3 +759,95 @@ fn finding_12_avul_invulnerable_army_survives_unit_damage_point() {
         "vulnerable lane enemy must still take full damage from attacks and UnitDamagePoint"
     );
 }
+
+/// Finding #13: Story Stage (`Body::Stage`, `n000..n009` with `udef = 10..300` and `uabi`
+/// `A04M..A04P`) must fold `AHad` devotion/shred auras and `A04M..A04P` ladders into
+/// `stage_armor`, apply attacker-side friendly `ACac`/`AOae`/`item_dmg` buffs even when the lane
+/// is empty, and exclude `h0BR` bundle boxes / `umvs <= 50` stand bodies from slowing
+/// `story_walk_seconds` when mobile combatants exist.
+#[test]
+fn finding_13_story_stage_armor_shred_friendly_auras_and_walk_filter() {
+    let map = MapData::global().expect("map");
+
+    // 1) `stage_armor` applies `A04M` ladder and engaged `AHad` shred (`H091` `-50` armor).
+    let mut state = autonomous_state(Difficulty::Hard, 2505);
+    state.army.units.clear();
+    let h091 = state.make_unit("H091");
+    state.grant_army_unit(h091).expect("grant H091");
+    state.army.assign_ids().expect("ids");
+    state.story_hp = 1.0e12;
+    let base_armor = state.story_armor;
+    let need = state.story_walk_seconds().expect("walk need");
+    state.story_travel = need;
+    let stage_key = or_ordr_core::spell::stage_body_key(state.story_stage as usize);
+    state
+        .spell_ability_levels
+        .entry(stage_key)
+        .or_default()
+        .insert(or_ordr_core::spell::A04M, 5);
+    let eff_armor = state.stage_armor(map, 10.0);
+    assert!(
+        eff_armor <= base_armor - 50.0,
+        "engaged H091 (-50 AHad) + A04M@5 must shred Story Stage armor: base={base_armor}, eff={eff_armor}"
+    );
+
+    // 2) `story_walk_seconds` ignores `h0BR` bundle box (`umvs=300`) and `h09S` stand (`umvs=1`)
+    // when a `522`-speed combatant (`H091`) is in the army.
+    let fast_walk = state.story_walk_seconds().expect("fast walk");
+    let box_unit = state.make_unit("h0BR");
+    let stand_unit = state.make_unit("h09S");
+    state.army.add(box_unit).expect("add h0BR");
+    state.army.add(stand_unit).expect("add h09S");
+    let walk_with_box_and_stand = state.story_walk_seconds().expect("walk with box/stand");
+    assert!(
+        (walk_with_box_and_stand - fast_walk).abs() < 1e-6,
+        "h0BR/h09S must not freeze story_walk_seconds: fast={fast_walk}, got={walk_with_box_and_stand}"
+    );
+
+    // 3) Empty-lane Story Stage swing applies `item_dmg`, `AHad` shred, and friendly `ACac` aura.
+    let mut plain = autonomous_state(Difficulty::Hard, 2510);
+    plain.army.units.clear();
+    let mut attacker1 = plain.make_unit("h001");
+    attacker1.dmg = 10_000;
+    attacker1.dice = 0;
+    attacker1.sides = 1;
+    plain.grant_army_unit(attacker1).expect("attacker1");
+    plain.army.assign_ids().expect("ids");
+    plain.line.clear();
+    plain.story_hp = 1.0e12;
+    let need1 = plain.story_walk_seconds().expect("need1");
+    plain.story_travel = need1;
+    let mut c1 = RoundCombat::new(&mut plain);
+    let hp_before_1 = plain.story_hp;
+    step_one_tick(&mut c1, &mut plain);
+    let dealt_plain = hp_before_1 - plain.story_hp;
+
+    let mut buffed = autonomous_state(Difficulty::Hard, 2510);
+    buffed.army.units.clear();
+    let mut attacker2 = buffed.make_unit("h001");
+    attacker2.dmg = 10_000;
+    attacker2.dice = 0;
+    attacker2.sides = 1;
+    buffed.grant_army_unit(attacker2).expect("attacker2");
+    let mut carrier = buffed.make_unit("H091"); // -50 AHad + friendly ACac/AOae aura!
+    carrier.dmg = 0;
+    carrier.dice = 0;
+    carrier.sides = 1;
+    carrier.ready = 1.0e9; // keep H091 from swinging so only attacker2 hits!
+    buffed.grant_army_unit(carrier).expect("carrier");
+    buffed.item_dmg = 0.50;
+    buffed.army.assign_ids().expect("ids");
+    buffed.line.clear();
+    buffed.story_hp = 1.0e12;
+    let need2 = buffed.story_walk_seconds().expect("need2");
+    buffed.story_travel = need2;
+    let mut c2 = RoundCombat::new(&mut buffed);
+    let hp_before_2 = buffed.story_hp;
+    step_one_tick(&mut c2, &mut buffed);
+    let dealt_buffed = hp_before_2 - buffed.story_hp;
+
+    assert!(
+        dealt_buffed > dealt_plain * 2.5,
+        "Story Stage swing with H091 shred/ACac + item_dmg must deal >2.5x plain swing: plain={dealt_plain}, buffed={dealt_buffed}"
+    );
+}

@@ -715,7 +715,7 @@ impl RoundCombat {
                                 let _ = stage_index;
                                 stage_hits += row.damage
                                     * crate::misc::armor_multiplier_with(
-                                        state.story_armor,
+                                        state.stage_armor(map, now),
                                         map.misc.defense_armor(),
                                     )
                                     * map.type_multiplier(&raw, stage_unit);
@@ -772,7 +772,7 @@ impl RoundCombat {
                                 crate::spell::ATTACK_TYPE_SPELLS,
                                 crate::spell::DAMAGE_TYPE_FORCE,
                                 stage_unit,
-                                state.story_armor,
+                                state.stage_armor(map, now),
                             );
                             stage_incoming = IncomingAttack::Magic;
                         }
