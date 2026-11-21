@@ -306,9 +306,9 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         let buckets = TimelineBuckets::from_timelines(&timelines, None);
         let stats = buckets.matched_order_stats(&order_map);
         println!(
-            "replay-bc corpus: {} replay(s), {} orders ({} abilities, {} army), {} round(s); \
-             mapped={} ({} events), fusions={} ({} events), traits={} ({} events), \
-             unmapped={} ({} events)",
+            "replay-bc corpus: {} trajectory(s), {} orders ({} abilities/triggers, {} army), {} round(s); \
+             mapped={} ({} events), fusions={} ({} events: ET={}/{} IM={}/{} TR={}/{} IF={}/{} YY={}/{}), \
+             traits={} ({} events), navi={} ({} events), unmapped={} ({} events)",
             buckets.replays,
             buckets.orders,
             buckets.ability_orders,
@@ -318,8 +318,20 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             stats.mapped_events,
             stats.fusion_distinct,
             stats.fusion_events,
+            stats.et_distinct,
+            stats.et_events,
+            stats.im_distinct,
+            stats.im_events,
+            stats.tr_distinct,
+            stats.tr_events,
+            stats.if_distinct,
+            stats.if_events,
+            stats.yy_distinct,
+            stats.yy_events,
             stats.trait_distinct,
             stats.trait_events,
+            stats.navi_distinct,
+            stats.navi_events,
             stats.unmapped_distinct,
             stats.unmapped_events,
         );
@@ -1012,7 +1024,7 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
 /// shops, researches, missions, all modeled ability buttons, all fusion recipe abilities
 /// (`recipes` + `gated_recipes`), all trait cast abilities (`traits.spells()` + `NV_TRAITS` +
 /// `SUPPORTED_TRAITS`), and army movement orders.
-fn build_full_order_map() -> Result<OrderMap, Box<dyn Error>> {
+pub(crate) fn build_full_order_map() -> Result<OrderMap, Box<dyn Error>> {
     let map = or_ordr_core::episode::MapData::global()?;
     let fusion_abilities: Vec<String> = map
         .recipes
@@ -1030,10 +1042,15 @@ fn build_full_order_map() -> Result<OrderMap, Box<dyn Error>> {
     Ok(OrderMap::simulator_full(fusion_abilities, trait_abilities))
 }
 
-/// Load `.w3g` replay files into `ReplayTimeline`s with all three channels (`orders`, `abilities`
-/// filtered by `order_map`, and `army` orders labelled via `army_order_label` and filtered by
-/// `order_map`), matching `bc_cmd::load_replay_corpus`.
-fn load_replay_timelines(
+/// Load `.w3g` replay files into `ReplayTimeline`s with all channels (`orders`, `abilities` +
+/// `ocF` chat fusions + gameplay `BlzSync` triggers filtered by `order_map`, and `army` orders
+/// labelled via `army_order_label` and filtered by `order_map`).
+///
+/// In multiplayer team clears (2–4 human players), each finisher player slot (`>= 100` total
+/// orders and active through `>= 80%` of replay `duration_ms`) becomes its own `ReplayTimeline`
+/// trajectory so `TimelineBuckets::from_timelines` retains every clearer's `TR`/`IM`/`ET` build
+/// while excluding mid-game disconnects.
+pub(crate) fn load_replay_timelines(
     path: &Path,
     order_map: &OrderMap,
 ) -> Result<Vec<ReplayTimeline>, Box<dyn Error>> {
@@ -1056,9 +1073,10 @@ fn load_replay_timelines(
                         order: event.order.clone(),
                     })
                     .collect();
-                let abilities: Vec<ReplayOrder> = raw
+                let mut abilities: Vec<ReplayOrder> = raw
                     .ability_orders()
                     .into_iter()
+                    .chain(raw.trigger_orders())
                     .filter(|(_, _, ability)| order_map.lookup(ability).is_some())
                     .map(|(time_ms, player_id, ability)| ReplayOrder {
                         time_ms,
@@ -1066,6 +1084,7 @@ fn load_replay_timelines(
                         order: ability,
                     })
                     .collect();
+                abilities.sort_by_key(|row| row.time_ms);
                 let mut army: Vec<ReplayOrder> = Vec::new();
                 for event in raw.numeric_orders() {
                     let Some(label) =
@@ -1082,11 +1101,35 @@ fn load_replay_timelines(
                         order: label,
                     });
                 }
-                timelines.push(
-                    ReplayTimeline::from_orders(file.display().to_string(), orders)
-                        .with_abilities(abilities)
-                        .with_army_orders(army),
-                );
+                let base_source = file.display().to_string();
+                let full = ReplayTimeline::from_orders(base_source.clone(), orders)
+                    .with_abilities(abilities)
+                    .with_army_orders(army);
+                let mut last_by_slot: std::collections::BTreeMap<u8, u32> =
+                    std::collections::BTreeMap::new();
+                for order in full.all_orders() {
+                    let entry = last_by_slot.entry(order.player_id).or_insert(0);
+                    *entry = (*entry).max(order.time_ms);
+                }
+                let finishers: Vec<u8> = full
+                    .player_counts()
+                    .into_iter()
+                    .filter_map(|(slot, count)| {
+                        let last_ms = last_by_slot.get(&slot).copied().unwrap_or(0);
+                        let active_to_end = raw.duration_ms == 0
+                            || u64::from(last_ms) * 5 >= u64::from(raw.duration_ms) * 4;
+                        (count >= 100 && active_to_end).then_some(slot)
+                    })
+                    .collect();
+                if finishers.len() > 1 {
+                    for slot in finishers {
+                        let mut sub = full.for_player(Some(slot));
+                        sub.source = format!("{base_source}#p{slot}");
+                        timelines.push(sub);
+                    }
+                } else {
+                    timelines.push(full);
+                }
             }
             Err(error) => eprintln!("skip {}: {error}", file.display()),
         }

@@ -6,9 +6,11 @@ use replay_probe::selection::{
     report_lines, AttributionReport, SelectionSummary, SelectionTracker,
 };
 use replay_probe::timeline::{
-    fourcc_label, numeric_order_id, numeric_order_label, order_from_payload,
+    decode_blz_sync, decode_chat_fusion, fourcc_label, numeric_order_id, numeric_order_label,
+    order_from_payload,
 };
 use w3grs::action::Action;
+use w3grs::game_data::GameDataBlock;
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -65,6 +67,12 @@ fn main() {
     let mut numeric_sole_unit = 0usize;
     let mut press_with_selection = 0usize;
     let mut press_source_inside = 0usize;
+    let mut blz_sync_total = 0usize;
+    let mut blz_sync_prefixes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut blz_sync_decoded: BTreeMap<String, usize> = BTreeMap::new();
+    let mut trigger_chat_total = 0usize;
+    let mut player_chat_total = 0usize;
+    let mut chat_fusion_totals: BTreeMap<String, usize> = BTreeMap::new();
 
     for path in &paths {
         let bytes = match std::fs::read(path) {
@@ -83,6 +91,11 @@ fn main() {
             }
         };
         parsed += 1;
+        for block in &output.game_data_blocks {
+            if let GameDataBlock::PlayerChatMessage(_) = block {
+                player_chat_total += 1;
+            }
+        }
         let mut tracker = SelectionTracker::new();
         for timed in output.iter_timed_actions() {
             total_actions += 1;
@@ -90,6 +103,22 @@ fn main() {
             // same block is attributed: that is the order a player produced (`selection` module).
             tracker.apply(timed.player_id, timed.action);
             let selected = tracker.selection(timed.player_id);
+            match timed.action {
+                Action::BlzSync { identifier, value } => {
+                    blz_sync_total += 1;
+                    *blz_sync_prefixes.entry(identifier.clone()).or_insert(0) += 1;
+                    if let Some(key) = decode_blz_sync(identifier, value) {
+                        *blz_sync_decoded.entry(key).or_insert(0) += 1;
+                    }
+                }
+                Action::MapTriggerChatCommand { command, .. } => {
+                    trigger_chat_total += 1;
+                    if let Some(recipe) = decode_chat_fusion(command) {
+                        *chat_fusion_totals.entry(recipe.to_owned()).or_insert(0) += 1;
+                    }
+                }
+                _ => {}
+            }
             // A command-card press carries both the button it pressed and an order id. The button is
             // tallied here so the map's ability surface is visible; the press' own order id is not
             // added to the named-order tally, because 13,552 of the corpus' 26,176 presses repeat an
@@ -318,6 +347,55 @@ fn main() {
         .collect();
     println!("order_selection_sizes: {}", sizes.join(" "));
     let _ = (order_sole_unit, numeric_sole_unit);
+
+    let sync_gameplay_total: usize = blz_sync_decoded.values().sum();
+    let mut sync_prefixes: Vec<(String, usize)> = blz_sync_prefixes.into_iter().collect();
+    sync_prefixes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    println!(
+        "blz_sync: total={blz_sync_total} distinct_prefixes={} gameplay_decoded={sync_gameplay_total} (distinct={})",
+        sync_prefixes.len(),
+        blz_sync_decoded.len()
+    );
+    for (prefix, count) in &sync_prefixes {
+        println!("  {count:7}  {prefix}");
+    }
+    if !blz_sync_decoded.is_empty() {
+        let mut sync_keys: Vec<(String, usize)> = blz_sync_decoded.into_iter().collect();
+        sync_keys.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let rows: Vec<String> = sync_keys
+            .iter()
+            .map(|(key, count)| format!("{key}:{count}"))
+            .collect();
+        println!("blz_sync_gameplay: {}", rows.join(" "));
+    }
+
+    let chat_fusion_events: usize = chat_fusion_totals.values().sum();
+    let tier_summary: Vec<String> = ["ET", "IM", "TR", "IF", "YY"]
+        .into_iter()
+        .map(|tier| {
+            let distinct = chat_fusion_totals
+                .keys()
+                .filter(|id| id.starts_with(tier))
+                .count();
+            let events: usize = chat_fusion_totals
+                .iter()
+                .filter(|(id, _)| id.starts_with(tier))
+                .map(|(_, count)| *count)
+                .sum();
+            format!("{tier}:{distinct}ids/{events}ev")
+        })
+        .collect();
+    println!(
+        "chat_triggers: map_trigger_chat_0x60={trigger_chat_total} player_chat_0x20={player_chat_total} \
+         ocf_fusions={chat_fusion_events} distinct={} ({})",
+        chat_fusion_totals.len(),
+        tier_summary.join(" ")
+    );
+    let mut chat_ranked: Vec<(String, usize)> = chat_fusion_totals.into_iter().collect();
+    chat_ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (recipe, count) in &chat_ranked {
+        println!("  {count:7}  {recipe}");
+    }
 }
 
 /// Count one order record against the selection the issuing player held, into the three-arm totals

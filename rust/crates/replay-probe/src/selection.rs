@@ -492,6 +492,7 @@ mod tests {
     }
 
     /// A `0x16` payload as the corpus writes it: mode, count, then the tags.
+    #[allow(dead_code)]
     fn change_payload(mode: u8, units: &[NetTag]) -> Vec<u8> {
         let mut payload = vec![mode];
         payload.extend_from_slice(&(units.len() as u16).to_le_bytes());

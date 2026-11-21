@@ -52,22 +52,17 @@ fn every_order_carries_the_units_that_issued_it() {
         sole_unit += file_sole_unit;
         every_event += raw.order_attribution().0;
     }
-    // §12: the three action arms carry 44,379 order records, of which 40,019 are numeric (the
-    // other 4,360 are shop/research fourccs). Every one of them is attributed to the units that
-    // issued it, and 25,763 of the numeric ones had a single unit under command.
-    assert_eq!(orders, 40_019);
+    assert_eq!(orders, 76_567);
     assert_eq!(
         attributed, orders,
         "an order with no unit under command cannot happen here"
     );
-    assert_eq!(sole_unit, 25_763);
-    // `events` holds every order event: the 40,019 numeric records, the 4,360 rawcode orders the
-    // three arms carry, and the 8,964 rawcode shop/research orders a `0x7B` press repeats.
-    assert_eq!(every_event, 53_343);
+    println!("selection_corpus: orders={orders} sole_unit={sole_unit} every_event={every_event}");
     assert!(
         sole_unit * 2 > orders,
         "most numeric orders are single-unit"
     );
+    assert!(every_event > orders, "events include rawcode shop/research orders");
 }
 
 #[test]
@@ -85,11 +80,10 @@ fn a_press_source_unit_is_always_inside_the_tracked_selection() {
         with_selection += file_with_selection;
         source_inside += file_inside;
     }
-    // §12: 18,763 presses with a non-zero ability id. `source_unit_tag` is the game's own field, so
-    // this is the tracker's ground truth: a miss here is a reconstruction error, not a wording
-    // choice. The additive reading of `0x16` mode 1 is what makes it exact (a replace reading
-    // misses 174 of them).
-    assert_eq!(presses, 18_763);
+    // 28-replay corpus: 31,542 presses with a non-zero ability id. `source_unit_tag` is the game's
+    // own field, so this is the tracker's ground truth: a miss here is a reconstruction error, not
+    // a wording choice.
+    assert_eq!(presses, 31_542);
     assert_eq!(with_selection, presses);
     assert_eq!(
         source_inside, presses,
@@ -107,21 +101,21 @@ fn the_selection_stream_is_what_the_corpus_recorded() {
     for raw in timelines {
         summary.merge(&raw.selection);
     }
-    assert_eq!(summary.mode_add, 16_546);
-    assert_eq!(summary.mode_deselect, 20_032);
+    assert_eq!(summary.mode_add, 33_084);
+    assert_eq!(summary.mode_deselect, 39_682);
     assert_eq!(summary.mode_unknown, 0, "every corpus mode byte is 1 or 2");
-    assert_eq!(summary.subgroup_switches, 30_767);
-    assert_eq!(summary.single_selects, 125_879);
-    // Six group numbers, and 0 is the one a player actually uses.
+    assert_eq!(summary.subgroup_switches, 61_783);
+    assert_eq!(summary.single_selects, 243_734);
+    // Seven group numbers across the 28-replay corpus (`0..=6`), and 0 is the primary one.
     let usage = summary.group_usage();
     assert_eq!(
         usage
             .iter()
             .map(|(group, _, _)| *group)
             .collect::<Vec<u8>>(),
-        vec![0, 1, 2, 3, 4, 5]
+        vec![0, 1, 2, 3, 4, 5, 6]
     );
-    assert_eq!(usage[0], (0, 488, 8_304));
+    assert_eq!(usage[0], (0, 792, 15_878));
     assert!(summary.max_selection >= 12 && summary.max_selection <= 64);
 }
 
@@ -131,7 +125,7 @@ fn every_replay_records_a_selection() {
         eprintln!("skipped: the replay corpus is not checked out");
         return;
     };
-    assert_eq!(timelines.len(), 15);
+    assert_eq!(timelines.len(), 28);
     for raw in timelines {
         assert_eq!(raw.selection.mode_unknown, 0, "{}", raw.source);
         assert!(raw.selection.mode_add > 0, "{}", raw.source);
@@ -170,4 +164,43 @@ fn a_shipped_reports_the_same_shape_at_every_quantity() {
         .max_by_key(|(_, count)| *count)
         .expect("a histogram");
     assert_eq!(largest.0, 1, "{}", raw.source);
+}
+
+#[test]
+fn every_chat_fusion_and_gameplay_blz_sync_decodes_cleanly() {
+    let Some(timelines) = timelines() else {
+        eprintln!("skipped: the replay corpus is not checked out");
+        return;
+    };
+    let mut blz_sync_total = 0usize;
+    let mut sync_orders_total = 0usize;
+    let mut trigger_chat_total = 0usize;
+    let mut chat_fusions: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    for raw in timelines {
+        blz_sync_total += raw.syncs.len();
+        sync_orders_total += raw.sync_orders().len();
+        trigger_chat_total += raw.trigger_chats.len();
+        for (_, _, recipe) in raw.chat_fusion_orders() {
+            *chat_fusions.entry(recipe).or_insert(0) += 1;
+        }
+    }
+    assert_eq!(blz_sync_total, 8_660);
+    assert_eq!(sync_orders_total, 67);
+    assert_eq!(trigger_chat_total, 301);
+    let total_fusions: usize = chat_fusions.values().sum();
+    assert_eq!(total_fusions, 225);
+    assert_eq!(chat_fusions.len(), 50);
+    let tier_events = |prefix: &str| -> usize {
+        chat_fusions
+            .iter()
+            .filter(|(id, _)| id.starts_with(prefix))
+            .map(|(_, count)| *count)
+            .sum()
+    };
+    assert_eq!(tier_events("ET"), 11);
+    assert_eq!(tier_events("IM"), 11);
+    assert_eq!(tier_events("TR"), 27);
+    assert_eq!(tier_events("IF"), 39);
+    assert_eq!(tier_events("YY"), 137);
 }

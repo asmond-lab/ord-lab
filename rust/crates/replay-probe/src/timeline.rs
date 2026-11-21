@@ -72,6 +72,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use w3grs::action::Action;
+use w3grs::game_data::GameDataBlock;
 
 use crate::selection::{NetTag, SelectionSummary, SelectionTracker};
 
@@ -170,6 +171,218 @@ pub fn numeric_order_name(id: u32) -> Option<&'static str> {
         .map(|index| NUMERIC_ORDERS[index].1)
 }
 
+/// Exact-match `ocF` player chat triggers (`war3map-recovered.j:81149-81159`) that set `pI` to a
+/// non-`w3a` combination recipe rawcode (`YY..`, `IF..`, `TR..`, `IM..`, `ET..`) and invoke
+/// `l0t()`.
+///
+/// Warcraft III's `TriggerRegisterPlayerChatEvent` matches case-insensitively (e.g. both
+/// `"해적왕골D로져"` and `"해적왕골d로져"` fire `lfo` -> `IM01`), so keys are stored lowercased and
+/// sorted in UTF-8 byte order for binary search via [`decode_chat_fusion`].
+///
+/// The Custom UI Combination Helper (`xcF` at `war3map-recovered.j:4038-4045`) executes
+/// `ParseTags(LoadStr(b, pI, 12))` locally — which for `YY..`, `IF..`, `TR..`, `IM..`, and `ET..`
+/// calls `ForceUICancel()` + `ForceUIKey(...)` to type one of these exact chat strings into the
+/// player's chat box, emitting `Action::MapTriggerChatCommand` (`0x60`) in `.w3g` replays!
+pub const OCF_CHAT_FUSIONS: &[(&str, &str)] = &[
+    ("ace", "IF06"),
+    ("ace et", "ET11"),
+    ("akainu", "YY15"),
+    ("akainu tr", "TR18"),
+    ("aokiji", "YY20"),
+    ("aokiji tr", "TR24"),
+    ("baratie", "YY09"),
+    ("bigmom im", "IM05"),
+    ("blackmaria", "IF04"),
+    ("bonkurei", "YY10"),
+    ("bonney tr", "TR21"),
+    ("brook tr", "TR12"),
+    ("buggy et", "ET05"),
+    ("bullet im", "IM12"),
+    ("burgess", "IF05"),
+    ("carrot", "YY18"),
+    ("cavendish et", "ET09"),
+    ("chopper tr", "TR23"),
+    ("decken", "YY08"),
+    ("dragon im", "IM04"),
+    ("franky tr", "TR27"),
+    ("fujitora tr", "TR28"),
+    ("gaban im", "IM07"),
+    ("garp im", "IM03"),
+    ("hancock et", "ET06"),
+    ("hawkins tr", "TR10"),
+    ("ivankov", "YY16"),
+    ("jinbe tr", "TR22"),
+    ("joker tr", "TR04"),
+    ("kaido im", "IM11"),
+    ("kid tr", "TR25"),
+    ("kiku", "YY22"),
+    ("killer", "YY23"),
+    ("kizaru tr", "TR11"),
+    ("koala", "IF01"),
+    ("koby tr", "TR29"),
+    ("law tr", "TR26"),
+    ("lucci tr", "TR05"),
+    ("luffy tr", "TR09"),
+    ("maxim", "YY01"),
+    ("mihawk", "YY17"),
+    ("mihawk et", "ET08"),
+    ("mobydick", "YY07"),
+    ("nami tr", "TR01"),
+    ("newgate im", "IM09"),
+    ("nika et", "ET02"),
+    ("oden et", "ET10"),
+    ("perona", "IF02"),
+    ("queen", "IF03"),
+    ("rayleigh im", "IM08"),
+    ("rebecca", "YY05"),
+    ("redforce", "YY04"),
+    ("robin tr", "TR02"),
+    ("roger im", "IM01"),
+    ("ryokugyu", "YY06"),
+    ("ryokugyu tr", "TR17"),
+    ("ryuma", "YY02"),
+    ("ryuma et", "ET04"),
+    ("sabo", "YY11"),
+    ("sabo tr", "TR13"),
+    ("sanji tr", "TR14"),
+    ("sengoku im", "IM06"),
+    ("shanks tr", "TR15"),
+    ("shiki im", "IM02"),
+    ("shirahoshi tr", "TR16"),
+    ("shiryu", "YY14"),
+    ("snakeman tr", "TR07"),
+    ("stussy", "YY13"),
+    ("sunny", "YY12"),
+    ("tashigi tr", "TR03"),
+    ("teach tr", "TR08"),
+    ("tesoro et", "ET12"),
+    ("tiger", "YY25"),
+    ("u-ta et", "ET07"),
+    ("usopp tr", "TR20"),
+    ("vegapunk tr", "TR30"),
+    ("vergo", "YY03"),
+    ("vivi et", "ET01"),
+    ("yamato tr", "TR19"),
+    ("z im", "IM10"),
+    ("zoro tr", "TR06"),
+    ("검은정의를좇는하얀새", "TR05"),
+    ("검호조합", "YY17"),
+    ("고스트프린세스", "IF02"),
+    ("괴력의챔피언", "IF05"),
+    ("괴물의후계자", "IM12"),
+    ("날씨는맑음", "TR01"),
+    ("다섯번째황제", "TR07"),
+    ("대해적흰수염", "IM09"),
+    ("레드포스호조합", "YY04"),
+    ("레베카조합", "YY05"),
+    ("료쿠규조합", "YY06"),
+    ("류마조합", "YY02"),
+    ("매의눈미호크", "ET08"),
+    ("명왕실버즈레일리", "IM08"),
+    ("모비딕호조합", "YY07"),
+    ("무적의아이언파이러츠", "TR27"),
+    ("바다의전사", "TR20"),
+    ("바다의협객", "TR22"),
+    ("반더데켄조합", "YY08"),
+    ("발라티에조합", "YY09"),
+    ("방주맥심조합", "YY01"),
+    ("백개의심장을바친자", "TR26"),
+    ("백수의제왕카이도", "IM11"),
+    ("베르고조합", "YY03"),
+    ("봉쿠레조합", "YY10"),
+    ("부처님센고쿠", "IM06"),
+    ("분노하는맹호", "TR28"),
+    ("사보조합", "YY11"),
+    ("산먹깨비", "IM07"),
+    ("세계의가희", "ET07"),
+    ("세계최고의과학자", "TR30"),
+    ("소울킹", "TR12"),
+    ("순록의사!", "TR23"),
+    ("스튜시조합", "YY13"),
+    ("시류조합", "YY14"),
+    ("신념의흑완제트", "IM10"),
+    ("신세대의이단아", "TR25"),
+    ("신해군대장초록소", "TR17"),
+    ("써니호조합", "YY12"),
+    ("아마존릴리의여제", "ET06"),
+    ("아오키지조합", "YY20"),
+    ("아카이누조합", "YY15"),
+    ("악마의자식", "TR02"),
+    ("어둠의조커", "TR04"),
+    ("역재의사이보그", "IF03"),
+    ("오니히메", "TR19"),
+    ("운명의마술사", "TR10"),
+    ("이완코브조합", "YY16"),
+    ("일그러진미래", "TR21"),
+    ("전설의사무라이", "ET04"),
+    ("전해군대장푸른꿩", "TR24"),
+    ("정상해전종결자", "TR15"),
+    ("지옥에서돌아온자", "TR14"),
+    ("참된호걸", "ET10"),
+    ("천냥광대", "ET05"),
+    ("천신금사자시키", "IM02"),
+    ("최강의검사", "TR06"),
+    ("최고의엔터테이너", "ET12"),
+    ("치밀하고비열한어둠", "TR08"),
+    ("캐럿조합", "YY18"),
+    ("키쿠조합", "YY22"),
+    ("킬러조합", "YY23"),
+    ("탐식의강철풍선", "IM05"),
+    ("태양의신", "ET02"),
+    ("파이러츠왕녀", "ET01"),
+    ("폭풍을몰아오는바람", "IM04"),
+    ("피셔타이거조합", "YY25"),
+    ("해군대장노란원숭이", "TR11"),
+    ("해군영웅거프", "IM03"),
+    ("해군원수붉은개", "TR18"),
+    ("해군의미래", "TR29"),
+    ("해군의홍일점", "TR03"),
+    ("해왕류를다스리는인어공주", "TR16"),
+    ("해적왕골d로져", "IM01"),
+    ("해적왕의아들", "IF06"),
+    ("해적왕이될사나이", "TR09"),
+    ("해적왕자", "ET09"),
+    ("혁명군대리사범", "IF01"),
+    ("혁명군참모총장", "TR13"),
+    ("화권의에이스", "ET11"),
+    ("환혹의마리아네트", "IF04"),
+];
+
+/// Decode an `ocF` player chat string (`0x60` `MapTriggerChatCommand` or `0x20`
+/// `PlayerChatMessage`) into its map recipe rawcode (`YY..`, `IF..`, `TR..`, `IM..`, `ET..`).
+pub fn decode_chat_fusion(text: &str) -> Option<&'static str> {
+    let lowered = text.to_lowercase();
+    OCF_CHAT_FUSIONS
+        .binary_search_by_key(&lowered.as_str(), |(candidate, _)| *candidate)
+        .ok()
+        .map(|index| OCF_CHAT_FUSIONS[index].1)
+}
+
+/// Decode an `Action::BlzSync` (`0x78`) `(identifier, value)` pair into a canonical sync order key
+/// when the map's `AcF` (`BlzTriggerRegisterPlayerSyncEvent`, `war3map-recovered.j:4049-4053`)
+/// binds it to an in-episode gameplay trigger:
+///
+/// * `NAVI_1IDX` (`"1".."3"`, `HPo` `:14555`, `:82725`) -> `"NAVI_1IDX:1..3"` (`UPo` navigation);
+/// * `NAVI_2IDX` (`"1".."3"`, `qPo` `:65569`, `:82727`) -> `"NAVI_2IDX:1..3"` (`gPo` navigation);
+/// * `NAVI_3IDX` (`"1".."3"`, `oLo` `:62805`, `:82729`) -> `"NAVI_3IDX:1..3"` (`PPo` navigation);
+/// * `NAVI_4IDX` (`"1".."3"`, `ILo` `:15968`, `:82731`) -> `"NAVI_4IDX:1..3"` (`CPo` navigation);
+/// * `NAVI_5IDX` (`ALo` `:5878`, `:82733`) -> `"NAVI_5IDX"` (random navigation);
+/// * `QUST_INDX` (`"0".."2"`, `B1t` `:6636`, `:83065`) -> `"QUST_INDX:0..2"` (quest swap).
+///
+/// Non-gameplay sync prefixes (`CODE_LADD`, `CODE_LOAD`, `CODE_SAVE`, `LogIn`, `CMBT_INDX` UI
+/// toggles, `PAGE_INDX`, `UIPD_EBCL`/`TLCL`/`BYTL`/`CBCL`/`SKCL`/`BYCD`, `UIPB_EBCL`, `UIEM_PICK`)
+/// return `None`.
+pub fn decode_blz_sync(prefix: &str, data: &str) -> Option<String> {
+    match (prefix, data) {
+        ("NAVI_1IDX" | "NAVI_2IDX" | "NAVI_3IDX" | "NAVI_4IDX", "1" | "2" | "3") => {
+            Some(format!("{prefix}:{data}"))
+        }
+        ("NAVI_5IDX", _) => Some("NAVI_5IDX".to_owned()),
+        ("QUST_INDX", "0" | "1" | "2") => Some(format!("QUST_INDX:{data}")),
+        _ => None,
+    }
+}
+
 /// Where an order id came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrderId {
@@ -251,6 +464,34 @@ pub struct CommandCardPress {
     pub selected_units: Vec<NetTag>,
 }
 
+/// One `0x78` (`Action::BlzSync`) synchronized UI/trigger payload (`BlzSendSyncData`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncEvent {
+    pub time_ms: u32,
+    pub player_id: u8,
+    pub prefix: String,
+    pub data: String,
+}
+
+/// One `0x60` (`Action::MapTriggerChatCommand`) map-trigger chat action recorded when a player's
+/// chat matches a `TriggerRegisterPlayerChatEvent` (`ocF`). Present in both single-player and
+/// multiplayer replays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TriggerChatEvent {
+    pub time_ms: u32,
+    pub player_id: u8,
+    pub command: String,
+}
+
+/// One `0x20` (`GameDataBlock::PlayerChatMessage`) multiplayer chat message block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessageEvent {
+    pub time_ms: u32,
+    pub player_id: u8,
+    pub mode: u32,
+    pub message: String,
+}
+
 /// Every order one replay holds, in command order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RawTimeline {
@@ -260,6 +501,12 @@ pub struct RawTimeline {
     /// Every `0x7B` command-card press, kept beside the orders so the button behind an order is not
     /// lost (the press' own `order_id` is not in `events` when it is numeric; see the module docs).
     pub presses: Vec<CommandCardPress>,
+    /// Every `0x78` `Action::BlzSync` record (`BlzSendSyncData` -> `BlzTriggerRegisterPlayerSyncEvent`).
+    pub syncs: Vec<SyncEvent>,
+    /// Every `0x60` `Action::MapTriggerChatCommand` record (`TriggerRegisterPlayerChatEvent`).
+    pub trigger_chats: Vec<TriggerChatEvent>,
+    /// Every `0x20` `GameDataBlock::PlayerChatMessage` block.
+    pub chat_messages: Vec<ChatMessageEvent>,
     /// What the selection stream did in this file ([`crate::selection`]).
     pub selection: SelectionSummary,
     /// Highest command time in the file; the header carries no game length.
@@ -350,6 +597,82 @@ impl RawTimeline {
                     .map(|ability| (press.time_ms, press.player_id, ability.clone()))
             })
             .collect()
+    }
+
+    /// Decoded `ocF` chat-trigger combination orders: `(time_ms, player_id, recipe_rawcode)`
+    /// (`YY..`, `IF..`, `TR..`, `IM..`, `ET..`).
+    ///
+    /// Primary source is `0x60` (`Action::MapTriggerChatCommand`), which Warcraft III records in
+    /// both single-player and multiplayer replays whenever a chat string fires an `ocF` trigger.
+    /// `0x20` (`PlayerChatMessage`) is consulted only as a fallback when no matching `0x60` event
+    /// for `(player_id, recipe)` occurred within `±1_000 ms`, deduplicating `0x20` multiplayer
+    /// echoes within `200 ms`.
+    pub fn chat_fusion_orders(&self) -> Vec<(u32, u8, String)> {
+        let mut out: Vec<(u32, u8, String)> = self
+            .trigger_chats
+            .iter()
+            .filter_map(|chat| {
+                decode_chat_fusion(&chat.command)
+                    .map(|recipe| (chat.time_ms, chat.player_id, recipe.to_owned()))
+            })
+            .collect();
+        let mcc_len = out.len();
+        let mut last_chat_only: Option<(u32, u8, &'static str)> = None;
+        for msg in &self.chat_messages {
+            let Some(recipe) = decode_chat_fusion(&msg.message) else {
+                continue;
+            };
+            let covered_by_mcc = out[..mcc_len].iter().any(|(t, p, r)| {
+                *p == msg.player_id && r == recipe && t.abs_diff(msg.time_ms) <= 1_000
+            });
+            if covered_by_mcc {
+                continue;
+            }
+            if let Some((prev_t, prev_p, prev_r)) = last_chat_only {
+                if prev_p == msg.player_id
+                    && prev_r == recipe
+                    && msg.time_ms.saturating_sub(prev_t) <= 200
+                {
+                    continue;
+                }
+            }
+            last_chat_only = Some((msg.time_ms, msg.player_id, recipe));
+            out.push((msg.time_ms, msg.player_id, recipe.to_owned()));
+        }
+        out.sort_by_key(|(time_ms, _, _)| *time_ms);
+        out
+    }
+
+    /// Decoded gameplay `Action::BlzSync` (`0x78`) orders: `(time_ms, player_id, sync_key)`
+    /// (`NAVI_1IDX:1..3`, `NAVI_2IDX:1..3`, `NAVI_3IDX:1..3`, `NAVI_4IDX:1..3`, `NAVI_5IDX`,
+    /// `QUST_INDX:0..2`).
+    pub fn sync_orders(&self) -> Vec<(u32, u8, String)> {
+        self.syncs
+            .iter()
+            .filter_map(|sync| {
+                decode_blz_sync(&sync.prefix, &sync.data)
+                    .map(|key| (sync.time_ms, sync.player_id, key))
+            })
+            .collect()
+    }
+
+    /// Combined `ocF` chat-fusion orders and gameplay `BlzSync` orders in chronological order.
+    pub fn trigger_orders(&self) -> Vec<(u32, u8, String)> {
+        let mut out = self.chat_fusion_orders();
+        out.extend(self.sync_orders());
+        out.sort_by_key(|(time_ms, _, _)| *time_ms);
+        out
+    }
+
+    /// Counts of `Action::BlzSync` prefixes in this file, most frequent first.
+    pub fn blz_sync_counts(&self) -> Vec<(String, usize)> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for sync in &self.syncs {
+            *counts.entry(sync.prefix.clone()).or_insert(0) += 1;
+        }
+        let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ranked
     }
 
     /// How many of this file's numeric (unit and ability) order records carry the issuing player's
@@ -614,33 +937,79 @@ pub fn parse_bytes(bytes: &[u8], source: impl Into<String>) -> Result<RawTimelin
         .map_err(|error| format!("replay parse failed: {error:?}"))?;
     let mut events = Vec::new();
     let mut presses = Vec::new();
+    let mut syncs = Vec::new();
+    let mut trigger_chats = Vec::new();
+    let mut chat_messages = Vec::new();
     let mut duration_ms = 0u32;
+    let mut time_ms = 0u32;
     let mut tracker = SelectionTracker::new();
-    for timed in output.iter_timed_actions() {
-        duration_ms = duration_ms.max(timed.time_ms);
-        // The selection first: a click and the order it carries arrive in that order inside one
-        // command block, so applying the stream as it is read is what a player saw.
-        tracker.apply(timed.player_id, timed.action);
-        if let Some(mut press) = press_from_action(timed.action, timed.time_ms, timed.player_id) {
-            press.selected_units = tracker.selection(timed.player_id).to_vec();
-            presses.push(press);
+    for block in &output.game_data_blocks {
+        match block {
+            GameDataBlock::Timeslot(timeslot) => {
+                time_ms += u32::from(timeslot.time_increment);
+                for command in &timeslot.command_blocks {
+                    let player_id = command.player_id;
+                    for action in &command.actions {
+                        duration_ms = duration_ms.max(time_ms);
+                        // The selection first: a click and the order it carries arrive in that
+                        // order inside one command block, so applying the stream as it is read is
+                        // what a player saw.
+                        tracker.apply(player_id, action);
+                        match action {
+                            Action::BlzSync { identifier, value } => {
+                                syncs.push(SyncEvent {
+                                    time_ms,
+                                    player_id,
+                                    prefix: identifier.clone(),
+                                    data: value.clone(),
+                                });
+                            }
+                            Action::MapTriggerChatCommand { command, .. } => {
+                                trigger_chats.push(TriggerChatEvent {
+                                    time_ms,
+                                    player_id,
+                                    command: command.clone(),
+                                });
+                            }
+                            _ => {}
+                        }
+                        if let Some(mut press) = press_from_action(action, time_ms, player_id) {
+                            press.selected_units = tracker.selection(player_id).to_vec();
+                            presses.push(press);
+                        }
+                        let Some(mut event) = event_from_action(action, time_ms, player_id) else {
+                            continue;
+                        };
+                        // A numeric `order_id` on a `0x7B` press repeats an action record at the
+                        // same timestamp (see the module docs), so the press contributes its
+                        // ability id, never a second order event.
+                        if matches!(action, Action::CommandCardSource { .. }) && !event.is_rawcode()
+                        {
+                            continue;
+                        }
+                        event.selected_units = tracker.selection(player_id).to_vec();
+                        events.push(event);
+                    }
+                }
+            }
+            GameDataBlock::PlayerChatMessage(chat) => {
+                chat_messages.push(ChatMessageEvent {
+                    time_ms,
+                    player_id: chat.player_id,
+                    mode: chat.mode,
+                    message: chat.message.clone(),
+                });
+            }
+            GameDataBlock::LeaveGame(_) => {}
         }
-        let Some(mut event) = event_from_action(timed.action, timed.time_ms, timed.player_id)
-        else {
-            continue;
-        };
-        // A numeric `order_id` on a `0x7B` press repeats an action record at the same timestamp (see
-        // the module docs), so the press contributes its ability id, never a second order event.
-        if matches!(timed.action, Action::CommandCardSource { .. }) && !event.is_rawcode() {
-            continue;
-        }
-        event.selected_units = tracker.selection(timed.player_id).to_vec();
-        events.push(event);
     }
     Ok(RawTimeline {
         source: source.into(),
         events,
         presses,
+        syncs,
+        trigger_chats,
+        chat_messages,
         selection: tracker.summary(),
         duration_ms,
     })
@@ -750,6 +1119,7 @@ mod tests {
             presses: Vec::new(),
             selection: SelectionSummary::default(),
             duration_ms: 20,
+            ..RawTimeline::default()
         };
         assert_eq!(timeline.players().get(&2), Some(&2));
         assert_eq!(timeline.dominant_player(), Some(2));
@@ -942,6 +1312,7 @@ mod tests {
             presses: vec![press, zero],
             selection: SelectionSummary::default(),
             duration_ms: 3,
+            ..RawTimeline::default()
         };
         assert_eq!(timeline.named_orders().count(), 1);
         assert_eq!(timeline.numeric_orders().count(), 2);
@@ -993,6 +1364,7 @@ mod tests {
             presses: vec![purchase, cast],
             selection: SelectionSummary::default(),
             duration_ms: 40_000,
+            ..RawTimeline::default()
         };
         assert_eq!(
             timeline.ability_orders(),
@@ -1003,6 +1375,147 @@ mod tests {
             timeline.ability_counts(),
             vec![("A05D".to_owned(), 1), ("Alse".to_owned(), 1)],
             "the press census is unchanged: it still counts both"
+        );
+    }
+
+    #[test]
+    fn ocf_chat_fusions_are_sorted_case_insensitive_and_reject_non_fusion_chat() {
+        assert_eq!(OCF_CHAT_FUSIONS.len(), 162);
+        assert!(
+            OCF_CHAT_FUSIONS
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0),
+            "OCF_CHAT_FUSIONS must be strictly sorted for binary search"
+        );
+        // Korean + English + mixed-case (`"해적왕골D로져"` vs `"해적왕골d로져"` in replays 1105/1113).
+        assert_eq!(decode_chat_fusion("태양의신"), Some("ET02"));
+        assert_eq!(decode_chat_fusion("nika et"), Some("ET02"));
+        assert_eq!(decode_chat_fusion("Nika ET"), Some("ET02"));
+        assert_eq!(decode_chat_fusion("해적왕골D로져"), Some("IM01"));
+        assert_eq!(decode_chat_fusion("해적왕골d로져"), Some("IM01"));
+        assert_eq!(decode_chat_fusion("Vegapunk tr"), Some("TR30"));
+        assert_eq!(decode_chat_fusion("Sengoku im"), Some("IM06"));
+        assert_eq!(decode_chat_fusion("순록의사!"), Some("TR23"));
+        assert_eq!(decode_chat_fusion("역재의사이보그"), Some("IF03"));
+        assert_eq!(decode_chat_fusion("검호조합"), Some("YY17"));
+        // Non-combination `ocF` commands and arbitrary chat must return None.
+        assert_eq!(decode_chat_fusion("ㅅㅇ"), None);
+        assert_eq!(decode_chat_fusion("ㅈㅅㅍ"), None);
+        assert_eq!(decode_chat_fusion("-보물표시"), None);
+        assert_eq!(decode_chat_fusion("-골드 1000"), None);
+        assert_eq!(decode_chat_fusion(""), None);
+    }
+
+    #[test]
+    fn blz_sync_decodes_gameplay_triggers_and_ignores_account_and_ui_syncs() {
+        assert_eq!(
+            decode_blz_sync("NAVI_1IDX", "1").as_deref(),
+            Some("NAVI_1IDX:1")
+        );
+        assert_eq!(
+            decode_blz_sync("NAVI_3IDX", "2").as_deref(),
+            Some("NAVI_3IDX:2")
+        );
+        assert_eq!(
+            decode_blz_sync("NAVI_5IDX", "0").as_deref(),
+            Some("NAVI_5IDX")
+        );
+        assert_eq!(
+            decode_blz_sync("QUST_INDX", "0").as_deref(),
+            Some("QUST_INDX:0")
+        );
+        assert_eq!(
+            decode_blz_sync("QUST_INDX", "2").as_deref(),
+            Some("QUST_INDX:2")
+        );
+        // Out-of-range indices and non-gameplay prefixes return None.
+        assert_eq!(decode_blz_sync("NAVI_1IDX", "0"), None);
+        assert_eq!(decode_blz_sync("NAVI_1IDX", "4"), None);
+        assert_eq!(decode_blz_sync("QUST_INDX", "3"), None);
+        assert_eq!(decode_blz_sync("CODE_LADD", "payload"), None);
+        assert_eq!(decode_blz_sync("CMBT_INDX", "1"), None);
+        assert_eq!(decode_blz_sync("UIPD_BYTL", "30"), None);
+        assert_eq!(decode_blz_sync("LogIn", "1"), None);
+    }
+
+    #[test]
+    fn chat_fusion_orders_deduplicate_multiplayer_chat_echoes_against_trigger_commands() {
+        let timeline = RawTimeline {
+            source: "fixture".to_owned(),
+            trigger_chats: vec![
+                TriggerChatEvent {
+                    time_ms: 1_500_000,
+                    player_id: 1,
+                    command: "태양의신".to_owned(),
+                },
+                TriggerChatEvent {
+                    time_ms: 1_600_000,
+                    player_id: 1,
+                    command: "ㅅㅇ".to_owned(),
+                },
+            ],
+            chat_messages: vec![
+                // Multiplayer echo of the `0x60` trigger above (two `0x20` blocks in same tick).
+                ChatMessageEvent {
+                    time_ms: 1_500_050,
+                    player_id: 1,
+                    mode: 0,
+                    message: "태양의신".to_owned(),
+                },
+                ChatMessageEvent {
+                    time_ms: 1_500_050,
+                    player_id: 1,
+                    mode: 0,
+                    message: "태양의신".to_owned(),
+                },
+                // Fallback `0x20`-only fusion (with its duplicate echo 10 ms later).
+                ChatMessageEvent {
+                    time_ms: 1_800_000,
+                    player_id: 2,
+                    mode: 0,
+                    message: "해적왕골D로져".to_owned(),
+                },
+                ChatMessageEvent {
+                    time_ms: 1_800_010,
+                    player_id: 2,
+                    mode: 0,
+                    message: "해적왕골D로져".to_owned(),
+                },
+            ],
+            syncs: vec![
+                SyncEvent {
+                    time_ms: 700_000,
+                    player_id: 1,
+                    prefix: "NAVI_3IDX".to_owned(),
+                    data: "2".to_owned(),
+                },
+                SyncEvent {
+                    time_ms: 705_000,
+                    player_id: 1,
+                    prefix: "CODE_LADD".to_owned(),
+                    data: "chunk".to_owned(),
+                },
+            ],
+            ..RawTimeline::default()
+        };
+        assert_eq!(
+            timeline.chat_fusion_orders(),
+            vec![
+                (1_500_000, 1, "ET02".to_owned()),
+                (1_800_000, 2, "IM01".to_owned()),
+            ]
+        );
+        assert_eq!(
+            timeline.sync_orders(),
+            vec![(700_000, 1, "NAVI_3IDX:2".to_owned())]
+        );
+        assert_eq!(
+            timeline.trigger_orders(),
+            vec![
+                (700_000, 1, "NAVI_3IDX:2".to_owned()),
+                (1_500_000, 1, "ET02".to_owned()),
+                (1_800_000, 2, "IM01".to_owned()),
+            ]
         );
     }
 }

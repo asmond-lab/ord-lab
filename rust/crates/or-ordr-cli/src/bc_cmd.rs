@@ -61,6 +61,15 @@ pub(crate) struct ReplayCorpus {
     /// inside the tracked selection — the ground truth for the tracker.
     press_attributed: usize,
     press_source_inside: usize,
+    /// `0x78` `Action::BlzSync` totals, prefix counts, and decoded gameplay sync counts.
+    blz_sync_total: usize,
+    blz_sync_prefixes: BTreeMap<String, usize>,
+    blz_sync_gameplay: BTreeMap<String, usize>,
+    /// `0x60` `MapTriggerChatCommand` + `0x20` `PlayerChatMessage` counts and decoded `ocF`
+    /// top-tier/legend/limited combination counts (`YY..`, `IF..`, `TR..`, `IM..`, `ET..`).
+    trigger_chat_total: usize,
+    player_chat_total: usize,
+    chat_fusions: BTreeMap<String, usize>,
 }
 
 /// How close a decoded target point has to be to an army order point to count as aimed at it.
@@ -129,10 +138,28 @@ pub(crate) fn load_replay_corpus(
     let mut army_orders_fed = 0usize;
     let mut army_unmapped = 0usize;
     let mut army_order_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut blz_sync_total = 0usize;
+    let mut blz_sync_prefixes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut blz_sync_gameplay: BTreeMap<String, usize> = BTreeMap::new();
+    let mut trigger_chat_total = 0usize;
+    let mut player_chat_total = 0usize;
+    let mut chat_fusions: BTreeMap<String, usize> = BTreeMap::new();
     let points = army_order_points();
     for file in files {
         match replay_probe::timeline::parse_file(&file) {
             Ok(raw) => {
+                blz_sync_total += raw.syncs.len();
+                for sync in &raw.syncs {
+                    *blz_sync_prefixes.entry(sync.prefix.clone()).or_insert(0) += 1;
+                }
+                for (_, _, sync_key) in raw.sync_orders() {
+                    *blz_sync_gameplay.entry(sync_key).or_insert(0) += 1;
+                }
+                trigger_chat_total += raw.trigger_chats.len();
+                player_chat_total += raw.chat_messages.len();
+                for (_, _, recipe) in raw.chat_fusion_orders() {
+                    *chat_fusions.entry(recipe).or_insert(0) += 1;
+                }
                 // Numeric orders are unit and ability orders (`smart`, `attack`, `stop`, ...). They
                 // are decoded and counted here, but the bucket timeline takes the rawcode orders
                 // unless the run asks for them, because no action in `OrderMap` names one: adding
@@ -267,6 +294,12 @@ pub(crate) fn load_replay_corpus(
         numeric_order_attributed,
         press_attributed,
         press_source_inside,
+        blz_sync_total,
+        blz_sync_prefixes,
+        blz_sync_gameplay,
+        trigger_chat_total,
+        player_chat_total,
+        chat_fusions,
     })
 }
 
@@ -278,20 +311,10 @@ pub(crate) fn load_replay_corpus(
 /// (`or_ordr_learn::bc::UNIT_ORDERS`), which are [`or_ordr_learn::bc::OrderTier::Movement`] and are
 /// therefore read only where no purchase is legal. The default table is untouched by either, so a run
 /// without the flags reads exactly the table it read before.
-pub(crate) fn load_order_map(
-    path: Option<&Path>,
-    with_abilities: bool,
-    with_army: bool,
-) -> Result<or_ordr_learn::bc::OrderMap, Box<dyn Error>> {
-    let mut map = match (with_abilities, with_army) {
-        (true, true) => or_ordr_learn::bc::OrderMap::simulator_with_all_orders(),
-        (true, false) => or_ordr_learn::bc::OrderMap::simulator_with_abilities(),
-        (false, true) => or_ordr_learn::bc::OrderMap::simulator_with_unit_orders(),
-        (false, false) => or_ordr_learn::bc::OrderMap::simulator(),
-    };
-    let Some(path) = path else {
-        return Ok(map);
-    };
+fn apply_order_map_overlay(
+    map: &mut or_ordr_learn::bc::OrderMap,
+    path: &Path,
+) -> Result<(), Box<dyn Error>> {
     let text = std::fs::read_to_string(path)?;
     let extra: BTreeMap<String, String> = serde_json::from_str(&text).map_err(|error| {
         format!(
@@ -318,9 +341,27 @@ pub(crate) fn load_order_map(
         }
         map.insert(order, action);
     }
+    Ok(())
+}
+
+pub(crate) fn load_order_map(
+    path: Option<&Path>,
+    with_abilities: bool,
+    with_army: bool,
+) -> Result<or_ordr_learn::bc::OrderMap, Box<dyn Error>> {
+    let mut map = match (with_abilities, with_army) {
+        (true, true) => or_ordr_learn::bc::OrderMap::simulator_with_all_orders(),
+        (true, false) => or_ordr_learn::bc::OrderMap::simulator_with_abilities(),
+        (false, true) => or_ordr_learn::bc::OrderMap::simulator_with_unit_orders(),
+        (false, false) => or_ordr_learn::bc::OrderMap::simulator(),
+    };
+    if let Some(path) = path {
+        apply_order_map_overlay(&mut map, path)?;
+    }
     Ok(map)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_replay_timeline(
     replays: &Path,
     player: Option<u8>,
@@ -328,16 +369,25 @@ pub(crate) fn run_replay_timeline(
     unit_orders: bool,
     ability_orders: bool,
     army_orders: bool,
+    full_orders: bool,
     order_map: Option<&Path>,
     out: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
-    let map = load_order_map(order_map, ability_orders, army_orders)?;
+    let map = if full_orders {
+        let mut full = crate::mlp_cmd::build_full_order_map()?;
+        if let Some(extra_path) = order_map {
+            apply_order_map_overlay(&mut full, extra_path)?;
+        }
+        full
+    } else {
+        load_order_map(order_map, ability_orders, army_orders)?
+    };
     let corpus = load_replay_corpus(
         replays,
         CorpusChannels {
             unit_orders,
-            ability: ability_orders.then_some(&map),
-            army: army_orders.then_some(&map),
+            ability: (ability_orders || full_orders).then_some(&map),
+            army: (army_orders || full_orders).then_some(&map),
         },
     )?;
     for (file, error) in &corpus.failures {
@@ -346,7 +396,14 @@ pub(crate) fn run_replay_timeline(
     if corpus.timelines.is_empty() {
         return Err("no replay could be parsed".into());
     }
-    let buckets = or_ordr_learn::bc::TimelineBuckets::from_timelines(&corpus.timelines, player);
+    let full_timelines = if full_orders {
+        Some(crate::mlp_cmd::load_replay_timelines(replays, &map)?)
+    } else {
+        None
+    };
+    let active_timelines = full_timelines.as_deref().unwrap_or(&corpus.timelines);
+    let buckets = or_ordr_learn::bc::TimelineBuckets::from_timelines(active_timelines, player);
+    let stats = buckets.matched_order_stats(&map);
     let mapped = buckets.mapped_orders(&map);
     let unmapped = buckets.unmapped_orders(&map);
     println!(
@@ -357,6 +414,32 @@ pub(crate) fn run_replay_timeline(
         mapped.len(),
         unmapped.len()
     );
+    if full_orders {
+        println!(
+            "full_orders_stats: mapped={} ({} ev) fusions={} ({} ev: ET={}/{} IM={}/{} TR={}/{} IF={}/{} YY={}/{}) \
+             traits={} ({} ev) navi={} ({} ev) unmapped={} ({} ev)",
+            stats.mapped_distinct,
+            stats.mapped_events,
+            stats.fusion_distinct,
+            stats.fusion_events,
+            stats.et_distinct,
+            stats.et_events,
+            stats.im_distinct,
+            stats.im_events,
+            stats.tr_distinct,
+            stats.tr_events,
+            stats.if_distinct,
+            stats.if_events,
+            stats.yy_distinct,
+            stats.yy_events,
+            stats.trait_distinct,
+            stats.trait_events,
+            stats.navi_distinct,
+            stats.navi_events,
+            stats.unmapped_distinct,
+            stats.unmapped_events,
+        );
+    }
     let mut players: Vec<(&u8, &usize)> = buckets.players.iter().collect();
     players.sort_by(|a, b| b.1.cmp(a.1));
     let slots: Vec<String> = players
@@ -444,6 +527,39 @@ pub(crate) fn run_replay_timeline(
     for line in replay_probe::selection::report_lines(&corpus.selection, &selection_report) {
         println!("{line}");
     }
+    let sync_gameplay_total: usize = corpus.blz_sync_gameplay.values().sum();
+    let chat_fusion_total: usize = corpus.chat_fusions.values().sum();
+    let chat_tiers: Vec<String> = ["ET", "IM", "TR", "IF", "YY"]
+        .into_iter()
+        .map(|tier| {
+            let ids = corpus
+                .chat_fusions
+                .keys()
+                .filter(|id| id.starts_with(tier))
+                .count();
+            let ev: usize = corpus
+                .chat_fusions
+                .iter()
+                .filter(|(id, _)| id.starts_with(tier))
+                .map(|(_, c)| *c)
+                .sum();
+            format!("{tier}:{ids}ids/{ev}ev")
+        })
+        .collect();
+    println!(
+        "blz_sync: total={} distinct_prefixes={} gameplay_decoded={} (distinct={})",
+        corpus.blz_sync_total,
+        corpus.blz_sync_prefixes.len(),
+        sync_gameplay_total,
+        corpus.blz_sync_gameplay.len()
+    );
+    println!(
+        "chat_fusions: total={chat_fusion_total} distinct={} map_trigger_chat_0x60={} player_chat_0x20={} ({})",
+        corpus.chat_fusions.len(),
+        corpus.trigger_chat_total,
+        corpus.player_chat_total,
+        chat_tiers.join(" ")
+    );
     println!("top orders:");
     for (order, count) in buckets.global.ranked.iter().take(20) {
         let share = *count as f64 / buckets.orders.max(1) as f64;
@@ -516,6 +632,17 @@ pub(crate) fn run_replay_timeline(
                 "with_selection": corpus.press_attributed,
                 "source_in_selection": corpus.press_source_inside,
             },
+            "blz_sync": {
+                "total": corpus.blz_sync_total,
+                "prefixes": corpus.blz_sync_prefixes,
+                "gameplay": corpus.blz_sync_gameplay,
+            },
+            "chat_fusions": {
+                "map_trigger_chat_0x60": corpus.trigger_chat_total,
+                "player_chat_0x20": corpus.player_chat_total,
+                "by_recipe": corpus.chat_fusions,
+            },
+            "matched_order_stats": stats,
             "rounds": buckets
                 .buckets
                 .iter()
