@@ -4,23 +4,82 @@
 use super::*;
 
 /// Copy-on-write `Arc<BTreeSet<String>>` wrapper for unit classification words (`utyp`, `targ:*`,
-/// `invulnerable`, `hero`, `sapper`). Sharing precomputed class sets across `WorldUnit` snapshots
-/// avoids cloning `BTreeSet<String>` on every body of every spell dispatch while keeping copy-on-write
-/// mutation (`insert`/`clear`) transparent via `Arc::make_mut`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClassSet(Arc<BTreeSet<String>>);
+/// `invulnerable`, `hero`, `sapper`), paired with precomputed `targets_allow` bitmasks so target
+/// checks run in O(1) bitwise operations with zero heap allocations.
+#[derive(Debug, Clone, Default)]
+pub struct ClassSet {
+    inner: Arc<BTreeSet<String>>,
+    targ_bits: u16,
+    class_bits: u8,
+}
+
+impl PartialEq for ClassSet {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner) || self.inner == other.inner
+    }
+}
+
+impl Eq for ClassSet {}
+
+const TARG_HAS_ANY: u16 = 1 << 15;
+
+#[inline]
+fn class_word_bits(word: &str) -> (u16, u8) {
+    if let Some(t) = word.strip_prefix("targ:") {
+        let bit = match t {
+            "air" => 1 << 0,
+            "ground" => 1 << 1,
+            "structure" => 1 << 2,
+            "ward" => 1 << 3,
+            "item" => 1 << 4,
+            "tree" => 1 << 5,
+            "wall" => 1 << 6,
+            "debris" => 1 << 7,
+            "decoration" => 1 << 8,
+            "bridge" => 1 << 9,
+            _ => 0,
+        };
+        return (TARG_HAS_ANY | bit, 0);
+    }
+    let cbit = match word {
+        "invulnerable" => 1 << 0,
+        "hero" => 1 << 1,
+        "mechanical" => 1 << 2,
+        "sapper" => 1 << 3,
+        "ancient" => 1 << 4,
+        _ => 0,
+    };
+    (0, cbit)
+}
 
 impl ClassSet {
     pub fn new(set: BTreeSet<String>) -> Self {
-        Self(Arc::new(set))
+        let mut targ_bits = 0u16;
+        let mut class_bits = 0u8;
+        for w in &set {
+            let (tb, cb) = class_word_bits(w);
+            targ_bits |= tb;
+            class_bits |= cb;
+        }
+        Self {
+            inner: Arc::new(set),
+            targ_bits,
+            class_bits,
+        }
     }
 
     pub fn insert(&mut self, value: String) -> bool {
-        Arc::make_mut(&mut self.0).insert(value)
+        let (tb, cb) = class_word_bits(&value);
+        self.targ_bits |= tb;
+        self.class_bits |= cb;
+        Arc::make_mut(&mut self.inner).insert(value)
     }
 
     pub fn clear(&mut self) {
-        Arc::make_mut(&mut self.0).clear();
+        self.targ_bits = 0;
+        self.class_bits = 0;
+        Arc::make_mut(&mut self.inner).clear();
     }
 }
 
@@ -28,7 +87,7 @@ impl std::ops::Deref for ClassSet {
     type Target = BTreeSet<String>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.inner
     }
 }
 
@@ -661,24 +720,101 @@ pub struct WorldHost<'w> {
     pub armed_ordered: BTreeSet<u32>,
 }
 
+#[inline]
+fn parse_target_flags(flags: &[String]) -> Result<u32, String> {
+    let mut set = 0u32;
+    for f in flags {
+        let f = f.trim();
+        let bits: u32 = match f {
+            "" | "_" => continue,
+            "air" => 1 << 0,
+            "ground" => 1 << 1,
+            "structure" => 1 << 2,
+            "ward" => 1 << 3,
+            "item" => 1 << 4,
+            "tree" => 1 << 5,
+            "wall" => 1 << 6,
+            "debris" => 1 << 7,
+            "decoration" => 1 << 8,
+            "bridge" => 1 << 9,
+            "self" => 1 << 10,
+            "player" => 1 << 11,
+            "allies" | "allied" => 1 << 12,
+            "neutral" => 1 << 13,
+            "enemy" | "enemies" => 1 << 14,
+            "friend" => (1 << 11) | (1 << 12),
+            "notself" => (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14),
+            "vulnerable" => 1 << 15,
+            "invulnerable" => 1 << 16,
+            "hero" => 1 << 17,
+            "nonhero" => 1 << 18,
+            "alive" => 1 << 19,
+            "dead" => 1 << 20,
+            "organic" => 1 << 21,
+            "mechanical" => 1 << 22,
+            "sapper" => 1 << 23,
+            "nonsapper" => 1 << 24,
+            "ancient" => 1 << 25,
+            "nonancient" => 1 << 26,
+            other => return Err(format!("targets allowed word {other}")),
+        };
+        set |= bits;
+    }
+    Ok(set)
+}
+
+#[inline]
+fn eval_targets_bits(set: u32, targ_bits: u16, class_bits: u8, rel_bit: u32, alive: bool) -> bool {
+    const TARG_MASK: u32 = 0x3ff;
+    const TARG_DEFAULT: u32 = (1 << 0) | (1 << 1) | (1 << 2);
+    const REL_MASK: u32 = 0x1f << 10;
+
+    let tm = if set & TARG_MASK == 0 { TARG_DEFAULT } else { set & TARG_MASK };
+    if (tm & u32::from(targ_bits & 0x3ff)) == 0 {
+        return false;
+    }
+    let rm = if set & REL_MASK == 0 { REL_MASK } else { set & REL_MASK };
+    if (rm & rel_bit) == 0 {
+        return false;
+    }
+    let check_pair = |shift: u32, default_bits: u32, is_second: bool| -> bool {
+        let mask = 3u32 << shift;
+        let chosen = if set & mask == 0 { default_bits } else { set & mask };
+        let actual = 1u32 << (shift + u32::from(is_second));
+        (chosen & actual) != 0
+    };
+    check_pair(15, 1 << 15, (class_bits & (1 << 0)) != 0)
+        && check_pair(17, 3 << 17, (class_bits & (1 << 1)) == 0)
+        && check_pair(19, 1 << 19, !alive)
+        && check_pair(21, 3 << 21, (class_bits & (1 << 2)) != 0)
+        && check_pair(23, 3 << 23, (class_bits & (1 << 3)) == 0)
+        && check_pair(25, 3 << 25, (class_bits & (1 << 4)) == 0)
+}
+
 /// Targets allowed (Hive "Targets Allowed - Categorized", thread 370653) of `flags` for `t`, cast
 /// by a unit of `caster_owner` (never `t` itself: a dummy is never a world unit). `ally` is the
 /// caster owner's alliance toward `t`'s owner. Err when a flag or a class of `t` is unknown.
 pub fn targets_allow(flags: &[String], caster_owner: i32, t: &WorldUnit, ally: bool, alive: bool) -> Result<bool, String> {
-    let targ: BTreeSet<&str> = t.classes.iter().filter_map(|c| c.strip_prefix("targ:")).collect();
-    if targ.is_empty() {
+    if (t.classes.targ_bits & TARG_HAS_ANY) == 0 {
         return Err("target's targeted-as is unknown".into());
     }
-    let relation = if t.owner == caster_owner {
-        "player"
+    let rel_bit = if t.owner == caster_owner {
+        1 << 11
     } else if ally {
-        "allied"
+        1 << 12
     } else if (12..=15).contains(&t.owner) {
-        "neutral"
+        1 << 13
     } else {
-        "enemy"
+        1 << 14
     };
-    targets_allow_parts(flags, &targ, &t.classes, relation, alive)
+    let set = parse_target_flags(flags)?;
+    Ok(eval_targets_bits(
+        set,
+        t.classes.targ_bits,
+        t.classes.class_bits,
+        rel_bit,
+        alive,
+    ))
 }
 
 /// FOUNDATION checkpoint 51: [`targets_allow`] over the three things the check actually reads - the
@@ -692,45 +828,51 @@ pub fn targets_allow_parts(
     relation: &str,
     alive: bool,
 ) -> Result<bool, String> {
-    let mut set: BTreeSet<&str> = BTreeSet::new();
-    for f in flags {
-        let f = f.trim();
-        let canon = match f {
-            "" | "_" => continue,
-            "enemy" | "enemies" => "enemy",
-            "allies" | "allied" => "allied",
-            "friend" => {
-                set.insert("allied");
-                "player"
-            }
-            "notself" => {
-                set.extend(["enemy", "neutral", "allied"]);
-                "player"
-            }
-            "air" | "ground" | "structure" | "ward" | "item" | "tree" | "wall" | "debris" | "decoration" | "bridge" | "self" | "player" | "neutral"
-            | "vulnerable" | "invulnerable" | "hero" | "nonhero" | "alive" | "dead" | "organic" | "mechanical" | "sapper" | "nonsapper" | "ancient"
-            | "nonancient" => f,
-            other => return Err(format!("targets allowed word {other}")),
-        };
-        set.insert(canon);
-    }
-    let category = |words: &[&'static str], default: &[&'static str], have: &dyn Fn(&str) -> bool| {
-        let chosen: Vec<&str> = words.iter().copied().filter(|w| set.contains(w)).collect();
-        let chosen = if chosen.is_empty() { default.to_vec() } else { chosen };
-        chosen.into_iter().any(have)
-    };
+    let set = parse_target_flags(flags)?;
     if targ.is_empty() {
         return Err("target's targeted-as is unknown".into());
     }
-    let class = |c: &str| classes.contains(c);
-    Ok(category(&["air", "ground", "structure", "ward", "item", "tree", "wall", "debris", "decoration", "bridge"], &["ground", "air", "structure"], &|w| targ.contains(w))
-        && category(&["self", "player", "allied", "neutral", "enemy"], &["self", "player", "allied", "neutral", "enemy"], &|w| w == relation)
-        && category(&["vulnerable", "invulnerable"], &["vulnerable"], &|w| (w == "invulnerable") == class("invulnerable"))
-        && category(&["hero", "nonhero"], &["hero", "nonhero"], &|w| (w == "hero") == class("hero"))
-        && category(&["alive", "dead"], &["alive"], &|w| (w == "alive") == alive)
-        && category(&["organic", "mechanical"], &["organic", "mechanical"], &|w| (w == "mechanical") == class("mechanical"))
-        && category(&["sapper", "nonsapper"], &["sapper", "nonsapper"], &|w| (w == "sapper") == class("sapper"))
-        && category(&["ancient", "nonancient"], &["ancient", "nonancient"], &|w| (w == "ancient") == class("ancient")))
+    let mut targ_bits = TARG_HAS_ANY;
+    for &w in targ {
+        targ_bits |= match w {
+            "air" => 1 << 0,
+            "ground" => 1 << 1,
+            "structure" => 1 << 2,
+            "ward" => 1 << 3,
+            "item" => 1 << 4,
+            "tree" => 1 << 5,
+            "wall" => 1 << 6,
+            "debris" => 1 << 7,
+            "decoration" => 1 << 8,
+            "bridge" => 1 << 9,
+            _ => 0,
+        };
+    }
+    let mut class_bits = 0u8;
+    if classes.contains("invulnerable") {
+        class_bits |= 1 << 0;
+    }
+    if classes.contains("hero") {
+        class_bits |= 1 << 1;
+    }
+    if classes.contains("mechanical") {
+        class_bits |= 1 << 2;
+    }
+    if classes.contains("sapper") {
+        class_bits |= 1 << 3;
+    }
+    if classes.contains("ancient") {
+        class_bits |= 1 << 4;
+    }
+    let rel_bit = match relation {
+        "self" => 1 << 10,
+        "player" => 1 << 11,
+        "allied" => 1 << 12,
+        "neutral" => 1 << 13,
+        "enemy" => 1 << 14,
+        _ => 0,
+    };
+    Ok(eval_targets_bits(set, targ_bits, class_bits, rel_bit, alive))
 }
 
 /// The handle every world unit gets in the VM, keyed by its body.

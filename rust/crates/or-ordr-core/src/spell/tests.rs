@@ -2104,7 +2104,7 @@ fn spell_cp24_report() {
     for name in ["Rv", "dS", "HS", "OI"] {
         println!("SPELLCP24GLOBAL\t{name}\t{:?}", layer.init.global(&layer.prog, name));
     }
-    let units = sample_world(layer, "h013", true);
+    let _units = sample_world(layer, "h013", true);
     let max_level = BTreeMap::from([(A04M, 41), (A04Q, 41)]);
     let mut seed = 0x5eedu64;
     let mut rng = move || {
@@ -3039,7 +3039,7 @@ fn an_inferno_point_cast_stuns_the_enemies_in_its_area() {
         x,
         y,
         facing: 0.0,
-        abilities: BTreeMap::from([(type_id("A0Q6"), 1)]),
+        abilities: BTreeMap::from([(type_id("A0Q6"), 1)]).into(),
         ..Default::default()
     });
     let args = [dummy, Value::Str(Arc::from("dreadlordinferno")), Value::Real(x), Value::Real(y)];
@@ -4427,7 +4427,7 @@ fn no_upgrade_in_the_map_has_dependency_equivalents() {
     assert!(with_equivalents.is_empty(), "{with_equivalents:?}");
     // The script's own read sites: 24 distinct rawcodes, every one an upgrade of the table.
     let mut named: Vec<String> = Vec::new();
-    let mut rest = map.script.as_str();
+    let rest = map.script.as_str();
     for needle in ["GetPlayerTechCount(", "GetPlayerTechResearched("] {
         let mut from = 0;
         while let Some(at) = rest[from..].find(needle) {
@@ -6863,7 +6863,7 @@ fn an_inferno_ordered_past_its_range_walks_in_and_lands_at_the_arrival() {
     let start = point.0 - (lv.range + (speed * walk) as f32);
     let mut vm = VmState::new(&Program::parse(&[("t.j", "")]).expect("program"));
     let dummy = vm.new_unit(VmUnit { type_id: ty, owner: 4, x: start, y: 0.0, timed_life: Some(60.0), ..Default::default() });
-    let mut ex = Exec { prog: &layer.prog };
+    let _ex = Exec { prog: &layer.prog };
     let mut host = world_host(layer, &units, &unit_types, &max_level, &mut rng, Caps::CP49);
     assert_eq!(
         host.inferno(&mut vm, &dummy, "dreadlordinferno", &spec, 1, &[dummy.clone(), Value::Null, Value::Real(point.0), Value::Real(point.1)])
@@ -7012,8 +7012,8 @@ fn an_armed_dummy_acquires_only_the_bodies_its_weapon_lists() {
     let mut units = sample_world(layer, "h013", false);
     for body in units.iter_mut() {
         match body.body {
-            Body::Lane(0) => body.classes = BTreeSet::from(["targ:wall".to_owned()]),
-            Body::Lane(1) => body.classes = BTreeSet::from(["targ:ground".to_owned()]),
+            Body::Lane(0) => body.classes = BTreeSet::from(["targ:wall".to_owned()]).into(),
+            Body::Lane(1) => body.classes = BTreeSet::from(["targ:ground".to_owned()]).into(),
             _ => {}
         }
     }
@@ -7476,7 +7476,7 @@ fn a_forked_wave_hits_each_body_in_its_corridor_once() {
         .effects
         .iter()
         .filter_map(|e| match e {
-            Effect::Damage { target, amount, attack, damage } => Some((*target, *amount, i32::from(*damage))),
+            Effect::Damage { target, amount, attack: _, damage } => Some((*target, *amount, i32::from(*damage))),
             _ => None,
         })
         .map(|(b, a, d)| (b, a, d))
@@ -7580,7 +7580,7 @@ fn the_speed_fraction_and_the_flat_damage_are_read_beside_the_slows() {
     let layer = layer_for_tests();
     let mut state = crate::episode::EpisodeState::new(crate::episode::EpisodeConfig::default());
     let key = crate::spell::body_key(Body::Army(1));
-    let buff = |kind, id: i32| crate::spell::Buff { kind, level: 1, from: 0.0, until: 10.0 };
+    let buff = |kind, _id: i32| crate::spell::Buff { kind, level: 1, from: 0.0, until: 10.0 };
     state.spell_buffs.entry(key).or_default().insert(type_id("B05L"), buff(BuffKind::Speed { move_speed: 0.2, attack_speed: 0.0 }, 0));
     state.spell_buffs.entry(key).or_default().insert(type_id("B062"), buff(BuffKind::FlatDamage { amount: 70_000.0 }, 0));
     state.spell_buffs.entry(key).or_default().insert(type_id("Bslo"), buff(BuffKind::Slow { move_speed: 0.5, attack_speed: 0.0 }, 0));
@@ -7590,4 +7590,167 @@ fn the_speed_fraction_and_the_flat_damage_are_read_beside_the_slows() {
     assert_eq!(state.spell_speed_delta(key, 11.0), 0.0, "past the buff's window");
     assert_eq!(state.spell_flat_damage(key, 11.0), 0.0);
     let _ = layer;
+}
+
+/// Regression test for the 5-10 minute YDWE/EPTS `Lr` listener-chain explosion (`update 11` &
+/// `update 16`, e.g. `slot=52, seed=2253`): `pfF` (`:86498`) schedules `yaF` (`:78381`) on a `0.0s`
+/// timer at the end of `main` to append the epilogue action `yBF` (`:77898`) to all 358 YDWE
+/// triggers in `AX[0..WX]`. Without `yBF`, `KBF`'s saved outer instance frame `tX[as]` was never
+/// popped back to `as = 0`, causing two alternating `h09X` army units attacking faster than `1.0s`
+/// to endlessly re-enter `inst = 4` (`GX[4] == 0`), reset `Fg[4]` (`1.0s` expiry), and leak a new
+/// `HbF` node into `Lr[0, stage_handle_id]` on every swing (`bDt`'s `O(K^2)` loop).
+#[test]
+fn ydwe_triggers_have_ybf_epilogue_and_alternating_h09x_attacks_do_not_leak_lr_nodes() {
+    let layer = layer_for_tests();
+    assert_eq!(layer.init.global(&layer.prog, "CX"), Some(Value::Bool(true)));
+    assert_eq!(layer.init.global(&layer.prog, "WX"), Some(Value::Int(0)));
+    let sf_h = layer
+        .init
+        .global(&layer.prog, "sF")
+        .and_then(|v| v.handle())
+        .expect("sF trigger handle");
+    let Some(HandleObj::Trigger(sf_tr)) = layer.init.handles.get(sf_h as usize) else {
+        panic!("sF must be a trigger");
+    };
+    let action_names: Vec<&str> = sf_tr
+        .actions
+        .iter()
+        .map(|&f| layer.prog.funcs[f as usize].name.as_str())
+        .collect();
+    assert_eq!(action_names, vec!["KBF", "IHt", "yBF"]);
+
+    let mut vm = (*layer.init).clone();
+    let base = sample_world(layer, "h09X", true);
+    let mut att2 = base[0].clone();
+    att2.body = Body::Army(2);
+    att2.key = body_key(Body::Army(2));
+    // Give both `h09X` units full mana so `oHt`'s mana/cooldown checks exercise `sF -> IHt`.
+    let mut units_a = vec![base[0].clone(), att2.clone()];
+    units_a[0].mana = Some((500.0, 500.0));
+    units_a[1].mana = Some((500.0, 500.0));
+    units_a.extend_from_slice(&base[1..]);
+    let mut units_b = vec![units_a[1].clone(), units_a[0].clone()];
+    units_b.extend_from_slice(&base[1..]);
+
+    let max_level = layer.body_ability_levels.clone();
+    let mut oi = 123_456i32;
+    let mut rng = || 0.01;
+    let spawn = layer.run_stage_spawn(layer.caps, &mut vm, &units_a, &max_level, 0, &mut oi, 0.0, &mut rng);
+    assert!(spawn.unsupported.is_none() && spawn.error.is_none(), "{spawn:?}");
+    let stage_h = vm.host_units[&stage_body_key(0)];
+    let stage_hid = crate::jass_vm::HANDLE_BASE + stage_h as i32;
+    let lr_h = vm.global(&layer.prog, "Lr").and_then(|v| v.handle()).expect("Lr");
+
+    let count_lr_chain = |vm: &VmState| -> usize {
+        let mut cur = vm.tables.get(&(lr_h, 0, stage_hid)).map(Value::int).unwrap_or(0);
+        let mut n = 0usize;
+        while cur != 0 && n < 200 {
+            cur = vm.global_elem(&layer.prog, "Zr", cur).map(|v| v.int()).unwrap_or(0);
+            n += 1;
+        }
+        n
+    };
+
+    let mut now = 0.2f64;
+    let mut peak_chain = 0usize;
+    for step in 0..40 {
+        let world = if step % 2 == 0 { &units_a } else { &units_b };
+        let _ = layer.run_timers(&mut vm, world, now, &max_level, &mut oi, &mut rng);
+        let d = layer.on_attack(&mut vm, world, Body::Stage, &max_level, &mut oi, now, &mut rng);
+        assert!(d.unsupported.is_none() && d.error.is_none(), "{d:?}");
+        assert_eq!(
+            vm.global(&layer.prog, "as"),
+            Some(Value::Int(0)),
+            "yBF epilogue must restore `as` to 0 after every top-level trigger"
+        );
+        let attacker_h = vm.host_units[&world[0].key];
+        let ctx = EventCtx {
+            trigger_unit: Some(stage_h),
+            damage: 100.0,
+            damage_source: Some(attacker_h),
+            ..Default::default()
+        };
+        let ev = layer.on_unit_event(
+            layer.caps,
+            &mut vm,
+            world,
+            &max_level,
+            stage_h,
+            layer.damaged,
+            ctx,
+            &mut oi,
+            now,
+            &mut rng,
+        );
+        assert!(ev.unsupported.is_none() && ev.error.is_none(), "{ev:?}");
+        peak_chain = peak_chain.max(count_lr_chain(&mut vm));
+        now += 0.2;
+    }
+    assert!(
+        peak_chain <= 4,
+        "alternating h09X attacks must never accumulate unbounded Lr nodes: peak_chain={peak_chain}"
+    );
+}
+
+/// If a YDWE spell-instance timer `Fg[edf]` ever hits an unmodelled native and is disarmed by
+/// `run_timers_with`, `KaF(edf)` cleans up any `Lr`/`KX` listeners registered by that instance so
+/// orphaned nodes cannot remain in `Lr`.
+#[test]
+fn rolled_back_ydwe_instance_timer_cleans_up_its_lr_listener_via_kaf() {
+    let layer = layer_for_tests();
+    let mut vm = (*layer.init).clone();
+    let mut units = sample_world(layer, "h09X", true);
+    units[0].mana = Some((500.0, 500.0));
+    let max_level = layer.body_ability_levels.clone();
+    let mut oi = 77_777i32;
+    let mut rng = || 0.01;
+    let _ = layer.run_stage_spawn(layer.caps, &mut vm, &units, &max_level, 0, &mut oi, 0.0, &mut rng);
+    let stage_h = vm.host_units[&stage_body_key(0)];
+    let stage_hid = crate::jass_vm::HANDLE_BASE + stage_h as i32;
+    let lr_h = vm.global(&layer.prog, "Lr").and_then(|v| v.handle()).expect("Lr");
+
+    let d = layer.on_attack(&mut vm, &units, Body::Stage, &max_level, &mut oi, 1.0, &mut rng);
+    assert!(d.unsupported.is_none() && d.error.is_none(), "{d:?}");
+    assert_ne!(
+        vm.tables.get(&(lr_h, 0, stage_hid)).map(Value::int).unwrap_or(0),
+        0,
+        "IHt must register an HbF listener on the stage"
+    );
+
+    // Locate the armed instance timer `Fg[edf]` and point its callback to `a8F` (which calls the
+    // unmodelled UI native `GetPlayerSlotState`) to force a timer rollback at `t = 2.5s`.
+    let bs = vm.global(&layer.prog, "BS").and_then(|v| v.handle()).expect("BS");
+    let inst_timer = vm
+        .armed
+        .iter()
+        .copied()
+        .find(|&t| {
+            let edf = vm
+                .tables
+                .get(&(bs, 0, crate::jass_vm::HANDLE_BASE + t as i32))
+                .map(Value::int)
+                .unwrap_or(0);
+            edf > 0 && vm.global_elem(&layer.prog, "Fg", edf) == Some(Value::Handle(t))
+        })
+        .expect("armed YDWE instance timer Fg[edf]");
+    let cam_fn = layer
+        .prog
+        .func("CameraResetSmoothingFactorBJ")
+        .expect("CameraResetSmoothingFactorBJ");
+    if let Some(HandleObj::Timer(tm)) = vm.handles.get_mut(inst_timer as usize) {
+        tm.func = Some(cam_fn);
+    }
+
+    let td = layer.run_timers(&mut vm, &units, 2.5, &max_level, &mut oi, &mut rng);
+    assert!(
+        td.rolled_back.iter().any(|n| n == "CameraSetSmoothingFactor"),
+        "expected timer rollback on CameraSetSmoothingFactor, got {:?}",
+        td.rolled_back
+    );
+    assert!(!vm.armed.contains(&inst_timer), "failed timer must be disarmed");
+    assert_eq!(
+        vm.tables.get(&(lr_h, 0, stage_hid)).map(Value::int).unwrap_or(0),
+        0,
+        "KaF cleanup must unlink the orphaned HbF listener from Lr"
+    );
 }

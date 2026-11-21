@@ -12,9 +12,7 @@
 
 use std::ops::Range;
 
-use or_ordr_learn::{
-    feature_vector_with_state, ActionId, Lcg, Observation, StateFeatures, FEATURE_WIDTH,
-};
+use or_ordr_learn::{ActionId, Lcg, Observation, StateFeatures, FEATURE_WIDTH};
 
 use crate::MlpError;
 
@@ -81,6 +79,29 @@ impl FeatureRows {
                 )));
             }
             self.slots.push((slot as u16, *value));
+        }
+        self.spans.push((start, self.slots.len() as u32 - start));
+        Ok(())
+    }
+
+    /// Keep one action's row from an `f64` action-pass buffer whose state-pass slots are zero:
+    /// every `act!(...)` slot is overwritten on each `StateFeatures::fill_action` call while every
+    /// `state!(...)` slot stays at `0.0`, so only non-zero action overrides need to be recorded.
+    fn push_action_pass(&mut self, action_buf: &[f64; FEATURE_WIDTH]) -> Result<(), MlpError> {
+        let start = self.slots.len() as u32;
+        for (slot, &val_f64) in action_buf.iter().enumerate() {
+            let value = val_f64 as f32;
+            if value == 0.0 {
+                continue;
+            }
+            let template = self.state[slot];
+            if template != 0.0 {
+                return Err(MlpError::Config(format!(
+                    "an action row overwrites shared state slot {slot} ({template} -> {value}): a \
+                     decision keeps one state pass and only the action slots it overrides"
+                )));
+            }
+            self.slots.push((slot as u16, value));
         }
         self.spans.push((start, self.slots.len() as u32 - start));
         Ok(())
@@ -193,15 +214,14 @@ pub fn decision_features(
         .map(|value| *value as f32)
         .collect();
     let mut features = FeatureRows::from_template(template)?;
-    // The same buffer for every action: `StateFeatures::vector` returns its row on the stack, so no
-    // action costs a heap block.
-    let mut row = [0.0f32; FEATURE_WIDTH];
+    features.spans.reserve(legal.len());
+    // `StateFeatures::fill_action` overwrites every `act!(...)` slot and leaves every `state!(...)`
+    // slot untouched, so a single zero-initialised buffer serves every legal action with zero
+    // per-action template copies.
+    let mut action_buf = [0.0f64; FEATURE_WIDTH];
     for action in legal {
-        let values = feature_vector_with_state(state, observation, action);
-        for (slot, value) in row.iter_mut().zip(values.iter()) {
-            *slot = *value as f32;
-        }
-        features.push_row(&row)?;
+        state.fill_action(observation, action.as_str(), &mut action_buf);
+        features.push_action_pass(&action_buf)?;
     }
     Ok(features)
 }

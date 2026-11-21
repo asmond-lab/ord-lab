@@ -285,7 +285,8 @@ impl Observation {
     }
 
     fn unit(&self, id: &str) -> Option<&UnitObs> {
-        self.units.iter().find(|unit| unit.id.to_string() == id)
+        let uid: u32 = id.parse().ok()?;
+        self.units.iter().find(|unit| unit.id == uid)
     }
 }
 
@@ -4184,22 +4185,35 @@ fn fill<const ACTION_PASS: bool>(
         act!(if name.as_str() == kind { 1.0 } else { 0.0 });
     }
 
-    for name in &tables.hidden_catalog {
-        act!(if action.strip_prefix("hidden:").is_some_and(|target| target == name) {
-            1.0
-        } else {
-            0.0
-        });
+    let hidden_target = if ACTION_PASS {
+        action.strip_prefix("hidden:")
+    } else {
+        None
+    };
+    if let Some(target) = hidden_target {
+        for name in &tables.hidden_catalog {
+            act!(if name == target { 1.0 } else { 0.0 });
+        }
+    } else {
+        if ACTION_PASS {
+            out[at..at + tables.hidden_catalog.len()].fill(0.0);
+        }
+        at += tables.hidden_catalog.len();
     }
-    for uid in &tables.research_catalog {
-        act!(if action
-            .strip_prefix("research:")
-            .is_some_and(|target| target == uid)
-        {
-            1.0
-        } else {
-            0.0
-        });
+    let research_target = if ACTION_PASS {
+        action.strip_prefix("research:")
+    } else {
+        None
+    };
+    if let Some(target) = research_target {
+        for uid in &tables.research_catalog {
+            act!(if uid == target { 1.0 } else { 0.0 });
+        }
+    } else {
+        if ACTION_PASS {
+            out[at..at + tables.research_catalog.len()].fill(0.0);
+        }
+        at += tables.research_catalog.len();
     }
 
     // Everything the fuse block needs, resolved once for this action: the state pass sees no action
@@ -4269,15 +4283,22 @@ fn fill<const ACTION_PASS: bool>(
     act!(if net_units > 0.0 { 1.0 } else { 0.0 });
     act!(0.0); // deprecated v19: action:out_strength_log
     act!(0.0); // deprecated v20: action:fuse_quota_hit
-    for raw in &tables.unit_catalog {
-        act!(needs.get(raw).copied().unwrap_or(0) as f64 / 10.0);
-    }
-    for raw in &tables.unit_catalog {
-        act!(if needs.contains_key(raw) {
-            f64::from(counts.get(raw).copied().unwrap_or(0)) / 10.0
-        } else {
-            0.0
-        });
+    if needs.is_empty() {
+        if ACTION_PASS {
+            out[at..at + 2 * tables.unit_catalog.len()].fill(0.0);
+        }
+        at += 2 * tables.unit_catalog.len();
+    } else {
+        for raw in &tables.unit_catalog {
+            act!(needs.get(raw).copied().unwrap_or(0) as f64 / 10.0);
+        }
+        for raw in &tables.unit_catalog {
+            act!(if needs.contains_key(raw) {
+                f64::from(counts.get(raw).copied().unwrap_or(0)) / 10.0
+            } else {
+                0.0
+            });
+        }
     }
     for _ in 0..4 {
         act!(0.0); // deprecated v19
@@ -4440,30 +4461,34 @@ fn fill<const ACTION_PASS: bool>(
         same
     });
 
-    let move_parts: Option<Vec<&str>> = if ACTION_PASS
-        && (action.starts_with("move:") || action.starts_with("stop:"))
-    {
-        Some(action.split(':').collect())
+    let move_parsed: Option<(bool, &str, Option<&str>)> = if ACTION_PASS {
+        if let Some(rest) = action.strip_prefix("move:") {
+            rest.split_once(':')
+                .filter(|(_, tail)| !tail.contains(':'))
+                .map(|(uid, target)| (false, uid, Some(target)))
+        } else {
+            action
+                .strip_prefix("stop:")
+                .filter(|uid| !uid.contains(':'))
+                .map(|uid| (true, uid, None))
+        }
     } else {
         None
     };
     for target in MOVE_TARGETS {
-        act!(if move_parts
-            .as_ref()
-            .is_some_and(|parts| parts.len() == 3 && parts[0] == "move" && parts[2] == target)
-        {
+        act!(if move_parsed.is_some_and(|(is_stop, _, t)| !is_stop && t == Some(target)) {
             1.0
         } else {
             0.0
         });
     }
-    act!(if move_parts.as_ref().is_some_and(|parts| parts[0] == "stop") {
+    act!(if move_parsed.is_some_and(|(is_stop, _, _)| is_stop) {
         1.0
     } else {
         0.0
     });
-    let (speed, story, order_move) = match &move_parts {
-        Some(parts) => match observation.unit(parts[1]) {
+    let (speed, story, order_move) = match move_parsed {
+        Some((_, uid, _)) => match observation.unit(uid) {
             Some(unit) => (
                 clamp_top(unit.speed / 522.0, 2.0),
                 if unit.in_story { 1.0 } else { 0.0 },
@@ -4486,12 +4511,20 @@ fn fill<const ACTION_PASS: bool>(
     });
 
     act!(if action == "navi:PPo:3" { 1.0 } else { 0.0 });
-    for spell in &tables.exchange_spells {
-        act!(if action == format!("exchange:{spell}") {
-            1.0
-        } else {
-            0.0
-        });
+    let exchange_spell = if ACTION_PASS {
+        action.strip_prefix("exchange:")
+    } else {
+        None
+    };
+    if let Some(target) = exchange_spell {
+        for spell in &tables.exchange_spells {
+            act!(if spell == target { 1.0 } else { 0.0 });
+        }
+    } else {
+        if ACTION_PASS {
+            out[at..at + tables.exchange_spells.len()].fill(0.0);
+        }
+        at += tables.exchange_spells.len();
     }
     state!(clamp_top(observation.kompu / 20.0, 2.0));
     state!(if observation.navigation == "환전소" {
@@ -4500,22 +4533,14 @@ fn fill<const ACTION_PASS: bool>(
         0.0
     });
 
-    for level in 1..=3 {
-        act!(if action == format!("navi:gPo:{level}") {
-            1.0
-        } else {
-            0.0
-        });
+    for key in ["navi:gPo:1", "navi:gPo:2", "navi:gPo:3"] {
+        act!(if action == key { 1.0 } else { 0.0 });
     }
     state!(clamp_top(observation.top_tier / 2.0, 2.0));
     state!(observation.vv / 3.0);
 
-    for level in 1..=3 {
-        act!(if action == format!("navi:CPo:{level}") {
-            1.0
-        } else {
-            0.0
-        });
+    for key in ["navi:CPo:1", "navi:CPo:2", "navi:CPo:3"] {
+        act!(if action == key { 1.0 } else { 0.0 });
     }
     state!(clamp_top(observation.unique_dig_stack / 10.0, 2.0));
     state!(if matches!(
@@ -4666,12 +4691,8 @@ fn fill<const ACTION_PASS: bool>(
     }
 
     act!(if action == "navi:random" { 1.0 } else { 0.0 });
-    for spell in ["A0BV", "A0MA"] {
-        act!(if action == format!("exchange:{spell}") {
-            1.0
-        } else {
-            0.0
-        });
+    for key in ["exchange:A0BV", "exchange:A0MA"] {
+        act!(if action == key { 1.0 } else { 0.0 });
     }
     act!(if action.starts_with("warehouse:store:") {
         1.0

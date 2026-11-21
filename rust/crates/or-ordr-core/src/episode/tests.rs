@@ -117,7 +117,7 @@ fn wisp_pick_special_follows_the_profile() {
 #[test]
 fn the_hero_group_is_xwos_a07o_hero_rule_plus_the_recreate_adds() {
     let map = map();
-    let mut probe = EpisodeState::new(EpisodeConfig {
+    let probe = EpisodeState::new(EpisodeConfig {
         seed: 7,
         ..EpisodeConfig::default()
     });
@@ -1099,15 +1099,13 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
         // `pos_at(row.position)`.
         (("H099".to_owned(), "clusterrockets out of range".to_owned()), 145),
         (("H0C9".to_owned(), "clusterrockets out of range".to_owned()), 145),
-        (("h00Q".to_owned(), "forkedlightning out of range".to_owned()), 28),
+        // Running `yaF` (`:78381`, the `0.0s` YDWE init timer scheduled by `pfF` `:86498` that
+        // appends the `yBF` frame-pop epilogue to all 358 YDWE triggers) pops `as` back to `0`
+        // after each trigger body, so `h00Q`'s overlapping procs allocate independent instances
+        // (`39` range checks vs `28` when `as` stayed stuck) and `h0A2`'s YDWE instance completes
+        // cleanly without re-entering a stale frame (`0` `timer:SetUnitX` rollbacks).
+        (("h00Q".to_owned(), "forkedlightning out of range".to_owned()), 39),
         (("h024".to_owned(), "forkedlightning out of range".to_owned()), 56),
-        // Checkpoint 56: `h0A2`'s machine damages the body it is attached to (`GetAttacker()` is the
-        // sample's army body), and that hit is no longer dropped: the army body's pool is its
-        // `uhpm` now, so the hit kills it, and the machine's own later `SetUnitX` on the removed body
-        // is the one wall left - a killed unit is gone from the presentation (`Effect::Damage` on an
-        // army body -> `EpisodeState::army_dead` -> `reap_army_dead`), and the port does not move a
-        // body it no longer holds.
-        (("h0A2".to_owned(), "timer:SetUnitX on a world unit".to_owned()), 1),
     ]
     .into_iter()
     .collect();
@@ -1181,12 +1179,12 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     assert_eq!(
         with_timers,
         [
-            "H05N", "H08B", "H08E", "H08J", "H08U", "H08V", "H08W", "H08X", "H08Y", "H090", "H092", "H094", "H095", "H096", "H097", "H098", "H099", "H09A", "H09B", "H09D", "H09E", "H09F",
+            "H05N", "H08B", "H08E", "H08J", "H08U", "H08V", "H08W", "H08X", "H08Y", "H090", "H092", "H093", "H094", "H095", "H096", "H097", "H098", "H099", "H09A", "H09B", "H09D", "H09E", "H09F",
             "H09G", "H09H", "H09I", "H0A5", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ",
             "H0C0", "H0C1", "H0C9", "H0CO", "h012", "h01Q", "h01T", "h01X", "h01Y", "h021", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02U", "h02X", "h02Y", "h02Z", "h032",
-            "h033", "h037", "h03B", "h03G", "h03J", "h03R", "h03S", "h03V", "h040", "h043", "h046", "h048", "h049", "h04A", "h04B", "h04D", "h04E", "h04F", "h04G", "h04P", "h04Q", "h04U",
-            "h057", "h058", "h059", "h05C", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V", "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083",
-            "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08Q", "h08R", "h09K", "h09L", "h09M", "h09N", "h09Q", "h09R", "h09U", "h09W", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3",
+            "h033", "h037", "h03B", "h03G", "h03J", "h03R", "h03S", "h03V", "h040", "h043", "h046", "h048", "h049", "h04A", "h04B", "h04C", "h04D", "h04E", "h04F", "h04G", "h04I", "h04P", "h04Q", "h04U",
+            "h057", "h058", "h059", "h05A", "h05C", "h05D", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V", "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083",
+            "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08P", "h08Q", "h08R", "h09J", "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3",
             "h0A6", "h0AC", "h0AD", "h0AF", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ",
             "h0CK", "h0CM", "h0CP",
         ]
@@ -1366,6 +1364,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
             ("h08M", "Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
             ("h08O", stun.clone()),
+            ("h09J", stun.clone()),
             ("h09M", "\0\0\0\0:Stun,B07E:FrostArmor { armor: 0.0 }".to_owned()),
             ("h09U", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
             ("h09W", stun.clone()),
@@ -1425,7 +1424,7 @@ fn a_moved_body_and_a_lane_rows_ladders_reach_the_episode() {
     use crate::spell::{body_key, lane_key, Effect, Body, A04N, A04O};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let layer = state.map.spell_layer().expect("layer");
     let uid = state.army.units[0].uid;
     let key = body_key(Body::Army(uid));
@@ -1490,7 +1489,7 @@ fn a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode() {
     use crate::spell::{lane_key, type_id, AuraSource, Body, Buff, BuffKind, Effect};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let key = lane_key(0, state.line[0].sid);
     let hit = || vec![Effect::Damage { target: Body::Lane(0), amount: 1000.0, attack: 0, damage: 0 }];
     let mut plain = BTreeMap::new();
@@ -1546,7 +1545,7 @@ fn an_armor_aura_row_lowers_the_armour_of_the_bodies_inside_it() {
     use crate::spell::{lane_key, AuraSource, Body, Effect};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let key = lane_key(0, state.line[0].sid);
     let _ = key;
     // `DAMAGE_TYPE_NORMAL` (4) is the one type armour reduces, so it is the type this test needs.
@@ -1591,7 +1590,7 @@ fn one_armour_sum_is_what_the_spell_hit_and_the_armour_getter_share() {
     use crate::spell::{lane_key, type_id, A04N, A04O, A04P, AuraSource, Body, Buff, BuffKind, Effect};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let layer = state.map.spell_layer().expect("layer");
     let key = lane_key(0, state.line[0].sid);
     let p = crate::episode::pos_at(state.line[0].position);
@@ -1670,7 +1669,7 @@ fn a_prop_window_write_survives_into_the_next_attack() {
     use crate::spell::{lane_key, Body, Effect};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let layer = state.map.spell_layer().expect("layer");
     let key = lane_key(0, state.line[0].sid);
     let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
@@ -1698,7 +1697,7 @@ fn an_ability_level_write_survives_into_the_next_attack() {
     use crate::spell::{lane_key, type_id, Body, Effect};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let layer = state.map.spell_layer().expect("layer");
     let key = lane_key(0, state.line[0].sid);
     let units = combat.spell_world(&state, Some((0, Body::Lane(0))), layer, 10.0);
@@ -1737,7 +1736,7 @@ fn a_negative_buff_strip_lifts_a_lane_stun() {
     use crate::spell::{lane_key, Body, Buff, BuffKind, Effect};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let key = lane_key(0, state.line[0].sid);
     // A bolt that left at 10 s and lands at 10.5 s.
     let stun = Buff { kind: BuffKind::Stun, level: 1, from: 10.5, until: 50.0 };
@@ -2372,7 +2371,7 @@ fn a_command_aura_raises_the_damage_dealt_inside_it() {
     use crate::spell::{AuraSource, Effect};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let p = crate::episode::pos_at(state.line[0].position);
     assert_eq!(state.spell_aura_damage(p.0, p.1, 10.0), 0.0, "no carrier yet");
     combat.spell_apply(
@@ -3518,7 +3517,7 @@ fn a_script_hit_on_an_army_body_lands_on_its_pool_and_kills_at_zero() {
     use crate::spell::{Body, Effect};
     let mut state = aura_state("h013");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let uid = state.army.units[0].uid;
     let raw = state.army.units[0].raw.clone();
     let (max, _regen) = map().spell_life(&raw).expect("the map states h013's pool");
@@ -3558,7 +3557,7 @@ fn a_script_hit_on_a_hero_army_body_lands_on_its_pool_and_kills_at_zero() {
     let mut state = aura_state(raw);
     assert!(state.army.units[0].hero.is_some(), "a hero rawcode carries hero state");
     lane_at(&mut state, 2176.0);
-    let combat = RoundCombat::new(&mut state);
+    let mut combat = RoundCombat::new(&mut state);
     let uid = state.army.units[0].uid;
     let hero = state.army.units[0].hero.clone().expect("hero state");
     let (max, _regen) = map().spell_life_hero(raw, &hero).expect("the map states H0CO's pool");
@@ -4391,7 +4390,7 @@ fn spell_world_stamps_a911_on_mission_boss_and_a04r_amplifies_lane_and_stage_mag
     plain.config.story_track = "cited-route".to_owned();
     plain.story_spawn(0);
     lane_at(&mut plain, 2176.0);
-    let c_plain = RoundCombat::new(&mut plain);
+    let mut c_plain = RoundCombat::new(&mut plain);
     let mut lane_plain = BTreeMap::new();
     let hp_stage_0 = plain.story_hp;
     c_plain.spell_apply(
@@ -4414,7 +4413,7 @@ fn spell_world_stamps_a911_on_mission_boss_and_a04r_amplifies_lane_and_stage_mag
     let lkey = lane_key(0, amp.line[0].sid);
     amp.spell_ability_levels.entry(lkey).or_default().insert(A04R, 26);
     amp.spell_ability_levels.entry(stage_body_key(0)).or_default().insert(A04R, 26);
-    let c_amp = RoundCombat::new(&mut amp);
+    let mut c_amp = RoundCombat::new(&mut amp);
     let mut lane_amp = BTreeMap::new();
     let hp_stage_1 = amp.story_hp;
     c_amp.spell_apply(

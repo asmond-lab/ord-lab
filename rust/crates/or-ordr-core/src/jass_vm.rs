@@ -13,7 +13,44 @@
 //! `+`/`-` < `*`/`/` < unary `not`/`-`. Integers are 32-bit wrapping, reals are single precision.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
+
+/// Deterministic fast multiply-xor hasher for VM integer-keyed maps (`host_units`, `tables`,
+/// `table_handle_refs`, `table_children`, `alliances`).
+#[derive(Default)]
+pub struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.write_u32(i as u32);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+pub type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 pub type FnId = u32;
 
@@ -206,9 +243,238 @@ pub struct Program {
     pub globals: Vec<GlobalDecl>,
     pub global_index: HashMap<String, u32>,
     pub natives: Vec<String>,
+    pub core_natives: Vec<CoreNative>,
     pub native_index: HashMap<String, u32>,
     /// Declared return type of each `native` (common.j), `None` for `returns nothing`.
     pub native_returns: HashMap<String, Option<Ty>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadDefault {
+    Int,
+    Real,
+    Bool,
+    Null,
+}
+
+/// Pre-classified VM dispatch tag for each declared JASS native (`Program::core_natives`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreNative {
+    I2R,
+    R2I,
+    I2S,
+    R2S,
+    S2I,
+    S2R,
+    StringLength,
+    SubString,
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Atan2,
+    SquareRoot,
+    Pow,
+    MathRound,
+    Deg2Rad,
+    Rad2Deg,
+    Convert,
+    GetHandleId,
+    GetBJMaxPlayers,
+    GetBJPlayerNeutralVictim,
+    GetBJPlayerNeutralExtra,
+    GetBJMaxPlayerSlots,
+    GetPlayerNeutralPassive,
+    GetPlayerNeutralAggressive,
+    Player,
+    GetPlayerId,
+    Location,
+    GetLocationX,
+    GetLocationY,
+    RemoveLocationOrRect,
+    Rect,
+    GetRectCenterX,
+    GetRectCenterY,
+    GetRectMinX,
+    GetRectMinY,
+    GetRectMaxX,
+    GetRectMaxY,
+    InitHashtable,
+    Save(u32),
+    Load(u32, LoadDefault),
+    HaveSaved(u32),
+    RemoveSaved(u32),
+    FlushChildHashtable,
+    FlushParentHashtable,
+    CreateTrigger,
+    ConditionOrFilter,
+    And,
+    Or,
+    Not,
+    TriggerAddCondition,
+    TriggerAddAction,
+    TriggerRemoveCondition,
+    TriggerRemoveAction,
+    DestroyTrigger,
+    TriggerClearConditions,
+    TriggerClearActions,
+    TriggerRegisterPlayerUnitEvent,
+    EnableTrigger,
+    DisableTrigger,
+    IsTriggerEnabled,
+    TriggerEvaluate,
+    TriggerExecute,
+    GetTriggeringTrigger,
+    ExecuteFunc,
+    GetTriggerUnit,
+    GetAttacker,
+    GetFilterUnit,
+    GetEnumUnit,
+    GetTriggerEventId,
+    GetTriggerPlayer,
+    CreateTimer,
+    TimerStart,
+    PauseTimer,
+    ResumeTimer,
+    DestroyTimer,
+    GetExpiredTimer,
+    SetPlayerAlliance,
+    GetPlayerAlliance,
+    IsPlayerAlly,
+    IsPlayerEnemy,
+    IsUnitEnemy,
+    IsUnitAlly,
+    TimerGetTimeout,
+    TimerGetElapsed,
+    TimerGetRemaining,
+    CreateGroup,
+    DestroyGroup,
+    GroupClear,
+    GroupAddUnit,
+    GroupRemoveUnit,
+    IsUnitInGroup,
+    FirstOfGroup,
+    CountUnitsInGroup,
+    ForGroup,
+    Host,
+}
+
+impl CoreNative {
+    pub fn classify(name: &str) -> Self {
+        match name {
+            "I2R" => Self::I2R,
+            "R2I" => Self::R2I,
+            "I2S" => Self::I2S,
+            "R2S" => Self::R2S,
+            "S2I" => Self::S2I,
+            "S2R" => Self::S2R,
+            "StringLength" => Self::StringLength,
+            "SubString" => Self::SubString,
+            "Sin" => Self::Sin,
+            "Cos" => Self::Cos,
+            "Tan" => Self::Tan,
+            "Asin" => Self::Asin,
+            "Acos" => Self::Acos,
+            "Atan" => Self::Atan,
+            "Atan2" => Self::Atan2,
+            "SquareRoot" => Self::SquareRoot,
+            "Pow" => Self::Pow,
+            "MathRound" => Self::MathRound,
+            "Deg2Rad" => Self::Deg2Rad,
+            "Rad2Deg" => Self::Rad2Deg,
+            "GetHandleId" => Self::GetHandleId,
+            "GetBJMaxPlayers" => Self::GetBJMaxPlayers,
+            "GetBJPlayerNeutralVictim" => Self::GetBJPlayerNeutralVictim,
+            "GetBJPlayerNeutralExtra" => Self::GetBJPlayerNeutralExtra,
+            "GetBJMaxPlayerSlots" => Self::GetBJMaxPlayerSlots,
+            "GetPlayerNeutralPassive" => Self::GetPlayerNeutralPassive,
+            "GetPlayerNeutralAggressive" => Self::GetPlayerNeutralAggressive,
+            "Player" => Self::Player,
+            "GetPlayerId" => Self::GetPlayerId,
+            "Location" => Self::Location,
+            "GetLocationX" => Self::GetLocationX,
+            "GetLocationY" => Self::GetLocationY,
+            "RemoveLocation" | "RemoveRect" => Self::RemoveLocationOrRect,
+            "Rect" => Self::Rect,
+            "GetRectCenterX" => Self::GetRectCenterX,
+            "GetRectCenterY" => Self::GetRectCenterY,
+            "GetRectMinX" => Self::GetRectMinX,
+            "GetRectMinY" => Self::GetRectMinY,
+            "GetRectMaxX" => Self::GetRectMaxX,
+            "GetRectMaxY" => Self::GetRectMaxY,
+            "InitHashtable" => Self::InitHashtable,
+            "FlushChildHashtable" => Self::FlushChildHashtable,
+            "FlushParentHashtable" => Self::FlushParentHashtable,
+            "CreateTrigger" => Self::CreateTrigger,
+            "Condition" | "Filter" => Self::ConditionOrFilter,
+            "And" => Self::And,
+            "Or" => Self::Or,
+            "Not" => Self::Not,
+            "TriggerAddCondition" => Self::TriggerAddCondition,
+            "TriggerAddAction" => Self::TriggerAddAction,
+            "TriggerRemoveCondition" => Self::TriggerRemoveCondition,
+            "TriggerRemoveAction" => Self::TriggerRemoveAction,
+            "DestroyTrigger" => Self::DestroyTrigger,
+            "TriggerClearConditions" => Self::TriggerClearConditions,
+            "TriggerClearActions" => Self::TriggerClearActions,
+            "TriggerRegisterPlayerUnitEvent" => Self::TriggerRegisterPlayerUnitEvent,
+            "EnableTrigger" => Self::EnableTrigger,
+            "DisableTrigger" => Self::DisableTrigger,
+            "IsTriggerEnabled" => Self::IsTriggerEnabled,
+            "TriggerEvaluate" => Self::TriggerEvaluate,
+            "TriggerExecute" => Self::TriggerExecute,
+            "GetTriggeringTrigger" => Self::GetTriggeringTrigger,
+            "ExecuteFunc" => Self::ExecuteFunc,
+            "GetTriggerUnit" => Self::GetTriggerUnit,
+            "GetAttacker" => Self::GetAttacker,
+            "GetFilterUnit" => Self::GetFilterUnit,
+            "GetEnumUnit" => Self::GetEnumUnit,
+            "GetTriggerEventId" => Self::GetTriggerEventId,
+            "GetTriggerPlayer" => Self::GetTriggerPlayer,
+            "CreateTimer" => Self::CreateTimer,
+            "TimerStart" => Self::TimerStart,
+            "PauseTimer" => Self::PauseTimer,
+            "ResumeTimer" => Self::ResumeTimer,
+            "DestroyTimer" => Self::DestroyTimer,
+            "GetExpiredTimer" => Self::GetExpiredTimer,
+            "SetPlayerAlliance" => Self::SetPlayerAlliance,
+            "GetPlayerAlliance" => Self::GetPlayerAlliance,
+            "IsPlayerAlly" => Self::IsPlayerAlly,
+            "IsPlayerEnemy" => Self::IsPlayerEnemy,
+            "IsUnitEnemy" => Self::IsUnitEnemy,
+            "IsUnitAlly" => Self::IsUnitAlly,
+            "TimerGetTimeout" => Self::TimerGetTimeout,
+            "TimerGetElapsed" => Self::TimerGetElapsed,
+            "TimerGetRemaining" => Self::TimerGetRemaining,
+            "CreateGroup" => Self::CreateGroup,
+            "DestroyGroup" => Self::DestroyGroup,
+            "GroupClear" => Self::GroupClear,
+            "GroupAddUnit" => Self::GroupAddUnit,
+            "GroupRemoveUnit" => Self::GroupRemoveUnit,
+            "IsUnitInGroup" => Self::IsUnitInGroup,
+            "FirstOfGroup" => Self::FirstOfGroup,
+            "CountUnitsInGroup" => Self::CountUnitsInGroup,
+            "ForGroup" => Self::ForGroup,
+            c if c.starts_with("Convert") => Self::Convert,
+            c if c.starts_with("Save") && c != "SaveGame" && c != "SaveGameExists" => {
+                Self::Save(table_store(c))
+            }
+            c if c.starts_with("Load") && c != "LoadGame" => Self::Load(
+                table_store(c),
+                match c {
+                    "LoadInteger" => LoadDefault::Int,
+                    "LoadReal" => LoadDefault::Real,
+                    "LoadBoolean" => LoadDefault::Bool,
+                    _ => LoadDefault::Null,
+                },
+            ),
+            c if c.starts_with("HaveSaved") => Self::HaveSaved(table_store(c)),
+            c if c.starts_with("RemoveSaved") => Self::RemoveSaved(table_store(c)),
+            _ => Self::Host,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -568,6 +834,7 @@ impl Program {
             return *i;
         }
         let i = self.natives.len() as u32;
+        self.core_natives.push(CoreNative::classify(name));
         self.natives.push(name.to_owned());
         self.native_index.insert(name.to_owned(), i);
         i
@@ -582,6 +849,7 @@ impl Program {
             globals: Vec::new(),
             global_index: HashMap::new(),
             natives: Vec::new(),
+            core_natives: Vec::new(),
             native_index: HashMap::new(),
             native_returns: HashMap::new(),
         };
@@ -700,7 +968,7 @@ impl Program {
                             .iter()
                             .map(|(ty, arr, _)| {
                                 if *arr {
-                                    Slot::Array(BTreeMap::new(), ty.default())
+                                    Slot::Array(Box::new((FxHashMap::default(), ty.default())))
                                 } else {
                                     Slot::Scalar(ty.default())
                                 }
@@ -838,11 +1106,12 @@ fn parse_block(lines: &Lines, i: &mut usize, s: &mut Scope, ends: &[&str]) -> Re
 // ---------------------------------------------------------------------------------------------
 // Runtime state
 
-/// Variable storage: a scalar, or a sparse array with its element default.
+/// Variable storage: a scalar, or a boxed sparse array with its element default so scalar slots
+/// stay 24 bytes in `VmState::globals` and local frames.
 #[derive(Clone, Debug)]
 pub enum Slot {
     Scalar(Value),
-    Array(BTreeMap<i32, Value>, Value),
+    Array(Box<(FxHashMap<i32, Value>, Value)>),
 }
 
 /// One unit the VM knows: host-backed (army, lane, stage) or VM-owned (dummies).
@@ -1026,15 +1295,15 @@ pub struct VmState {
     pub globals: Vec<Slot>,
     pub handles: Vec<HandleObj>,
     pub units: Vec<VmUnit>,
-    pub host_units: HashMap<u64, u32>,
+    pub host_units: FxHashMap<u64, u32>,
     /// Hashtables: (table handle, parent key, child key) -> value.
-    pub tables: HashMap<(u32, i32, i32), Value>,
+    pub tables: FxHashMap<(u32, i32, i32), Value>,
     /// Reference counts of handle ids currently stored inside `tables`, turning [`Self::release`]'s
     /// hashtable-reference check from an `O(|tables|)` linear scan into `O(1)`.
-    table_handle_refs: HashMap<u32, u32>,
+    table_handle_refs: FxHashMap<u32, u32>,
     /// Child keys indexed by `(table_handle, parent_key)` -> `(store_table, child_key)`, turning
     /// `FlushChildHashtable` from an `O(|tables|)` linear scan into `O(|child_keys|)`.
-    table_children: HashMap<(u32, i32), BTreeSet<(u32, i32)>>,
+    table_children: FxHashMap<(u32, i32), BTreeSet<(u32, i32)>>,
     /// Handle ids currently holding a [`HandleObj::Trigger`], in ascending handle order, turning
     /// [`Exec::player_unit_triggers`] from `O(|handles|)` into `O(|triggers|)`.
     pub(crate) trigger_handles: BTreeSet<u32>,
@@ -1062,7 +1331,7 @@ pub struct VmState {
     pub armed: BTreeSet<u32>,
     pub timer_seq: u64,
     /// `SetPlayerAlliance(source, other, type, value)` writes: (source, other, type) -> value.
-    pub alliances: HashMap<(i32, i32, i32), bool>,
+    pub alliances: FxHashMap<(i32, i32, i32), bool>,
     /// Host-scheduled work with a due time (delayed `UnitDamagePoint`): (due, seq, args).
     pub delayed: Vec<(f64, u64, Vec<Value>)>,
     /// FOUNDATION checkpoint 18: `DefineStartLocation(index, x, y)` writes from `config`.
@@ -1185,16 +1454,16 @@ impl VmState {
         let globals = prog
             .globals
             .iter()
-            .map(|g| if g.array { Slot::Array(BTreeMap::new(), g.ty.default()) } else { Slot::Scalar(g.ty.default()) })
+            .map(|g| if g.array { Slot::Array(Box::new((FxHashMap::default(), g.ty.default()))) } else { Slot::Scalar(g.ty.default()) })
             .collect();
         let mut st = VmState {
             globals,
             handles: vec![HandleObj::Free],
             units: Vec::new(),
-            host_units: HashMap::new(),
-            tables: HashMap::new(),
-            table_handle_refs: HashMap::new(),
-            table_children: HashMap::new(),
+            host_units: FxHashMap::default(),
+            tables: FxHashMap::default(),
+            table_handle_refs: FxHashMap::default(),
+            table_children: FxHashMap::default(),
             trigger_handles: BTreeSet::new(),
             unit_event_triggers: BTreeSet::new(),
             ctx: EventCtx::default(),
@@ -1209,7 +1478,7 @@ impl VmState {
             timers_live: false,
             armed: BTreeSet::new(),
             timer_seq: 0,
-            alliances: HashMap::new(),
+            alliances: FxHashMap::default(),
             delayed: Vec::new(),
             start_locs: BTreeMap::new(),
             player_starts: BTreeMap::new(),
@@ -1254,10 +1523,10 @@ impl VmState {
             match u {
                 Undo::Scalar(g, v) => self.globals[g as usize] = Slot::Scalar(v),
                 Undo::Elem(g, i, v) => {
-                    if let Slot::Array(m, _) = &mut self.globals[g as usize] {
+                    if let Slot::Array(arr) = &mut self.globals[g as usize] {
                         match v {
-                            Some(v) => m.insert(i, v),
-                            None => m.remove(&i),
+                            Some(v) => arr.0.insert(i, v),
+                            None => arr.0.remove(&i),
                         };
                     }
                 }
@@ -1442,7 +1711,7 @@ impl VmState {
     pub fn note_global(&mut self, g: u32, i: Option<i32>) {
         self.log(|st| match (&st.globals[g as usize], i) {
             (Slot::Scalar(v), _) => Some(Undo::Scalar(g, v.clone())),
-            (Slot::Array(m, _), Some(i)) => Some(Undo::Elem(g, i, m.get(&i).cloned())),
+            (Slot::Array(arr), Some(i)) => Some(Undo::Elem(g, i, arr.0.get(&i).cloned())),
             _ => None,
         });
     }
@@ -1631,7 +1900,7 @@ impl VmState {
 
     pub fn global_elem(&self, prog: &Program, name: &str, idx: i32) -> Option<Value> {
         match &self.globals[*prog.global_index.get(name)? as usize] {
-            Slot::Array(m, d) => Some(m.get(&idx).cloned().unwrap_or_else(|| d.clone())),
+            Slot::Array(arr) => Some(arr.0.get(&idx).cloned().unwrap_or_else(|| arr.1.clone())),
             Slot::Scalar(_) => None,
         }
     }
@@ -1646,8 +1915,8 @@ impl VmState {
     pub fn set_global_elem(&mut self, prog: &Program, name: &str, idx: i32, v: Value) {
         if let Some(&g) = prog.global_index.get(name) {
             self.note_global(g, Some(idx));
-            if let Slot::Array(m, _) = &mut self.globals[g as usize] {
-                m.insert(idx, v);
+            if let Slot::Array(arr) = &mut self.globals[g as usize] {
+                arr.0.insert(idx, v);
             }
         }
     }
@@ -1793,7 +2062,7 @@ impl Exec<'_> {
     /// call goes through: the core natives first, then the host's (`GroupAddUnit`, `ForGroup`,
     /// `GroupEnumUnitsInRangeOfLoc` are core natives; the world ones fall through to `Host`).
     pub fn run_native(&mut self, host: &mut dyn Host, st: &mut VmState, name: &str, args: Vec<Value>) -> Result<Value, VmError> {
-        self.native(host, st, name, &args)
+        self.native_kind(host, st, CoreNative::classify(name), name, &args)
     }
 
     pub fn call(&mut self, host: &mut dyn Host, st: &mut VmState, f: FnId, args: Vec<Value>) -> Result<Value, VmError> {
@@ -1857,8 +2126,8 @@ impl Exec<'_> {
                     };
                     match (slot, i) {
                         (Slot::Scalar(s), None) => *s = v,
-                        (Slot::Array(m, _), Some(i)) => {
-                            m.insert(i, v);
+                        (Slot::Array(arr), Some(i)) => {
+                            arr.0.insert(i, v);
                         }
                         _ => return Err(st.rt("array/scalar mismatch")),
                     }
@@ -1923,8 +2192,9 @@ impl Exec<'_> {
         let res = match c {
             Callee::Func(f) => self.call_slice(host, st, f, &vals),
             Callee::Native(n) => {
+                let idx = n as usize;
                 let prog = self.prog;
-                self.native(host, st, &prog.natives[n as usize], &vals)
+                self.native_kind(host, st, prog.core_natives[idx], &prog.natives[idx], &vals)
             }
         };
         st.arg_pool.push(vals);
@@ -1957,7 +2227,7 @@ impl Exec<'_> {
                     Var::Global(g) => &st.globals[*g as usize],
                 };
                 match slot {
-                    Slot::Array(m, d) => m.get(&i).cloned().unwrap_or_else(|| d.clone()),
+                    Slot::Array(arr) => arr.0.get(&i).cloned().unwrap_or_else(|| arr.1.clone()),
                     Slot::Scalar(_) => return Err(st.rt("scalar indexed")),
                 }
             }
@@ -2161,34 +2431,34 @@ impl Exec<'_> {
         Ok(())
     }
 
-    fn native(&mut self, host: &mut dyn Host, st: &mut VmState, name: &str, a: &[Value]) -> Result<Value, VmError> {
+    fn native_kind(&mut self, host: &mut dyn Host, st: &mut VmState, kind: CoreNative, name: &str, a: &[Value]) -> Result<Value, VmError> {
         let r = |i: usize| a.get(i).map(|v| v.real()).unwrap_or(0.0);
         let n = |i: usize| a.get(i).map(|v| v.int()).unwrap_or(0);
         let h = |i: usize| a.get(i).and_then(|v| v.handle());
         let s = |i: usize| a.get(i).map(|v| v.string()).unwrap_or_default();
-        Ok(match name {
+        Ok(match kind {
             // Conversions and math (common.j).
-            "I2R" => Value::Real(n(0) as f32),
-            "R2I" => Value::Int(r(0) as i32),
-            "I2S" => Value::Str(Arc::from(n(0).to_string().as_str())),
-            "R2S" => Value::Str(Arc::from(format!("{:.3}", r(0)).as_str())),
-            "S2I" => Value::Int(s(0).trim().parse::<i32>().unwrap_or(0)),
-            "S2R" => Value::Real(s(0).trim().parse::<f32>().unwrap_or(0.0)),
-            "StringLength" => Value::Int(s(0).chars().count() as i32),
-            "SubString" => {
+            CoreNative::I2R => Value::Real(n(0) as f32),
+            CoreNative::R2I => Value::Int(r(0) as i32),
+            CoreNative::I2S => Value::Str(Arc::from(n(0).to_string().as_str())),
+            CoreNative::R2S => Value::Str(Arc::from(format!("{:.3}", r(0)).as_str())),
+            CoreNative::S2I => Value::Int(s(0).trim().parse::<i32>().unwrap_or(0)),
+            CoreNative::S2R => Value::Real(s(0).trim().parse::<f32>().unwrap_or(0.0)),
+            CoreNative::StringLength => Value::Int(s(0).chars().count() as i32),
+            CoreNative::SubString => {
                 let c: Vec<char> = s(0).chars().collect();
                 let (b, e) = (n(1).max(0) as usize, (n(2).max(0) as usize).min(c.len()));
                 Value::Str(Arc::from(if b < e { c[b..e].iter().collect::<String>() } else { String::new() }.as_str()))
             }
-            "Sin" => Value::Real(r(0).sin()),
-            "Cos" => Value::Real(r(0).cos()),
-            "Tan" => Value::Real(r(0).tan()),
-            "Asin" => Value::Real(r(0).asin()),
-            "Acos" => Value::Real(r(0).acos()),
-            "Atan" => Value::Real(r(0).atan()),
-            "Atan2" => Value::Real(r(0).atan2(r(1))),
-            "SquareRoot" => Value::Real(if r(0) <= 0.0 { 0.0 } else { r(0).sqrt() }),
-            "Pow" => Value::Real(r(0).powf(r(1))),
+            CoreNative::Sin => Value::Real(r(0).sin()),
+            CoreNative::Cos => Value::Real(r(0).cos()),
+            CoreNative::Tan => Value::Real(r(0).tan()),
+            CoreNative::Asin => Value::Real(r(0).asin()),
+            CoreNative::Acos => Value::Real(r(0).acos()),
+            CoreNative::Atan => Value::Real(r(0).atan()),
+            CoreNative::Atan2 => Value::Real(r(0).atan2(r(1))),
+            CoreNative::SquareRoot => Value::Real(if r(0) <= 0.0 { 0.0 } else { r(0).sqrt() }),
+            CoreNative::Pow => Value::Real(r(0).powf(r(1))),
 
             // common.j `MathRound` (patch 1.32): the nearest integer, and an exact half rounds
             // **away from zero** - `R2I(r + 0.5)` for r > 0 and `R2I(r - 0.5)` for r < 0, the
@@ -2201,11 +2471,11 @@ impl Exec<'_> {
             // the **alpha** of `SetUnitVertexColor`, a presentation write nothing reads back - so
             // neither reading of a tie can move a simulated number
             // (`tests::the_math_round_sites_feed_only_the_vertex_colour` pins all six).
-            "MathRound" => Value::Int(r(0).round() as i32),
-            "Deg2Rad" => Value::Real(r(0).to_radians()),
-            "Rad2Deg" => Value::Real(r(0).to_degrees()),
-            c if c.starts_with("Convert") => Value::Enum(n(0)),
-            "GetHandleId" => match a.first() {
+            CoreNative::MathRound => Value::Int(r(0).round() as i32),
+            CoreNative::Deg2Rad => Value::Real(r(0).to_radians()),
+            CoreNative::Rad2Deg => Value::Real(r(0).to_degrees()),
+            CoreNative::Convert => Value::Enum(n(0)),
+            CoreNative::GetHandleId => match a.first() {
                 Some(Value::Handle(x)) => Value::Int(HANDLE_BASE + *x as i32),
                 Some(Value::Enum(x)) => Value::Int(*x),
                 _ => Value::Int(0),
@@ -2214,47 +2484,42 @@ impl Exec<'_> {
             // specified in the map's war3map.w3i"; this map's w3i (format 25) stores editor version 0,
             // so the classic values hold: 12 players, victim 13, extra 14, 16 slots, passive 15,
             // aggressive 12.
-            "GetBJMaxPlayers" => Value::Int(12),
-            "GetBJPlayerNeutralVictim" => Value::Int(13),
-            "GetBJPlayerNeutralExtra" => Value::Int(14),
-            "GetBJMaxPlayerSlots" => Value::Int(16),
-            "GetPlayerNeutralPassive" => Value::Int(15),
-            "GetPlayerNeutralAggressive" => Value::Int(12),
-            "Player" => st.player(n(0)),
-            "GetPlayerId" => Value::Int(a.first().and_then(|p| st.player_index(p)).unwrap_or(-1)),
+            CoreNative::GetBJMaxPlayers => Value::Int(12),
+            CoreNative::GetBJPlayerNeutralVictim => Value::Int(13),
+            CoreNative::GetBJPlayerNeutralExtra => Value::Int(14),
+            CoreNative::GetBJMaxPlayerSlots => Value::Int(16),
+            CoreNative::GetPlayerNeutralPassive => Value::Int(15),
+            CoreNative::GetPlayerNeutralAggressive => Value::Int(12),
+            CoreNative::Player => st.player(n(0)),
+            CoreNative::GetPlayerId => Value::Int(a.first().and_then(|p| st.player_index(p)).unwrap_or(-1)),
             // Locations and rects.
-            "Location" => Value::Handle(st.alloc(HandleObj::Location(r(0), r(1)))),
-            "GetLocationX" | "GetLocationY" => match a.first().and_then(|v| st.location(v)) {
-                Some((x, y)) => Value::Real(if name == "GetLocationX" { x } else { y }),
-                // FOUNDATION checkpoint 33: a null location reads as the map origin. The engine
-                // answers 0 for both coordinates rather than refusing: Hive "What can remove your
-                // location without you even knowing of it?" (274152), Dr Super Good: "null is a
-                // valid value and will be returned by many natives when a reasonable location is
-                // not possible (eg the position of a null unit). For robustness most natives treat
-                // null as a location of (0,0) which is usually the middle of the playfield."
-                // (`docs/engine-external-evidence.md` `engine-external:null-location-is-origin`).
-                // The map leans on it: a machine slot's location (`LoadLocationHandle(ZR,..)`)
-                // that its own stage never wrote is read by `AngleBetweenPoints` (`Blizzard.j`
-                // :3050) and `DistanceBetweenPoints` (:3059) in 6 of the 106 remaining handlers, so
-                // checkpoint 32's refusal was the port's gap, not the script's.
+            CoreNative::Location => Value::Handle(st.alloc(HandleObj::Location(r(0), r(1)))),
+            CoreNative::GetLocationX | CoreNative::GetLocationY => match a.first().and_then(|v| st.location(v)) {
+                Some((x, y)) => Value::Real(if matches!(kind, CoreNative::GetLocationX) { x } else { y }),
+                // FOUNDATION checkpoint 33: a null location reads as the map origin.
                 None if matches!(a.first(), Some(Value::Null) | None) => Value::Real(0.0),
                 None => return Err(st.rt("GetLocation of a non-location")),
             },
-            "RemoveLocation" | "RemoveRect" => {
+            CoreNative::RemoveLocationOrRect => {
                 if let Some(x) = h(0) {
                     st.release(x);
                 }
                 Value::Null
             }
-            "Rect" => Value::Handle(st.alloc(HandleObj::Rect(r(0), r(1), r(2), r(3)))),
-            "GetRectCenterX" | "GetRectCenterY" | "GetRectMinX" | "GetRectMinY" | "GetRectMaxX" | "GetRectMaxY" => {
+            CoreNative::Rect => Value::Handle(st.alloc(HandleObj::Rect(r(0), r(1), r(2), r(3)))),
+            CoreNative::GetRectCenterX
+            | CoreNative::GetRectCenterY
+            | CoreNative::GetRectMinX
+            | CoreNative::GetRectMinY
+            | CoreNative::GetRectMaxX
+            | CoreNative::GetRectMaxY => {
                 match h(0).and_then(|x| st.handles.get(x as usize)) {
-                    Some(HandleObj::Rect(x0, y0, x1, y1)) => Value::Real(match name {
-                        "GetRectCenterX" => (x0 + x1) / 2.0,
-                        "GetRectCenterY" => (y0 + y1) / 2.0,
-                        "GetRectMinX" => *x0,
-                        "GetRectMinY" => *y0,
-                        "GetRectMaxX" => *x1,
+                    Some(HandleObj::Rect(x0, y0, x1, y1)) => Value::Real(match kind {
+                        CoreNative::GetRectCenterX => (x0 + x1) / 2.0,
+                        CoreNative::GetRectCenterY => (y0 + y1) / 2.0,
+                        CoreNative::GetRectMinX => *x0,
+                        CoreNative::GetRectMinY => *y0,
+                        CoreNative::GetRectMaxX => *x1,
                         _ => *y1,
                     }),
                     // As for locations: a still-unset global rect is unmodelled, not a fault.
@@ -2265,89 +2530,71 @@ impl Exec<'_> {
                 }
             }
             // Hashtables.
-            "InitHashtable" => Value::Handle(st.alloc(HandleObj::Hashtable)),
-            // A hashtable keeps one value per (parent, child) key in each of five separate stores:
-            // integer, real, boolean, string and handle (every handle type shares the last), so
-            // `SaveInteger` and `SaveReal` under the same keys do not overwrite each other. The
-            // store is folded into the table key's top bits (`table_store`).
-            c if c.starts_with("Save") && c != "SaveGame" && c != "SaveGameExists" => {
-                st.table_insert((h(0).unwrap_or(0) | table_store(c), n(1), n(2)), a.get(3).cloned().unwrap_or(Value::Null));
+            CoreNative::InitHashtable => Value::Handle(st.alloc(HandleObj::Hashtable)),
+            CoreNative::Save(store) => {
+                st.table_insert((h(0).unwrap_or(0) | store, n(1), n(2)), a.get(3).cloned().unwrap_or(Value::Null));
                 Value::Bool(true)
             }
-            c if c.starts_with("Load") && c != "LoadGame" => match st.tables.get(&(h(0).unwrap_or(0) | table_store(c), n(1), n(2))) {
+            CoreNative::Load(store, def) => match st.tables.get(&(h(0).unwrap_or(0) | store, n(1), n(2))) {
                 Some(v) => v.clone(),
-                None => match c {
-                    "LoadInteger" => Value::Int(0),
-                    "LoadReal" => Value::Real(0.0),
-                    "LoadBoolean" => Value::Bool(false),
-                    _ => Value::Null,
+                None => match def {
+                    LoadDefault::Int => Value::Int(0),
+                    LoadDefault::Real => Value::Real(0.0),
+                    LoadDefault::Bool => Value::Bool(false),
+                    LoadDefault::Null => Value::Null,
                 },
             },
-            c if c.starts_with("HaveSaved") => Value::Bool(st.tables.contains_key(&(h(0).unwrap_or(0) | table_store(c), n(1), n(2)))),
-            c if c.starts_with("RemoveSaved") => {
-                st.table_remove((h(0).unwrap_or(0) | table_store(c), n(1), n(2)));
+            CoreNative::HaveSaved(store) => Value::Bool(st.tables.contains_key(&(h(0).unwrap_or(0) | store, n(1), n(2)))),
+            CoreNative::RemoveSaved(store) => {
+                st.table_remove((h(0).unwrap_or(0) | store, n(1), n(2)));
                 Value::Null
             }
-            "FlushChildHashtable" => {
+            CoreNative::FlushChildHashtable => {
                 let (t, p) = (h(0).unwrap_or(0), n(1));
                 st.flush_child_hashtable(t, p);
                 Value::Null
             }
-            "FlushParentHashtable" => {
+            CoreNative::FlushParentHashtable => {
                 let t = h(0).unwrap_or(0);
                 st.table_retain(|k| k.0 & TABLE_HANDLE_MASK != t);
                 Value::Null
             }
             // Triggers and boolexprs.
-            "CreateTrigger" => Value::Handle(st.alloc(HandleObj::Trigger(TriggerObj { enabled: true, ..Default::default() }))),
-            "Condition" | "Filter" => match a.first() {
+            CoreNative::CreateTrigger => Value::Handle(st.alloc(HandleObj::Trigger(TriggerObj { enabled: true, ..Default::default() }))),
+            CoreNative::ConditionOrFilter => match a.first() {
                 Some(Value::Code(f)) => Value::Handle(st.alloc(HandleObj::BoolExpr(BoolExpr::Func(*f)))),
                 _ => Value::Null,
             },
-            "And" | "Or" => match (h(0), h(1)) {
-                (Some(x), Some(y)) => Value::Handle(st.alloc(HandleObj::BoolExpr(if name == "And" { BoolExpr::And(x, y) } else { BoolExpr::Or(x, y) }))),
+            CoreNative::And | CoreNative::Or => match (h(0), h(1)) {
+                (Some(x), Some(y)) => Value::Handle(st.alloc(HandleObj::BoolExpr(if matches!(kind, CoreNative::And) { BoolExpr::And(x, y) } else { BoolExpr::Or(x, y) }))),
                 _ => Value::Null,
             },
-            "Not" => match h(0) {
+            CoreNative::Not => match h(0) {
                 Some(x) => Value::Handle(st.alloc(HandleObj::BoolExpr(BoolExpr::Not(x)))),
                 None => Value::Null,
             },
-            "TriggerAddCondition" => {
-                // FOUNDATION checkpoint 23: common.j :15809 returns a `triggercondition`, and the map
-                // stores it (`triggercondition array uP` :1307) to remove the condition later
-                // (:25155, :36625). The value returned is the boolexpr handle itself: the script
-                // adds and removes each condition once, so identity by the added value is exact for
-                // every site (residual: the engine allocates one object per add, so adding the same
-                // boolexpr twice and removing one would still leave one under either model). These
-                // three arms are VM-level, not host natives, so no `Caps` switch reaches them; the
-                // sample was re-measured once for the whole layer instead (`SAMPLED_CLEAN`).
-                match (h(0), h(1)) {
-                    (Some(t), Some(c)) => {
-                        if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
-                            tr.conditions.push(Value::Handle(c));
-                            return Ok(Value::Handle(c));
-                        }
-                        Value::Null
+            CoreNative::TriggerAddCondition => match (h(0), h(1)) {
+                (Some(t), Some(c)) => {
+                    if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
+                        tr.conditions.push(Value::Handle(c));
+                        return Ok(Value::Handle(c));
                     }
-                    _ => Value::Null,
+                    Value::Null
                 }
-            }
-            "TriggerAddAction" => {
-                // FOUNDATION checkpoint 23: common.j :15839 returns a `triggeraction`; the map stores
-                // it (`triggeraction array br` :1515) and removes it at :70256.
-                match (h(0), a.get(1)) {
-                    (Some(t), Some(Value::Code(f))) => {
-                        let f = *f;
-                        if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
-                            tr.actions.push(f);
-                            return Ok(Value::Code(f));
-                        }
-                        Value::Null
+                _ => Value::Null,
+            },
+            CoreNative::TriggerAddAction => match (h(0), a.get(1)) {
+                (Some(t), Some(Value::Code(f))) => {
+                    let f = *f;
+                    if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
+                        tr.actions.push(f);
+                        return Ok(Value::Code(f));
                     }
-                    _ => Value::Null,
+                    Value::Null
                 }
-            }
-            "TriggerRemoveCondition" => {
+                _ => Value::Null,
+            },
+            CoreNative::TriggerRemoveCondition => {
                 if let (Some(t), Some(c)) = (h(0), a.get(1).cloned()) {
                     if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
                         if let Some(i) = tr.conditions.iter().position(|v| *v == c) {
@@ -2357,7 +2604,7 @@ impl Exec<'_> {
                 }
                 Value::Null
             }
-            "TriggerRemoveAction" => {
+            CoreNative::TriggerRemoveAction => {
                 if let (Some(t), Some(Value::Code(f))) = (h(0), a.get(1)) {
                     let f = *f;
                     if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
@@ -2368,10 +2615,7 @@ impl Exec<'_> {
                 }
                 Value::Null
             }
-            "DestroyTrigger" => {
-                // common.j :13959: the trigger's events, conditions and actions go with it. The
-                // handle stays allocated (the map nulls its global right after, :25156-:25157) but
-                // every registration that could fire it is gone.
+            CoreNative::DestroyTrigger => {
                 if let Some(t) = h(0) {
                     if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
                         tr.enabled = false;
@@ -2384,9 +2628,9 @@ impl Exec<'_> {
                 }
                 Value::Null
             }
-            "TriggerClearConditions" | "TriggerClearActions" => {
+            CoreNative::TriggerClearConditions | CoreNative::TriggerClearActions => {
                 if let Some(HandleObj::Trigger(tr)) = h(0).and_then(|t| st.handle_mut(t)) {
-                    if name == "TriggerClearConditions" {
+                    if matches!(kind, CoreNative::TriggerClearConditions) {
                         tr.conditions.clear();
                     } else {
                         tr.actions.clear();
@@ -2394,7 +2638,7 @@ impl Exec<'_> {
                 }
                 Value::Null
             }
-            "TriggerRegisterPlayerUnitEvent" => {
+            CoreNative::TriggerRegisterPlayerUnitEvent => {
                 if let Some(t) = h(0) {
                     let p = a.get(1).and_then(|v| st.player_index(v)).unwrap_or(-2);
                     let ev = n(2);
@@ -2404,40 +2648,40 @@ impl Exec<'_> {
                 }
                 Value::Null
             }
-            "EnableTrigger" | "DisableTrigger" => {
+            CoreNative::EnableTrigger | CoreNative::DisableTrigger => {
                 if let Some(HandleObj::Trigger(tr)) = h(0).and_then(|t| st.handle_mut(t)) {
-                    tr.enabled = name == "EnableTrigger";
+                    tr.enabled = matches!(kind, CoreNative::EnableTrigger);
                 }
                 Value::Null
             }
-            "IsTriggerEnabled" => Value::Bool(matches!(h(0).and_then(|t| st.handles.get(t as usize)), Some(HandleObj::Trigger(tr)) if tr.enabled)),
-            "TriggerEvaluate" => match h(0) {
+            CoreNative::IsTriggerEnabled => Value::Bool(matches!(h(0).and_then(|t| st.handles.get(t as usize)), Some(HandleObj::Trigger(tr)) if tr.enabled)),
+            CoreNative::TriggerEvaluate => match h(0) {
                 Some(t) => Value::Bool(self.trigger_evaluate(host, st, t)?),
                 None => Value::Bool(false),
             },
-            "TriggerExecute" => {
+            CoreNative::TriggerExecute => {
                 if let Some(t) = h(0) {
                     self.trigger_execute(host, st, t)?;
                 }
                 Value::Null
             }
-            "GetTriggeringTrigger" => st.ctx.triggering_trigger.map(Value::Handle).unwrap_or(Value::Null),
-            "ExecuteFunc" => {
+            CoreNative::GetTriggeringTrigger => st.ctx.triggering_trigger.map(Value::Handle).unwrap_or(Value::Null),
+            CoreNative::ExecuteFunc => {
                 if let Some(f) = self.prog.func(&s(0)) {
                     self.call_slice(host, st, f, &[])?;
                 }
                 Value::Null
             }
             // Event context.
-            "GetTriggerUnit" => st.ctx.trigger_unit.map(Value::Handle).unwrap_or(Value::Null),
-            "GetAttacker" => st.ctx.attacker.map(Value::Handle).unwrap_or(Value::Null),
-            "GetFilterUnit" => st.ctx.filter_unit.map(Value::Handle).unwrap_or(Value::Null),
-            "GetEnumUnit" => st.ctx.enum_unit.map(Value::Handle).unwrap_or(Value::Null),
-            "GetTriggerEventId" => Value::Enum(st.ctx.event_id),
-            "GetTriggerPlayer" => st.ctx.trigger_player.map(|p| st.player(p)).unwrap_or(Value::Null),
+            CoreNative::GetTriggerUnit => st.ctx.trigger_unit.map(Value::Handle).unwrap_or(Value::Null),
+            CoreNative::GetAttacker => st.ctx.attacker.map(Value::Handle).unwrap_or(Value::Null),
+            CoreNative::GetFilterUnit => st.ctx.filter_unit.map(Value::Handle).unwrap_or(Value::Null),
+            CoreNative::GetEnumUnit => st.ctx.enum_unit.map(Value::Handle).unwrap_or(Value::Null),
+            CoreNative::GetTriggerEventId => Value::Enum(st.ctx.event_id),
+            CoreNative::GetTriggerPlayer => st.ctx.trigger_player.map(|p| st.player(p)).unwrap_or(Value::Null),
             // Timers (common.j). The VM clock is `st.now`; [`Exec::run_timers`] fires them.
-            "CreateTimer" => Value::Handle(st.alloc(HandleObj::Timer(TimerObj::default()))),
-            "TimerStart" => {
+            CoreNative::CreateTimer => Value::Handle(st.alloc(HandleObj::Timer(TimerObj::default()))),
+            CoreNative::TimerStart => {
                 if let Some(t) = h(0) {
                     let func = match a.get(3) {
                         Some(Value::Code(f)) => Some(*f),
@@ -2463,7 +2707,7 @@ impl Exec<'_> {
                 }
                 Value::Null
             }
-            "PauseTimer" => {
+            CoreNative::PauseTimer => {
                 if let Some(t) = h(0) {
                     let now = st.now;
                     if let Some(HandleObj::Timer(tm)) = st.handle_mut(t) {
@@ -2475,7 +2719,7 @@ impl Exec<'_> {
                 }
                 Value::Null
             }
-            "ResumeTimer" => {
+            CoreNative::ResumeTimer => {
                 if let Some(t) = h(0) {
                     let now = st.now;
                     let mut armed = false;
@@ -2491,65 +2735,65 @@ impl Exec<'_> {
                 }
                 Value::Null
             }
-            "DestroyTimer" => {
+            CoreNative::DestroyTimer => {
                 if let Some(t) = h(0) {
                     st.disarm_timer(t);
                     st.release(t);
                 }
                 Value::Null
             }
-            "GetExpiredTimer" => st.ctx.expired_timer.map(Value::Handle).unwrap_or(Value::Null),
+            CoreNative::GetExpiredTimer => st.ctx.expired_timer.map(Value::Handle).unwrap_or(Value::Null),
             // Alliances (common.j). `main` writes them (the w3i forces through Blizzard.j).
-            "SetPlayerAlliance" => {
+            CoreNative::SetPlayerAlliance => {
                 if let (Some(p), Some(q)) = (a.first().and_then(|v| st.player_index(v)), a.get(1).and_then(|v| st.player_index(v))) {
                     st.alliances.insert((p, q, n(2)), a.get(3).map(Value::truthy).unwrap_or(false));
                 }
                 Value::Null
             }
-            "GetPlayerAlliance" => Value::Bool(match (a.first().and_then(|v| st.player_index(v)), a.get(1).and_then(|v| st.player_index(v))) {
+            CoreNative::GetPlayerAlliance => Value::Bool(match (a.first().and_then(|v| st.player_index(v)), a.get(1).and_then(|v| st.player_index(v))) {
                 (Some(p), Some(q)) => st.alliances.get(&(p, q, n(2))).copied().unwrap_or(false),
                 _ => false,
             }),
-            "IsPlayerAlly" | "IsPlayerEnemy" => {
+            CoreNative::IsPlayerAlly | CoreNative::IsPlayerEnemy => {
                 let (p, q) = (a.first().and_then(|v| st.player_index(v)), a.get(1).and_then(|v| st.player_index(v)));
                 let ally = matches!((p, q), (Some(p), Some(q)) if st.is_ally(p, q));
-                Value::Bool(if name == "IsPlayerAlly" { ally } else { !ally && p.is_some() && q.is_some() })
+                Value::Bool(if matches!(kind, CoreNative::IsPlayerAlly) { ally } else { !ally && p.is_some() && q.is_some() })
             }
-            "IsUnitEnemy" | "IsUnitAlly" => {
+            CoreNative::IsUnitEnemy | CoreNative::IsUnitAlly => {
                 let owner = a.first().and_then(|v| st.unit(v)).map(|u| u.owner);
                 let p = a.get(1).and_then(|v| st.player_index(v));
                 Value::Bool(match (owner, p) {
-                    (Some(o), Some(p)) => (name == "IsUnitAlly") == st.is_ally(p, o),
+                    (Some(o), Some(p)) => matches!(kind, CoreNative::IsUnitAlly) == st.is_ally(p, o),
                     _ => false,
                 })
             }
-            "TimerGetTimeout" | "TimerGetElapsed" | "TimerGetRemaining" => match h(0).and_then(|t| st.handles.get(t as usize)) {
-                Some(HandleObj::Timer(tm)) => Value::Real(match name {
-                    "TimerGetTimeout" => tm.timeout,
-                    "TimerGetRemaining" => tm.due.map(|d| (d - st.now).max(0.0) as f32).or(tm.paused.map(|p| p as f32)).unwrap_or(0.0),
+            CoreNative::TimerGetTimeout | CoreNative::TimerGetElapsed | CoreNative::TimerGetRemaining => match h(0).and_then(|t| st.handles.get(t as usize)) {
+                Some(HandleObj::Timer(tm)) => Value::Real(match kind {
+                    CoreNative::TimerGetTimeout => tm.timeout,
+                    CoreNative::TimerGetRemaining => tm.due.map(|d| (d - st.now).max(0.0) as f32).or(tm.paused.map(|p| p as f32)).unwrap_or(0.0),
                     _ => tm.due.map(|d| (f64::from(tm.timeout) - (d - st.now)).max(0.0) as f32).unwrap_or(0.0),
                 }),
                 _ => Value::Real(0.0),
             },
             // Groups.
-            "CreateGroup" => Value::Handle(st.alloc(HandleObj::Group(Vec::new()))),
-            "DestroyGroup" => {
+            CoreNative::CreateGroup => Value::Handle(st.alloc(HandleObj::Group(Vec::new()))),
+            CoreNative::DestroyGroup => {
                 if let Some(g) = h(0) {
                     st.release(g);
                 }
                 Value::Null
             }
-            "GroupClear" => {
+            CoreNative::GroupClear => {
                 if let Some(HandleObj::Group(v)) = h(0).and_then(|g| st.handle_mut(g)) {
                     v.clear();
                 }
                 Value::Null
             }
-            "GroupAddUnit" | "GroupRemoveUnit" => {
+            CoreNative::GroupAddUnit | CoreNative::GroupRemoveUnit => {
                 if let (Some(g), Some(u)) = (h(0), h(1)) {
                     if let Some(HandleObj::Group(v)) = st.handle_mut(g) {
                         let present = v.contains(&u);
-                        if name == "GroupAddUnit" {
+                        if matches!(kind, CoreNative::GroupAddUnit) {
                             if !present {
                                 v.push(u);
                             }
@@ -2561,19 +2805,19 @@ impl Exec<'_> {
                 }
                 Value::Bool(false)
             }
-            "IsUnitInGroup" => Value::Bool(match (h(0), h(1)) {
+            CoreNative::IsUnitInGroup => Value::Bool(match (h(0), h(1)) {
                 (Some(u), Some(g)) => matches!(st.handles.get(g as usize), Some(HandleObj::Group(v)) if v.contains(&u)),
                 _ => false,
             }),
-            "FirstOfGroup" => match h(0).and_then(|g| st.handles.get(g as usize)) {
+            CoreNative::FirstOfGroup => match h(0).and_then(|g| st.handles.get(g as usize)) {
                 Some(HandleObj::Group(v)) => v.first().map(|u| Value::Handle(*u)).unwrap_or(Value::Null),
                 _ => Value::Null,
             },
-            "CountUnitsInGroup" => match h(0).and_then(|g| st.handles.get(g as usize)) {
+            CoreNative::CountUnitsInGroup => match h(0).and_then(|g| st.handles.get(g as usize)) {
                 Some(HandleObj::Group(v)) => Value::Int(v.len() as i32),
                 _ => Value::Int(0),
             },
-            "ForGroup" => {
+            CoreNative::ForGroup => {
                 let members = match h(0).and_then(|g| st.handles.get(g as usize)) {
                     Some(HandleObj::Group(v)) => v.clone(),
                     _ => Vec::new(),
@@ -2593,7 +2837,7 @@ impl Exec<'_> {
                 Value::Null
             }
             // Everything else belongs to the world.
-            _ => return host.native(self, st, name, a),
+            CoreNative::Host => return host.native(self, st, name, a),
         })
     }
 }
@@ -2676,27 +2920,7 @@ pub fn string_hash(s: &str) -> Option<i32> {
 
 /// The natives the VM core implements itself (world-independent).
 pub fn is_core_native(name: &str) -> bool {
-    const CORE: &[&str] = &[
-        "I2R", "R2I", "I2S", "R2S", "S2I", "S2R", "StringLength", "SubString", "Sin", "Cos", "Tan", "Asin", "Acos", "Atan", "Atan2",
-        "SquareRoot", "Pow", "MathRound", "Deg2Rad", "Rad2Deg", "GetHandleId", "Player", "GetBJMaxPlayers", "GetBJPlayerNeutralVictim",
-        "GetBJPlayerNeutralExtra", "GetBJMaxPlayerSlots", "GetPlayerNeutralPassive", "GetPlayerNeutralAggressive", "GetPlayerId", "Location", "GetLocationX",
-        "GetLocationY", "RemoveLocation", "RemoveRect", "Rect", "GetRectCenterX", "GetRectCenterY", "GetRectMinX", "GetRectMinY",
-        "GetRectMaxX", "GetRectMaxY", "InitHashtable", "FlushChildHashtable", "FlushParentHashtable", "CreateTrigger", "Condition",
-        "Filter", "And", "Or", "Not", "TriggerAddCondition", "TriggerAddAction", "TriggerClearConditions", "TriggerClearActions",
-        "TriggerRemoveCondition", "TriggerRemoveAction", "DestroyTrigger",
-        "TriggerRegisterPlayerUnitEvent", "EnableTrigger", "DisableTrigger", "IsTriggerEnabled", "TriggerEvaluate",
-        "TriggerExecute", "GetTriggeringTrigger", "ExecuteFunc", "GetTriggerUnit", "GetAttacker", "GetFilterUnit", "GetEnumUnit",
-        "GetTriggerEventId", "GetTriggerPlayer", "CreateGroup", "DestroyGroup", "GroupClear", "GroupAddUnit", "GroupRemoveUnit",
-        "IsUnitInGroup", "FirstOfGroup", "CountUnitsInGroup", "ForGroup", "CreateTimer", "TimerStart", "PauseTimer", "ResumeTimer",
-        "DestroyTimer", "GetExpiredTimer", "TimerGetTimeout", "TimerGetElapsed", "TimerGetRemaining", "SetPlayerAlliance",
-        "GetPlayerAlliance", "IsPlayerAlly", "IsPlayerEnemy", "IsUnitEnemy", "IsUnitAlly",
-    ];
-    CORE.contains(&name)
-        || name.starts_with("Convert")
-        || (name.starts_with("Save") && name != "SaveGame" && name != "SaveGameExists")
-        || (name.starts_with("Load") && name != "LoadGame")
-        || name.starts_with("HaveSaved")
-        || name.starts_with("RemoveSaved")
+    !matches!(CoreNative::classify(name), CoreNative::Host)
 }
 
 impl Program {
@@ -2734,7 +2958,7 @@ impl Program {
                     Expr::Var(Var::Global(g)) | Expr::Index(Var::Global(g), _) => {
                         let vals: Vec<&Value> = match &st.globals[*g as usize] {
                             Slot::Scalar(v) => vec![v],
-                            Slot::Array(m, _) => m.values().collect(),
+                            Slot::Array(arr) => arr.0.values().collect(),
                         };
                         for v in vals {
                             collect_value(st, v, &mut out);
@@ -2770,7 +2994,7 @@ impl Program {
                     Expr::Var(Var::Global(g)) | Expr::Index(Var::Global(g), _) => {
                         let vals: Vec<&Value> = match &st.globals[*g as usize] {
                             Slot::Scalar(v) => vec![v],
-                            Slot::Array(m, _) => m.values().collect(),
+                            Slot::Array(arr) => arr.0.values().collect(),
                         };
                         let mut tmp = Vec::new();
                         for v in vals {
