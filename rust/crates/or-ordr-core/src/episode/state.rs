@@ -2849,13 +2849,9 @@ impl EpisodeState {
                 .filter(|speed| *speed > 0.0)
                 .reduce(f64::min)?
         };
-        // The engine walks the army over `war3map.wpm`, so the grid route is charged whenever the
-        // map's grid is loaded; the oracle's straight chord is the fallback for a partial unpack
-        // (`story::story_route_walk_on`).
-        match self.map.pathing() {
-            Some(grid) => crate::story::story_engage_seconds_on(grid, min_speed),
-            None => crate::story::story_engage_seconds(min_speed),
-        }
+        // `story_walk_distance` is precomputed once in `MapData::load` (`2,922.3465` over
+        // `war3map.wpm`, or the `2,766.5160` chord fallback when no grid is loaded).
+        (min_speed > 0.0).then(|| self.map.story_walk_distance / min_speed)
     }
 
     /// `r7F` at game start (`:5197`, handler `Z7F` :34047-:34062): spawn `n000` and pay the first

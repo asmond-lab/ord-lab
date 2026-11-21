@@ -140,6 +140,10 @@ pub struct MapData {
     /// `None` when either member file cannot be read. Routed walks read it; a missing grid leaves
     /// every walk on the straight legs it had before, so a partial unpack still runs.
     pub pathing: Option<crate::pathing::PathGrid>,
+    /// Precomputed static walk distance from `LANE_HOLD` to `STORY_OC_CENTER` (`2,922.3465` on the
+    /// loaded `war3map.wpm` grid, or the `2,766.5160` chord fallback), avoiding repeated grid A*
+    /// searches inside `story_walk_seconds` / `stage_armor`.
+    pub story_walk_distance: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -396,6 +400,10 @@ impl MapData {
             .collect();
         researchable.sort();
 
+        let pathing = crate::pathing::PathGrid::load(unpack).ok();
+        let story_walk_distance = pathing
+            .as_ref()
+            .map_or_else(crate::story::story_route_walk, crate::story::story_route_walk_on);
         Ok(Self {
             script,
             entries,
@@ -448,7 +456,8 @@ impl MapData {
             noop_kits,
             armed,
             order_only_rows,
-            pathing: crate::pathing::PathGrid::load(unpack).ok(),
+            pathing,
+            story_walk_distance,
             self_auras,
             noop_rows,
         })
