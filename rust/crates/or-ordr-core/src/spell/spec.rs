@@ -1070,6 +1070,9 @@ pub struct SpellLayer {
     pub stage_ability_levels: BTreeMap<i32, i32>,
     /// Precomputed `UNIT_TYPE_*` enum map read from `common.j` globals once at layer construction.
     pub unit_types: BTreeMap<i32, &'static str>,
+    /// Precomputed plain lane-creep ability maps (`{ A901: 0 }` and `{ A901: 1 }`), shared via `Arc`
+    /// across all unbuffed regular creeps.
+    pub plain_lane_abilities: [crate::jass_vm::AbilityMap; 2],
     /// FOUNDATION checkpoint 31: every `war3map.w3a` `Absk` row by ability id
     /// (`MapData::spell_berserks`): the fields a `berserk` cast needs.
     pub berserks: BTreeMap<i32, BerserkSpec>,

@@ -27,4 +27,3 @@ or-ordr-mlp = { path = "crates/or-ordr-mlp" }
 
 [profile.release]
 lto = "thin"
-codegen-units = 1

@@ -639,14 +639,21 @@ impl RoundCombat {
         let mut stage_hits: f64 = 0.0;
         let mut stage_incoming = IncomingAttack::Other;
         let count = state.army.units.len();
+        self.lane_armors_valid = false;
         for index in 0..count {
             let uid = state.army.units[index].uid;
-            let raw = state.army.units[index].raw.clone();
             let position = state.army.units[index].position;
             let stunned = state.army.units[index].stun.is_stunned(t);
+            let has_cast_order = !stunned && state.army_cast_orders.contains_key(&uid);
+            let has_phx = map.army_phoenix.contains_key(&state.army.units[index].raw);
+            let has_tor = map.army_tornadoes.contains_key(&state.army.units[index].raw);
+            if !has_cast_order && !has_phx && !has_tor {
+                continue;
+            }
+            let raw = state.army.units[index].raw.clone();
 
             // (1) The order-only actives: the standing order the player issued.
-            if !stunned {
+            if has_cast_order {
                 if let Some(ability) = state.army_cast_orders.get(&uid).cloned() {
                     if let Some(row) = map
                         .army_actives
@@ -662,6 +669,7 @@ impl RoundCombat {
                             {
                                 let landed = self.army_cast(state, index, row, &target, &mut hits, now);
                                 if landed {
+                                    self.lane_armors_valid = false;
                                     state
                                         .army_kit_next
                                         .insert((uid, ability.clone()), now + row.cooldown);
@@ -689,6 +697,7 @@ impl RoundCombat {
                     state
                         .army_kit_next
                         .insert((uid, row.ability.clone()), now + row.cooldown.max(0.0));
+                    self.ensure_lane_armors(state, now);
                     for (row_index, lane_row) in state.line.iter().enumerate() {
                         if dist(position, pos_at(lane_row.position)) > row.radius {
                             continue;
@@ -697,7 +706,7 @@ impl RoundCombat {
                         if !army_targets_allow(map, &row.targets, target_raw) {
                             continue;
                         }
-                        let armor = state.lane_armor(map, row_index, now);
+                        let armor = self.lane_armors_cache[row_index];
                         let amount = row.damage
                             * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
                             * map.type_multiplier(&raw, target_raw);
@@ -740,6 +749,7 @@ impl RoundCombat {
                         (uid, row.ability.clone()),
                         now + TORNADO_PULSE_SECONDS,
                     );
+                    self.ensure_lane_armors(state, now);
                     for (row_index, lane_row) in state.line.iter().enumerate() {
                         let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
                         if !body_is_structure(map, target_raw) {
@@ -751,7 +761,7 @@ impl RoundCombat {
                         if !army_targets_allow(map, &row.targets, target_raw) {
                             continue;
                         }
-                        let armor = state.lane_armor(map, row_index, now);
+                        let armor = self.lane_armors_cache[row_index];
                         let amount = spell_damage(
                             map,
                             row.dps as f32,

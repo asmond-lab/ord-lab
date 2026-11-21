@@ -876,7 +876,7 @@ impl WorldHost<'_> {
                     _ => None,
                 }) {
                     if f64::from(speed) > 0.0 {
-                        st.marches.insert(
+                        st.insert_march(
                             index,
                             crate::jass_vm::March {
                                 from: (caster.x, caster.y),
@@ -2713,7 +2713,7 @@ impl Host for WorldHost<'_> {
                     let seq = st.timer_seq;
                     let mut args = a.to_vec();
                     args[1] = Value::Real(0.0);
-                    st.delayed.push((st.now + f64::from(r(1)), seq, args));
+                    st.push_delayed((st.now + f64::from(r(1)), seq, args));
                     return Ok(Value::Bool(true));
                 }
                 let (radius, x, y, amount) = (r(2), r(3), r(4), r(5));
@@ -2847,9 +2847,7 @@ impl Host for WorldHost<'_> {
                 // as its declared type.
                 if let (Some(t), Some(u)) = (arg(0).handle(), arg(1).handle()) {
                     let event = n(2);
-                    if let Some(HandleObj::Trigger(tr)) = st.handle_mut(t) {
-                        tr.unit_events.push((u, event));
-                    }
+                    st.register_unit_event(t, u, event);
                 }
                 Value::Handle(st.alloc(HandleObj::Opaque("unitevent".to_owned())))
             }

@@ -312,6 +312,8 @@ pub struct RoundCombat {
     pub(crate) story_world_valid: bool,
     pub(crate) story_world_cache: Vec<crate::spell::WorldUnit>,
     pub(crate) attack_world_scratch: Vec<crate::spell::WorldUnit>,
+    pub(crate) lane_armors_valid: bool,
+    pub(crate) lane_armors_cache: Vec<f64>,
 }
 
 impl RoundCombat {
@@ -421,6 +423,8 @@ impl RoundCombat {
             story_world_valid: false,
             story_world_cache: Vec::new(),
             attack_world_scratch: Vec::new(),
+            lane_armors_valid: false,
+            lane_armors_cache: Vec::new(),
         };
         // Python is `if not (self.t < self.length)`. The NaN guard keeps that exact
         // three-valued behaviour while making the comparison explicit.
@@ -828,83 +832,168 @@ impl RoundCombat {
         if state.spell_phoenix.is_empty() {
             return;
         }
-        let map = self.map;
         let now = self.round_game_t0 + t;
+        state
+            .spell_phoenix
+            .retain(|c| c.next <= c.until + 1e-9 && c.next.is_finite());
+        if !state.spell_phoenix.iter().any(|c| c.next <= now + 1e-9) {
+            return;
+        }
+        let map = self.map;
         let lane_raw = self.lane_raw;
-        let mut live: Vec<PhoenixFire> = Vec::new();
-        let mut lane: BTreeMap<usize, f64> = BTreeMap::new();
+        let line_len = state.line.len();
+        let row_pts: Vec<(f64, f64)> = state.line.iter().map(|row| pos_at(row.position)).collect();
+        let row_keys: Vec<u64> = state
+            .line
+            .iter()
+            .enumerate()
+            .map(|(i, row)| crate::spell::lane_key(i, row.sid))
+            .collect();
+        self.ensure_lane_armors(state, now);
+        let def_armor = map.misc.defense_armor();
+        let armor_mults: Vec<f64> = self
+            .lane_armors_cache
+            .iter()
+            .map(|&a| crate::misc::armor_multiplier_with(a, def_armor))
+            .collect();
+        let ethereals: Vec<f64> = row_keys
+            .iter()
+            .map(|&k| {
+                state.spell_ethereal_taken(
+                    map,
+                    k,
+                    now,
+                    None,
+                    crate::episode::SPELL_DAMAGE_TYPE_NORMAL,
+                )
+            })
+            .collect();
+        let stage_info = if (0..14).contains(&state.story_stage) && state.story_pending < 0 {
+            map.spell_layer().ok().map(|layer| {
+                let idx = state.story_stage as usize;
+                let s_raw = crate::story::STAGES[idx].unit;
+                let s_key = crate::spell::stage_body_key(idx);
+                let s_eth = state.spell_ethereal_taken(
+                    map,
+                    s_key,
+                    now,
+                    None,
+                    crate::episode::SPELL_DAMAGE_TYPE_NORMAL,
+                );
+                let s_am =
+                    crate::misc::armor_multiplier_with(state.stage_armor(map, now), def_armor);
+                (
+                    (f64::from(layer.stage_xy.0), f64::from(layer.stage_xy.1)),
+                    s_raw,
+                    s_key,
+                    s_am,
+                    s_eth,
+                )
+            })
+        } else {
+            None
+        };
+        let stage_missing_layer = (0..14).contains(&state.story_stage)
+            && state.story_pending < 0
+            && stage_info.is_none();
+
+        let mut type_cache: BTreeMap<i32, (Vec<(f64, f64)>, f64, f64)> = BTreeMap::new();
+        let mut lane_hits = vec![0.0f64; line_len];
+        let mut lane_touched = vec![false; line_len];
+        let mut row_woken = vec![false; line_len];
+        let mut stage_woken = false;
         let mut stage: f64 = 0.0;
+
+        let mut live: Vec<PhoenixFire> = Vec::with_capacity(state.spell_phoenix.len());
         for mut channel in std::mem::take(&mut state.spell_phoenix) {
-            if channel.next > channel.until + 1e-9 {
+            if channel.next > now + 1e-9 {
+                live.push(channel);
                 continue;
             }
-            let dummy_raw = crate::spell::rawcode(channel.type_id);
+            let (row_tm_tk, stage_tm, stage_a04r) =
+                type_cache.entry(channel.type_id).or_insert_with(|| {
+                    let dummy_raw = crate::spell::rawcode(channel.type_id);
+                    let incoming =
+                        crate::story::incoming_for_attack_type(&map.attack_type(&dummy_raw));
+                    let rows: Vec<(f64, f64)> = (0..line_len)
+                        .map(|i| {
+                            let target_raw =
+                                state.line[i].boss_raw.as_deref().unwrap_or(lane_raw);
+                            (
+                                map.type_multiplier(&dummy_raw, target_raw),
+                                state.lane_taken_scale(map, i, incoming),
+                            )
+                        })
+                        .collect();
+                    let (s_tm, s_a04r) = if let Some((_, s_raw, _, _, _)) = stage_info {
+                        (
+                            map.type_multiplier(&dummy_raw, s_raw),
+                            state.stage_a04r_scale(map, incoming),
+                        )
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    (rows, s_tm, s_a04r)
+                });
+            let (s_tm, s_a04r) = (*stage_tm, *stage_a04r);
+            let amt = f64::from(channel.amount);
+            let cpos = (channel.x, channel.y);
+            let rad = channel.radius;
             loop {
                 if channel.next > now + 1e-9 || channel.next > channel.until + 1e-9 {
                     break;
                 }
-                // The rows are read in an immutable pass; the wake is applied after it.
-                let mut woken: Vec<u64> = Vec::new();
-                for (index, row) in state.line.iter().enumerate() {
-                    let p = pos_at(row.position);
-                    if dist((channel.x, channel.y), p) > channel.radius {
+                for index in 0..line_len {
+                    if dist(cpos, row_pts[index]) > rad {
                         continue;
                     }
-                    // The row's own raw, borrowed (the lane's is the round's) rather than a
-                    // `String` built per volley.
-                    let target_raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
-                    let key = crate::spell::lane_key(index, row.sid);
-                    // FOUNDATION checkpoint 48: the row's armour, one sum for every site.
-                    let armor = state.lane_armor(map, index, now);
-                    let ethereal = state.spell_ethereal_taken(map, key, now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
-                    let incoming = crate::story::incoming_for_attack_type(&map.attack_type(&dummy_raw));
-                    let taken = state.lane_taken_scale(map, index, incoming);
-                    let amount = f64::from(channel.amount)
-                        * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
-                        * map.type_multiplier(&dummy_raw, target_raw)
-                        * ethereal
-                        * taken;
-                    *lane.entry(index).or_insert(0.0) += amount;
-                    woken.push(key);
+                    let (tm, tk) = row_tm_tk[index];
+                    let amount = amt * armor_mults[index] * tm * ethereals[index] * tk;
+                    lane_hits[index] += amount;
+                    lane_touched[index] = true;
+                    if !row_woken[index] {
+                        row_woken[index] = true;
+                        state.note_hit(row_keys[index]);
+                    }
                 }
-                for key in woken {
-                    state.note_hit(key);
+                if stage_missing_layer {
+                    break;
                 }
-                if (0..14).contains(&state.story_stage) && state.story_pending < 0 {
-                    let Ok(layer) = map.spell_layer() else { break };
-                    let (sx, sy) = (f64::from(layer.stage_xy.0), f64::from(layer.stage_xy.1));
-                    if dist((channel.x, channel.y), (sx, sy)) <= channel.radius {
-                        let index = state.story_stage as usize;
-                        let raw = crate::story::STAGES[index].unit;
-                        let key = crate::spell::stage_body_key(index);
-                        let ethereal = state.spell_ethereal_taken(map, key, now, None, crate::episode::SPELL_DAMAGE_TYPE_NORMAL);
-                        let incoming = crate::story::incoming_for_attack_type(&map.attack_type(&dummy_raw));
-                        let a04r = state.stage_a04r_scale(map, incoming);
-                        stage += f64::from(channel.amount)
-                            * crate::misc::armor_multiplier_with(state.stage_armor(map, now), map.misc.defense_armor())
-                            * map.type_multiplier(&dummy_raw, raw)
-                            * ethereal
-                            * a04r;
-                        state.note_hit(key);
+                if let Some((spos, _, s_key, s_am, s_eth)) = stage_info {
+                    if dist(cpos, spos) <= rad {
+                        stage += amt * s_am * s_tm * s_eth * s_a04r;
+                        if !stage_woken {
+                            stage_woken = true;
+                            state.note_hit(s_key);
+                        }
                     }
                 }
                 channel.next += channel.interval;
             }
-            if channel.next.is_finite() {
+            if channel.next <= channel.until + 1e-9 && channel.next.is_finite() {
                 live.push(channel);
             }
         }
         state.spell_phoenix = live;
-        let mut indices: Vec<usize> = lane.keys().copied().collect();
-        indices.sort_unstable_by(|a, b| b.cmp(a));
         let mut dead: Vec<usize> = Vec::new();
-        for index in indices {
-            let amount = lane[&index] * state.line[index].a11y.damage_taken(now);
-            state.combat_log.push(crate::lane::CombatHit { attacker: 0, target: index as u32, damage: amount as f32 });
+        for index in (0..line_len).rev() {
+            if !lane_touched[index] {
+                continue;
+            }
+            let amount = lane_hits[index] * state.line[index].a11y.damage_taken(now);
+            state.combat_log.push(crate::lane::CombatHit {
+                attacker: 0,
+                target: index as u32,
+                damage: amount as f32,
+            });
             state.line[index].hp -= amount;
             if state.line[index].hp <= 0.0 {
                 dead.push(index);
             }
+        }
+        if !dead.is_empty() {
+            self.lane_armors_valid = false;
+            self.story_world_valid = false;
         }
         for index in dead {
             let row = state.line.remove(index);
@@ -1438,6 +1527,8 @@ impl RoundCombat {
         // FOUNDATION checkpoint 16: spell-layer timers and delayed point damage due by now.
         // FOUNDATION checkpoint 24: a stage body the episode spawned runs the map's own spawn
         // function first, so its script subscription exists before this tick's attacks.
+        self.story_world_valid = false;
+        self.lane_armors_valid = false;
         self.spell_stage_spawn(state, t);
         self.spell_timers(state, t);
         // FOUNDATION checkpoint 44: the swings of the script dummies an earlier dispatch armed and
@@ -1541,6 +1632,9 @@ impl RoundCombat {
             self.aura_dirty = false;
         }
         if !state.line.is_empty() {
+            self.story_world_caching = true;
+            self.story_world_valid = false;
+            self.lane_armors_valid = false;
             // Both vectors are the round's scratch ([`Self::ds`], [`Self::row_positions`]): the
             // lane phase removes a row from each as a body dies, so they are taken here, refilled
             // in place and handed back at the end of the lane phase instead of being re-created
@@ -1617,6 +1711,10 @@ impl RoundCombat {
                         );
                         self.bpos.insert(uid, next_pos);
                         state.army_live_pos.insert(uid, next_pos);
+                        if map.auras.contains_key(&raw) || map.unit_regen_auras.contains_key(&raw) {
+                            self.story_world_valid = false;
+                            self.lane_armors_valid = false;
+                        }
                         if d - step > state.army.units[army_index].rng + 1e-6 {
                             continue;
                         }
@@ -1663,6 +1761,12 @@ impl RoundCombat {
                         if let Some(position) = step.position {
                             self.bpos.insert(uid, position);
                             state.army_live_pos.insert(uid, position);
+                            if map.auras.contains_key(&raw)
+                                || map.unit_regen_auras.contains_key(&raw)
+                            {
+                                self.story_world_valid = false;
+                                self.lane_armors_valid = false;
+                            }
                         }
                         match step.target {
                             Some(index) => index,
@@ -1737,8 +1841,9 @@ impl RoundCombat {
                 // `A04M..A04P` ladders, dummy auras, and enemy armor auras; compat keeps the
                 // oracle's `self.auras` + stock 0.06 verbatim.
                 let (armor_factor, type_factor) = if armed {
+                    self.ensure_lane_armors(state, self.round_game_t0 + t);
                     let target_raw = state.line[target].boss_raw.as_deref().unwrap_or(lane_raw);
-                    let armor = state.lane_armor(map, target, self.round_game_t0 + t);
+                    let armor = self.lane_armors_cache[target];
                     (
                         crate::misc::armor_multiplier_with(armor, map.misc.defense_armor()),
                         map.type_multiplier(&raw, target_raw),
@@ -1914,6 +2019,11 @@ impl RoundCombat {
                     {
                         state.army.units[army_index].a0ii_hits = next;
                         state.spell_user_data.insert(army_key, next as i32);
+                        if self.story_world_valid {
+                            if let Some(u) = self.story_world_cache.get_mut(army_index) {
+                                u.user_data = next as i32;
+                            }
+                        }
                         let is_lv2_finisher = rider_level >= 2 && hits_so_far >= 3;
                         let point = pos_at(state.line[target].position);
                         let now_rider = self.round_game_t0 + t;
@@ -2017,10 +2127,13 @@ impl RoundCombat {
                                 .collect()
                         };
                         let now_proc = self.round_game_t0 + t;
+                        if armed {
+                            self.ensure_lane_armors(state, now_proc);
+                        }
                         let row_armors: Vec<f64> = (0..count)
                             .map(|index| {
                                 if armed {
-                                    state.lane_armor(map, index, now_proc)
+                                    self.lane_armors_cache[index]
                                 } else {
                                     state.line[index].armor
                                 }
@@ -2166,6 +2279,8 @@ impl RoundCombat {
                         state.boss_damage_split.1 += applied - auto_share;
                     }
                     if state.line[index].hp <= 0.0 {
+                        self.story_world_valid = false;
+                        self.lane_armors_valid = false;
                         let dead = state.line.remove(index);
                         ds.remove(index);
                         row_positions.remove(index);
@@ -2176,9 +2291,20 @@ impl RoundCombat {
                                 .position(|row| !row.is_mission && row.boss_raw == self.boss_raw);
                         }
                         self.lane_row_died(state, &dead, t);
+                    } else if self.story_world_valid {
+                        let slot = state.army.units.len() + index;
+                        if let Some(u) = self.story_world_cache.get_mut(slot) {
+                            u.life = state.line[index].hp as f32;
+                            if state.line[index].max_hp <= 0.0 {
+                                u.max_life = state.line[index].hp as f32;
+                            }
+                        }
                     }
                 }
             }
+            self.story_world_caching = false;
+            self.story_world_valid = false;
+            self.lane_armors_valid = false;
             self.ds = ds;
             self.row_positions = row_positions;
         }
