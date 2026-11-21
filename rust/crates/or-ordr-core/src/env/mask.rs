@@ -15,6 +15,14 @@ pub fn build_mask_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> 
     mask
 }
 
+/// Allowed tokens of [`build_mask_with`], in insertion order, without allocating unavailable
+/// keys or `(token, status)` mask entries.
+pub fn build_allowed_with(state: &mut EpisodeState, dealt: Option<&QuestState>) -> Vec<String> {
+    let mut sink = AllowedSink(Vec::with_capacity(64));
+    build_mask_into(&mut sink, state, dealt);
+    sink.0
+}
+
 /// Whether `token` is one of the allowed keys of the mask `build_mask_with` would return.
 ///
 /// `env._executable` answers "may this token run?" by building `self.mask()` and testing membership
@@ -33,9 +41,24 @@ pub fn mask_allows_with(state: &mut EpisodeState, dealt: Option<&QuestState>, to
 
 /// Where a mask build writes its rows.
 ///
-/// One builder serves both the real [`Mask`] and the membership probe, so the two cannot drift.
+/// One builder serves the full [`Mask`], [`build_allowed_with`], and [`mask_allows_with`], so the
+/// three cannot drift.
 trait MaskSink {
     fn insert(&mut self, key: impl AsRef<str>, status: &str);
+    fn insert_owned(&mut self, key: String, status: &str) {
+        self.insert(key, status);
+    }
+    fn wants_unavailable(&self) -> bool {
+        true
+    }
+    #[inline]
+    fn insert_if(&mut self, allowed: bool, make_key: impl FnOnce() -> String) {
+        if allowed {
+            self.insert_owned(make_key(), "allowed");
+        } else if self.wants_unavailable() {
+            self.insert_owned(make_key(), "unavailable");
+        }
+    }
     /// True once the sink has everything it was asked for; the builder may stop.
     fn done(&self) -> bool {
         false
@@ -46,6 +69,30 @@ impl MaskSink for Mask {
     fn insert(&mut self, key: impl AsRef<str>, status: &str) {
         Mask::insert(self, key.as_ref(), status);
     }
+    fn insert_owned(&mut self, key: String, status: &str) {
+        Mask::insert(self, key, status);
+    }
+}
+
+struct AllowedSink(Vec<String>);
+
+impl MaskSink for AllowedSink {
+    #[inline]
+    fn insert(&mut self, key: impl AsRef<str>, status: &str) {
+        if status == "allowed" {
+            self.0.push(key.as_ref().to_owned());
+        }
+    }
+    #[inline]
+    fn insert_owned(&mut self, key: String, status: &str) {
+        if status == "allowed" {
+            self.0.push(key);
+        }
+    }
+    #[inline]
+    fn wants_unavailable(&self) -> bool {
+        false
+    }
 }
 
 /// The probe sink: keeps only whether `token` was offered as allowed.
@@ -55,10 +102,15 @@ struct TokenProbe<'a> {
 }
 
 impl MaskSink for TokenProbe<'_> {
+    #[inline]
     fn insert(&mut self, key: impl AsRef<str>, status: &str) {
         if status == "allowed" && key.as_ref() == self.token {
             self.hit = true;
         }
+    }
+    #[inline]
+    fn wants_unavailable(&self) -> bool {
+        false
     }
 
     fn done(&self) -> bool {
@@ -122,11 +174,11 @@ fn build_mask_into<S: MaskSink>(
         return;
     }
     if state.config.profile == "autonomous" {
-        for raw in crate::episode::UV_RAWS {
-            sink.insert(
-                format!("select_wisp:{raw}"),
-                status(!terminated && state.select_wisps > 0),
-            );
+        let wisp_ok = !terminated && state.select_wisps > 0;
+        if wisp_ok || sink.wants_unavailable() {
+            for raw in crate::episode::UV_RAWS {
+                sink.insert_if(wisp_ok, || format!("select_wisp:{raw}"));
+            }
         }
     }
     sink.insert(
@@ -149,7 +201,7 @@ fn build_mask_into<S: MaskSink>(
     if state.config.profile == "autonomous" && state.config.sell_units {
         for unit in &state.army.units {
             if unit.has_ability("A09G") {
-                sink.insert(format!("recycle:{}", unit.uid), status(!terminated));
+                sink.insert_if(!terminated, || format!("recycle:{}", unit.uid));
             }
         }
     }
@@ -160,13 +212,11 @@ fn build_mask_into<S: MaskSink>(
         return;
     }
     if state.config.profile == "autonomous" && !terminated {
+        let stop_ok = state.army_order.is_some();
         for unit in &state.army.units {
-            sink.insert(
-                format!("stop:{}", unit.uid),
-                status(state.army_order.is_some()),
-            );
+            sink.insert_if(stop_ok, || format!("stop:{}", unit.uid));
             for target in MOVE_TARGETS {
-                sink.insert(format!("move:{}:{target}", unit.uid), status(true));
+                sink.insert_owned(format!("move:{}:{target}", unit.uid), "allowed");
             }
         }
     }
@@ -195,14 +245,13 @@ fn build_mask_into<S: MaskSink>(
                 .find(|row| row.lands())
                 .or_else(|| rows.first());
             if let Some(row) = default {
-                sink.insert(format!("cast:{}", unit.uid), status(ready(&row.ability)));
+                sink.insert_if(ready(&row.ability), || format!("cast:{}", unit.uid));
             }
             if rows.len() > 1 {
                 for row in rows {
-                    sink.insert(
-                        format!("cast:{}:{}", unit.uid, row.ability),
-                        status(ready(&row.ability)),
-                    );
+                    sink.insert_if(ready(&row.ability), || {
+                        format!("cast:{}:{}", unit.uid, row.ability)
+                    });
                 }
             }
         }
@@ -273,24 +322,12 @@ fn build_mask_into<S: MaskSink>(
         return;
     }
     for mission in crate::mission::MISSIONS {
-        sink.insert(
-            format!("mission:{}", mission.ticket),
-            status(!terminated && state.mission_available(mission.ticket)),
-        );
+        sink.insert_if(!terminated && state.mission_available(mission.ticket), || {
+            format!("mission:{}", mission.ticket)
+        });
     }
     sink.insert("portal_story_entry", "unavailable");
     sink.insert("portal_story_return", "unavailable");
-    // The story body is damaged by the army's own swings inside the round's timer loops
-    // (`episode/combat.rs` sizes each swing from `a.ready`/`attack_interval`), and the map gives the
-    // player no input for it: the oracle env keeps the token UNKNOWN and never executes it
-    // (`ordr/action_interface.py` "story_attack = 'UNKNOWN' ... attack on arrival remains user
-    // observation t4u", `ordr/env.py:10` "Portal/story travel actions stay UNKNOWN and are never
-    // executed"). The Rust port had executed it as `sum(unit_dps) * dt` per dispatch, which is free
-    // damage the map's own cooldown clock never grants: measured on run #44219973651, a greedy
-    // policy spent 79,562 of 99,855 decisions (79.7%) on this one token and 15 of its 20 eval
-    // episodes burned all 6,000 steps at round 15 repeating it. The family therefore stays closed
-    // under every profile, exactly as the oracle closes it, and the story track pays only through
-    // `advance`.
     sink.insert("story_attack", "unavailable");
     sink.insert("attack_in_range_lane", "folded_into_advance");
     sink.insert("available_fuses", status(!terminated));
@@ -300,34 +337,33 @@ fn build_mask_into<S: MaskSink>(
     }
     if state.config.profile == "autonomous" {
         for ability in available_fuses(state) {
-            sink.insert(format!("fuse:{ability}"), "allowed");
+            sink.insert_owned(format!("fuse:{ability}"), "allowed");
         }
         for uid in available_research(state) {
-            sink.insert(format!("research:{uid}"), "allowed");
+            sink.insert_owned(format!("research:{uid}"), "allowed");
         }
     }
 
     if sink.done() {
         return;
     }
-    for code in QUEST_SPECS.iter().map(|row| row.0) {
+    let open_quests = state.config.profile != "autonomous";
+    if open_quests || sink.wants_unavailable() {
         let active = state.quests.values().filter(|s| *s == "active").count();
-        // `env.py:848-849`: an accept-any `quest:<code>` is not a map action, so the autonomous
-        // mask fail-closes every row (the oracle overwrites the value in place, keeping the key).
-        let open = state.config.profile != "autonomous";
-        sink.insert(
-            format!("quest:{code}"),
-            status(open && !terminated && !state.quests.contains_key(code) && active < 3),
-        );
+        for code in QUEST_SPECS.iter().map(|row| row.0) {
+            sink.insert_if(
+                open_quests && !terminated && !state.quests.contains_key(code) && active < 3,
+                || format!("quest:{code}"),
+            );
+        }
     }
     // `env.py:851-853` / `B1t` :6636-:6660: one reroll per player, `Dk<10`, slot not completed.
     if state.config.profile == "autonomous" {
         if let Some(dealt) = dealt {
             for slot in 0..crate::quest::SLOTS {
-                sink.insert(
-                    format!("quest_swap:{slot}"),
-                    status(!terminated && dealt.can_swap(slot, state.round, 0)),
-                );
+                sink.insert_if(!terminated && dealt.can_swap(slot, state.round, 0), || {
+                    format!("quest_swap:{slot}")
+                });
             }
         }
     }
@@ -350,22 +386,16 @@ fn build_mask_into<S: MaskSink>(
             && !state.hidden_done.contains(*name)
             && state.hidden_hp.get(*name).copied().unwrap_or(0.0) > 0.0
             && deadline.is_none_or(|round| state.round < round);
-        sink.insert(format!("hidden:{name}"), status(allowed));
+        sink.insert_if(allowed, || format!("hidden:{name}"));
     }
 
-    // `ordr/episode.py:604-608` measured this exact trade and turned it off: selling a ship pays
-    // one wisp and a lumber roll, but the sold ship is often the line-holding unit, so easy went
-    // from 12/12 clears at mean 41.0 rounds to 5/12 at 37.92 with selling on. `sell_units` mirrors
-    // the oracle's `SELL_SHIPS = False`, so the default autonomous mask offers no sale. Compat is
-    // not part of that policy dial: the oracle's golden replay does sell, so the rows stay in the
-    // compat mask exactly as before the gate existed.
     if sink.done() {
         return;
     }
     if !terminated && (state.config.profile != "autonomous" || state.config.sell_units) {
         for unit in &state.army.units {
             if let Some(tag) = sell_tag(state, &unit.raw) {
-                sink.insert(format!("sell:{tag}:{}", unit.uid), "allowed");
+                sink.insert_owned(format!("sell:{tag}:{}", unit.uid), "allowed");
             }
         }
     }
@@ -389,10 +419,7 @@ fn build_mask_into<S: MaskSink>(
         sink.insert(key, status(navi_open));
     }
     for (index, cap) in [(1, 1), (2, 2), (3, 2)] {
-        sink.insert(
-            format!("navi:gPo:{index}"),
-            status(navi_open && state.top_tier < cap),
-        );
+        sink.insert_if(navi_open && state.top_tier < cap, || format!("navi:gPo:{index}"));
     }
     sink.insert("navi:random", status(navi_open));
 
@@ -404,7 +431,7 @@ fn build_mask_into<S: MaskSink>(
             && state.kompu.is_some_and(|kompu| kompu >= cost)
             && !state.exchange_used.contains(ability)
             && (ability != "A0MA" || state.config.mode == "isekai");
-        sink.insert(format!("exchange:{ability}"), status(allowed));
+        sink.insert_if(allowed, || format!("exchange:{ability}"));
     }
 
     if !terminated {
@@ -414,8 +441,8 @@ fn build_mask_into<S: MaskSink>(
             }
             let can_store = unit.has_ability("A07Y") && !unit.has_ability("A0TJ");
             let can_take = unit.has_ability("A0TJ");
-            sink.insert(format!("warehouse:store:{}", unit.uid), status(can_store));
-            sink.insert(format!("warehouse:take:{}", unit.uid), status(can_take));
+            sink.insert_if(can_store, || format!("warehouse:store:{}", unit.uid));
+            sink.insert_if(can_take, || format!("warehouse:take:{}", unit.uid));
         }
         sink.insert("warehouse:ao_toggle", "allowed");
     } else {
@@ -426,34 +453,28 @@ fn build_mask_into<S: MaskSink>(
         return;
     }
     if !terminated {
-        // The rawcode list is the same for every skin row, so it is built once, not once per row.
-        let raws = berry_raws(state);
-        for (sid, cost) in crate::berry::SKIN_COSTS {
-            for raw in &raws {
-                let owned = state.berry_unlocks.contains(&(raw.clone(), sid));
-                sink.insert(
-                    format!("berry_shop:skin:{raw}:{sid}"),
-                    status(state.berries >= cost && !owned),
-                );
+        // Only build `berry_raws` when either a skin/title could be affordable or the caller wants
+        // unavailable entries too.
+        if state.berries > 0 || sink.wants_unavailable() {
+            let raws = berry_raws(state);
+            for (sid, cost) in crate::berry::SKIN_COSTS {
+                let can_afford = state.berries >= cost;
+                if !can_afford && !sink.wants_unavailable() {
+                    continue;
+                }
+                for raw in &raws {
+                    let ok = can_afford && !state.berry_unlocks.contains(&(raw.clone(), sid));
+                    sink.insert_if(ok, || format!("berry_shop:skin:{raw}:{sid}"));
+                }
             }
-        }
-        for (tid, _) in crate::berry::BERRY_TITLE_COSTS {
-            // `cet` :8280-:8293 gates only five ids, and `oIo` :8263-:8278 matches `AO[p]` (the
-            // runtime `GetPlayerName`, :9145) against a hardcoded literal name table (:85582+).
-            // No simulator run has an account name, so no tier exists; the five gated ids are all
-            // `dE` kind 2 (:84789, :84813-:84819) and are not offered here anyway, so the berry
-            // titles 39/40/42 (`cet` returns true) are the only purchasable rows.
-            let allowed = crate::berry::claim_title(tid, 0, state.berries, 0)
-                .is_some_and(|claim| claim.allowed);
-            sink.insert(format!("berry_shop:title:{tid}"), status(allowed));
+            for (tid, _) in crate::berry::BERRY_TITLE_COSTS {
+                let allowed = crate::berry::claim_title(tid, 0, state.berries, 0)
+                    .is_some_and(|claim| claim.allowed);
+                sink.insert_if(allowed, || format!("berry_shop:title:{tid}"));
+            }
         }
     }
 
-    // `DMt` `:9235-:9248` via `Kdt(12,$4130425a,vxt)` `:83279`: A0BZ is the 도움소 nuke whose effect
-    // the actor model carries (`UnitDamagePointLoc` over the four-segment lane loop, radius 450). The
-    // point is `GetSpellTargetLoc()` at `:9237`, i.e. the PLAYER chooses it, so every candidate aim
-    // point is its own key and the policy picks. A07U has the same shape: `Uxt` = `RNF` (`:80595`)
-    // reads `GetSpellTargetX/Y` at `:26300-:26301` and creates the stomper there.
     if sink.done() {
         return;
     }
@@ -461,21 +482,17 @@ fn build_mask_into<S: MaskSink>(
         let cost = 500.0;
         let level = state.kc.levels.get("A0BZ").copied().unwrap_or(1);
         let affordable = !terminated && state.kc.mana >= cost && level <= 2;
-        for step in 0..8 {
-            let place = crate::episode::pos_at(f64::from(step) * 900.0);
-            sink.insert(
-                format!("kc_cast:A0BZ:{:.1}:{:.1}", place.0, place.1),
-                status(affordable),
-            );
+        if affordable || sink.wants_unavailable() {
+            for step in 0..8 {
+                let place = crate::episode::pos_at(f64::from(step) * 900.0);
+                sink.insert_if(affordable, || {
+                    format!("kc_cast:A0BZ:{:.1}:{:.1}", place.0, place.1)
+                });
+            }
         }
-        // `Qro` `:25502-:25511`: the mana potion costs 0 (`HELPSHOP_MANA`), so it is always legal
-        // while the ability is held. It is the only way to fund the 500-cost nuke from empty.
         if state.kc.levels.contains_key("A0UY") && !state.kc.removed.contains("A0UY") {
             sink.insert("kc_cast:A0UY", status(!terminated));
         }
-        // `gvF` `:53405-:53418` (A07W, 100), `OSt` `:22888-:22901` (A081, 90) and `JHt`
-        // `:16879-:16886` (A07T, 320) are point casts, so they take the same aim points as A0BZ.
-        // `held` already filters `removed`, which is how the CPo:1 branch `:5523` switches A07T off.
         for (ability, cost) in [("A07W", 100.0), ("A081", 90.0), ("A07T", 320.0)] {
             let held = state.kc.levels.contains_key(ability) && !state.kc.removed.contains(ability);
             if !held {
@@ -486,28 +503,24 @@ fn build_mask_into<S: MaskSink>(
                 && state.kc.mana >= cost
                 && (ability != "A07W" || level >= 2)
                 && (ability != "A07T" || level <= 2);
-            for step in 0..8 {
-                let place = crate::episode::pos_at(f64::from(step) * 900.0);
-                sink.insert(
-                    format!("kc_cast:{ability}:{:.1}:{:.1}", place.0, place.1),
-                    status(ok),
-                );
+            if ok || sink.wants_unavailable() {
+                for step in 0..8 {
+                    let place = crate::episode::pos_at(f64::from(step) * 900.0);
+                    sink.insert_if(ok, || {
+                        format!("kc_cast:{ability}:{:.1}:{:.1}", place.0, place.1)
+                    });
+                }
             }
         }
-        // `Kdt(12,$41303755,Uxt)` `:83289`: A07U reads the spell target point (`RNF` :26300-:26301)
-        // and its summon's `stomp` only ever stuns, never damages (`Wrs1@1 = 0.0`). Cost 200 by
-        // `HELPSHOP_MANA`; the ability has to be held under `KcState`.
         if state.kc.levels.contains_key("A07U") && !state.kc.removed.contains("A07U") {
             let ok = !terminated && state.kc.mana >= 200.0;
-            for step in 0..8 {
-                let place = crate::episode::pos_at(f64::from(step) * 900.0);
-                sink.insert(
-                    format!("kc_cast:A07U:{:.1}:{:.1}", place.0, place.1),
-                    status(ok),
-                );
+            if ok || sink.wants_unavailable() {
+                for step in 0..8 {
+                    let place = crate::episode::pos_at(f64::from(step) * 900.0);
+                    sink.insert_if(ok, || format!("kc_cast:A07U:{:.1}:{:.1}", place.0, place.1));
+                }
             }
         }
-        // `dwt` `:49752-:49765`: one trait point (FOOD_USED) buys one 선택위습 (`:49764`); 80 mana.
         if state.kc.levels.contains_key("A082") && !state.kc.removed.contains("A082") {
             sink.insert(
                 "kc_cast:A082",
@@ -546,7 +559,7 @@ fn build_mask_into<S: MaskSink>(
         // reachable outcome the policy must be able to take.
         if state.army.units.iter().any(|unit| unit.raw == crate::entity::H0BR_RAW) {
             for (cast, _) in crate::berry::BUNDLE_BOX_SPELLS {
-                sink.insert(format!("open_bundle:{cast}"), status(!terminated));
+                sink.insert_if(!terminated, || format!("open_bundle:{cast}"));
             }
         }
         // `xao` `:77108-:77160` via `ScF(ei,gNt)` `:83451` with `gNt=function xao` `:80658`:
@@ -669,10 +682,7 @@ fn build_mask_into<S: MaskSink>(
         sink.insert("open_e016", status(!terminated && state.held_e016 > 0));
         sink.insert("open_e015", status(!terminated && state.held_e015 > 0));
         for rect in ["mc", "Gc", "rc"] {
-            sink.insert(
-                format!("open_e01A:{rect}"),
-                status(!terminated && state.held_e01a > 0),
-            );
+            sink.insert_if(!terminated && state.held_e01a > 0, || format!("open_e01A:{rect}"));
         }
     }
     sink.insert(

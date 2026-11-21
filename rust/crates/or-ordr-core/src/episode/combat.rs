@@ -310,10 +310,13 @@ pub struct RoundCombat {
     /// tick's story loop while no `spell_apply` effect or `spell_user_data` write has occurred.
     pub(crate) story_world_caching: bool,
     pub(crate) story_world_valid: bool,
+    pub(crate) story_world_at: f64,
     pub(crate) story_world_cache: Vec<crate::spell::WorldUnit>,
     pub(crate) attack_world_scratch: Vec<crate::spell::WorldUnit>,
     pub(crate) lane_armors_valid: bool,
+    pub(crate) lane_armors_at: f64,
     pub(crate) lane_armors_cache: Vec<f64>,
+    pub(crate) techs_synced: bool,
 }
 
 impl RoundCombat {
@@ -421,10 +424,13 @@ impl RoundCombat {
             ds: Vec::new(),
             story_world_caching: false,
             story_world_valid: false,
+            story_world_at: f64::NAN,
             story_world_cache: Vec::new(),
             attack_world_scratch: Vec::new(),
             lane_armors_valid: false,
+            lane_armors_at: f64::NAN,
             lane_armors_cache: Vec::new(),
+            techs_synced: false,
         };
         // Python is `if not (self.t < self.length)`. The NaN guard keeps that exact
         // three-valued behaviour while making the comparison explicit.
@@ -443,6 +449,7 @@ impl RoundCombat {
             panic!("cannot advance backwards: {t_stop} < {}", self.requested);
         }
         self.requested = t_stop;
+        self.techs_synced = false;
         while !self.loop_done && self.t < t_stop {
             if self.tick(state) {
                 self.loop_done = true;
@@ -1559,6 +1566,7 @@ impl RoundCombat {
         // FOUNDATION checkpoint 16: spell-layer timers and delayed point damage due by now.
         // FOUNDATION checkpoint 24: a stage body the episode spawned runs the map's own spawn
         // function first, so its script subscription exists before this tick's attacks.
+        self.story_world_caching = true;
         self.story_world_valid = false;
         self.lane_armors_valid = false;
         self.spell_stage_spawn(state, t);
@@ -1566,6 +1574,9 @@ impl RoundCombat {
         // FOUNDATION checkpoint 44: the swings of the script dummies an earlier dispatch armed and
         // ordered (their first swing is due at the order's own time, so it lands here, at most one
         // tick after the handler ran).
+        let had_channels = !state.script_attackers.is_empty()
+            || !state.spell_dots.is_empty()
+            || !state.spell_phoenix.is_empty();
         if state.config.profile == "autonomous" && !state.script_attackers.is_empty() {
             self.run_script_attackers(state, t);
         }
@@ -1578,6 +1589,10 @@ impl RoundCombat {
         // carries (`XMt` :33030), on the same clock.
         if state.config.profile == "autonomous" && !state.spell_phoenix.is_empty() {
             self.run_phoenix_fires(state, t);
+        }
+        if had_channels {
+            self.story_world_valid = false;
+            self.lane_armors_valid = false;
         }
         if self.aura_dirty && (!state.line.is_empty() || state.story_enabled()) {
             let map = self.map;
@@ -1665,8 +1680,6 @@ impl RoundCombat {
         }
         if !state.line.is_empty() {
             self.story_world_caching = true;
-            self.story_world_valid = false;
-            self.lane_armors_valid = false;
             // Both vectors are the round's scratch ([`Self::ds`], [`Self::row_positions`]): the
             // lane phase removes a row from each as a body dies, so they are taken here, refilled
             // in place and handed back at the end of the lane phase instead of being re-created

@@ -2227,9 +2227,10 @@ impl Host for WorldHost<'_> {
                 None => Value::Null,
             },
             "GetUnitTypeId" => Value::Int(st.unit(&arg(0)).map(|u| u.type_id).unwrap_or(0)),
-            "SetUnitFacing" | "SetUnitFacingTimed" | "BlzSetUnitFacingEx"
-                if self.caps.unit_position && (name != "BlzSetUnitFacingEx" || self.caps.facing_ex) =>
-            {
+            "SetUnitFacing" | "SetUnitFacingTimed" | "BlzSetUnitFacingEx" => {
+                if !self.caps.unit_position || (name == "BlzSetUnitFacingEx" && !self.caps.facing_ex) {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let target = arg(0);
                 match st.unit(&target).map(|u| u.host_key) {
                     // FOUNDATION checkpoint 30: a **script dummy's** facing is the VM's own value, the
@@ -2275,7 +2276,10 @@ impl Host for WorldHost<'_> {
             // follows "animation speed and blend time", and the script holds no reader of it, so the
             // call is accepted and stores nothing - no `Effect`, no per-unit field, the shape
             // checkpoint 36's `ShowUnit` took. A null unit is the no-op the same arm takes.
-            "SetUnitLookAt" | "ResetUnitLookAt" if self.caps.unit_look => {
+            "SetUnitLookAt" | "ResetUnitLookAt" => {
+                if !self.caps.unit_look {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 if st.unit(&arg(0)).is_none() && !matches!(arg(0), Value::Null) {
                     return Err(st.rt("unit read of a non-unit"));
                 }
@@ -2429,7 +2433,10 @@ impl Host for WorldHost<'_> {
             // `alev`. An absent ability is not raised (the level natives cannot add one - :17788 says so
             // for `SetUnitAbilityLevel`), and the documented `maxlevel+1` bug (:17774) is not modelled;
             // the map's one site (`:13908`) raises a `alev` 2 row from 1 to 2, where neither applies.
-            "UnitRemoveAbility" | "IncUnitAbilityLevel" if self.caps.ability_rows => {
+            "UnitRemoveAbility" | "IncUnitAbilityLevel" => {
+                if !self.caps.ability_rows {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let (ability, unit) = (n(1), arg(0));
                 let Some(u) = st.unit(&unit) else { return Ok(Value::Bool(false)) };
                 let have = u.abilities.get(&ability).copied().unwrap_or(0);
@@ -2525,7 +2532,10 @@ impl Host for WorldHost<'_> {
                     _ => Value::Int(attrs[2] as i32),
                 }
             }
-            "IsUnitInRangeLoc" if self.caps.unit_range => {
+            "IsUnitInRangeLoc" => {
+                if !self.caps.unit_range {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 // FOUNDATION checkpoint 32: `IsUnitInRangeLoc(whichUnit, whichLocation, distance)`
                 // (common.j :18637) is true when the unit's **origin** is within `distance` plus the
                 // unit's own collision size of the location. The collision term is the whole point
@@ -2569,18 +2579,23 @@ impl Host for WorldHost<'_> {
             // fallback the port's rows do not state - the same fail-closed reading the weapon fields
             // take. Neither shape is reached by the map's four call sites (`xTo` :15900, `KLF` :18241,
             // `aLF` :35385, `uLF` :71761 all read a body their handler was handed).
-            "BlzGetUnitArmor" if self.caps.unit_armor => match self.world(st, &arg(0)) {
-                Some(w) => match w.armor {
-                    Some(armor) => Value::Real(armor as f32),
-                    None => return Err(VmError::Unsupported("BlzGetUnitArmor of a body the port does not price".into())),
-                },
-                None => {
-                    if st.unit(&arg(0)).is_some() {
-                        return Err(VmError::Unsupported("BlzGetUnitArmor of a script unit".into()));
-                    }
-                    Value::Real(0.0)
+            "BlzGetUnitArmor" => {
+                if !self.caps.unit_armor {
+                    return Err(VmError::Unsupported(name.to_owned()));
                 }
-            },
+                match self.world(st, &arg(0)) {
+                    Some(w) => match w.armor {
+                        Some(armor) => Value::Real(armor as f32),
+                        None => return Err(VmError::Unsupported("BlzGetUnitArmor of a body the port does not price".into())),
+                    },
+                    None => {
+                        if st.unit(&arg(0)).is_some() {
+                            return Err(VmError::Unsupported("BlzGetUnitArmor of a script unit".into()));
+                        }
+                        Value::Real(0.0)
+                    }
+                }
+            }
             "GetUnitState" | "GetWidgetLife" => {
                 let state = if name == "GetWidgetLife" { 0 } else { n(1) };
                 match self.world(st, &arg(0)) {
@@ -2657,7 +2672,10 @@ impl Host for WorldHost<'_> {
             //   port never lands, so no counted buff changes either way. `autoDispel` true is the one
             //   narrowing the port cannot evaluate (it holds no dispel-ability classification of a
             //   buff) and it rolls back instead of guessing.
-            "UnitCountBuffsEx" if self.caps.buff_count => {
+            "UnitCountBuffsEx" => {
+                if !self.caps.buff_count {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let flag = |i: usize| a.get(i).is_some_and(|v| v.truthy());
                 let (pos, neg, magic, physical) = (flag(1), flag(2), flag(3), flag(4));
                 let auto_dispel = flag(7);
@@ -2821,7 +2839,10 @@ impl Host for WorldHost<'_> {
             // shape; a **real** unit's pathing flag (the port models no collision for a script body,
             // and a lane row's walk is the lane model's) stays refused rather than being called a
             // no-op it is not.
-            "SetUnitPathing" if self.caps.undefined_create => {
+            "SetUnitPathing" => {
+                if !self.caps.undefined_create {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 if st.unit(&arg(0)).is_some() {
                     return Err(VmError::Unsupported("SetUnitPathing of a unit".into()));
                 }
@@ -2839,7 +2860,10 @@ impl Host for WorldHost<'_> {
             // FOUNDATION checkpoint 22: the unit-event dispatcher and the body-state natives. Every
             // arm is gated by `Caps`, so under the pinned configuration these names keep answering
             // `Unsupported` exactly as they did before checkpoint 22 and no measured set can move.
-            "TriggerRegisterUnitEvent" if self.caps.unit_events => {
+            "TriggerRegisterUnitEvent" => {
+                if !self.caps.unit_events {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 // common.j :15715 `TriggerRegisterUnitEvent(whichTrigger, whichUnit, whichEvent)`:
                 // the trigger is dispatched for that one unit's event. All 22 map sites (`:4174`,
                 // `:7514`, `:7849`, `:10080`, `:12327-:12328`, `:34055`, `:34071`, ...) are `call`
@@ -2851,14 +2875,17 @@ impl Host for WorldHost<'_> {
                 }
                 Value::Handle(st.alloc(HandleObj::Opaque("unitevent".to_owned())))
             }
-            "GetEventDamage" if self.caps.unit_events => Value::Real(st.ctx.damage),
-            "GetEventDamageSource" if self.caps.unit_events => st.ctx.damage_source.map(Value::Handle).unwrap_or(Value::Null),
-            "GetOrderedUnit" if self.caps.unit_events => st.ctx.trigger_unit.map(Value::Handle).unwrap_or(Value::Null),
-            "GetIssuedOrderId" if self.caps.unit_events => Value::Int(st.ctx.order),
-            "GetOrderTargetUnit" if self.caps.unit_events => st.ctx.order_target.map(Value::Handle).unwrap_or(Value::Null),
-            "GetOrderPointX" if self.caps.unit_events => Value::Real(st.ctx.order_point.map_or(0.0, |p| p.0)),
-            "GetOrderPointY" if self.caps.unit_events => Value::Real(st.ctx.order_point.map_or(0.0, |p| p.1)),
-            "SetUnitX" | "SetUnitY" if self.caps.unit_position => {
+            "GetEventDamage" => if self.caps.unit_events { Value::Real(st.ctx.damage) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "GetEventDamageSource" => if self.caps.unit_events { st.ctx.damage_source.map(Value::Handle).unwrap_or(Value::Null) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "GetOrderedUnit" => if self.caps.unit_events { st.ctx.trigger_unit.map(Value::Handle).unwrap_or(Value::Null) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "GetIssuedOrderId" => if self.caps.unit_events { Value::Int(st.ctx.order) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "GetOrderTargetUnit" => if self.caps.unit_events { st.ctx.order_target.map(Value::Handle).unwrap_or(Value::Null) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "GetOrderPointX" => if self.caps.unit_events { Value::Real(st.ctx.order_point.map_or(0.0, |p| p.0)) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "GetOrderPointY" => if self.caps.unit_events { Value::Real(st.ctx.order_point.map_or(0.0, |p| p.1)) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "SetUnitX" | "SetUnitY" => {
+                if !self.caps.unit_position {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let target = arg(0);
                 match st.unit(&target).map(|u| u.host_key) {
                     // common.j :16905 `SetUnitX`/`:16920 `SetUnitY`: "This is a low level call and
@@ -2928,171 +2955,29 @@ impl Host for WorldHost<'_> {
                 }
                 Value::Null
             }
-            "SetUnitUserData" if self.caps.user_data => {
-                let target = arg(0);
-                match st.unit(&target).map(|u| u.host_key) {
-                    Some(Some(_)) => {
-                        let value = n(1);
-                        if let Some(u) = st.unit_mut(&target) {
-                            u.user_data = value;
-                        }
-                        if let Some(w) = self.world(st, &target) {
-                            let (body, key) = (w.body, w.key);
-                            self.effects.push(Effect::UserData { target: body, key, value });
-                        }
-                    }
-                    Some(None) => {
-                        if let Some(u) = st.unit_mut(&target) {
-                            u.user_data = n(1);
-                        }
-                    }
-                    // A null unit is a no-op (the pinned arm below does the same).
-                    None => {}
-                }
-                Value::Null
-            }
-            "GetUnitMoveSpeed" if self.caps.move_speed => match self.world(st, &arg(0)).map(|w| (w.type_id, w.move_speed, w.buffs.values().any(|b| matches!(b.kind, BuffKind::Slow { .. } | BuffKind::Purge { .. })))) {
-                // The port holds its own `Aslo` slows, so a slowed body's speed is not the type's
-                // base value; how the engine composes the two is not established here.
-                Some((_, _, true)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a slowed body".into())),
-                Some((_, Some(speed), false)) => Value::Real(speed),
-                // FOUNDATION checkpoint 34: a type that leaves `umvs` alone stands in its
-                // parent's `UnitBalance.slk` `spd` row (Hive "Movement Speed Issues", 256128:
-                // "base: spd value in the object editor", `GetUnitMoveSpeed` returns that base
-                // while no bonus applies). The 16 base rows are [`crate::unit::BASE_SPEED_ROWS`];
-                // a parent outside them still rolls back.
-                Some((ty, None, false)) if self.caps.speed_base => match self.speeds.get(&ty) {
-                    Some(speed) => Value::Real(*speed),
-                    None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no speed row".into())),
-                },
-                Some((_, None, false)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no umvs".into())),
-                None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a non-world unit".into())),
-            }
-            // FOUNDATION checkpoint 34: all five map sites (`CFF` :7955-:7991) write the effect
-            // dummies they created lines earlier, and no site reads a dummy's speed back (all nine
-            // `GetUnitMoveSpeed` sites read a world body - pinned by
-            // `spell::tests::every_move_speed_read_site_targets_a_world_body`), so the write is
-            // accepted and read by nothing, the shape checkpoint 29's body pause took. A world
-            // body keeps refusing: its speed is the episode's geometry, and no map site names one.
-            "SetUnitMoveSpeed" if self.caps.speed_write => {
-                if self.world(st, &arg(0)).is_some() {
-                    return Err(VmError::Unsupported("SetUnitMoveSpeed of a world unit".into()));
-                }
-                if arg(0).handle().is_none() {
-                    return Err(VmError::Unsupported("SetUnitMoveSpeed of a null unit".into()));
-                }
-                // FOUNDATION checkpoint 52: the write is kept on the dummy - it is the speed a
-                // `move` order walks at ([`Caps::dummy_march`]). Before this checkpoint the value
-                // was dropped, so every walk would have had to use the type's own `umvs`.
-                if let Some(u) = st.unit_mut(&arg(0)) {
-                    u.move_speed = Some(r(1));
-                }
-                Value::Null
-            }
-            // FOUNDATION checkpoint 26: `GetUnitAcquireRange` (:17065) of a world body, the read
-            // `fPt` (:5228) makes to turn the attacker's order into a target check.
-            "GetUnitAcquireRange" if self.caps.acquire_range => match self.world(st, &arg(0)) {
-                Some(w) => match w.acquire_range {
-                    Some(range) => Value::Real(range),
-                    None => return Err(VmError::Unsupported("GetUnitAcquireRange of a type with no uacq".into())),
-                },
-                // FOUNDATION checkpoint 44: an **armed** script dummy answers its own type's
-                // acquisition range - the `uacq` its `w3u` row writes (h08H 150, h06N 650, ...),
-                // else its parent's weapon row. `fPt` (:5228) reads it right after the attack order a
-                // handler gives such a dummy, so without the answer the order cannot be followed by
-                // the script's own target check.
-                None => match st.unit(&arg(0)).and_then(|u| self.armed.get(&u.type_id)) {
-                    Some(armed) => Value::Real(armed.acquire),
-                    // Any other script dummy's type is a weaponless base (`ewsp`), whose row carries
-                    // no acquisition range; nothing in the sample reads one either.
-                    None => return Err(VmError::Unsupported("GetUnitAcquireRange of a non-world unit".into())),
-                },
-            },
-            // FOUNDATION checkpoint 29: common.j :17090 `GetUnitDefaultAcquireRange` - the range the
-            // unit *type* carries, which `:36777` (`R2I(TJt)-2`) and `:74648`
-            // (`R2I(vJt)-Mto(3,5)`) turn into a spawn-row/level index. The port models no
-            // `SetUnitAcquireRange` (the script holds no such call), so the body's current range and
-            // its default are the same number here; the arm says that rather than inventing a
-            // difference. A type with no `uacq` and no weapon row, and a script dummy, stay
-            // unmodelled exactly as in the `GetUnitAcquireRange` arm above.
-            "GetUnitDefaultAcquireRange" if self.caps.default_values => match self.world(st, &arg(0)) {
-                Some(w) => match w.acquire_range {
-                    Some(range) => Value::Real(range),
-                    None => return Err(VmError::Unsupported("GetUnitDefaultAcquireRange of a type with no uacq".into())),
-                },
-                None => return Err(VmError::Unsupported("GetUnitDefaultAcquireRange of a non-world unit".into())),
-            },
-            // FOUNDATION checkpoint 29: common.j :17109 `GetUnitDefaultPropWindow`, "a unit's default
-            // propulsion window angle in degrees" - the one prop-window native that is not in
-            // radians (`:17105` spells the conversion out). Answered from the same row the
-            // checkpoint-28 pair resolves, in that row's own unit, with no script write applied.
-            "GetUnitDefaultPropWindow" if self.caps.default_values => match self.world(st, &arg(0)) {
-                Some(w) => match w.prop_window_default {
-                    Some(degrees) => Value::Real(degrees),
-                    None => return Err(VmError::Unsupported("GetUnitDefaultPropWindow of a type with no prop window".into())),
-                },
-                None => return Err(VmError::Unsupported("GetUnitDefaultPropWindow of a non-world unit".into())),
-            },
-            // FOUNDATION checkpoint 28: common.j :17073-:17079 `GetUnitPropWindow` of a world body,
-            // "a unit's propulsion window angle in radians". The eight map reads are the freeze
-            // guard `GetUnitPropWindow(u)*bj_RADTODEG != 64.` (:7749, :17235, :27600, :31079,
-            // :32920, :74553, :77516, :77572), so the answer is the value the episode presents: the
-            // value a write in this dispatch set, else the body's own ([`WorldUnit::prop_window`],
-            // the type's `uprw` or its parent's `propWin` in radians).
-            "GetUnitPropWindow" if self.caps.prop_window => match self.world(st, &arg(0)) {
-                Some(w) => match self.prop_window_set.get(&w.key).copied().or(w.prop_window) {
-                    Some(value) => Value::Real(value),
-                    None => return Err(VmError::Unsupported("GetUnitPropWindow of a type with no prop window".into())),
-                },
-                // A script dummy's prop window is not read anywhere in the script (all 8 reads are
-                // of `GetTriggerUnit()`, a world body), so a dummy read stays unmodelled.
-                None => return Err(VmError::Unsupported("GetUnitPropWindow of a non-world unit".into())),
-            },
-            // FOUNDATION checkpoint 28: common.j :17014-:17037 `SetUnitPropWindow(u, radians)`. The
-            // map calls it only as Blizzard.j `SetUnitPropWindowBJ(u, degrees)` (:8380-:8390), which
-            // clamps to [1, 359] and converts; the write lands on the body and is carried back as
-            // [`Effect::PropWindow`] so a later attack's guard reads the same value.
-            "SetUnitPropWindow" if self.caps.prop_window => {
-                match self.world(st, &arg(0)) {
-                    Some(w) => {
-                        let (key, body) = (w.key, w.body);
-                        let value = r(1);
-                        self.prop_window_set.insert(key, value);
-                        self.effects.push(Effect::PropWindow { target: body, key, value });
-                    }
-                    // A script dummy's window is not a state the port holds (a dummy has no
-                    // movement gate to read it back from); a null unit is a no-op.
-                    None if arg(0).handle().is_some() => {
-                        return Err(VmError::Unsupported("SetUnitPropWindow of a non-world unit".into()))
-                    }
-                    None => {}
-                }
-                Value::Null
-            }
-            "GetUnitCurrentOrder" if self.caps.current_order => {
-                let target = arg(0);
-                match st.unit(&target).map(|u| (u.host_key, u.order)) {
-                    // `GetUnitCurrentOrder` (common.j :19184) of a world body. Since checkpoint 26
-                    // the answer is the order the episode holds for that body
-                    // ([`WorldUnit::order`]): the script's own last write to it, or 0 when the
-                    // port, which issues an attack order to nobody, has nothing else to report.
-                    Some((Some(_), _)) if self.caps.body_order => {
-                        match self.world(st, &target).and_then(|w| w.order) {
-                            Some(id) => Value::Int(id),
-                            // The episode is walking this body under the player's own order, so the
-                            // engine's answer would be that order and the port does not hold its id.
-                            None => return Err(VmError::Unsupported("GetUnitCurrentOrder of a body the episode is moving".into())),
-                        }
-                    }
-                    // Under an earlier caps set a body's order is not answered at all.
-                    Some((Some(_), _)) => return Err(VmError::Unsupported("GetUnitCurrentOrder of a world body".into())),
-                    Some((None, order)) => Value::Int(order),
-                    // A null unit has no order.
-                    None => Value::Int(0),
-                }
-            }
             "SetUnitUserData" => {
-                if let Some(u) = st.unit_mut(&arg(0)) {
+                if self.caps.user_data {
+                    let target = arg(0);
+                    match st.unit(&target).map(|u| u.host_key) {
+                        Some(Some(_)) => {
+                            let value = n(1);
+                            if let Some(u) = st.unit_mut(&target) {
+                                u.user_data = value;
+                            }
+                            if let Some(w) = self.world(st, &target) {
+                                let (body, key) = (w.body, w.key);
+                                self.effects.push(Effect::UserData { target: body, key, value });
+                            }
+                        }
+                        Some(None) => {
+                            if let Some(u) = st.unit_mut(&target) {
+                                u.user_data = n(1);
+                            }
+                        }
+                        // A null unit is a no-op (the pinned arm below does the same).
+                        None => {}
+                    }
+                } else if let Some(u) = st.unit_mut(&arg(0)) {
                     if u.host_key.is_some() {
                         return Err(VmError::Unsupported("SetUnitUserData on a world unit".into()));
                     }
@@ -3100,30 +2985,131 @@ impl Host for WorldHost<'_> {
                 }
                 Value::Null
             }
+            "GetUnitMoveSpeed" => {
+                if !self.caps.move_speed {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                match self.world(st, &arg(0)).map(|w| (w.type_id, w.move_speed, w.buffs.values().any(|b| matches!(b.kind, BuffKind::Slow { .. } | BuffKind::Purge { .. })))) {
+                    Some((_, _, true)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a slowed body".into())),
+                    Some((_, Some(speed), false)) => Value::Real(speed),
+                    Some((ty, None, false)) if self.caps.speed_base => match self.speeds.get(&ty) {
+                        Some(speed) => Value::Real(*speed),
+                        None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no speed row".into())),
+                    },
+                    Some((_, None, false)) => return Err(VmError::Unsupported("GetUnitMoveSpeed of a type with no umvs".into())),
+                    None => return Err(VmError::Unsupported("GetUnitMoveSpeed of a non-world unit".into())),
+                }
+            }
+            "SetUnitMoveSpeed" => {
+                if !self.caps.speed_write {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                if self.world(st, &arg(0)).is_some() {
+                    return Err(VmError::Unsupported("SetUnitMoveSpeed of a world unit".into()));
+                }
+                if arg(0).handle().is_none() {
+                    return Err(VmError::Unsupported("SetUnitMoveSpeed of a null unit".into()));
+                }
+                if let Some(u) = st.unit_mut(&arg(0)) {
+                    u.move_speed = Some(r(1));
+                }
+                Value::Null
+            }
+            "GetUnitAcquireRange" => {
+                if !self.caps.acquire_range {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                match self.world(st, &arg(0)) {
+                    Some(w) => match w.acquire_range {
+                        Some(range) => Value::Real(range),
+                        None => return Err(VmError::Unsupported("GetUnitAcquireRange of a type with no uacq".into())),
+                    },
+                    None => match st.unit(&arg(0)).and_then(|u| self.armed.get(&u.type_id)) {
+                        Some(armed) => Value::Real(armed.acquire),
+                        None => return Err(VmError::Unsupported("GetUnitAcquireRange of a non-world unit".into())),
+                    },
+                }
+            }
+            "GetUnitDefaultAcquireRange" => {
+                if !self.caps.default_values {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                match self.world(st, &arg(0)) {
+                    Some(w) => match w.acquire_range {
+                        Some(range) => Value::Real(range),
+                        None => return Err(VmError::Unsupported("GetUnitDefaultAcquireRange of a type with no uacq".into())),
+                    },
+                    None => return Err(VmError::Unsupported("GetUnitDefaultAcquireRange of a non-world unit".into())),
+                }
+            }
+            "GetUnitDefaultPropWindow" => {
+                if !self.caps.default_values {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                match self.world(st, &arg(0)) {
+                    Some(w) => match w.prop_window_default {
+                        Some(degrees) => Value::Real(degrees),
+                        None => return Err(VmError::Unsupported("GetUnitDefaultPropWindow of a type with no prop window".into())),
+                    },
+                    None => return Err(VmError::Unsupported("GetUnitDefaultPropWindow of a non-world unit".into())),
+                }
+            }
+            "GetUnitPropWindow" => {
+                if !self.caps.prop_window {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                match self.world(st, &arg(0)) {
+                    Some(w) => match self.prop_window_set.get(&w.key).copied().or(w.prop_window) {
+                        Some(value) => Value::Real(value),
+                        None => return Err(VmError::Unsupported("GetUnitPropWindow of a type with no prop window".into())),
+                    },
+                    None => return Err(VmError::Unsupported("GetUnitPropWindow of a non-world unit".into())),
+                }
+            }
+            "SetUnitPropWindow" => {
+                if !self.caps.prop_window {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                match self.world(st, &arg(0)) {
+                    Some(w) => {
+                        let (key, body) = (w.key, w.body);
+                        let value = r(1);
+                        self.prop_window_set.insert(key, value);
+                        self.effects.push(Effect::PropWindow { target: body, key, value });
+                    }
+                    None if arg(0).handle().is_some() => {
+                        return Err(VmError::Unsupported("SetUnitPropWindow of a non-world unit".into()))
+                    }
+                    None => {}
+                }
+                Value::Null
+            }
+            "GetUnitCurrentOrder" => {
+                if !self.caps.current_order {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                let target = arg(0);
+                match st.unit(&target).map(|u| (u.host_key, u.order)) {
+                    Some((Some(_), _)) if self.caps.body_order => {
+                        match self.world(st, &target).and_then(|w| w.order) {
+                            Some(id) => Value::Int(id),
+                            None => return Err(VmError::Unsupported("GetUnitCurrentOrder of a body the episode is moving".into())),
+                        }
+                    }
+                    Some((Some(_), _)) => return Err(VmError::Unsupported("GetUnitCurrentOrder of a world body".into())),
+                    Some((None, order)) => Value::Int(order),
+                    None => Value::Int(0),
+                }
+            }
             "GetUnitUserData" => Value::Int(st.unit(&arg(0)).map(|u| u.user_data).unwrap_or(0)),
-            // FOUNDATION checkpoint 25: the order-id family ([`CP25_NATIVES`]). The encoding is
-            // [`order_id`]'s, the same one the initialisation host answers 0 for (common.j :1749:
-            // "Do not use this in a global initialisation (map init) as it returns 0 there").
-            "OrderId" if self.caps.order_ids => Value::Int(order_id(&arg(0).string())),
-            "String2OrderIdBJ" if self.caps.order_ids => Value::Int(string2_order_id(&arg(0).string())),
-            "UnitId" if self.caps.order_ids => Value::Int(unit_id(&arg(0).string())),
-            // common.j :1772 / :1790: both `*2String` natives carry `@bug Always returns null after
-            // the game is loaded`, and `OrderId2String`'s body adds "Returns empty string in this
-            // case" for an id with no text form. A dispatch runs after the map is loaded, so the
-            // empty string is the documented answer.
-            "OrderId2String" | "UnitId2String" if self.caps.order_ids => Value::Str(Arc::from("")),
-            // FOUNDATION checkpoint 39: the by-id family's **location** form joins the decoder. The
-            // engine's four by-id natives differ only in how the target travels - an id plus a
-            // unit, an id plus two reals, an id plus a location, an id alone (common.j :19053
-            // `IssueImmediateOrderById`, :19083 `IssuePointOrderById`, :19093
-            // `IssuePointOrderByIdLoc`, :19103 `IssueTargetOrderById`) - so decoding the id is the
-            // same lookup for all four and the decoded name runs the string form's own path. Under
-            // the checkpoint-38 configuration the `Loc` form keeps its refusal (the bare native
-            // name, the census key checkpoints 35-38 recorded), which is why it is gated on its own
-            // [`Caps::point_order_loc`] rather than joining the arm unconditionally.
-            "IssueTargetOrderById" | "IssuePointOrderById" | "IssuePointOrderByIdLoc" | "IssueImmediateOrderById"
-                if self.caps.order_ids && (name != "IssuePointOrderByIdLoc" || self.caps.point_order_loc) =>
-            {
+            "OrderId" => if self.caps.order_ids { Value::Int(order_id(&arg(0).string())) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "String2OrderIdBJ" => if self.caps.order_ids { Value::Int(string2_order_id(&arg(0).string())) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "UnitId" => if self.caps.order_ids { Value::Int(unit_id(&arg(0).string())) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "OrderId2String" | "UnitId2String" => if self.caps.order_ids { Value::Str(Arc::from("")) } else { return Err(VmError::Unsupported(name.to_owned())) },
+            "IssueTargetOrderById" | "IssuePointOrderById" | "IssuePointOrderByIdLoc" | "IssueImmediateOrderById" => {
+                if !self.caps.order_ids || (name == "IssuePointOrderByIdLoc" && !self.caps.point_order_loc) {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let id = n(1);
                 // The engine looks the order up by id. The port owns every id the script can
                 // compute, so the six registered engine orders come from the table and every other
@@ -3167,22 +3153,20 @@ impl Host for WorldHost<'_> {
             // ("Cell data lives on the board, not on the item view"). The port keeps no board, so
             // the handle carries only the cell's coordinates: nothing in this script reads a cell
             // back (the one reader is `h040`'s own machine, which writes the text it just built).
-            "MultiboardGetItem" if self.caps.multiboard_item => {
+            "MultiboardGetItem" => {
+                if !self.caps.multiboard_item {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 if st.unit(&arg(0)).is_some() {
                     return Err(st.rt("multiboard read of a unit"));
                 }
                 let board = arg(0).handle().unwrap_or(0);
                 Value::Handle(st.alloc(HandleObj::Opaque(format!("multiboarditem:{board}:{}:{}", n(1), n(2)))))
             }
-            name if self.caps.multiboard_item
-                && (name == "MultiboardReleaseItem"
-                    || name.starts_with("MultiboardSet")
-                    || name == "MultiboardDisplay"
-                    || name == "MultiboardMinimize"
-                    || name == "MultiboardClear") =>
-            {
-                // A write to the board's own store, or a display switch, neither of which is a body
-                // or a number the episode simulates.
+            "MultiboardReleaseItem" | "MultiboardDisplay" | "MultiboardMinimize" | "MultiboardClear" => {
+                if !self.caps.multiboard_item {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 Value::Null
             }
             "UnitRemoveBuffs" => {
@@ -3220,28 +3204,26 @@ impl Host for WorldHost<'_> {
             // FOUNDATION checkpoint 23: the natives a dispatch answers from the port's own objects,
             // or that nothing in the script reads back. Each arm is gated by `Caps`, so a
             // configuration without them answers `Unsupported` exactly as before.
-            "IsUnitOwnedByPlayer" if self.caps.ownership => {
-                // common.j :18556: `IsUnitOwnedByPlayer(whichUnit, whichPlayer)` is the owner
-                // comparison; both values are the port's own.
+            "IsUnitOwnedByPlayer" => {
+                if !self.caps.ownership {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 match (st.unit(&arg(0)).map(|u| u.owner), st.player_index(&arg(1))) {
                     (Some(owner), Some(p)) => Value::Bool(owner == p),
-                    // A null unit is owned by nobody, and a non-player cannot be an owner.
                     _ => Value::Bool(false),
                 }
             }
-            // FOUNDATION checkpoint 24: common.j :18690 `GetPlayerController` answers from the
-            // map's own `SetPlayerController` writes in `config` (`:84125`-`:84134`); the stage
-            // body's damage meter `b7F` (`:36289`) branches on it.
-            "GetPlayerController" if self.caps.player_controller => {
+            "GetPlayerController" => {
+                if !self.caps.player_controller {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let p = st.player_index(&arg(0)).unwrap_or(-1);
                 Value::Enum(st.player_controllers.get(&p).copied().unwrap_or(0))
             }
-            // FOUNDATION checkpoint 33: the player-state store's two money counters, the only
-            // `SetPlayerState`/`GetPlayerState` pair the port owns.
-            //
-            // `p = -1` is not a player (the map passes a player local, `Gso`'s `Lso`, that its own
-            // branch always fills) - refused rather than stored under a key no player has.
-            "GetPlayerState" if self.caps.player_state => {
+            "GetPlayerState" => {
+                if !self.caps.player_state {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let p = st.player_index(&arg(0));
                 let state = n(1);
                 match (p, state) {
@@ -3252,7 +3234,10 @@ impl Host for WorldHost<'_> {
                     (None, _) => return Err(VmError::Unsupported("GetPlayerState of a non-player".into())),
                 }
             }
-            "SetPlayerState" if self.caps.player_state => {
+            "SetPlayerState" => {
+                if !self.caps.player_state {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let p = st.player_index(&arg(0));
                 let state = n(1);
                 let value = n(2);
@@ -3268,20 +3253,10 @@ impl Host for WorldHost<'_> {
                     (None, _) => return Err(VmError::Unsupported("SetPlayerState of a non-player".into())),
                 }
             }
-
-            // FOUNDATION checkpoint 35: the tech pair over the VM's per-player tech store. common.j
-            // `GetPlayerTechCount` (:19733) answers "For an upgrade: returns player's upgrade level, or
-            // 0 if the player has not researched the upgrade at all" (:19703), and
-            // `GetPlayerTechResearched` (:19698) is the same lookup as a boolean. Only a rawcode the
-            // map's `war3map.w3q` defines as an upgrade is answered: for a **unit type** the same
-            // native counts the units a player owns (:19704), which the port does not hold, so an id
-            // outside the table keeps rolling back instead of reading 0.
-            //
-            // `specificonly` changes nothing here: it selects whether dependency equivalents count
-            // (`udep`, common.j :19720-:19724), and no `war3map.w3q` row of this map writes `udep` at
-            // all (pinned by `spell::tests::no_upgrade_in_the_map_has_dependency_equivalents`), so
-            // the two values answer the same level.
-            "GetPlayerTechCount" if self.caps.tech_reads => {
+            "GetPlayerTechCount" => {
+                if !self.caps.tech_reads {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let id = n(1);
                 match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
                     (Some(p), true) => Value::Int(st.player_tech(p, id)),
@@ -3289,7 +3264,10 @@ impl Host for WorldHost<'_> {
                     (None, _) => return Err(VmError::Unsupported("GetPlayerTechCount of a non-player".into())),
                 }
             }
-            "GetPlayerTechResearched" if self.caps.tech_reads => {
+            "GetPlayerTechResearched" => {
+                if !self.caps.tech_reads {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let id = n(1);
                 match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
                     (Some(p), true) => Value::Bool(st.player_tech(p, id) > 0),
@@ -3297,9 +3275,10 @@ impl Host for WorldHost<'_> {
                     (None, _) => return Err(VmError::Unsupported("GetPlayerTechResearched of a non-player".into())),
                 }
             }
-            // A write is the player's level in the upgrade, carried back as [`Effect::Tech`] so the
-            // episode can mirror a write to `Player(0)` on the level table it owns.
-            "SetPlayerTechResearched" if self.caps.tech_reads => {
+            "SetPlayerTechResearched" => {
+                if !self.caps.tech_reads {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let id = n(1);
                 let level = n(2);
                 match (st.player_index(&arg(0)), self.upgrades.contains(&id)) {
@@ -3312,29 +3291,29 @@ impl Host for WorldHost<'_> {
                     (None, _) => return Err(VmError::Unsupported("SetPlayerTechResearched of a non-player".into())),
                 }
             }
-            // FOUNDATION checkpoint 34: the item-charges pair (common.j :16634/:16641). The map's
-            // per-player counters (`st`/`on`/`KN`/`mn`/`Yp`) are items, and every read a sampled
-            // dispatch makes finds the global still null - the creation sites (`CreateItem` in the
-            // exchange handlers, :7556, :25831, :54910, :5630, :66300) are not dispatched - so the
-            // engine's null reading is what a dispatch needs: Hive "Zero Item Charges" (352363),
-            // Nichilus: "will be evaluated as '(Charges remaining in (No item))' which will evaluate
-            // as 0". A write to a null item does nothing the port could read back, the same no-op a
-            // null unit's `SetUnitMoveSpeed` is. The dispatch holds no item handle yet (`CreateItem`
-            // is not a dispatch answer), so a non-null item still refuses rather than half-answer.
-            "GetItemCharges" if self.caps.item_charges => {
+            "GetItemCharges" => {
+                if !self.caps.item_charges {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 if arg(0).handle().is_none() {
                     Value::Int(0)
                 } else {
                     return Err(VmError::Unsupported("GetItemCharges of an item the port does not hold".into()));
                 }
             }
-            "SetItemCharges" if self.caps.item_charges => {
+            "SetItemCharges" => {
+                if !self.caps.item_charges {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 if arg(0).handle().is_some() {
                     return Err(VmError::Unsupported("SetItemCharges of an item the port does not hold".into()));
                 }
                 Value::Null
             }
-            "KillUnit" | "RemoveUnit" | "PauseUnit" | "BlzPauseUnitEx" | "ShowUnit" if self.caps.dummy_lifecycle => {
+            "KillUnit" | "RemoveUnit" | "PauseUnit" | "BlzPauseUnitEx" | "ShowUnit" => {
+                if !self.caps.dummy_lifecycle {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 let target = arg(0);
                 match st.unit(&target).map(|u| u.host_key) {
                     // FOUNDATION checkpoint 29: `PauseUnit`/`BlzPauseUnitEx` of a **world body**: the
@@ -3416,50 +3395,63 @@ impl Host for WorldHost<'_> {
                 }
                 Value::Null
             }
-            "GetUnitFlyHeight" if self.caps.fly_height => match st.unit(&arg(0)) {
-                Some(u) if u.host_key.is_some() => return Err(VmError::Unsupported("GetUnitFlyHeight of a world unit".into())),
-                Some(u) => Value::Real(u.fly_height),
-                None => Value::Real(0.0),
-            },
-            "SetUnitFlyHeight" if self.caps.fly_height => {
+            "GetUnitFlyHeight" => {
+                if !self.caps.fly_height {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                match st.unit(&arg(0)) {
+                    Some(u) if u.host_key.is_some() => return Err(VmError::Unsupported("GetUnitFlyHeight of a world unit".into())),
+                    Some(u) => Value::Real(u.fly_height),
+                    None => Value::Real(0.0),
+                }
+            }
+            "SetUnitFlyHeight" => {
                 // common.j :17084's setter, which the pinned layer already accepts as presentation.
                 // Carrying the value lets a script's own arc read back what it wrote.
-                let target = arg(0);
-                if st.unit(&target).is_some_and(|u| u.host_key.is_none()) {
-                    let value = r(1);
-                    if let Some(u) = st.unit_mut(&target) {
-                        u.fly_height = value;
+                if self.caps.fly_height {
+                    let target = arg(0);
+                    if st.unit(&target).is_some_and(|u| u.host_key.is_none()) {
+                        let value = r(1);
+                        if let Some(u) = st.unit_mut(&target) {
+                            u.fly_height = value;
+                        }
                     }
                 }
                 Value::Null
             }
             // The client's own camera view and a queued animation: nothing in the script reads any
             // of them back (see [`CP23_NATIVES`]).
-            "CameraSetSourceNoise" | "CameraSetTargetNoise" | "CameraSetSourceNoiseEx" | "CameraSetTargetNoiseEx" | "QueueUnitAnimation"
-                if self.caps.presentation =>
-            {
+            "CameraSetSourceNoise" | "CameraSetTargetNoise" | "CameraSetSourceNoiseEx" | "CameraSetTargetNoiseEx" | "QueueUnitAnimation" => {
+                if !self.caps.presentation {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 Value::Null
             }
-            // FOUNDATION checkpoint 38: the floating-text family. common.j :15110
-            // `CreateTextTag` makes the tag and :15124-:15224 are the writes the script makes to it
-            // (text, point, unit, colour, velocity, visibility, suspend, permanence, age, lifespan,
-            // fade point) with :15237 `DestroyTextTag` taking it away. Every one of them is the
-            // client's own drawing: common.j declares no `GetTextTag*` reader at all, so the handle
-            // is the whole of what a script can observe, and it is interned as an opaque one - the
-            // shape checkpoint 23's camera and animation answers took.
-            "CreateTextTag" if self.caps.text_tag => Value::Handle(st.alloc(HandleObj::Opaque("texttag".to_owned()))),
+            "CreateTextTag" => {
+                if !self.caps.text_tag {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+                Value::Handle(st.alloc(HandleObj::Opaque("texttag".to_owned())))
+            }
             "SetTextTagText" | "SetTextTagPos" | "SetTextTagPosUnit" | "SetTextTagColor" | "SetTextTagVelocity"
             | "SetTextTagVisibility" | "SetTextTagSuspended" | "SetTextTagPermanent" | "SetTextTagAge"
-            | "SetTextTagLifespan" | "SetTextTagFadepoint" | "DestroyTextTag"
-                if self.caps.text_tag =>
-            {
+            | "SetTextTagLifespan" | "SetTextTagFadepoint" | "DestroyTextTag" => {
+                if !self.caps.text_tag {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
                 Value::Null
             }
             "AddSpecialEffectTarget" | "AddSpecialEffect" | "AddSpecialEffectLoc" => Value::Handle(st.alloc(HandleObj::Opaque(name.to_owned()))),
-            "SetUnitAnimation" | "SetUnitAnimationByIndex" | "SetUnitFlyHeight" | "SetUnitScale" | "SetUnitVertexColor" | "SetUnitTimeScale" | "DestroyEffect" => {
+            "SetUnitAnimation" | "SetUnitAnimationByIndex" | "SetUnitScale" | "SetUnitVertexColor" | "SetUnitTimeScale" | "DestroyEffect" => {
                 Value::Null
             }
-            _ => return Err(VmError::Unsupported(name.to_owned())),
+            _ => {
+                if self.caps.multiboard_item && name.starts_with("MultiboardSet") {
+                    Value::Null
+                } else {
+                    return Err(VmError::Unsupported(name.to_owned()));
+                }
+            }
         })
     }
 }

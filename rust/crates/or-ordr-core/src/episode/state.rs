@@ -1752,13 +1752,16 @@ impl EpisodeState {
     /// target is damaged (Warsmash `CUnitDefaultSleepListener` removes every `SLEEPING` state-mod
     /// buff on any damage), so this drops the body's sleeping buffs. Called wherever the port lands
     /// damage on a body it damages.
-    pub fn note_hit(&mut self, key: u64) {
+    pub fn note_hit(&mut self, key: u64) -> bool {
         if self.spell_buffs.is_empty() {
-            return;
+            return false;
         }
         if let Some(buffs) = self.spell_buffs.get_mut(&key) {
+            let before = buffs.len();
             buffs.retain(|_, b| !matches!(b.kind, crate::spell::BuffKind::Sleep));
+            return buffs.len() != before;
         }
+        false
     }
 
     /// FOUNDATION checkpoint 47: whether world key `key` carries the **ethereal** state at `now`

@@ -283,8 +283,8 @@ impl Sim for EpisodeEnv {
     }
 
     fn legal_actions(&mut self) -> Vec<ActionId> {
-        let mask = EpisodeEnv::mask(self);
-        prioritize(mask.actions.into_iter().map(ActionId::new))
+        let actions = EpisodeEnv::legal_tokens(self);
+        prioritize(actions.into_iter().map(ActionId::new))
     }
 
     fn step(&mut self, action: ActionId) -> StepResult {

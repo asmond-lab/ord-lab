@@ -2501,13 +2501,23 @@ fn q007_q014_q015_q016_complete_on_map_counters_and_pay_cited_rewards() {
         crate::quest::PLAYERS,
         &["Q007", "Q014", "Q015"],
     ));
+    let slot_of = |env: &EpisodeEnv, code: &str| {
+        let dealt = env.quest.as_ref().expect("dealt");
+        (0..crate::quest::SLOTS)
+            .find(|&s| dealt.slot(0, s) == Some(code))
+            .expect("code dealt to player 0")
+    };
+    let s_q007 = slot_of(&env, "Q007");
+    let s_q014 = slot_of(&env, "Q014");
+    let s_q015 = slot_of(&env, "Q015");
+
     // Below thresholds: story_rv=4 (3 boss kills -> Xv=3) and top_tier=2 (Ev=2).
     env.state.story_rv = 4;
     env.state.top_tier = 2;
     assert!(step(&mut env, "noop").accepted);
-    assert!(!env.quest.as_ref().unwrap().is_done(0, 0));
-    assert!(!env.quest.as_ref().unwrap().is_done(0, 1));
-    assert!(!env.quest.as_ref().unwrap().is_done(0, 2));
+    assert!(!env.quest.as_ref().unwrap().is_done(0, s_q007));
+    assert!(!env.quest.as_ref().unwrap().is_done(0, s_q014));
+    assert!(!env.quest.as_ref().unwrap().is_done(0, s_q015));
 
     // Cross Ev >= 3 (Q015) and Xv >= 4 (Q007), while Ev=3 is still below Q014's Ev >= 4.
     let wisps_before = env.state.select_wisps;
@@ -2515,16 +2525,16 @@ fn q007_q014_q015_q016_complete_on_map_counters_and_pay_cited_rewards() {
     env.state.story_rv = 5;
     env.state.top_tier = 3;
     assert!(step(&mut env, "noop").accepted);
-    assert!(env.quest.as_ref().unwrap().is_done(0, 0), "Q007 done at Xv=4");
-    assert!(!env.quest.as_ref().unwrap().is_done(0, 1), "Q014 needs Ev>=4");
-    assert!(env.quest.as_ref().unwrap().is_done(0, 2), "Q015 done at Ev=3");
+    assert!(env.quest.as_ref().unwrap().is_done(0, s_q007), "Q007 done at Xv=4");
+    assert!(!env.quest.as_ref().unwrap().is_done(0, s_q014), "Q014 needs Ev>=4");
+    assert!(env.quest.as_ref().unwrap().is_done(0, s_q015), "Q015 done at Ev=3");
     assert_eq!(env.state.select_wisps, wisps_before + 1, "SGo :27401 +1 select wisp");
     assert_eq!(env.state.traits, traits_before + 1, "CjF :30398 +1 trait point");
 
     // Cross Ev >= 4 (Q014).
     env.state.top_tier = 4;
     assert!(step(&mut env, "noop").accepted);
-    assert!(env.quest.as_ref().unwrap().is_done(0, 1), "Q014 done at Ev=4");
+    assert!(env.quest.as_ref().unwrap().is_done(0, s_q014), "Q014 done at Ev=4");
     assert_eq!(
         env.state.ww_ability_levels.get("A0X0"),
         Some(&2),

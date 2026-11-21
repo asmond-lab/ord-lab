@@ -5,8 +5,12 @@ use super::*;
 
 impl RoundCombat {
     pub(crate) fn ensure_lane_armors(&mut self, state: &EpisodeState, now: f64) {
-        if !self.lane_armors_valid || self.lane_armors_cache.len() != state.line.len() {
+        if !self.lane_armors_valid
+            || self.lane_armors_at != now
+            || self.lane_armors_cache.len() != state.line.len()
+        {
             self.lane_armors_cache = state.lane_armors_all(self.map, now);
+            self.lane_armors_at = now;
             self.lane_armors_valid = true;
         }
     }
@@ -259,7 +263,13 @@ impl RoundCombat {
             _ => stage_xy,
         };
         let facing = (aim.1 - at.1).atan2(aim.0 - at.0).to_degrees();
-        let regen_carriers = Self::collect_regen_carriers(state, self.map);
+        let regen_carriers = if state.spell_life.contains_key(&attacker.uid)
+            || state.spell_mana.contains_key(&attacker.uid)
+        {
+            Self::collect_regen_carriers(state, self.map)
+        } else {
+            Vec::new()
+        };
         Self::build_army_world_unit(state, self.map, army_index, at, facing, now, &regen_carriers)
     }
 
@@ -319,13 +329,15 @@ impl RoundCombat {
         }
         let lane_raw = self.lane_raw;
         let owned_lane_armors;
-        let lane_armors: &[f64] =
-            if self.lane_armors_valid && self.lane_armors_cache.len() == state.line.len() {
-                &self.lane_armors_cache
-            } else {
-                owned_lane_armors = state.lane_armors_all(map, now);
-                &owned_lane_armors
-            };
+        let lane_armors: &[f64] = if self.lane_armors_valid
+            && self.lane_armors_at == now
+            && self.lane_armors_cache.len() == state.line.len()
+        {
+            &self.lane_armors_cache
+        } else {
+            owned_lane_armors = state.lane_armors_all(map, now);
+            &owned_lane_armors
+        };
         for (index, row) in state.line.iter().enumerate() {
             // The row's own raw, borrowed from the line (the lane's is the round's): the
             // presentation used to build a `String` per row per decision.
@@ -491,10 +503,6 @@ impl RoundCombat {
     /// takes), so the answer cannot be a side effect the caller guesses at.
     pub(crate) fn spell_apply(&mut self, state: &mut EpisodeState, effects: Vec<crate::spell::Effect>, lane: &mut BTreeMap<usize, f64>, now: f64, label: &str, source: Option<usize>) -> bool {
         use crate::spell::{Body, Effect};
-        if !effects.is_empty() {
-            self.story_world_valid = false;
-            self.lane_armors_valid = false;
-        }
         let map = self.map;
         let lane_raw = self.lane_raw;
         let mut stage_killed = false;
@@ -515,7 +523,9 @@ impl RoundCombat {
                         // FOUNDATION checkpoint 47: an ethereal body's damage-taken table, and the
                         // sleep wake rule (a body that is hit is no longer asleep).
                         let ethereal = state.spell_ethereal_taken(map, key, now, spell_attack_kind(attack), damage);
-                        state.note_hit(key);
+                        if state.note_hit(key) {
+                            self.story_world_valid = false;
+                        }
                         // The row's own raw, borrowed at the use site (the lane's is the round's)
                         // so `note_hit` above can take the state mutably.
                         let raw = state.line[index].boss_raw.as_deref().unwrap_or(lane_raw);
@@ -536,17 +546,21 @@ impl RoundCombat {
                             _ => crate::story::IncomingAttack::Other,
                         };
                         let a04r = state.stage_a04r_scale(map, incoming);
-                        state.note_hit(key);
+                        if state.note_hit(key) {
+                            self.story_world_valid = false;
+                        }
                         let dealt = spell_damage(map, amount, attack, damage, raw, state.stage_armor(map, now)) * scale * ethereal * a04r;
                         // FOUNDATION checkpoint 24: the damage event comes first (the body's own
                         // script subscription), with the raw dispatched amount.
                         self.spell_stage_damaged(state, source, f64::from(amount), now);
                         if state.damage_story_at(dealt, incoming, now) {
                             stage_killed = true;
+                            self.story_world_valid = false;
                         }
                     }
                 }
                 Effect::Life { target: Body::Lane(index), value } => {
+                    self.story_world_valid = false;
                     if let Some(row) = state.line.get_mut(index) {
                         row.hp = f64::from(value);
                         // A zero entry routes the row through the caller's death handling.
@@ -554,6 +568,7 @@ impl RoundCombat {
                     }
                 }
                 Effect::Life { target: Body::Army(uid), value } => {
+                    self.story_world_valid = false;
                     state.spell_life.insert(uid, (f64::from(value), now));
                     // FOUNDATION checkpoint 49: a 0 life here is `KillUnit` of an army body
                     // (`Caps::army_kill`) - `SetUnitState` refuses a non-positive army life ("a
@@ -565,6 +580,7 @@ impl RoundCombat {
                     }
                 }
                 Effect::Mana { target: Body::Army(uid), value } => {
+                    self.story_world_valid = false;
                     state.spell_mana.insert(uid, (f64::from(value), now));
                 }
                 // Checkpoint 56: a script hit on a non-hero **army** body. The pool is the map's own
@@ -593,6 +609,7 @@ impl RoundCombat {
                     let current = state.spell_life.get(&uid).copied().unwrap_or((max, now)).0;
                     let dealt = spell_damage(map, amount, attack, damage, &raw, 0.0);
                     let left = (current - dealt).max(0.0);
+                    self.story_world_valid = false;
                     state.spell_life.insert(uid, (left, now));
                     if left <= 0.0 {
                         state.army_dead.insert(uid);
@@ -601,6 +618,7 @@ impl RoundCombat {
                 // FOUNDATION checkpoint 17: a dummy cast's buff, active from its landing time. A
                 // stun or slow on a lane row is read by the walk (`spell_stunned`/`spell_move_slow`).
                 Effect::Buff { key, id, buff, .. } => {
+                    self.story_world_valid = false;
                     state.spell_buffs.entry(key).or_default().insert(id, buff);
                     self.lane_armors_valid = false;
                 }
@@ -667,6 +685,7 @@ impl RoundCombat {
                 // the episode keeps is the area (`spell_auras`, keyed by the dummy's identity) and
                 // the lane walk reads it for whatever is inside it while it lasts.
                 Effect::Aura { unit, source } => {
+                    self.story_world_valid = false;
                     state.spell_auras.insert(unit, source);
                     self.lane_armors_valid = false;
                 }
@@ -705,6 +724,7 @@ impl RoundCombat {
                 // (`map.upgrades.bonus(raw, levels)`). A write to any other player's table is the
                 // map's own (the stage's and the lane's starting techs).
                 Effect::Tech { player: 0, upgrade, level } => {
+                    self.techs_synced = false;
                     state.levels.0.insert(crate::spell::rawcode(upgrade), i64::from(level));
                 }
                 Effect::Tech { .. } => {}
@@ -712,6 +732,7 @@ impl RoundCombat {
                 // unit number (common.j :19417); the map keeps per-player tallies in `oM[...]`
                 // indexed by it (the 13 damage meters of checkpoint 20).
                 Effect::UserData { key, value, .. } => {
+                    self.story_world_valid = false;
                     state.spell_user_data.insert(key, value);
                 }
                 // FOUNDATION checkpoint 26: `IssueImmediateOrder(body,"holdposition")` from `fPt`
@@ -721,6 +742,7 @@ impl RoundCombat {
                 // the id (`spell_body_order_goals`), and an order without one clears the goal the
                 // previous one had - the engine's order replaces the last.
                 Effect::Order { key, id, goal, .. } => {
+                    self.story_world_valid = false;
                     state.spell_body_orders.insert(key, id);
                     match goal {
                         Some(body) => {
@@ -735,12 +757,14 @@ impl RoundCombat {
                 // map's only write is 64° (`SetUnitPropWindowBJ(u,64.)`, `:7755` and 7 more) as its
                 // own busy flag; the episode keeps the value so the next attack's guard reads it.
                 Effect::PropWindow { key, value, .. } => {
+                    self.story_world_valid = false;
                     state.spell_prop_windows.insert(key, value);
                 }
                 // FOUNDATION checkpoint 36: `SetUnitFacing`/`SetUnitFacingTimed` on a world body. The
                 // map turns a body toward a spell's own direction while the animation runs, so the
                 // value is kept per body and `spell_world` presents it to the next dispatch.
                 Effect::Facing { key, value, .. } => {
+                    self.story_world_valid = false;
                     state.spell_facings.insert(key, value);
                 }
                 // FOUNDATION checkpoint 37: `SetUnitX`/`SetUnitY` on an army body. The engine moves
@@ -750,12 +774,14 @@ impl RoundCombat {
                 // beside it. The write is refused for a lane row and the stage ([`Caps::body_motion`]),
                 // whose positions are the lane track and the stage point.
                 Effect::Position { target: Body::Army(uid), x, y, .. } => {
+                    self.story_world_valid = false;
                     if let Some(unit) = state.army.get_mut(uid) {
                         unit.position = (f64::from(x), f64::from(y));
                     }
                     self.lane_armors_valid = false;
                 }
                 Effect::Position { target: Body::Lane(index), key, x, y } => {
+                    self.story_world_valid = false;
                     if let Some(row) = state.line.get(index) {
                         let p = pos_at(row.position);
                         state.spell_offsets.insert(key, (f64::from(x) - p.0, f64::from(y) - p.1));
@@ -779,6 +805,7 @@ impl RoundCombat {
                 // the `isr2` magic-damage ladder) are residuals of this checkpoint, recorded in the
                 // notes, not terms of the lane model.
                 Effect::Level { target, key, ability, level } => {
+                    self.story_world_valid = false;
                     state.spell_ability_levels.entry(key).or_default().insert(ability, level);
                     self.lane_armors_valid = false;
                     if let Body::Lane(index) = target {
@@ -795,6 +822,7 @@ impl RoundCombat {
                 // episode keeps the form and presents it until it expires (or for good, when the
                 // row's `ahdu` is 0 - `MorphForm::until` is then `None`).
                 Effect::Morph { key, from, to, until, .. } => {
+                    self.story_world_valid = false;
                     state.spell_morphs.insert(key, crate::spell::MorphForm { type_id: to, back_to: from, until });
                 }
                 // `UnitRemoveBuffs(u, false, true)`: the landed negative buffs go, a lane row's
@@ -804,6 +832,7 @@ impl RoundCombat {
                 // own good - the shape `UnitRemoveBuffs(u,true,false)` would ask for, which the
                 // port's own arm refuses because it holds no positive buff it can name.
                 Effect::Unbuff { target, key, positive: true, negative: false } => {
+                    self.story_world_valid = false;
                     if let Some(m) = state.spell_buffs.get_mut(&key) {
                         m.retain(|_, b| !(!b.kind.negative() && b.from <= now));
                     }
@@ -811,6 +840,7 @@ impl RoundCombat {
                     let _ = target;
                 }
                 Effect::Unbuff { target, key, negative: true, .. } => {
+                    self.story_world_valid = false;
                     if let Some(m) = state.spell_buffs.get_mut(&key) {
                         m.retain(|_, b| !(b.kind.negative() && b.from <= now));
                     }
@@ -975,11 +1005,15 @@ impl RoundCombat {
         };
         let max_level = &layer.body_ability_levels;
         let mut oi = state.shared.state();
+        let vm_was_none = state.spell_vm.is_none();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
-        for (id, level) in &state.levels.0 {
-            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        if vm_was_none || !self.techs_synced {
+            for (id, level) in &state.levels.0 {
+                vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+            }
+            self.techs_synced = true;
         }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
@@ -1063,6 +1097,7 @@ impl RoundCombat {
         };
         let max_level = &layer.body_ability_levels;
         let mut oi = state.shared.state();
+        let vm_was_none = state.spell_vm.is_none();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
         // FOUNDATION checkpoint 33: the purse a dispatch reads is the episode's own. The map's player
         // 0 is the army's owner (`spell_world` presents it that way), so `GetPlayerState(Player(0),…)`
@@ -1074,8 +1109,11 @@ impl RoundCombat {
         // owns (`LevelState`: the map's own start-level function's grants plus every research the
         // episode ran) are what `GetPlayerTechCount(Player(0), id, flag)` must answer, and a write
         // comes back through [`Effect::Tech`].
-        for (id, level) in &state.levels.0 {
-            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        if vm_was_none || !self.techs_synced {
+            for (id, level) in &state.levels.0 {
+                vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+            }
+            self.techs_synced = true;
         }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
@@ -1133,7 +1171,7 @@ impl RoundCombat {
             }
             return;
         }
-        let units = self.spell_world(state, None, layer, now);
+        self.refresh_story_world_cache(state, layer, now);
         let max_level = &layer.body_ability_levels;
         let mut oi = state.shared.state();
         let Some(arc) = state.spell_vm.as_mut() else { return };
@@ -1142,12 +1180,15 @@ impl RoundCombat {
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
         // FOUNDATION checkpoint 35: and the same tech presentation.
-        for (id, level) in &state.levels.0 {
-            vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+        if !self.techs_synced {
+            for (id, level) in &state.levels.0 {
+                vm.player_techs.insert((0, crate::spell::type_id(id)), *level as i32);
+            }
+            self.techs_synced = true;
         }
         let rng = &mut state.rng;
         let mut draw = || rng.random();
-        let dispatch = layer.run_timers(vm, &units, now, max_level, &mut oi, &mut draw);
+        let dispatch = layer.run_timers(vm, &self.story_world_cache, now, max_level, &mut oi, &mut draw);
         state.shared = SharedOi::new(oi);
         state.spell_timer_fires += u64::from(dispatch.fired);
         for native in dispatch.rolled_back {
@@ -1165,8 +1206,18 @@ impl RoundCombat {
             state.combat_log.push(crate::lane::CombatHit { attacker: 0, target: index as u32, damage: amount as f32 });
             state.line[index].hp -= amount;
             if state.line[index].hp <= 0.0 {
+                self.story_world_valid = false;
+                self.lane_armors_valid = false;
                 let dead = state.line.remove(index);
                 self.lane_row_died(state, &dead, t);
+            } else if self.story_world_valid {
+                let slot = state.army.units.len() + index;
+                if let Some(u) = self.story_world_cache.get_mut(slot) {
+                    u.life = state.line[index].hp as f32;
+                    if state.line[index].max_hp <= 0.0 {
+                        u.max_life = state.line[index].hp as f32;
+                    }
+                }
             }
         }
     }
@@ -1184,9 +1235,14 @@ impl RoundCombat {
     ) {
         let stage_up =
             state.story_enabled() && (0..14).contains(&state.story_stage) && state.story_pending < 0;
-        if !self.story_world_valid {
+        if !self.story_world_valid
+            || self.story_world_at != now
+            || self.story_world_cache.len()
+                != state.army.units.len() + state.line.len() + usize::from(stage_up)
+        {
             self.ensure_lane_armors(state, now);
             self.story_world_cache = self.spell_world(state, None, layer, now);
+            self.story_world_at = now;
             self.story_world_valid = true;
             return;
         }
@@ -1205,7 +1261,9 @@ impl RoundCombat {
         {
             return;
         }
+        self.ensure_lane_armors(state, now);
         self.story_world_cache = self.spell_world(state, None, layer, now);
+        self.story_world_at = now;
         self.story_world_valid = true;
     }
 
@@ -1305,7 +1363,7 @@ impl RoundCombat {
         let need_pre_intern = !vm.host_units.contains_key(&stage_key)
             || attacker_key.is_some_and(|k| !vm.host_units.contains_key(&k));
         if need_pre_intern {
-            crate::spell::SpellLayer::present(vm, units);
+            crate::spell::SpellLayer::present_fast(vm, units);
         }
         let Some(&stage) = vm.host_units.get(&stage_key) else {
             return;

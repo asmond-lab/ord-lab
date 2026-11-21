@@ -207,6 +207,14 @@ pub(crate) fn build(script: &str, inert: &dyn Fn(&str) -> bool) -> Result<SpellL
     Exec { prog: &prog }.call(&mut host, &mut st, config, Vec::new()).map_err(|e| format!("config: {e}"))?;
     let main = prog.func("main").ok_or("no main")?;
     Exec { prog: &prog }.call(&mut host, &mut st, main, Vec::new()).map_err(|e| format!("main: {e}"))?;
+    // `pfF` (`:86498-:86500`) schedules `yaF` (`:78381-:78394`, `Knt`) on a one-shot 0.0 s timer at
+    // the tail of `main` to append the YDWE epilogue `yBF` (`:77898-:77907`, `YOt`) to every
+    // state-machine trigger `kHF` queued in `AX[0..WX]` and set `CX = true`. Without `yBF`, `KBF`'s
+    // saved `tX[as]` frame is never popped after a trigger body returns, leaving `as != 0` so repeat
+    // dispatches of the same trigger reuse a live instance (`GX[as] == 0`), keep resetting `Fg[as]`
+    // before expiry, and accumulate unbounded `HbF` listener chains in `Lr`.
+    let yaf = prog.func("yaF").ok_or("no yaF")?;
+    Exec { prog: &prog }.call(&mut host, &mut st, yaf, Vec::new()).map_err(|e| format!("yaF: {e}"))?;
     // `Noo` registers `koo` on a one-shot 0.02 s game timer (`:85366-:85368`); every episode
     // starts after it, so its game-start setup runs here. Among other things it allies the dummy
     // owner `go` = `Player(4)` (`:78810`) with each playing user (`:57210`-) and un-allies it from

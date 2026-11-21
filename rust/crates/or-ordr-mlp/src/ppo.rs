@@ -219,6 +219,14 @@ impl SelectionScore {
             std::cmp::Ordering::Equal => self.mean_rounds.total_cmp(&other.mean_rounds).is_gt(),
         }
     }
+
+    /// Whether `candidate` is a catastrophic collapse relative to `self` (`self` has at least 6
+    /// clears and `candidate` loses strictly more than half of them).
+    pub fn is_catastrophic_drop_to(&self, candidate: &SelectionScore) -> bool {
+        self.clears >= 6
+            && candidate.clears.saturating_mul(2) < self.clears
+            && self.better_than(candidate)
+    }
 }
 
 /// One score the run took while it trained, as its log reports it.
@@ -1911,13 +1919,12 @@ where
                     best = Some(candidate);
                 } else if update + 1 < spec.updates {
                     // Catastrophic-only rollback: never reset weights or Adam momentum on minor
-                    // 20-seed binomial selection noise once a high-scoring incumbent (e.g. 18-19/20)
-                    // is saved; roll back only on a genuine collapse (>50% clear drop), while
-                    // keeping the enriched `elite_buffer` (`SIL`).
+                    // 20-seed binomial selection noise or early low-clear incumbents (`< 6/20`,
+                    // where e.g. `2 -> 0` is normal binomial variance); once a solid incumbent
+                    // (`>= 6` clears) is saved, roll back only on a genuine collapse (>50% clear
+                    // drop) while keeping the enriched `elite_buffer` (`SIL`).
                     if let Some(incumbent) = &best {
-                        let catastrophic = incumbent.score.clears >= 2
-                            && score.clears.saturating_mul(2) < incumbent.score.clears;
-                        if incumbent.score.better_than(&score) && catastrophic {
+                        if incumbent.score.is_catastrophic_drop_to(&score) {
                             trainer = HostTrainer::from_params(&incumbent.checkpoint.params)?;
                         }
                     }
@@ -4478,9 +4485,13 @@ mod tests {
         let p_host = host.params();
         for (a, b) in p_burn.iter().zip(&p_host) {
             assert_eq!(a.name, b.name);
+            // `q_out.bias` shifts all action logits equally, so its analytical softmax gradient is
+            // identically zero; `f32` cancellation residue (~1e-7) normalized by `ADAM_EPS = 1e-5`
+            // across 5 steps can differ by ~1-2e-5 while all 1,406,465 active weights stay < 1e-5.
+            let tol = if a.name == "q_out.bias" { 5e-5 } else { 1e-5 };
             for (idx, (va, vb)) in a.values.iter().zip(&b.values).enumerate() {
                 assert!(
-                    (va - vb).abs() < 1e-5,
+                    (va - vb).abs() < tol,
                     "param {}[{idx}] diverged after 5 mixed PPO/SIL/SoftBC steps: {} vs {}",
                     a.name,
                     va,
@@ -4488,5 +4499,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn catastrophic_selection_drop_requires_at_least_six_incumbent_clears() {
+        let score = |clears: usize, mean_rounds: f64| SelectionScore {
+            episodes: 20,
+            clears,
+            wins: clears,
+            mean_rounds,
+        };
+        // Early low-clear incumbents (`< 6/20`) never trigger catastrophic rollback even on `0` clears.
+        for low in 0..6 {
+            assert!(
+                !score(low, 50.0).is_catastrophic_drop_to(&score(0, 35.0)),
+                "incumbent with {low} clears must not trigger catastrophic rollback"
+            );
+        }
+        // At `>= 6` clears, strictly more than 50% clear loss triggers rollback; `<= 50%` does not.
+        assert!(score(6, 55.0).is_catastrophic_drop_to(&score(2, 50.0)));
+        assert!(!score(6, 55.0).is_catastrophic_drop_to(&score(3, 50.0)));
+        assert!(score(7, 55.0).is_catastrophic_drop_to(&score(3, 50.0)));
+        assert!(!score(7, 55.0).is_catastrophic_drop_to(&score(4, 50.0)));
+        assert!(score(18, 66.0).is_catastrophic_drop_to(&score(8, 52.0)));
+        assert!(!score(18, 66.0).is_catastrophic_drop_to(&score(9, 52.0)));
     }
 }

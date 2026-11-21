@@ -503,6 +503,16 @@ fn relu_in_place(buf: &mut [f32]) {
     }
 }
 
+const LOGIT_TILE: usize = 8;
+
+#[inline]
+fn overrides_bits_eq(a: &[(u16, f32)], b: &[(u16, f32)]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|((s0, v0), (s1, v1))| s0 == s1 && v0.to_bits() == v1.to_bits())
+}
+
 /// The buffers one rollout thread reuses for every decision.
 ///
 /// A 6,000-step episode makes that many decisions, and each used to build a Burn tensor for the rows
@@ -516,6 +526,9 @@ pub struct PolicyScratch {
     h2: Vec<f32>,
     vh1: Vec<f32>,
     vh2: Vec<f32>,
+    unique_actions: Vec<u32>,
+    action_to_unique: Vec<u32>,
+    unique_logits: Vec<f32>,
     /// `[actions]` the last decision's logits.
     pub logits: Vec<f32>,
     /// `[actions]` its softmax, filled by [`crate::batch::softmax_into`].
@@ -532,8 +545,10 @@ impl PolicyScratch {
     fn prepare_logits(&mut self, actions: usize) {
         if self.base.len() != HIDDEN[0] {
             self.base = vec![0.0; HIDDEN[0]];
-            self.h1 = vec![0.0; HIDDEN[0]];
-            self.h2 = vec![0.0; HIDDEN[1]];
+        }
+        if self.h1.len() != LOGIT_TILE * HIDDEN[0] {
+            self.h1 = vec![0.0; LOGIT_TILE * HIDDEN[0]];
+            self.h2 = vec![0.0; LOGIT_TILE * HIDDEN[1]];
         }
         if self.logits.len() != actions {
             self.logits = vec![0.0; actions];
@@ -650,6 +665,9 @@ impl CpuPolicy {
             base,
             h1,
             h2,
+            unique_actions,
+            action_to_unique,
+            unique_logits,
             logits,
             ..
         } = scratch;
@@ -662,24 +680,77 @@ impl CpuPolicy {
                 .map(|(slot, value)| (slot, *value)),
             base,
         );
-        for (index, logit) in logits.iter_mut().enumerate() {
-            h1.copy_from_slice(base);
-            for (slot, value) in features.overrides(index) {
-                if *value == 0.0 {
-                    continue;
-                }
-                let slot = *slot as usize;
-                let row = &self.q1.weight[slot * self.q1.outputs..(slot + 1) * self.q1.outputs];
-                for (unit, weight) in h1.iter_mut().zip(row) {
-                    *unit += *value * *weight;
+        // Deduplicate bit-identical action override slices (`move:<uid>:*`, `warehouse:store:<uid>`,
+        // `kc_cast:*`, etc.) so `ln_q1 -> q2 (512x256) -> ln_q2 -> q_out` runs once per distinct
+        // action feature row with bit-identical `f32` results.
+        unique_actions.clear();
+        action_to_unique.clear();
+        action_to_unique.reserve(actions);
+        for action_idx in 0..actions {
+            let ov = features.overrides(action_idx);
+            let mut matched = None;
+            for (u_pos, &rep_idx) in unique_actions.iter().enumerate().rev() {
+                if overrides_bits_eq(ov, features.overrides(rep_idx as usize)) {
+                    matched = Some(u_pos as u32);
+                    break;
                 }
             }
-            self.ln_q1.apply_in_place(h1);
-            relu_in_place(h1);
-            self.q2.linear_forward(h1, h2);
-            self.ln_q2.apply_in_place(h2);
-            relu_in_place(h2);
-            *logit = self.q_out.scalar(h2);
+            let u_idx = match matched {
+                Some(existing) => existing,
+                None => {
+                    let idx = unique_actions.len() as u32;
+                    unique_actions.push(action_idx as u32);
+                    idx
+                }
+            };
+            action_to_unique.push(u_idx);
+        }
+        unique_logits.resize(unique_actions.len(), 0.0);
+
+        let d0 = HIDDEN[0];
+        let d1 = HIDDEN[1];
+        for (tile_idx, out_chunk) in unique_logits.chunks_mut(LOGIT_TILE).enumerate() {
+            let base_u = tile_idx * LOGIT_TILE;
+            let k = out_chunk.len();
+            for b in 0..k {
+                let action_idx = unique_actions[base_u + b] as usize;
+                let h1_b = &mut h1[b * d0..(b + 1) * d0];
+                h1_b.copy_from_slice(base);
+                for (slot, value) in features.overrides(action_idx) {
+                    if *value == 0.0 {
+                        continue;
+                    }
+                    let slot = *slot as usize;
+                    let row = &self.q1.weight[slot * d0..(slot + 1) * d0];
+                    for (unit, weight) in h1_b.iter_mut().zip(row) {
+                        *unit += *value * *weight;
+                    }
+                }
+                self.ln_q1.apply_in_place(h1_b);
+                relu_in_place(h1_b);
+                h2[b * d1..(b + 1) * d1].copy_from_slice(&self.q2.bias);
+            }
+            for i in 0..d0 {
+                let row = &self.q2.weight[i * d1..(i + 1) * d1];
+                for b in 0..k {
+                    let v = h1[b * d0 + i];
+                    if v != 0.0 {
+                        let h2_b = &mut h2[b * d1..(b + 1) * d1];
+                        for (unit, weight) in h2_b.iter_mut().zip(row) {
+                            *unit += v * *weight;
+                        }
+                    }
+                }
+            }
+            for (b, logit) in out_chunk.iter_mut().enumerate() {
+                let h2_b = &mut h2[b * d1..(b + 1) * d1];
+                self.ln_q2.apply_in_place(h2_b);
+                relu_in_place(h2_b);
+                *logit = self.q_out.scalar(h2_b);
+            }
+        }
+        for (a, &u_idx) in action_to_unique.iter().enumerate() {
+            logits[a] = unique_logits[u_idx as usize];
         }
         Ok(())
     }
@@ -1562,6 +1633,46 @@ mod tests {
             assert_eq!(v5.provenance.mode, "off");
             assert!(!v5.provenance.unordered);
             assert!(!v5.provenance.diagnostic_only);
+        }
+    }
+
+    #[test]
+    fn logits_into_deduplicates_identical_action_overrides_bit_identically() {
+        let policy = CpuPolicy::fresh().expect("fresh");
+        let mut template = vec![0.0f32; FEATURE_WIDTH];
+        template[0] = 0.4;
+        template[1] = 1.25;
+        let mut row_move = template.clone();
+        row_move[50] = 1.0;
+        row_move[820] = 0.57;
+        let mut row_store = template.clone();
+        row_store[1009] = 1.0;
+        let mut row_adv = template.clone();
+        row_adv[49] = 1.0;
+
+        let mut rows = Vec::new();
+        for _ in 0..12 {
+            rows.push(row_move.clone());
+        }
+        rows.push(row_adv.clone());
+        for _ in 0..10 {
+            rows.push(row_store.clone());
+        }
+        let mut compressed = FeatureRows::from_template(template).expect("template");
+        for r in &rows {
+            compressed.push_row(r).expect("push");
+        }
+        let mut scratch = PolicyScratch::new();
+        policy.logits_into(&compressed, &mut scratch).expect("logits");
+        let got = scratch.logits.clone();
+
+        let single_logits = policy.logits_of_rows(&[row_move, row_adv, row_store]).expect("single");
+        for i in 0..12 {
+            assert_eq!(got[i].to_bits(), single_logits[0].to_bits());
+        }
+        assert_eq!(got[12].to_bits(), single_logits[1].to_bits());
+        for i in 13..23 {
+            assert_eq!(got[i].to_bits(), single_logits[2].to_bits());
         }
     }
 }

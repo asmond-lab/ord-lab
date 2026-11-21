@@ -26,7 +26,7 @@ impl SpellLayer {
     }
 
     /// Present the world units to the VM (interned by key, refreshed each call).
-    pub(crate) fn present(vm: &mut VmState, units: &[WorldUnit]) {
+    pub(crate) fn present_fast(vm: &mut VmState, units: &[WorldUnit]) {
         for u in units {
             let order = u.order.unwrap_or(0);
             if let Some(&h) = vm.host_units.get(&u.key) {
@@ -87,10 +87,19 @@ impl SpellLayer {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn present(vm: &mut VmState, units: &[WorldUnit]) -> BTreeMap<u64, Value> {
+        Self::present_fast(vm, units);
+        units
+            .iter()
+            .filter_map(|u| vm.host_units.get(&u.key).map(|&h| (u.key, Value::Handle(h))))
+            .collect()
+    }
+
     /// The VM handle of the world body `key`, presenting the units first (the same interned handles
     /// [`Self::on_attack`] uses). FOUNDATION checkpoint 22.
     pub fn body_handle(vm: &mut VmState, units: &[WorldUnit], key: u64) -> Option<u32> {
-        Self::present(vm, units);
+        Self::present_fast(vm, units);
         vm.host_units.get(&key).copied()
     }
 
@@ -129,7 +138,7 @@ impl SpellLayer {
         let unit_types = &self.unit_types;
         vm.now = vm.now.max(now);
         vm.begin();
-        Self::present(vm, units);
+        Self::present_fast(vm, units);
         let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         let attacker = units.first().and_then(|u| vm.host_units.get(&u.key).copied());
         let target_unit = units.iter().find(|u| u.body == target);
@@ -210,7 +219,7 @@ impl SpellLayer {
             return out;
         };
         vm.begin();
-        Self::present(vm, units);
+        Self::present_fast(vm, units);
         let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: Some(index), order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
@@ -274,7 +283,7 @@ impl SpellLayer {
         let unit_types = &self.unit_types;
         vm.now = vm.now.max(now);
         vm.begin();
-        Self::present(vm, units);
+        Self::present_fast(vm, units);
         let mut host = WorldHost { units, max_level, effects: Vec::new(), dropped_army_hits: 0, unit_types, inert: &self.inert_types, rng, mana_set: BTreeMap::new(), life_set: BTreeMap::new(), casts: &self.casts, kits: &self.dummy_kits, morphs: &self.morphs, forms: &self.forms, buff_set: BTreeMap::new(), prop_window_set: BTreeMap::new(), facing_set: BTreeMap::new(), caps, stage_index: None, order_names: &self.order_names, berserks: &self.berserks, bashes: &self.bashes, orbs: &self.orbs, phoenix_fires: &self.phoenix_fires, auras: &self.auras, self_auras: &self.self_auras, collisions: &self.collisions, speeds: &self.speeds, order_only_kits: &self.order_only_kits, noop_kits: &self.noop_kits, order_only_rows: &self.order_only_rows, upgrades: &self.upgrades, armed: &self.armed, armed_ordered: BTreeSet::new() };
         vm.set_global(&self.prog, "OI", Value::Int(*oi));
         vm.ops = 0;
@@ -357,24 +366,48 @@ impl SpellLayer {
         }
         let group = vm.global_elem(&self.prog, "cO", slot).unwrap_or(Value::Null);
         let Some(g) = group.handle() else { return Ok(()) };
-        let mut new_members: Vec<u32> = Vec::new();
+        let mut buf = [0u32; 32];
+        let mut len = 0usize;
+        let mut overflow: Option<Vec<u32>> = None;
         for u in units {
-            if u.owner != 0 || !u.classes.contains("hero") {
+            if u.owner != 0 {
                 continue;
             }
             if u.abilities.get(&A07O).copied().unwrap_or(0) <= 0 {
                 continue;
             }
+            if !u.classes.contains("hero") {
+                continue;
+            }
             if let Some(&h) = vm.host_units.get(&u.key) {
-                if !new_members.contains(&h) {
-                    new_members.push(h);
+                if let Some(v) = overflow.as_mut() {
+                    if !v.contains(&h) {
+                        v.push(h);
+                    }
+                } else if !buf[..len].contains(&h) {
+                    if len < buf.len() {
+                        buf[len] = h;
+                        len += 1;
+                    } else {
+                        let mut v = Vec::with_capacity(64);
+                        v.extend_from_slice(&buf[..len]);
+                        v.push(h);
+                        overflow = Some(v);
+                    }
                 }
             }
         }
-        let unchanged = matches!(vm.handles.get(g as usize), Some(HandleObj::Group(v)) if *v == new_members);
+        let slice: &[u32] = match overflow.as_deref() {
+            Some(v) => v,
+            None => &buf[..len],
+        };
+        let unchanged = matches!(vm.handles.get(g as usize), Some(HandleObj::Group(v)) if v.as_slice() == slice);
         if !unchanged {
             if let Some(HandleObj::Group(v)) = vm.handle_mut(g) {
-                *v = new_members;
+                *v = match overflow {
+                    Some(vec) => vec,
+                    None => slice.to_vec(),
+                };
             }
         }
         Ok(())
@@ -414,7 +447,7 @@ impl SpellLayer {
         // `begin`/`commit` means a failure leaves nothing behind and refuses the call the way a
         // rolled-back callback is refused (the same error channel, `rolled_back`/`error`).
         vm.begin();
-        Self::present(vm, units);
+        Self::present_fast(vm, units);
         let mut presented = true;
         match self.seed_hero_group(&mut host, vm, units) {
             Ok(()) => vm.commit(),
@@ -449,7 +482,7 @@ impl SpellLayer {
             };
             vm.begin();
             if !presented {
-                Self::present(vm, units);
+                Self::present_fast(vm, units);
                 presented = true;
             }
             vm.set_global(&self.prog, "OI", Value::Int(*oi));
@@ -483,11 +516,39 @@ impl SpellLayer {
                         VmError::Unsupported(n) => out.rolled_back.push(n),
                         e => out.error = Some(e.to_string()),
                     }
-                    // Stop what failed so it does not fire again every tick.
+                    // Stop what failed so it does not fire again every tick. If the stopped
+                    // timer was a YDWE spell-instance timer `Fg[edf]`, release the instance via
+                    // `KaF(edf)` so any `HbF` (`Lr`) or `JHF` (`KX`) listeners registered in an
+                    // earlier phase cannot remain orphaned in `Lr` after `Fg[edf]` is disarmed.
                     if let Some(t) = stop {
                         vm.armed.remove(&t);
                         if let Some(HandleObj::Timer(tm)) = vm.handles.get_mut(t as usize) {
                             tm.due = None;
+                        }
+                        if let (Some(bs), Some(kaf)) = (
+                            vm.global(&self.prog, "BS").and_then(|v| v.handle()),
+                            self.prog.func("KaF"),
+                        ) {
+                            let edf = vm
+                                .tables
+                                .get(&(bs, 0, crate::jass_vm::HANDLE_BASE + t as i32))
+                                .map(Value::int)
+                                .unwrap_or(0);
+                            if edf > 0
+                                && vm.global_elem(&self.prog, "Fg", edf) == Some(Value::Handle(t))
+                            {
+                                vm.begin();
+                                vm.ops = 0;
+                                match (Exec { prog: &self.prog }).call(
+                                    &mut host,
+                                    vm,
+                                    kaf,
+                                    vec![Value::Int(edf)],
+                                ) {
+                                    Ok(_) => vm.commit(),
+                                    Err(_) => vm.rollback(),
+                                }
+                            }
                         }
                     } else if let Some((i, _, _)) = delayed {
                         if i < vm.delayed.len() {

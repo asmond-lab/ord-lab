@@ -225,7 +225,7 @@ impl EpisodeEnv {
     }
 
     pub fn legal_tokens(&mut self) -> Vec<String> {
-        self.mask().actions
+        build_allowed_with(&mut self.state, self.quest.as_ref())
     }
 
     pub fn make_unit(&self, raw: &str) -> Attacker {
