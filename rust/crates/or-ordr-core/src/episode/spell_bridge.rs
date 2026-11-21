@@ -258,9 +258,8 @@ impl RoundCombat {
                 acquire_range: map.spell_acquire_range(raw),
                 prop_window: state.spell_prop_now(map, crate::spell::stage_body_key(index), raw),
                 prop_window_default: map.spell_prop_window_degrees(raw),
-                // FOUNDATION checkpoint 48: the stage's own armour - the number the army's stage
-                // hit and every script hit on the stage reduce with (`story_armor`).
-                armor: Some(state.story_armor),
+                // FOUNDATION checkpoint 48: the stage's live effective armour (`stage_armor`).
+                armor: Some(state.stage_armor(map, now)),
             });
         }
         // FOUNDATION checkpoint 36: a facing the script wrote to a body wins over the geometry the
@@ -324,7 +323,7 @@ impl RoundCombat {
                         };
                         let a04r = state.stage_a04r_scale(map, incoming);
                         state.note_hit(key);
-                        let dealt = spell_damage(map, amount, attack, damage, raw, state.story_armor) * scale * ethereal * a04r;
+                        let dealt = spell_damage(map, amount, attack, damage, raw, state.stage_armor(map, now)) * scale * ethereal * a04r;
                         // FOUNDATION checkpoint 24: the damage event comes first (the body's own
                         // script subscription), with the raw dispatched amount.
                         self.spell_stage_damaged(state, source, f64::from(amount), now);
