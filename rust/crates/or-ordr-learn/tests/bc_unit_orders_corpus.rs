@@ -363,19 +363,18 @@ fn unit_orders_label_the_corpus_or_say_why_not() {
         "every label the builder produced is named by UNIT_ORDERS"
     );
     assert_eq!(
-        army_reading.numeric_records, 40_019,
-        "§11's numeric records, all seen by the channel"
+        army_reading.numeric_records, 76_567,
+        "28-replay corpus numeric records, all seen by the channel"
     );
-    // The measured split, so a change in the table or the label builder is a failing number rather
-    // than a quietly smaller corpus: 3,330 `holdposition` + 339 `stop` + 313 ground `smart` clicks
-    // that land on one of the four points.
-    assert_eq!(army_reading.fed, 3_982, "the corpus' representable unit orders");
+    // The measured split on the 28-replay corpus: 7,288 `holdposition` + 399 `stop` + 571 ground
+    // `smart` clicks that land on one of the four army points.
+    assert_eq!(army_reading.fed, 8_258, "the corpus' representable unit orders");
     assert_eq!(
         army_reading.by_label.get("holdposition"),
-        Some(&3_330),
-        "§11's holdposition count"
+        Some(&7_288),
+        "28-replay holdposition count"
     );
-    assert_eq!(army_reading.by_label.get("stop"), Some(&339));
+    assert_eq!(army_reading.by_label.get("stop"), Some(&399));
     let smart_regions: usize = army_reading
         .by_label
         .iter()
@@ -383,7 +382,7 @@ fn unit_orders_label_the_corpus_or_say_why_not() {
         .map(|(_label, count)| *count)
         .sum();
     assert_eq!(
-        smart_regions, 313,
+        smart_regions, 571,
         "ground `smart` clicks within tolerance of an army point"
     );
     // Every row the two opt-in tables name is in the table after the merge, and the buckets carry

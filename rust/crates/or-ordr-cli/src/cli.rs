@@ -250,6 +250,12 @@ pub(crate) enum Command {
         /// legal — the run's existing labels cannot change, and this can only add.
         #[arg(long)]
         army_orders: bool,
+        /// Feed the full Replay-DAgger supervision surface (`OrderMap::simulator_full`: shop/research
+        /// orders + `ABILITY_ORDERS` + `EXTENDED_ABILITY_ORDERS` + all `A0..`/`YY..`/`IF..`/`TR..`/
+        /// `IM..`/`ET..` fusions from `0x7B` & `ocF` `0x60` chat triggers + `BlzSync` `NAVI_*IDX`/
+        /// `QUST_INDX` triggers + `UNIT_ORDERS`, expanded per finisher slot in team clears).
+        #[arg(long)]
+        full_orders: bool,
         /// Rounds of neighbourhood searched when a round has no recorded order.
         #[arg(long, default_value_t = or_ordr_learn::bc::DEFAULT_BUCKET_WINDOW)]
         bucket_window: u32,

@@ -503,6 +503,8 @@ impl RoundBucket {
                             || token.starts_with("warehouse:take:")
                             || token == "warehouse:ao_toggle"
                             || token.starts_with("alchemy:")
+                            || token.starts_with("quest_swap:")
+                            || token.starts_with("berry_shop:")
                         {
                             return None;
                         }
@@ -870,12 +872,31 @@ impl TimelineBuckets {
                 Some(mapped) => {
                     stats.mapped_distinct += 1;
                     stats.mapped_events += *count;
-                    if mapped.starts_with("fuse:") {
+                    if let Some(recipe) = mapped.strip_prefix("fuse:") {
                         stats.fusion_distinct += 1;
                         stats.fusion_events += *count;
+                        if recipe.starts_with("TR") {
+                            stats.tr_distinct += 1;
+                            stats.tr_events += *count;
+                        } else if recipe.starts_with("IM") {
+                            stats.im_distinct += 1;
+                            stats.im_events += *count;
+                        } else if recipe.starts_with("ET") {
+                            stats.et_distinct += 1;
+                            stats.et_events += *count;
+                        } else if recipe.starts_with("IF") {
+                            stats.if_distinct += 1;
+                            stats.if_events += *count;
+                        } else if recipe.starts_with("YY") {
+                            stats.yy_distinct += 1;
+                            stats.yy_events += *count;
+                        }
                     } else if mapped.starts_with("trait:") {
                         stats.trait_distinct += 1;
                         stats.trait_events += *count;
+                    } else if mapped.starts_with("navi:") {
+                        stats.navi_distinct += 1;
+                        stats.navi_events += *count;
                     }
                 }
                 None => {
@@ -897,8 +918,20 @@ pub struct MatchedOrderStats {
     pub unmapped_events: usize,
     pub fusion_distinct: usize,
     pub fusion_events: usize,
+    pub tr_distinct: usize,
+    pub tr_events: usize,
+    pub im_distinct: usize,
+    pub im_events: usize,
+    pub et_distinct: usize,
+    pub et_events: usize,
+    pub if_distinct: usize,
+    pub if_events: usize,
+    pub yy_distinct: usize,
+    pub yy_events: usize,
     pub trait_distinct: usize,
     pub trait_events: usize,
+    pub navi_distinct: usize,
+    pub navi_events: usize,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1096,6 +1129,35 @@ pub const EXTENDED_ABILITY_ORDERS: &[(&str, &str)] = &[
     ("A0JR", "exchange:A0JR"),
     ("A0BV", "exchange:A0BV"),
     ("A0MA", "exchange:A0MA"),
+];
+
+/// Synchronized custom-UI triggers (`Action::BlzSync` `0x78` decoded by
+/// `replay_probe::timeline::decode_blz_sync`) whose map handlers (`AcF`,
+/// `war3map-recovered.j:4049-4053`) map 1:1 to simulator actions:
+///
+/// * `NAVI_1IDX:1..3` (`HPo` `:14555`, `:82725`) -> `navi:UPo:1..3`;
+/// * `NAVI_2IDX:1..3` (`qPo` `:65569`, `:82727`) -> `navi:gPo:1..3`;
+/// * `NAVI_3IDX:1..3` (`oLo` `:62805`, `:82729`) -> `navi:PPo:1..3`;
+/// * `NAVI_4IDX:1..3` (`ILo` `:15968`, `:82731`) -> `navi:CPo:1..3`;
+/// * `NAVI_5IDX` (`ALo` `:5878`, `:82733`) -> `navi:random`;
+/// * `QUST_INDX:0..2` (`B1t` `:6636`, `:83065`) -> `quest_swap:0..2`.
+pub const SYNC_ORDERS: &[(&str, &str)] = &[
+    ("NAVI_1IDX:1", "navi:UPo:1"),
+    ("NAVI_1IDX:2", "navi:UPo:2"),
+    ("NAVI_1IDX:3", "navi:UPo:3"),
+    ("NAVI_2IDX:1", "navi:gPo:1"),
+    ("NAVI_2IDX:2", "navi:gPo:2"),
+    ("NAVI_2IDX:3", "navi:gPo:3"),
+    ("NAVI_3IDX:1", "navi:PPo:1"),
+    ("NAVI_3IDX:2", "navi:PPo:2"),
+    ("NAVI_3IDX:3", "navi:PPo:3"),
+    ("NAVI_4IDX:1", "navi:CPo:1"),
+    ("NAVI_4IDX:2", "navi:CPo:2"),
+    ("NAVI_4IDX:3", "navi:CPo:3"),
+    ("NAVI_5IDX", "navi:random"),
+    ("QUST_INDX:0", "quest_swap:0"),
+    ("QUST_INDX:1", "quest_swap:1"),
+    ("QUST_INDX:2", "quest_swap:2"),
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -1356,6 +1418,9 @@ impl OrderMap {
     ) {
         for (ability, action) in EXTENDED_ABILITY_ORDERS {
             self.insert(*ability, *action);
+        }
+        for (sync_key, action) in SYNC_ORDERS {
+            self.insert(*sync_key, *action);
         }
         for ability in fusion_abilities {
             self.entries
@@ -3816,6 +3881,7 @@ mod tests {
                 fusion_events: 2,
                 trait_distinct: 1,
                 trait_events: 1,
+                ..MatchedOrderStats::default()
             }
         );
 
@@ -3899,15 +3965,17 @@ mod tests {
                     order: event.order.clone(),
                 })
                 .collect();
-            let abilities: Vec<ReplayOrder> = raw
+            let mut abilities: Vec<ReplayOrder> = raw
                 .ability_orders()
                 .into_iter()
+                .chain(raw.trigger_orders())
                 .map(|(time_ms, player_id, order)| ReplayOrder {
                     time_ms,
                     player_id,
                     order,
                 })
                 .collect();
+            abilities.sort_by_key(|row| row.time_ms);
             timelines.push(
                 ReplayTimeline::from_orders(file.display().to_string(), orders)
                     .with_abilities(abilities),
@@ -4005,7 +4073,34 @@ mod tests {
             "simulator_full must map strictly more events than simulator_with_all_orders"
         );
         assert!(full_stats.fusion_distinct > 0, "corpus must map fusion abilities");
+        assert!(full_stats.tr_distinct > 0, "corpus must map TR01..TR30 fusions");
+        assert!(full_stats.im_distinct > 0, "corpus must map IM01..IM12 fusions");
+        assert!(full_stats.et_distinct > 0, "corpus must map ET01..ET12 fusions");
+        assert!(full_stats.if_distinct > 0, "corpus must map IF01..IF06 fusions");
+        assert!(full_stats.yy_distinct > 0, "corpus must map YY01..YY25 fusions");
+        assert!(full_stats.navi_distinct > 0, "corpus must map BlzSync NAVI_*IDX navigations");
         assert!(ext_distinct > 0, "corpus must map extended abilities");
+
+        // Every single `OCF_CHAT_FUSIONS` recipe rawcode must map under `simulator_full` to `fuse:<id>`,
+        // and every `SYNC_ORDERS` row must map to a valid simulator action token.
+        for (chat, recipe) in replay_probe::timeline::OCF_CHAT_FUSIONS {
+            assert_eq!(
+                full_map.lookup(recipe).as_deref(),
+                Some(format!("fuse:{recipe}").as_str()),
+                "ocF chat {chat:?} -> {recipe} must map to fuse:{recipe}"
+            );
+        }
+        for (sync_key, expected_token) in SYNC_ORDERS {
+            assert_eq!(
+                full_map.lookup(sync_key).as_deref(),
+                Some(*expected_token),
+                "BlzSync {sync_key} must map to {expected_token}"
+            );
+            assert!(
+                crate::action_supported(expected_token),
+                "SYNC_ORDERS token {expected_token} must be supported by EpisodeEnv"
+            );
+        }
     }
 
     #[test]

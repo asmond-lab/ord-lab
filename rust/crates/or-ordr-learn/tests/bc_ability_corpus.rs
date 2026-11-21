@@ -214,8 +214,8 @@ fn ability_orders_label_the_corpus_or_say_why_not() {
         with.ability_orders
     );
     assert_eq!(
-        fed_total, 2_813,
-        "§12.4's count: 15.0 % of the 18,763 presses name one of the seven rows"
+        fed_total, 4_217,
+        "28-replay corpus: 4,217 of the 31,542 presses name one of the seven ABILITY_ORDERS rows"
     );
     // Feeding the presses makes them part of the per-file slot census, so the dominant slot a file
     // picks can move. §11.3 recorded the same caveat for `--unit-orders`; here it is measured.
