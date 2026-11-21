@@ -306,6 +306,12 @@ pub struct RoundCombat {
     pub(crate) row_positions: Vec<(f64, f64)>,
     /// Per-tick scratch: every lane row's distance to `LC`.
     pub(crate) ds: Vec<f64>,
+    /// Story-phase `WorldUnit` snapshot cache (`spell_world(state, None, ...)`), valid inside one
+    /// tick's story loop while no `spell_apply` effect or `spell_user_data` write has occurred.
+    pub(crate) story_world_caching: bool,
+    pub(crate) story_world_valid: bool,
+    pub(crate) story_world_cache: Vec<crate::spell::WorldUnit>,
+    pub(crate) attack_world_scratch: Vec<crate::spell::WorldUnit>,
 }
 
 impl RoundCombat {
@@ -411,6 +417,10 @@ impl RoundCombat {
             scales: Vec::new(),
             row_positions: Vec::new(),
             ds: Vec::new(),
+            story_world_caching: false,
+            story_world_valid: false,
+            story_world_cache: Vec::new(),
+            attack_world_scratch: Vec::new(),
         };
         // Python is `if not (self.t < self.length)`. The NaN guard keeps that exact
         // three-valued behaviour while making the comparison explicit.
@@ -2215,6 +2225,8 @@ impl RoundCombat {
                 // the len is 14 but the index is 14`, at update 7 of 40.
                 let tick_stage = state.story_stage;
                 let army_len = state.army.units.len();
+                self.story_world_caching = true;
+                self.story_world_valid = false;
                 for army_index in 0..army_len {
                     if !story_phase_open(state, tick_stage) {
                         // The stage fell on the swing the previous attacker landed; the army kit
@@ -2367,6 +2379,7 @@ impl RoundCombat {
                         {
                             state.army.units[army_index].a0ii_hits = next;
                             state.spell_user_data.insert(army_key, next as i32);
+                            self.story_world_valid = false;
                             let stage_key =
                                 crate::spell::stage_body_key(state.story_stage as usize);
                             let inc = 1.0 + state.spell_damage_increase(stage_key, now);
@@ -2428,6 +2441,8 @@ impl RoundCombat {
                         break;
                     }
                 }
+                self.story_world_caching = false;
+                self.story_world_valid = false;
             }
         }
 

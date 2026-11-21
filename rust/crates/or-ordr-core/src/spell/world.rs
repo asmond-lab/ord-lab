@@ -3,6 +3,47 @@
 
 use super::*;
 
+/// Copy-on-write `Arc<BTreeSet<String>>` wrapper for unit classification words (`utyp`, `targ:*`,
+/// `invulnerable`, `hero`, `sapper`). Sharing precomputed class sets across `WorldUnit` snapshots
+/// avoids cloning `BTreeSet<String>` on every body of every spell dispatch while keeping copy-on-write
+/// mutation (`insert`/`clear`) transparent via `Arc::make_mut`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClassSet(Arc<BTreeSet<String>>);
+
+impl ClassSet {
+    pub fn new(set: BTreeSet<String>) -> Self {
+        Self(Arc::new(set))
+    }
+
+    pub fn insert(&mut self, value: String) -> bool {
+        Arc::make_mut(&mut self.0).insert(value)
+    }
+
+    pub fn clear(&mut self) {
+        Arc::make_mut(&mut self.0).clear();
+    }
+}
+
+impl std::ops::Deref for ClassSet {
+    type Target = BTreeSet<String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<BTreeSet<String>> for ClassSet {
+    fn from(set: BTreeSet<String>) -> Self {
+        Self::new(set)
+    }
+}
+
+impl FromIterator<String> for ClassSet {
+    fn from_iter<I: IntoIterator<Item = String>>(iter: I) -> Self {
+        Self::new(iter.into_iter().collect())
+    }
+}
+
 /// Which simulated body a world unit is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Body {
@@ -27,9 +68,9 @@ pub struct WorldUnit {
     /// Whether `life`/`max_life` are modelled (lane rows, the stage, non-hero army units with a
     /// known pool); a life read of any other unit is unmodelled.
     pub life_known: bool,
-    pub abilities: BTreeMap<i32, i32>,
+    pub abilities: crate::jass_vm::AbilityMap,
     /// `utyp` classification words (`ancient`, `mechanical`, ...) plus `hero` for hero types.
-    pub classes: BTreeSet<String>,
+    pub classes: ClassSet,
     /// Current and maximum mana when the episode models this body's pool (non-hero army units),
     /// `None` otherwise (a read is then unmodelled).
     pub mana: Option<(f32, f32)>,

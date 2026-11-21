@@ -832,6 +832,65 @@ pub enum Slot {
 }
 
 /// One unit the VM knows: host-backed (army, lane, stage) or VM-owned (dummies).
+/// Copy-on-write `Arc<BTreeMap<i32, i32>>` wrapper for unit ability-level maps on [`VmUnit`] and
+/// [`crate::spell::WorldUnit`]. Sharing unchanged ability maps across `spell_world`, `present`,
+/// and `Undo::Unit` avoids millions of `BTreeMap` clones per episode, while `PartialEq` short-circuits
+/// via `Arc::ptr_eq`.
+#[derive(Clone, Debug, Default, Eq)]
+pub struct AbilityMap(Arc<BTreeMap<i32, i32>>);
+
+impl AbilityMap {
+    pub fn new(map: BTreeMap<i32, i32>) -> Self {
+        Self(Arc::new(map))
+    }
+
+    pub fn insert(&mut self, key: i32, value: i32) -> Option<i32> {
+        Arc::make_mut(&mut self.0).insert(key, value)
+    }
+
+    pub fn remove(&mut self, key: &i32) -> Option<i32> {
+        Arc::make_mut(&mut self.0).remove(key)
+    }
+
+    pub fn clear(&mut self) {
+        Arc::make_mut(&mut self.0).clear();
+    }
+}
+
+impl PartialEq for AbilityMap {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+
+impl std::ops::Deref for AbilityMap {
+    type Target = BTreeMap<i32, i32>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<BTreeMap<i32, i32>> for AbilityMap {
+    fn from(map: BTreeMap<i32, i32>) -> Self {
+        Self::new(map)
+    }
+}
+
+impl FromIterator<(i32, i32)> for AbilityMap {
+    fn from_iter<I: IntoIterator<Item = (i32, i32)>>(iter: I) -> Self {
+        Self::new(iter.into_iter().collect())
+    }
+}
+
+impl Extend<(i32, i32)> for AbilityMap {
+    fn extend<T: IntoIterator<Item = (i32, i32)>>(&mut self, iter: T) {
+        Arc::make_mut(&mut self.0).extend(iter);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct VmUnit {
     /// Host identity for host-backed units; `None` for VM-created units.
@@ -841,7 +900,7 @@ pub struct VmUnit {
     pub x: f32,
     pub y: f32,
     pub facing: f32,
-    pub abilities: BTreeMap<i32, i32>,
+    pub abilities: AbilityMap,
     pub user_data: i32,
     pub removed: bool,
     pub timed_life: Option<f32>,
@@ -956,6 +1015,12 @@ pub struct VmState {
     pub host_units: HashMap<u64, u32>,
     /// Hashtables: (table handle, parent key, child key) -> value.
     pub tables: HashMap<(u32, i32, i32), Value>,
+    /// Reference counts of handle ids currently stored inside `tables`, turning [`Self::release`]'s
+    /// hashtable-reference check from an `O(|tables|)` linear scan into `O(1)`.
+    table_handle_refs: HashMap<u32, u32>,
+    /// Child keys indexed by `(table_handle, parent_key)` -> `(store_table, child_key)`, turning
+    /// `FlushChildHashtable` from an `O(|tables|)` linear scan into `O(|child_keys|)`.
+    table_children: HashMap<(u32, i32), BTreeSet<(u32, i32)>>,
     pub ctx: EventCtx,
     pub ops: u64,
     pub op_limit: u64,
@@ -1100,6 +1165,8 @@ impl VmState {
             units: Vec::new(),
             host_units: HashMap::new(),
             tables: HashMap::new(),
+            table_handle_refs: HashMap::new(),
+            table_children: HashMap::new(),
             ctx: EventCtx::default(),
             ops: 0,
             op_limit: 200_000_000,
@@ -1171,10 +1238,7 @@ impl VmState {
                     }
                 }
                 Undo::Table(k, v) => {
-                    match v {
-                        Some(v) => self.tables.insert(k, v),
-                        None => self.tables.remove(&k),
-                    };
+                    self.apply_table_write(k, v);
                 }
                 Undo::PlayerState(k, v) => {
                     match v {
@@ -1304,14 +1368,69 @@ impl VmState {
         self.player_techs.get(&(player, upgrade)).copied().unwrap_or(0)
     }
 
+    fn apply_table_write(&mut self, k: (u32, i32, i32), v: Option<Value>) {
+        let parent_bucket = (k.0 & TABLE_HANDLE_MASK, k.1);
+        let child_entry = (k.0, k.2);
+        let old = match v {
+            Some(new_v) => {
+                if let Some(nh) = new_v.handle() {
+                    *self.table_handle_refs.entry(nh).or_insert(0) += 1;
+                }
+                self.table_children
+                    .entry(parent_bucket)
+                    .or_default()
+                    .insert(child_entry);
+                self.tables.insert(k, new_v)
+            }
+            None => {
+                let removed = self.tables.remove(&k);
+                if removed.is_some() {
+                    let empty = if let Some(children) = self.table_children.get_mut(&parent_bucket) {
+                        children.remove(&child_entry);
+                        children.is_empty()
+                    } else {
+                        false
+                    };
+                    if empty {
+                        self.table_children.remove(&parent_bucket);
+                    }
+                }
+                removed
+            }
+        };
+        if let Some(oh) = old.as_ref().and_then(Value::handle) {
+            let zero = if let Some(cnt) = self.table_handle_refs.get_mut(&oh) {
+                *cnt = cnt.saturating_sub(1);
+                *cnt == 0
+            } else {
+                false
+            };
+            if zero {
+                self.table_handle_refs.remove(&oh);
+            }
+        }
+    }
+
     pub fn table_insert(&mut self, k: (u32, i32, i32), v: Value) {
         self.log(|st| Some(Undo::Table(k, st.tables.get(&k).cloned())));
-        self.tables.insert(k, v);
+        self.apply_table_write(k, Some(v));
     }
 
     pub fn table_remove(&mut self, k: (u32, i32, i32)) {
+        if !self.tables.contains_key(&k) {
+            return;
+        }
         self.log(|st| Some(Undo::Table(k, st.tables.get(&k).cloned())));
-        self.tables.remove(&k);
+        self.apply_table_write(k, None);
+    }
+
+    pub fn flush_child_hashtable(&mut self, t: u32, p: i32) {
+        let Some(children) = self.table_children.get(&(t, p)).cloned() else {
+            return;
+        };
+        for (store_table, child) in children {
+            self.table_remove((store_table, p, child));
+        }
     }
 
     pub fn table_retain(&mut self, keep: impl Fn(&(u32, i32, i32)) -> bool) {
@@ -1343,7 +1462,7 @@ impl VmState {
             // holds a reference, so a destroyed object still saved in one keeps its id (a later
             // `Load*Handle` sees the dead object, not an unrelated new one). Ids referenced from
             // a hashtable at release time are therefore not reused.
-            if !self.tables.values().any(|v| v.handle() == Some(h)) {
+            if !self.table_handle_refs.contains_key(&h) {
                 self.free.push(h);
             }
         }
@@ -1431,8 +1550,10 @@ impl VmState {
         view.host_key = Some(key);
         if let Some(&h) = self.host_units.get(&key) {
             if let HandleObj::Unit(u) = self.handles[h as usize] {
-                self.note_unit(u);
-                self.units[u as usize] = view;
+                if self.units[u as usize] != view {
+                    self.note_unit(u);
+                    self.units[u as usize] = view;
+                }
             }
             return Value::Handle(h);
         }
@@ -2026,7 +2147,7 @@ impl Exec<'_> {
             }
             "FlushChildHashtable" => {
                 let (t, p) = (h(0).unwrap_or(0), n(1));
-                st.table_retain(|k| !(k.0 & TABLE_HANDLE_MASK == t && k.1 == p));
+                st.flush_child_hashtable(t, p);
                 Value::Null
             }
             "FlushParentHashtable" => {

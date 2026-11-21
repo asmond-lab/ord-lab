@@ -24,3 +24,7 @@ thiserror = "=2.0.21"
 or-ordr-core = { path = "crates/or-ordr-core" }
 or-ordr-learn = { path = "crates/or-ordr-learn" }
 or-ordr-mlp = { path = "crates/or-ordr-mlp" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

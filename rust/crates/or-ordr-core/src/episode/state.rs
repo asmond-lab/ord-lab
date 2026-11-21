@@ -2354,6 +2354,132 @@ impl EpisodeState {
         total
     }
 
+    /// Batched [`Self::lane_armor`] for every live row in `self.line` at `now`, precomputing
+    /// active `AHad` and enemy boss/enraged aura carriers once per snapshot instead of re-scanning
+    /// the entire army and lane for each of the 40 lane rows inside `spell_world`.
+    pub fn lane_armors_all(&self, map: &MapData, now: f64) -> Vec<f64> {
+        let len = self.line.len();
+        if len == 0 {
+            return Vec::new();
+        }
+        let autonomous = self.config.profile == "autonomous";
+        let mut item_ahad: Vec<(f64, &str, f64)> = Vec::new();
+        let mut army_ahad: Vec<((f64, f64), f64, &str, f64)> = Vec::new();
+        let mut enemy_auras: Vec<((f64, f64), bool, bool, bool)> = Vec::new();
+        let gorosei = if autonomous {
+            for aura in &self.item_auras {
+                item_ahad.push((aura.radius, aura.ability.as_str(), aura_level_value(aura, 1)));
+            }
+            for carrier in &self.army.units {
+                let Some(rows) = map.auras.get(&carrier.raw) else {
+                    continue;
+                };
+                let cpos = self.army_unit_pos(carrier);
+                for aura in rows {
+                    let level = self.army_ability_level(carrier, &aura.ability);
+                    let radius = aura_level_radius(aura, level);
+                    army_ahad.push((
+                        cpos,
+                        radius,
+                        aura.ability.as_str(),
+                        aura_level_value(aura, level),
+                    ));
+                }
+            }
+            let diff = self.config.difficulty;
+            let a08t_id = crate::spell::type_id("A08T");
+            let a0rt_id = crate::spell::type_id("A0RT");
+            for (j, other) in self.line.iter().enumerate() {
+                if !other.has_boss_auras && !other.is_enraged {
+                    continue;
+                }
+                let is_a08t = other.is_enraged
+                    && diff == Difficulty::God
+                    && self.lane_enraged_aura_active(j, a08t_id);
+                let is_a0rt = other.is_enraged
+                    && diff == Difficulty::Nightmare
+                    && self.lane_enraged_aura_active(j, a0rt_id);
+                if other.has_boss_auras || is_a08t || is_a0rt {
+                    enemy_auras.push((self.lane_point(j), other.has_boss_auras, is_a08t, is_a0rt));
+                }
+            }
+            self.gorosei_enemy_armor()
+        } else {
+            0.0
+        };
+
+        fn record_min<'a>(seen: &mut Vec<(&'a str, f64)>, ability: &'a str, val: f64) {
+            if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability) {
+                if val < slot.1 {
+                    slot.1 = val;
+                }
+            } else {
+                seen.push((ability, val));
+            }
+        }
+
+        let mut seen: Vec<(&str, f64)> = Vec::with_capacity(item_ahad.len() + army_ahad.len());
+        let mut out = Vec::with_capacity(len);
+        for (index, row) in self.line.iter().enumerate() {
+            let key = crate::spell::lane_key(index, row.sid);
+            let levels = self.spell_ability_levels.get(&key);
+            let level_of = |id: i32| {
+                levels
+                    .and_then(|m| m.get(&id))
+                    .copied()
+                    .unwrap_or(0)
+                    .max(0) as u32
+            };
+            let p = self.lane_point(index);
+            let mut total = row.armor
+                + map.ladder_armor(crate::spell::A04M, row.a04m)
+                + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
+                + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
+                + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
+                + self.spell_buff_armor(key, now)
+                + self.spell_aura_armor(p.0, p.1, now);
+            if autonomous {
+                seen.clear();
+                for &(radius, ability, val) in &item_ahad {
+                    if dist(p, LC) <= radius {
+                        record_min(&mut seen, ability, val);
+                    }
+                }
+                for &(cpos, radius, ability, val) in &army_ahad {
+                    if dist(p, cpos) <= radius {
+                        record_min(&mut seen, ability, val);
+                    }
+                }
+                for &(_, val) in &seen {
+                    total += val;
+                }
+                let mut has_a0rr = false;
+                let mut has_a08t = false;
+                let mut has_a0rt = false;
+                for &(epos, boss_aura, a08t, a0rt) in &enemy_auras {
+                    if dist(p, epos) > 900.0 {
+                        continue;
+                    }
+                    has_a0rr |= boss_aura;
+                    has_a08t |= a08t;
+                    has_a0rt |= a0rt;
+                }
+                if has_a0rr {
+                    total += 10.0;
+                }
+                if has_a08t {
+                    total += 5.0;
+                }
+                if has_a0rt {
+                    total += 10.0;
+                }
+                total += gorosei;
+            }
+            out.push(total);
+        }
+        out
+    }
+
     /// Effective armor of the live Story Stage body (`Body::Stage`) at `now`.
     ///
     /// Under `compat`, returns raw `self.story_armor` so golden replays stay bit-identical.
@@ -2829,7 +2955,7 @@ impl EpisodeState {
                 .units
                 .iter()
                 .filter(|unit| unit.raw != crate::entity::H0BR_RAW)
-                .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
+                .map(|unit| self.map.umvs_or(&unit.raw, 0.0))
                 .filter(|speed| *speed > 50.0)
                 .reduce(f64::min)
                 .or_else(|| {
@@ -2837,7 +2963,7 @@ impl EpisodeState {
                         .units
                         .iter()
                         .filter(|unit| unit.raw != crate::entity::H0BR_RAW)
-                        .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
+                        .map(|unit| self.map.umvs_or(&unit.raw, 0.0))
                         .filter(|speed| *speed > 0.0)
                         .reduce(f64::min)
                 })?
@@ -2845,7 +2971,7 @@ impl EpisodeState {
             self.army
                 .units
                 .iter()
-                .map(|unit| self.map.real_or(&unit.raw, "umvs", 0.0))
+                .map(|unit| self.map.umvs_or(&unit.raw, 0.0))
                 .filter(|speed| *speed > 0.0)
                 .reduce(f64::min)?
         };
