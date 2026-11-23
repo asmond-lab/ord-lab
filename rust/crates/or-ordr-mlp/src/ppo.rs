@@ -145,6 +145,72 @@ use crate::batch::{
     log_prob_of, minibatch_chunks, sample_index, softmax_into, FeatureRows, StepSample,
 };
 use crate::fast_train::HostTrainer;
+use crate::gpu_train::GpuTrainer;
+
+enum TrainerEngine {
+    Host(HostTrainer),
+    Gpu(GpuTrainer),
+}
+
+impl TrainerEngine {
+    fn from_params(rows: &[ParamRow], use_gpu: bool) -> Result<Self, MlpError> {
+        if use_gpu {
+            Ok(Self::Gpu(GpuTrainer::from_params(rows)?))
+        } else {
+            Ok(Self::Host(HostTrainer::from_params(rows)?))
+        }
+    }
+
+    fn params(&self) -> Vec<ParamRow> {
+        match self {
+            Self::Host(h) => h.params(),
+            Self::Gpu(g) => g.params(),
+        }
+    }
+
+    fn scale_policy_logits(&mut self, scale: f32) {
+        match self {
+            Self::Host(h) => h.scale_policy_logits(scale),
+            Self::Gpu(g) => g.scale_policy_logits(scale),
+        }
+    }
+
+    fn clamp_qout_norm(&mut self, max_norm: f32) {
+        match self {
+            Self::Host(h) => h.clamp_qout_norm(max_norm),
+            Self::Gpu(g) => g.clamp_qout_norm(max_norm),
+        }
+    }
+
+    fn clamp_qout_range(&mut self, min_norm: f32, max_norm: f32) {
+        match self {
+            Self::Host(h) => h.clamp_qout_range(min_norm, max_norm),
+            Self::Gpu(g) => g.clamp_qout_range(min_norm, max_norm),
+        }
+    }
+
+    fn step_bc_hard(&mut self, batch: &[&StepSample], lr: f64) -> Result<f64, MlpError> {
+        match self {
+            Self::Host(h) => h.step_bc_hard(batch, lr),
+            Self::Gpu(g) => g.step_bc_hard(batch, lr),
+        }
+    }
+
+    fn step_sil(
+        &mut self,
+        batch: &[&StepSample],
+        lr: f64,
+        sample_temp: f32,
+        value_coef: f64,
+        min_adv: f32,
+        max_qout_norm: f32,
+    ) -> Result<f64, MlpError> {
+        match self {
+            Self::Host(h) => h.step_sil(batch, lr, sample_temp, value_coef, min_adv, max_qout_norm),
+            Self::Gpu(g) => g.step_sil(batch, lr, sample_temp, value_coef, min_adv, max_qout_norm),
+        }
+    }
+}
 use crate::net::{
     Checkpoint, CpuAutodiff, CpuPolicy, GpuAutodiff, ParamRow, PolicyScratch, PolicyValueNet,
     SelectionRecord, TrainProvenance,
@@ -221,10 +287,13 @@ impl SelectionScore {
     }
 
     /// Whether `candidate` is a catastrophic collapse relative to `self` (`self` has at least 6
-    /// clears and `candidate` loses strictly more than half of them).
+    /// clears, `candidate` loses strictly more than half of them, AND mean survival depth drops by
+    /// at least `4.5` rounds so normal 20-seed greedy tie-flip variance at steady survival depth
+    /// never triggers a false-alarm weight/momentum reset).
     pub fn is_catastrophic_drop_to(&self, candidate: &SelectionScore) -> bool {
         self.clears >= 6
             && candidate.clears.saturating_mul(2) < self.clears
+            && (self.mean_rounds - candidate.mean_rounds) >= 4.5
             && self.better_than(candidate)
     }
 }
@@ -363,6 +432,30 @@ pub struct PpoConfig {
     /// 100% of cross-seed map-RNG variance while explicitly rewarding `win && line_count == 0`
     /// (`1.0`) over non-zero wins (`0.5`) and defeats (`defeat_reward`).
     pub grpo_group: usize,
+    /// Same-seed Greedy-vs-Exploratory Contrastive PPO search attempts per seed (`0` = disabled).
+    /// When `> 0` (and `rft_attempts == 0`), each seed runs a deterministic greedy trajectory
+    /// first; if it already achieves `won && line_count == 0`, zero search rollouts are spent and
+    /// its policy gradient is zeroed to preserve the solved seed. Otherwise up to
+    /// `contrast_attempts` stochastic rollouts at `sample_temp` search for a better trajectory
+    /// (stopping early on `won && line_count == 0`), and any rescuing trajectory is paired `+w` vs
+    /// `-w` against the failed greedy trajectory on the exact same seed under clipped PPO.
+    pub contrast_attempts: usize,
+    /// Positive factor applied once to `q_out.weight` and `q_out.bias` when loading `--init`
+    /// (`1.0` = unchanged). Preserves exact `argmax` action rankings at update 0 while shrinking
+    /// saturated logit gaps to reopen stochastic exploration.
+    pub init_logit_scale: f32,
+    /// Optional L2 norm floor on `q_out.weight` (`0.0` = disabled). Prevents contrastive `-w`
+    /// updates from shrinking `q_out` into high-entropy uniform noise while preserving `argmax`.
+    pub min_qout_norm: f32,
+    /// Optional L2 norm ceiling on `q_out.weight` (`0.0` = unbounded). Projects `q_out` by a
+    /// positive scalar after each optimizer step, preventing unbounded logit growth without
+    /// changing `argmax`.
+    pub max_qout_norm: f32,
+    /// When `true` and the current batch (or GRPO group) contains at least one win, non-winning
+    /// episodes receive the map's pure terminal `DEFEAT_REWARD` (`-1.0`) instead of
+    /// `defeat_reward(rounds)` (`-0.2` at R66), removing the deep-defeat local-optimum trap while
+    /// preserving `defeat_reward` bootstrap on zero-win batches.
+    pub flat_defeat_on_win: bool,
 }
 
 impl Default for PpoConfig {
@@ -384,6 +477,11 @@ impl Default for PpoConfig {
             sil_lr_scale: 0.5,
             rft_attempts: 0,
             grpo_group: 0,
+            contrast_attempts: 0,
+            init_logit_scale: 1.0,
+            min_qout_norm: 0.0,
+            max_qout_norm: 0.0,
+            flat_defeat_on_win: false,
         }
     }
 }
@@ -442,6 +540,21 @@ impl PpoConfig {
         if !(self.sil_lr_scale.is_finite() && self.sil_lr_scale >= 0.0) {
             return Err(MlpError::Config(
                 "--sil-lr-scale must be a finite number >= 0".to_owned(),
+            ));
+        }
+        if !(self.init_logit_scale.is_finite() && self.init_logit_scale > 0.0) {
+            return Err(MlpError::Config(
+                "--init-logit-scale must be a positive finite number".to_owned(),
+            ));
+        }
+        if !(self.min_qout_norm.is_finite() && self.min_qout_norm >= 0.0) {
+            return Err(MlpError::Config(
+                "--min-qout-norm must be a finite number >= 0".to_owned(),
+            ));
+        }
+        if !(self.max_qout_norm.is_finite() && self.max_qout_norm >= 0.0) {
+            return Err(MlpError::Config(
+                "--max-qout-norm must be a finite number >= 0".to_owned(),
             ));
         }
         Ok(())
@@ -804,6 +917,10 @@ impl EliteBuffer {
         self.episodes.iter().any(|ep| ep.won)
     }
 
+    pub(crate) fn has_clear_zero(&self) -> bool {
+        self.episodes.iter().any(|ep| ep.clears_unit_zero)
+    }
+
     /// Consider admitting a completed non-truncated episode.
     ///
     /// Before the first winning trajectory (`!has_win()`), deep survivals with
@@ -1161,6 +1278,320 @@ pub(crate) fn run_episode_with_rng_seed<S: Sim>(
     })
 }
 
+/// Replay the deterministic `argmax` prefix for the first `prefix_steps` decisions and switch to
+/// pure on-policy `Selection::Sample` (`sample_temp`) from `prefix_steps` onward, localizing
+/// exploration to mid/late-game decision forks without perturbing an already-viable early build.
+#[allow(clippy::too_many_arguments)]
+fn run_prefix_fork_episode<S: Sim>(
+    sim: &mut S,
+    policy: &CpuPolicy,
+    seed: u64,
+    sample_seed: u64,
+    max_steps: usize,
+    sample_temp: f32,
+    prefix_steps: usize,
+) -> Result<EpisodeRun, MlpError> {
+    const BURST_STEPS: usize = 20;
+    sim.reset(seed);
+    let mut rng = Lcg::new(sample_seed);
+    let mut samples: Vec<StepSample> = Vec::new();
+    let mut scratch = PolicyScratch::new();
+    let mut scaled_logits: Vec<f32> = Vec::new();
+    let mut sample_probs: Vec<f32> = Vec::new();
+    let mut fork_probs: Vec<f32> = Vec::new();
+    let mut done = false;
+    let mut won = false;
+    let mut lost = false;
+    let use_temp = (sample_temp - 1.0).abs() > f32::EPSILON;
+    let mut watch = RepeatWatch::default();
+    let mut forced_advances = 0usize;
+    let mut loops: LoopWatch<DecisionKey> = LoopWatch::default();
+    let mut guard_steps = 0usize;
+    let mut reversal_blocks = 0usize;
+    let mut forked = false;
+    let mut burst_remaining = 0usize;
+
+    while !done && samples.len() < max_steps {
+        let past_prefix = samples.len() >= prefix_steps;
+        let observation = sim.observe();
+        let legal = sim.legal_actions();
+        let round = observation.round.max(0.0) as u32;
+        let key = DecisionKey::of(&observation);
+        loops.begin(round);
+        if legal.is_empty() {
+            return Err(MlpError::EmptyActions);
+        }
+        let in_greedy_guard = !past_prefix || (forked && burst_remaining == 0);
+        if in_greedy_guard && watch.observe(&observation) {
+            if let Some(index) = legal.iter().position(|action| action.as_str() == "advance") {
+                let state = compute_state_features(&observation);
+                let features = decision_features(&state, &observation, &legal)?;
+                let token = legal[index].as_str().to_owned();
+                loops.record(&key, &token);
+                let step = sim.step(legal[index].clone());
+                done = step.done;
+                won = step.info.won;
+                lost = step.info.lost;
+                samples.push(StepSample {
+                    features,
+                    chosen: index,
+                    chosen_token: token,
+                    log_prob: 0.0,
+                    value: 0.0,
+                    episode_return: 0.0,
+                    episode_decisions: 0,
+                    round,
+                    usable: false,
+                    forced: true,
+                    gae_advantage: None,
+                });
+                forced_advances += 1;
+                watch.rearm();
+                continue;
+            }
+        }
+        let allowed = filter_allowed_actions(&legal, &loops, &key);
+        if in_greedy_guard && allowed.len() < legal.len() {
+            guard_steps += 1;
+        }
+        let state = compute_state_features(&observation);
+        let features = decision_features(&state, &observation, &allowed)?;
+        policy.logits_into(&features, &mut scratch)?;
+        let logits = &scratch.logits;
+
+        let probs_ref: &[f32] = if use_temp {
+            let inv_temp = 1.0 / sample_temp;
+            scaled_logits.clear();
+            scaled_logits.extend(logits.iter().map(|&logit| logit * inv_temp));
+            softmax_into(&scaled_logits, &mut sample_probs);
+            &sample_probs
+        } else {
+            softmax_into(logits, &mut scratch.probabilities);
+            &scratch.probabilities
+        };
+
+        let greedy_idx = argmax_with_priority(logits, &allowed);
+        let index = if !past_prefix {
+            greedy_idx
+        } else if !forked {
+            if allowed.len() >= 2 {
+                forked = true;
+                burst_remaining = BURST_STEPS.saturating_sub(1);
+                fork_probs.clear();
+                fork_probs.extend_from_slice(probs_ref);
+                fork_probs[greedy_idx] = 0.0;
+                let rem_sum: f32 = fork_probs.iter().sum();
+                if rem_sum > 1e-12 {
+                    let inv_s = 1.0 / rem_sum;
+                    for p in &mut fork_probs {
+                        *p *= inv_s;
+                    }
+                    sample_index(&fork_probs, rng.next_f64())
+                } else {
+                    let alt_pick =
+                        (rng.next_u64() as usize) % (allowed.len() - 1);
+                    if alt_pick < greedy_idx {
+                        alt_pick
+                    } else {
+                        alt_pick + 1
+                    }
+                }
+            } else {
+                greedy_idx
+            }
+        } else if burst_remaining > 0 {
+            burst_remaining -= 1;
+            if burst_remaining == 0 {
+                watch.rearm();
+            }
+            sample_index(probs_ref, rng.next_f64())
+        } else {
+            greedy_idx
+        };
+        let log_prob = log_prob_of(probs_ref, index);
+
+        let value = policy.value(&features, &mut scratch)?;
+        let token = allowed[index].as_str().to_owned();
+        if loops.verdict(&key, &token) == Verdict::Reversal {
+            reversal_blocks += 1;
+        }
+        loops.record(&key, &token);
+        let step = sim.step(allowed[index].clone());
+        done = step.done;
+        won = step.info.won;
+        lost = step.info.lost;
+        samples.push(StepSample {
+            features,
+            chosen: index,
+            chosen_token: token,
+            log_prob,
+            value,
+            episode_return: 0.0,
+            episode_decisions: 0,
+            round,
+            usable: false,
+            forced: false,
+            gae_advantage: None,
+        });
+    }
+
+    let observation = sim.observe();
+    let rounds = observation.round.max(0.0) as u32;
+    let terminal_reward = terminal_reward_of(won, lost, rounds, observation.line_count);
+    let usable = done && (won || lost);
+    let decisions = samples.len() as u32;
+    for sample in &mut samples {
+        sample.episode_return = if sample.forced { 0.0 } else { terminal_reward };
+        sample.usable = usable && !sample.forced;
+        sample.episode_decisions = decisions;
+    }
+    Ok(EpisodeRun {
+        steps: samples.len(),
+        samples,
+        won,
+        lost,
+        truncated: !done,
+        rounds,
+        line_count: observation.line_count,
+        terminal_reward,
+        forced_advances,
+        guard_steps,
+        reversal_blocks,
+    })
+}
+
+/// Run the deterministic greedy trajectory (`argmax` over loop-filtered legal actions, matching
+/// `eval-mlp` + [`LoopWatch`]) while recording `log_prob` under `softmax(logits / log_prob_temp)`
+/// so PPO's `ratio = exp(new_lp - old_lp)` starts at exact `1.0` (`kl = 0.0`) when paired against
+/// exploratory rollouts at `log_prob_temp`.
+pub(crate) fn run_greedy_contrast_episode<S: Sim>(
+    sim: &mut S,
+    policy: &CpuPolicy,
+    seed: u64,
+    max_steps: usize,
+    log_prob_temp: f32,
+) -> Result<EpisodeRun, MlpError> {
+    sim.reset(seed);
+    let mut samples: Vec<StepSample> = Vec::new();
+    let mut scratch = PolicyScratch::new();
+    let mut scaled_logits: Vec<f32> = Vec::new();
+    let mut sample_probs: Vec<f32> = Vec::new();
+    let mut done = false;
+    let mut won = false;
+    let mut lost = false;
+    let use_temp = (log_prob_temp - 1.0).abs() > f32::EPSILON;
+    let mut watch = RepeatWatch::default();
+    let mut forced_advances = 0usize;
+    let mut loops: LoopWatch<DecisionKey> = LoopWatch::default();
+    let mut guard_steps = 0usize;
+    let mut reversal_blocks = 0usize;
+
+    while !done && samples.len() < max_steps {
+        let observation = sim.observe();
+        let legal = sim.legal_actions();
+        let round = observation.round.max(0.0) as u32;
+        let key = DecisionKey::of(&observation);
+        loops.begin(round);
+        if legal.is_empty() {
+            return Err(MlpError::EmptyActions);
+        }
+        if watch.observe(&observation) {
+            if let Some(index) = legal.iter().position(|action| action.as_str() == "advance") {
+                let state = compute_state_features(&observation);
+                let features = decision_features(&state, &observation, &legal)?;
+                let token = legal[index].as_str().to_owned();
+                loops.record(&key, &token);
+                let step = sim.step(legal[index].clone());
+                done = step.done;
+                won = step.info.won;
+                lost = step.info.lost;
+                samples.push(StepSample {
+                    features,
+                    chosen: index,
+                    chosen_token: token,
+                    log_prob: 0.0,
+                    value: 0.0,
+                    episode_return: 0.0,
+                    episode_decisions: 0,
+                    round,
+                    usable: false,
+                    forced: true,
+                    gae_advantage: None,
+                });
+                forced_advances += 1;
+                watch.rearm();
+                continue;
+            }
+        }
+        let allowed = filter_allowed_actions(&legal, &loops, &key);
+        if allowed.len() < legal.len() {
+            guard_steps += 1;
+        }
+        let state = compute_state_features(&observation);
+        let features = decision_features(&state, &observation, &allowed)?;
+        policy.logits_into(&features, &mut scratch)?;
+        let logits = &scratch.logits;
+        let index = argmax_with_priority(logits, &allowed);
+        let log_prob = if use_temp {
+            let inv_temp = 1.0 / log_prob_temp;
+            scaled_logits.clear();
+            scaled_logits.extend(logits.iter().map(|&logit| logit * inv_temp));
+            softmax_into(&scaled_logits, &mut sample_probs);
+            log_prob_of(&sample_probs, index)
+        } else {
+            softmax_into(logits, &mut scratch.probabilities);
+            log_prob_of(&scratch.probabilities, index)
+        };
+        let value = policy.value(&features, &mut scratch)?;
+        let token = allowed[index].as_str().to_owned();
+        if loops.verdict(&key, &token) == Verdict::Reversal {
+            reversal_blocks += 1;
+        }
+        loops.record(&key, &token);
+        let step = sim.step(allowed[index].clone());
+        done = step.done;
+        won = step.info.won;
+        lost = step.info.lost;
+        samples.push(StepSample {
+            features,
+            chosen: index,
+            chosen_token: token,
+            log_prob,
+            value,
+            episode_return: 0.0,
+            episode_decisions: 0,
+            round,
+            usable: false,
+            forced: false,
+            gae_advantage: None,
+        });
+    }
+
+    let observation = sim.observe();
+    let rounds = observation.round.max(0.0) as u32;
+    let terminal_reward = terminal_reward_of(won, lost, rounds, observation.line_count);
+    let usable = done && (won || lost);
+    let decisions = samples.len() as u32;
+    for sample in &mut samples {
+        sample.episode_return = if sample.forced { 0.0 } else { terminal_reward };
+        sample.usable = usable && !sample.forced;
+        sample.episode_decisions = decisions;
+    }
+    Ok(EpisodeRun {
+        steps: samples.len(),
+        samples,
+        won,
+        lost,
+        truncated: !done,
+        rounds,
+        line_count: observation.line_count,
+        terminal_reward,
+        forced_advances,
+        guard_steps,
+        reversal_blocks,
+    })
+}
+
 /// Train a policy/value network with PPO.
 ///
 /// `make` builds a fresh simulator per episode (seeded), so the fan-out owns its simulators. It is
@@ -1214,6 +1645,7 @@ where
             config,
             pool,
             "cpu (ndarray)",
+            false,
             init,
             hooks,
             make,
@@ -1223,6 +1655,7 @@ where
             config,
             pool,
             &format!("gpu (wgpu): {adapter}"),
+            true,
             init,
             hooks,
             make,
@@ -1279,6 +1712,7 @@ fn train_with<B, S, F>(
     config: &PpoConfig,
     pool: &rayon::ThreadPool,
     device_label: &str,
+    use_gpu: bool,
     init: Option<&Checkpoint>,
     hooks: &mut TrainHooks<'_>,
     make: F,
@@ -1289,11 +1723,20 @@ where
     F: Fn(u64) -> S + Sync,
 {
     let mut trainer = match init {
-        Some(checkpoint) => HostTrainer::from_params(&checkpoint.params)?,
+        Some(checkpoint) => {
+            let mut t = TrainerEngine::from_params(&checkpoint.params, use_gpu)?;
+            if (config.init_logit_scale - 1.0).abs() > f32::EPSILON {
+                t.scale_policy_logits(config.init_logit_scale);
+            }
+            t.clamp_qout_range(config.min_qout_norm, config.max_qout_norm);
+            t
+        }
         None => {
             let device = Device::<B>::default();
             let init_params = PolicyValueNet::<B>::new(&device).params();
-            HostTrainer::from_params(&init_params)?
+            let mut t = TrainerEngine::from_params(&init_params, use_gpu)?;
+            t.clamp_qout_range(config.min_qout_norm, config.max_qout_norm);
+            t
         }
     };
     let mut updates = Vec::with_capacity(spec.updates);
@@ -1350,6 +1793,7 @@ where
     // trajectories already in the elite replay buffer.
     if config.rft_attempts == 0
         && init.is_some()
+        && (config.init_logit_scale - 1.0).abs() <= f32::EPSILON
         && config.sil_top_k > 0
         && config.sil_steps > 0
         && config.sil_lr_scale > 0.0
@@ -1388,7 +1832,8 @@ where
         // rollout from backprop: the machine that runs this is a Windows box whose `Tee-Object`
         // keeps the lines but no wall clock around them.
         let started = Instant::now();
-        let use_grpo = config.rft_attempts == 0 && config.grpo_group >= 2;
+        let use_contrast = config.rft_attempts == 0 && config.contrast_attempts > 0;
+        let use_grpo = config.rft_attempts == 0 && !use_contrast && config.grpo_group >= 2;
         let seeds: Vec<u64> = if use_grpo {
             let group = config.grpo_group;
             let num_seeds = (spec.episodes_per_update / group).max(1);
@@ -1411,7 +1856,115 @@ where
         // weights, so nothing tensor-shaped crosses a thread boundary and no episode rebuilds it.
         let params: Vec<ParamRow> = trainer.params();
         let policy = CpuPolicy::from_params(&params)?;
-        let (runs, hard_rescues): (Vec<EpisodeRun>, Vec<bool>) = if config.rft_attempts > 0 {
+        let mut contrast_pairs: Vec<(EpisodeRun, Option<EpisodeRun>)> = Vec::new();
+        let (runs, hard_rescues): (Vec<EpisodeRun>, Vec<bool>) = if use_contrast {
+            contrast_pairs = pool.install(|| {
+                seeds
+                    .par_iter()
+                    .map(|seed| {
+                        let mut sim = make(*seed);
+                        let greedy_run = run_greedy_contrast_episode(
+                            &mut sim,
+                            &policy,
+                            *seed,
+                            spec.max_steps,
+                            config.sample_temp,
+                        )?;
+                        if !greedy_run.truncated
+                            && greedy_run.won
+                            && greedy_run.line_count == 0.0
+                        {
+                            return Ok((greedy_run, None));
+                        }
+                        let base_rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                            ^ ((update as u64)
+                                .wrapping_add(1)
+                                .wrapping_mul(0xbf58_476d_1ce4_e5b9));
+                        let mut best_alt: Option<EpisodeRun> = None;
+                        let g_steps = greedy_run.steps;
+                        for attempt in 1..=config.contrast_attempts {
+                            let mut sim = make(*seed);
+                            let sample_seed = base_rng
+                                ^ ((attempt as u64).wrapping_mul(0x94d0_49bb_1331_11eb));
+                            let prefix_steps = match attempt {
+                                1 => (g_steps * 86) / 100,
+                                2 => (g_steps * 74) / 100,
+                                3 => (g_steps * 62) / 100,
+                                4 => (g_steps * 50) / 100,
+                                5 => (g_steps * 38) / 100,
+                                6 => (g_steps * 26) / 100,
+                                7 => (g_steps * 15) / 100,
+                                8 => (g_steps * 5) / 100,
+                                _ => (g_steps * ((attempt * 13) % 85 + 5)) / 100,
+                            };
+                            let cand = run_prefix_fork_episode(
+                                &mut sim,
+                                &policy,
+                                *seed,
+                                sample_seed,
+                                spec.max_steps,
+                                config.sample_temp,
+                                prefix_steps,
+                            )?;
+                            let cand_clears0 =
+                                !cand.truncated && cand.won && cand.line_count == 0.0;
+                            let better = match &best_alt {
+                                None => true,
+                                Some(cur) => {
+                                    let cur_rank = (
+                                        !cur.truncated && cur.won && cur.line_count == 0.0,
+                                        !cur.truncated && cur.won,
+                                        cur.rounds,
+                                    );
+                                    let cand_rank = (
+                                        cand_clears0,
+                                        !cand.truncated && cand.won,
+                                        cand.rounds,
+                                    );
+                                    cand_rank > cur_rank
+                                        || (cand_rank == cur_rank
+                                            && cand.terminal_reward > cur.terminal_reward)
+                                }
+                            };
+                            if better {
+                                best_alt = Some(cand);
+                            }
+                            if cand_clears0 {
+                                break;
+                            }
+                        }
+                        Ok((greedy_run, best_alt))
+                    })
+                    .collect::<Result<Vec<_>, MlpError>>()
+            })?;
+            let summary_runs: Vec<EpisodeRun> = contrast_pairs
+                .iter()
+                .map(|(g, alt)| match alt {
+                    Some(a) => {
+                        let g_rank = (
+                            !g.truncated && g.won && g.line_count == 0.0,
+                            !g.truncated && g.won,
+                            g.rounds,
+                        );
+                        let a_rank = (
+                            !a.truncated && a.won && a.line_count == 0.0,
+                            !a.truncated && a.won,
+                            a.rounds,
+                        );
+                        if a_rank > g_rank
+                            || (a_rank == g_rank && a.terminal_reward > g.terminal_reward)
+                        {
+                            a.clone()
+                        } else {
+                            g.clone()
+                        }
+                    }
+                    None => g.clone(),
+                })
+                .collect();
+            let flags = vec![false; summary_runs.len()];
+            (summary_runs, flags)
+        } else if config.rft_attempts > 0 {
             let pairs: Vec<(EpisodeRun, bool)> = pool.install(|| {
                 seeds
                     .par_iter()
@@ -1421,37 +1974,45 @@ where
                                 .wrapping_add(1)
                                 .wrapping_mul(0xbf58_476d_1ce4_e5b9));
                         let mut sim = make(*seed);
-                        // Attempt 0: near-greedy on-policy check (`T = 0.01`, zero forced steps).
-                        let mut best_run = run_episode_with_rng_seed(
+                        // Attempt 0: exact deterministic greedy check (`argmax` + LoopWatch).
+                        let mut best_run = run_greedy_contrast_episode(
                             &mut sim,
                             &policy,
                             *seed,
-                            base_rng,
                             spec.max_steps,
-                            Selection::Sample,
-                            true,
-                            0.01,
+                            config.sample_temp,
                         )?;
                         let attempt0_clears0 =
                             best_run.won && best_run.line_count == 0.0 && !best_run.truncated;
                         if attempt0_clears0 {
                             return Ok((best_run, false));
                         }
-                        // Hard seed: search up to `rft_attempts` stochastic rollouts for a
-                        // unit-count-0 clear (`won && line_count == 0.0`), stopping early on hit.
+                        // Hard seed: search multi-horizon prefix forks (`70%, 50%, 30%, 15%, 0%`)
+                        // for a verified `unit-count-0` clear, stopping early on hit.
+                        let g_steps = best_run.steps;
                         for attempt in 1..=config.rft_attempts {
                             let mut sim = make(*seed);
                             let sample_seed = base_rng
                                 ^ ((attempt as u64).wrapping_mul(0x94d0_49bb_1331_11eb));
-                            let candidate = run_episode_with_rng_seed(
+                            let prefix_steps = if config.rft_attempts >= 4 {
+                                match attempt {
+                                    1 => (g_steps * 70) / 100,
+                                    2 => (g_steps * 50) / 100,
+                                    3 => (g_steps * 30) / 100,
+                                    4 => (g_steps * 15) / 100,
+                                    _ => 0,
+                                }
+                            } else {
+                                0
+                            };
+                            let candidate = run_prefix_fork_episode(
                                 &mut sim,
                                 &policy,
                                 *seed,
                                 sample_seed,
                                 spec.max_steps,
-                                Selection::Sample,
-                                true,
                                 config.sample_temp,
+                                prefix_steps,
                             )?;
                             let cand_rank = (
                                 !candidate.truncated && candidate.won && candidate.line_count == 0.0,
@@ -1485,6 +2046,15 @@ where
                     .enumerate()
                     .map(|(slot, seed)| {
                         let mut sim = make(*seed);
+                        if use_grpo && config.grpo_group >= 4 && slot % config.grpo_group == 0 {
+                            return run_greedy_contrast_episode(
+                                &mut sim,
+                                &policy,
+                                *seed,
+                                spec.max_steps,
+                                config.sample_temp,
+                            );
+                        }
                         let sample_seed = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
                             ^ ((update as u64)
                                 .wrapping_add(1)
@@ -1512,26 +2082,114 @@ where
         let mut usable: Vec<StepSample> = Vec::new();
         let mut decisions = 0usize;
         let mut return_sum = 0.0f64;
-        if use_grpo {
+        if use_contrast {
+            let eval_ret = |run: &EpisodeRun| -> Option<f64> {
+                if !run.truncated {
+                    Some(run.terminal_reward)
+                } else if config.grade_truncated && !run.samples.is_empty() {
+                    Some(defeat_reward(run.rounds))
+                } else {
+                    None
+                }
+            };
+            for (greedy_run, alt_opt) in &contrast_pairs {
+                decisions += greedy_run.steps;
+                if let Some(alt) = alt_opt {
+                    decisions += alt.steps;
+                }
+                let r_greedy_opt = eval_ret(greedy_run);
+                let r_alt_opt = alt_opt.as_ref().and_then(eval_ret);
+                let best_ret_for_seed = match (r_greedy_opt, r_alt_opt) {
+                    (Some(rg), Some(ra)) => rg.max(ra),
+                    (Some(rg), None) => rg,
+                    (None, Some(ra)) => ra,
+                    (None, None) => 0.0,
+                };
+                return_sum += best_ret_for_seed;
+
+                let mut paired = false;
+                if let (Some(alt), Some(rg), Some(ra)) = (alt_opt, r_greedy_opt, r_alt_opt) {
+                    if ra - rg >= MIN_CONTRAST_SPREAD {
+                        let k_fork_raw = greedy_run
+                            .samples
+                            .iter()
+                            .zip(alt.samples.iter())
+                            .take_while(|(gs, as_)| gs.chosen_token == as_.chosen_token)
+                            .count();
+                        if k_fork_raw < greedy_run.samples.len() && k_fork_raw < alt.samples.len() {
+                            let w_pair = if !alt.truncated && alt.won && alt.line_count == 0.0 {
+                                1.0f32
+                            } else if !alt.truncated && alt.won {
+                                0.65f32
+                            } else {
+                                0.30f32
+                            };
+                            if !alt.samples[k_fork_raw].forced {
+                                let mut a_head = alt.samples[k_fork_raw].clone();
+                                a_head.episode_return = ra;
+                                a_head.usable = true;
+                                a_head.episode_decisions = 1;
+                                a_head.gae_advantage = Some(w_pair);
+                                usable.push(a_head);
+                            }
+                            if !greedy_run.samples[k_fork_raw].forced {
+                                let mut g_head = greedy_run.samples[k_fork_raw].clone();
+                                g_head.episode_return = rg;
+                                g_head.usable = true;
+                                g_head.episode_decisions = 1;
+                                g_head.gae_advantage = Some(-w_pair);
+                                usable.push(g_head);
+                            }
+                            paired = true;
+                        }
+                    }
+                }
+                if !paired {
+                    if let Some(rg) = r_greedy_opt {
+                        let already_c0 = !greedy_run.truncated
+                            && greedy_run.won
+                            && greedy_run.line_count == 0.0;
+                        if already_c0 {
+                            for sample_ref in &greedy_run.samples {
+                                if !sample_ref.forced && sample_ref.log_prob < -0.30 {
+                                    let mut s = sample_ref.clone();
+                                    s.episode_return = rg;
+                                    s.usable = true;
+                                    s.episode_decisions = 4;
+                                    s.gae_advantage = Some(0.10f32);
+                                    usable.push(s);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if use_grpo {
             let group = config.grpo_group;
             for chunk in runs.chunks(group) {
+                let group_has_win =
+                    config.flat_defeat_on_win && chunk.iter().any(|r| !r.truncated && r.won);
                 let mut scores: Vec<Option<f64>> = Vec::with_capacity(chunk.len());
                 for run in chunk {
                     decisions += run.steps;
+                    let non_win_ret = if group_has_win {
+                        DEFEAT_REWARD
+                    } else {
+                        defeat_reward(run.rounds)
+                    };
                     let (include, outcome) = if !run.truncated {
-                        (true, run.terminal_reward)
+                        let ret = if run.won {
+                            run.terminal_reward
+                        } else {
+                            non_win_ret
+                        };
+                        (true, ret)
                     } else if config.grade_truncated && !run.samples.is_empty() {
-                        (true, defeat_reward(run.rounds))
+                        (true, non_win_ret)
                     } else {
                         (false, run.terminal_reward)
                     };
-                    return_sum += if !run.truncated {
-                        run.terminal_reward
-                    } else if config.grade_truncated && !run.samples.is_empty() {
-                        defeat_reward(run.rounds)
-                    } else {
-                        0.0
-                    };
+                    return_sum += if include { outcome } else { 0.0 };
                     scores.push(include.then_some(outcome));
                 }
                 let valid: Vec<f64> = scores.iter().copied().flatten().collect();
@@ -1575,12 +2233,24 @@ where
                 }
             }
         } else {
+            let batch_has_win =
+                config.flat_defeat_on_win && runs.iter().any(|r| !r.truncated && r.won);
             for run in &runs {
                 decisions += run.steps;
+                let non_win_ret = if batch_has_win {
+                    DEFEAT_REWARD
+                } else {
+                    defeat_reward(run.rounds)
+                };
                 let (include, episode_return) = if !run.truncated {
-                    (true, run.terminal_reward)
+                    let ret = if run.won {
+                        run.terminal_reward
+                    } else {
+                        non_win_ret
+                    };
+                    (true, ret)
                 } else if config.grade_truncated && !run.samples.is_empty() {
-                    (true, defeat_reward(run.rounds))
+                    (true, non_win_ret)
                 } else {
                     (false, run.terminal_reward)
                 };
@@ -1597,7 +2267,7 @@ where
                 if ep_samples.is_empty() {
                     continue;
                 }
-                if run.truncated {
+                if run.truncated || (batch_has_win && !run.won) {
                     let ep_decisions = ep_samples.len() as u32;
                     for sample in &mut ep_samples {
                         sample.episode_return = episode_return;
@@ -1626,6 +2296,23 @@ where
         let mut padded_slots = 0usize;
         let mut real_rows = 0usize;
         if config.rft_attempts == 0 && !usable.is_empty() {
+            let (gpu_resident, sample_advantages) = match &mut trainer {
+                TrainerEngine::Gpu(gpu) => {
+                    let advs: Vec<f32> = usable
+                        .iter()
+                        .map(|sample| {
+                            if use_grpo || use_contrast {
+                                sample.advantage()
+                            } else {
+                                normalisation.apply(sample.advantage())
+                            }
+                        })
+                        .collect();
+                    let res = gpu.prepare_ppo_update(&usable, pool)?;
+                    (res, advs)
+                }
+                TrainerEngine::Host(_) => (false, Vec::new()),
+            };
             // `target_kl` is the only bound on this update that reads what the update did rather
             // than what it was told: once the mean KL from the behaviour policy passes the valve,
             // the remaining epochs and minibatches are skipped and the weights stand.
@@ -1643,39 +2330,85 @@ where
                     |index| usable[index].features.len(),
                     &mut shuffle,
                 );
-                for range in chunks {
-                    let batch: Vec<&StepSample> = order[range.clone()]
-                        .iter()
-                        .map(|index| &usable[*index])
-                        .collect();
-                    let widest = batch
-                        .iter()
-                        .map(|sample| sample.features.len())
-                        .max()
-                        .unwrap_or(0);
-                    padded_slots += batch.len() * widest;
-                    real_rows += batch.iter().map(|sample| sample.features.len()).sum::<usize>();
-                    // The sample carries `A` as measured (GAE or MC); the update's comparison is
-                    // between actions, so it reads the same advantage centred and in units of the
-                    // batch's own spread. A batch whose episodes all ended the same way has no
-                    // comparison in it at all and contributes `0.0` here, not a push.
-                    adv_buf.clear();
-                    for sample in &batch {
-                        adv_buf.push(if use_grpo {
-                            sample.advantage()
+                match &mut trainer {
+                    TrainerEngine::Gpu(gpu) => {
+                        let (step_metrics, p_slots, r_rows, stopped) = if gpu_resident {
+                            gpu.run_ppo_resident_epoch(
+                                &order,
+                                &chunks,
+                                &sample_advantages,
+                                config,
+                                kl_total,
+                                optimizer_steps,
+                            )?
                         } else {
-                            normalisation.apply(sample.advantage())
-                        });
-                    }
-                    let metrics =
-                        pool.install(|| trainer.step_ppo(&batch, &adv_buf, config))?;
-                    optimizer_steps += 1;
-                    kl_total += metrics.kl;
-                    aggregate.absorb(&metrics, epoch);
-                    if let Some(target) = config.target_kl {
-                        if kl_total / optimizer_steps as f64 > EARLY_STOP_KL_FACTOR * target {
+                            let mut raw_batches = Vec::with_capacity(chunks.len());
+                            for range in chunks {
+                                let batch: Vec<&StepSample> = order[range.clone()]
+                                    .iter()
+                                    .map(|index| &usable[*index])
+                                    .collect();
+                                let advs: Vec<f32> = order[range]
+                                    .iter()
+                                    .map(|index| sample_advantages[*index])
+                                    .collect();
+                                raw_batches.push((batch, advs));
+                            }
+                            gpu.run_ppo_epoch(
+                                raw_batches,
+                                config,
+                                kl_total,
+                                optimizer_steps,
+                                pool,
+                            )?
+                        };
+                        padded_slots += p_slots;
+                        real_rows += r_rows;
+                        for m in step_metrics {
+                            optimizer_steps += 1;
+                            kl_total += m.kl;
+                            aggregate.absorb(&m, epoch);
+                        }
+                        if stopped {
                             early_stop = true;
                             break 'update;
+                        }
+                    }
+                    TrainerEngine::Host(host) => {
+                        for range in chunks {
+                            let batch: Vec<&StepSample> = order[range.clone()]
+                                .iter()
+                                .map(|index| &usable[*index])
+                                .collect();
+                            let widest = batch
+                                .iter()
+                                .map(|sample| sample.features.len())
+                                .max()
+                                .unwrap_or(0);
+                            padded_slots += batch.len() * widest;
+                            real_rows +=
+                                batch.iter().map(|sample| sample.features.len()).sum::<usize>();
+                            adv_buf.clear();
+                            for sample in &batch {
+                                adv_buf.push(if use_grpo || use_contrast {
+                                    sample.advantage()
+                                } else {
+                                    normalisation.apply(sample.advantage())
+                                });
+                            }
+                            let metrics =
+                                pool.install(|| host.step_ppo(&batch, &adv_buf, config))?;
+                            optimizer_steps += 1;
+                            kl_total += metrics.kl;
+                            aggregate.absorb(&metrics, epoch);
+                            if let Some(target) = config.target_kl {
+                                if kl_total / optimizer_steps as f64
+                                    > EARLY_STOP_KL_FACTOR * target
+                                {
+                                    early_stop = true;
+                                    break 'update;
+                                }
+                            }
                         }
                     }
                 }
@@ -1788,8 +2521,11 @@ where
                             .iter()
                             .map(|sample| sample.features.len())
                             .sum::<usize>();
-                        let loss =
-                            pool.install(|| trainer.step_bc_hard(&batch, config.learning_rate))?;
+                        let loss = pool.install(|| {
+                            let l = trainer.step_bc_hard(&batch, config.learning_rate)?;
+                            trainer.clamp_qout_norm(config.max_qout_norm);
+                            Ok::<f64, MlpError>(l)
+                        })?;
                         sil_loss_sum += loss;
                         sil_steps_run += 1;
                         optimizer_steps += 1;
@@ -1800,7 +2536,12 @@ where
                 }
             }
         } else if config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
-            let elites = elite_buffer.better_than(mean_return);
+            let sil_threshold = if elite_buffer.has_clear_zero() {
+                mean_return.max(LEAKY_WIN_REWARD)
+            } else {
+                mean_return
+            };
+            let elites = elite_buffer.better_than(sil_threshold);
             sil_episodes = elites.len();
             if !elites.is_empty() {
                 let elite_samples: Vec<&StepSample> =
@@ -1814,6 +2555,7 @@ where
                     &mut shuffle,
                 );
                 let sil_lr = config.learning_rate * config.sil_lr_scale;
+                let min_adv = if elite_buffer.has_win() { 0.0f32 } else { 0.05f32 };
                 let mut sil_loss_sum = 0.0f64;
                 let mut sil_steps_run = 0usize;
                 for range in chunks.into_iter().take(config.sil_steps) {
@@ -1821,7 +2563,18 @@ where
                         .iter()
                         .map(|index| elite_samples[*index])
                         .collect();
-                    let loss = pool.install(|| trainer.step_bc_hard(&batch, sil_lr))?;
+                    let loss = pool.install(|| {
+                        let l = trainer.step_sil(
+                            &batch,
+                            sil_lr,
+                            config.sample_temp,
+                            config.value_coef * 0.5,
+                            min_adv,
+                            config.max_qout_norm,
+                        )?;
+                        trainer.clamp_qout_range(config.min_qout_norm, config.max_qout_norm);
+                        Ok::<f64, MlpError>(l)
+                    })?;
                     sil_loss_sum += loss;
                     sil_steps_run += 1;
                 }
@@ -1869,7 +2622,11 @@ where
             entropy: aggregate.entropy,
             mean_advantage: f64::from(normalisation.mean),
             advantage_std: f64::from(normalisation.deviation),
-            one_outcome: !normalisation.has_contrast(),
+            one_outcome: if use_grpo || use_contrast {
+                usable.iter().all(|s| s.advantage() == 0.0)
+            } else {
+                !normalisation.has_contrast()
+            },
             mean_ratio: aggregate.mean_ratio,
             clip_fraction: aggregate.clip_fraction,
             params_l2,
@@ -1944,7 +2701,8 @@ where
                     // drop) while keeping the enriched `elite_buffer` (`SIL`).
                     if let Some(incumbent) = &best {
                         if incumbent.score.is_catastrophic_drop_to(&score) {
-                            trainer = HostTrainer::from_params(&incumbent.checkpoint.params)?;
+                            trainer =
+                                TrainerEngine::from_params(&incumbent.checkpoint.params, use_gpu)?;
                         }
                     }
                 }
@@ -4595,5 +5353,121 @@ mod tests {
         assert!(!score(7, 55.0).is_catastrophic_drop_to(&score(4, 50.0)));
         assert!(score(18, 66.0).is_catastrophic_drop_to(&score(8, 52.0)));
         assert!(!score(18, 66.0).is_catastrophic_drop_to(&score(9, 52.0)));
+        // Steady survival depth (`< 4.5` round drop) is normal 20-seed argmax variance, not collapse.
+        assert!(!score(10, 60.8).is_catastrophic_drop_to(&score(3, 59.3)));
+        assert!(score(10, 60.8).is_catastrophic_drop_to(&score(3, 54.0)));
+    }
+
+    #[test]
+    fn logit_rescaling_and_qout_norm_projection_preserve_argmax_and_advantage_sil_skips_saturated_value() {
+        use or_ordr_learn::BanditSim;
+
+        let policy0 = CpuPolicy::fresh().expect("fresh");
+        let params0 = policy0.params();
+        let mut host = HostTrainer::from_params(&params0).expect("host");
+        host.scale_policy_logits(4.0);
+        let inflated_params = host.params();
+        let inflated_policy = CpuPolicy::from_params(&inflated_params).expect("inflated");
+
+        host.scale_policy_logits(0.20);
+        host.clamp_qout_norm(0.35);
+        let cooled_params = host.params();
+        let qout_w = cooled_params
+            .iter()
+            .find(|r| r.name == "q_out.weight")
+            .expect("q_out.weight");
+        let norm = qout_w
+            .values
+            .iter()
+            .map(|&v| v * v)
+            .sum::<f32>()
+            .sqrt();
+        assert!(norm <= 0.35 + 1e-5, "q_out norm {norm} exceeded cap");
+
+        let cooled_policy = CpuPolicy::from_params(&cooled_params).expect("cooled");
+        for seed in 2000..2010 {
+            let mut sim_a = BanditSim::new();
+            let mut sim_b = BanditSim::new();
+            let run_a =
+                run_episode(&mut sim_a, &inflated_policy, seed, 4, Selection::Argmax, false)
+                    .expect("a");
+            let run_b =
+                run_episode(&mut sim_b, &cooled_policy, seed, 4, Selection::Argmax, false)
+                    .expect("b");
+            assert_eq!(
+                run_a.samples.iter().map(|s| &s.chosen_token).collect::<Vec<_>>(),
+                run_b.samples.iter().map(|s| &s.chosen_token).collect::<Vec<_>>(),
+                "positive q_out scaling/projection must preserve exact argmax on seed {seed}"
+            );
+        }
+
+        // Advantage-gated SIL: when R <= V(s) and min_adv == 0.0, loss and parameter move are 0.
+        let mut low_sample = fixture(3, 1, -2.0, -0.5, 1);
+        low_sample.episode_return = -2.0;
+        low_sample.usable = true;
+        let before = host.params();
+        let sil_zero = host
+            .step_sil(&[&low_sample], 1e-3, 1.0, 0.25, 0.0, 0.35)
+            .expect("sil zero");
+        assert_eq!(sil_zero, 0.0);
+        assert_eq!(host.params(), before, "R <= V(s) must not inflate logits");
+
+        let mut high_sample = fixture(3, 1, 1.0, -0.5, 1);
+        high_sample.episode_return = 2.0;
+        high_sample.usable = true;
+        let v_before: Vec<ParamRow> = host.params().into_iter().skip(10).collect();
+        let sil_pos = host
+            .step_sil(&[&high_sample], 1e-3, 0.85, 0.25, 0.0, 0.35)
+            .expect("sil pos");
+        assert!(sil_pos > 0.0 && sil_pos.is_finite());
+        let v_after: Vec<ParamRow> = host.params().into_iter().skip(10).collect();
+        assert_eq!(
+            v_before, v_after,
+            "step_sil must never mutate on-policy value-head parameters"
+        );
+
+        // Contrastive greedy-vs-exploratory PPO runs cleanly and preserves exact ratio=1 on step 0.
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001, 2002, 2003],
+            episodes_per_update: 4,
+            updates: 4,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 4,
+                every: 2,
+            }),
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("pool");
+        let cfg = PpoConfig {
+            learning_rate: 3e-3,
+            contrast_attempts: 4,
+            sample_temp: 1.0,
+            minibatch: 4,
+            epochs: 2,
+            sil_top_k: 4,
+            sil_steps: 1,
+            ..PpoConfig::default()
+        };
+        let outcome = train_ppo(
+            &spec,
+            &cfg,
+            &pool,
+            &ResolvedDevice::Cpu,
+            None,
+            &mut TrainHooks::default(),
+            |_seed| BanditSim::new(),
+        )
+        .expect("contrastive ppo");
+        assert_eq!(outcome.report.updates.len(), 4);
+        for u in &outcome.report.updates {
+            assert!(u.policy_loss.is_finite() && u.value_loss.is_finite());
+        }
     }
 }

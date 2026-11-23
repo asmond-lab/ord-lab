@@ -284,7 +284,7 @@ impl Observation {
         counts
     }
 
-    fn unit(&self, id: &str) -> Option<&UnitObs> {
+    pub(crate) fn unit(&self, id: &str) -> Option<&UnitObs> {
         let uid: u32 = id.parse().ok()?;
         self.units.iter().find(|unit| unit.id == uid)
     }
@@ -3609,6 +3609,906 @@ fn compute_tree_state(counts: &BTreeMap<String, u32>) -> TreeState {
         protected_needed,
         direct_high_step_half,
         top_targets,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ReplayGoalItem {
+    out_id: usize,
+    qty: u32,
+    needs: Vec<(usize, u32)>,
+    unit_base_cost: f64,
+    wood_cost: f64,
+    is_ifct: bool,
+    is_king: bool,
+    is_apex: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ReplayBuildPlan {
+    goals: Vec<ReplayGoalItem>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CoherentEval {
+    /// `(unnormalized_weights_over_legal, suppress_advance_reserve)` when a coherent build step
+    /// (`fuse:*`, `open_e01A:*`, or `select_wisp:*`) is ready now.
+    pub action_weights: Option<(Vec<f64>, bool)>,
+    /// Lumber required by the active `.w3g` plan's uncompleted apex recipes (`IF` / `IM` / `ET`).
+    pub reserve_wood: f64,
+}
+
+fn parse_rfc4180_csv(text: &str) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(c);
+            }
+        } else {
+            match c {
+                '"' => in_quotes = true,
+                ',' => {
+                    row.push(std::mem::take(&mut field));
+                }
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    row.push(std::mem::take(&mut field));
+                    if row.len() > 1 || row.first().is_some_and(|s| !s.is_empty()) {
+                        rows.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                }
+                '\n' => {
+                    row.push(std::mem::take(&mut field));
+                    if row.len() > 1 || row.first().is_some_and(|s| !s.is_empty()) {
+                        rows.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                }
+                _ => field.push(c),
+            }
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        if row.len() > 1 || row.first().is_some_and(|s| !s.is_empty()) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+/// True when `action` (`fuse:<ability>`) produces a non-apex intermediate Special/Rare unit
+/// (`unit_height >= 2` and `unit_high_tier_weight.is_none()`) of which `observation.army` already
+/// holds at least one copy (`counts >= 1`).
+pub fn fuse_creates_excess_low_duplicate(
+    state: &StateFeatures,
+    observation: &Observation,
+    action: &str,
+) -> bool {
+    let Some(ab) = action.strip_prefix("fuse:") else {
+        return false;
+    };
+    if ab.starts_with("ET")
+        || ab.starts_with("IM")
+        || ab.starts_with("TR")
+        || ab.starts_with("IF")
+        || ab.starts_with("YY")
+    {
+        return false;
+    }
+    let tables = tables();
+    let combo = &tables.combo_tree;
+    let Some(recipe) = tables.recipes.get(ab) else {
+        return false;
+    };
+    let Some((out_raw, q)) = recipe.outputs.first() else {
+        return false;
+    };
+    if *q <= 0 {
+        return false;
+    }
+    let Some(&out_id) = combo.unit_id_by_raw.get(out_raw) else {
+        return false;
+    };
+    if combo.unit_high_tier_weight[out_id].is_some() || combo.unit_height[out_id] < 2 {
+        return false;
+    }
+    if state.tree.missing_demand[out_id] > 1e-6 {
+        return false;
+    }
+    let owned = state.counts.get(out_raw).copied().unwrap_or(0);
+    let _ = observation;
+    owned >= 2
+}
+
+/// If `observation.army` already holds 100% of the unit ingredients for at least one non-copy
+/// recipe (`3`-wood Legendary `A0..`, `IF..`, `5`-wood Restricted `A02O`/`A0S0`, `10`-wood `A0K4`,
+/// `TR..`/`IM..`/`ET..`) whose only unmet requirement is lumber or gold, return `(wood_need,
+/// gold_need)` of the closest such recipe.
+pub fn unit_ready_resource_deficit(observation: &Observation) -> Option<(f64, f64)> {
+    let tables = tables();
+    let counts = observation.army_counts();
+    let king_blocked_all = (observation.vv - 1.0).abs() < 1e-6;
+    let king_cap_one = observation.vv > 0.5 && !king_blocked_all;
+    let owned_king = observation.top_tier.round().max(0.0) as u32;
+    let ifct_lv = observation.ifct_lv.max(0.0);
+    let mut best: Option<(f64, f64, f64)> = None;
+    for (ab, recipe) in &tables.recipes {
+        if matches!(
+            ab.as_str(),
+            "A0QG" | "A19S" | "A19T" | "A19U" | "A19V" | "A19W"
+        ) || recipe.needs.is_empty()
+        {
+            continue;
+        }
+        let is_king = ab.starts_with("TR") || ab.starts_with("IM");
+        if is_king && (king_blocked_all || (king_cap_one && owned_king >= 1)) {
+            continue;
+        }
+        let w_need = if ab.starts_with("IF") {
+            recipe.wood.max(0.0) + ifct_lv
+        } else {
+            recipe.wood.max(0.0)
+        };
+        let g_need = recipe.gold.max(0.0);
+        if w_need <= 0.0 && g_need <= 0.0 {
+            continue;
+        }
+        let units_ready = recipe
+            .needs
+            .iter()
+            .all(|(raw, &q)| q <= 0 || counts.get(raw).copied().unwrap_or(0) >= q as u32);
+        if !units_ready {
+            continue;
+        }
+        let short_wood = observation.wood + 1e-6 < w_need;
+        let short_gold = observation.gold + 1e-6 < g_need;
+        if !short_wood && !short_gold {
+            continue;
+        }
+        let w_gap = (w_need - observation.wood).max(0.0);
+        let g_gap = ((g_need - observation.gold).max(0.0)) / 5000.0;
+        let dist = w_gap + g_gap;
+        if best.as_ref().is_none_or(|&(bd, _, _)| dist < bd) {
+            best = Some((dist, w_need, g_need));
+        }
+    }
+    best.map(|(_, w, g)| (w, g))
+}
+
+/// Set of coherent endgame team build plans extracted directly from `.w3g` clear trajectories.
+#[derive(Debug, Clone, Default)]
+pub struct ReplayBuildPlanSet {
+    plans: Vec<ReplayBuildPlan>,
+}
+
+impl ReplayBuildPlanSet {
+    pub fn len(&self) -> usize {
+        self.plans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.plans.is_empty()
+    }
+
+    pub fn extend(&mut self, other: Self) {
+        self.plans.extend(other.plans);
+    }
+
+    /// Parse real human `unit-count-0` (`유닛카운트 == "0"`) clear rosters from `ord-recommend-*.csv`
+    /// paired with `ord-units.csv` (`이름` -> little-endian 4-char WC3 rawcode `코드[::-1]`),
+    /// returning `(deduplicated_top_plans, ancestor_recipe_breadth)`.
+    pub fn from_combo_csv(
+        combo_csv: &std::path::Path,
+        units_csv: &std::path::Path,
+        max_plans: usize,
+    ) -> Result<(Self, BTreeMap<String, usize>), String> {
+        let tables = tables();
+        let combo = &tables.combo_tree;
+
+        // Map each output rawcode to its canonical non-copy fusion recipe ability.
+        let mut producer_by_raw: BTreeMap<String, String> = BTreeMap::new();
+        for (ab, recipe) in &tables.recipes {
+            if matches!(
+                ab.as_str(),
+                "A0QG" | "A19S" | "A19T" | "A19U" | "A19V" | "A19W"
+            ) {
+                continue;
+            }
+            for (out_raw, q) in &recipe.outputs {
+                if *q > 0 {
+                    producer_by_raw
+                        .entry(out_raw.clone())
+                        .or_insert_with(|| ab.clone());
+                }
+            }
+        }
+
+        let units_text = std::fs::read_to_string(units_csv)
+            .map_err(|e| format!("failed to read {}: {e}", units_csv.display()))?;
+        let unit_rows = parse_rfc4180_csv(units_text.trim_start_matches('\u{feff}'));
+        if unit_rows.len() < 2 {
+            return Err(format!("{} has no unit rows", units_csv.display()));
+        }
+        let u_hdr = &unit_rows[0];
+        let name_col = u_hdr
+            .iter()
+            .position(|h| h.trim() == "이름")
+            .ok_or_else(|| format!("{} missing 이름 column", units_csv.display()))?;
+        let code_col = u_hdr
+            .iter()
+            .position(|h| h.trim() == "코드")
+            .ok_or_else(|| format!("{} missing 코드 column", units_csv.display()))?;
+
+        let mut name_to_raw: BTreeMap<String, String> = BTreeMap::new();
+        for row in unit_rows.iter().skip(1) {
+            let Some(name) = row.get(name_col).map(|s| s.trim()) else {
+                continue;
+            };
+            let Some(code_field) = row.get(code_col).map(|s| s.trim()) else {
+                continue;
+            };
+            if name.is_empty() || code_field.is_empty() || code_field == "RANDOM" {
+                continue;
+            }
+            let mut chosen: Option<String> = None;
+            for part in code_field.split('|') {
+                let p = part.trim().trim_end_matches('_');
+                if p.len() == 4 && p.is_ascii() {
+                    let rev: String = p.chars().rev().collect();
+                    let craftable = producer_by_raw.contains_key(&rev);
+                    let known = combo.unit_id_by_raw.contains_key(&rev);
+                    if craftable {
+                        chosen = Some(rev);
+                        break;
+                    } else if known || chosen.is_none() {
+                        chosen = Some(rev);
+                    }
+                }
+            }
+            if let Some(raw) = chosen {
+                name_to_raw.insert(name.to_owned(), raw);
+            }
+        }
+
+        let combo_text = std::fs::read_to_string(combo_csv)
+            .map_err(|e| format!("failed to read {}: {e}", combo_csv.display()))?;
+        let combo_rows = parse_rfc4180_csv(combo_text.trim_start_matches('\u{feff}'));
+        if combo_rows.len() < 2 {
+            return Err(format!("{} has no combo rows", combo_csv.display()));
+        }
+        let c_hdr = &combo_rows[0];
+        let uc_col = c_hdr
+            .iter()
+            .position(|h| h.trim() == "유닛카운트")
+            .ok_or_else(|| format!("{} missing 유닛카운트 column", combo_csv.display()))?;
+        let comp_col = c_hdr
+            .iter()
+            .position(|h| h.trim() == "유닛구성")
+            .ok_or_else(|| format!("{} missing 유닛구성 column", combo_csv.display()))?;
+
+        let mut recipe_breadth: BTreeMap<String, usize> = BTreeMap::new();
+        let mut plan_buckets: BTreeMap<Vec<(usize, u32)>, (usize, usize, ReplayBuildPlan)> =
+            BTreeMap::new();
+
+        fn collect_ancestor_recipes(
+            raw: &str,
+            producer_by_raw: &BTreeMap<String, String>,
+            recipes: &HashMap<String, Recipe>,
+            visited: &mut std::collections::BTreeSet<String>,
+        ) {
+            let Some(ab) = producer_by_raw.get(raw) else {
+                return;
+            };
+            if !visited.insert(ab.clone()) {
+                return;
+            }
+            if let Some(recipe) = recipes.get(ab) {
+                for (in_raw, &q) in &recipe.needs {
+                    if q > 0 {
+                        collect_ancestor_recipes(in_raw, producer_by_raw, recipes, visited);
+                    }
+                }
+            }
+        }
+
+        for (row_idx, row) in combo_rows.iter().skip(1).enumerate() {
+            let Some(uc) = row.get(uc_col).map(|s| s.trim()) else {
+                continue;
+            };
+            if uc != "0" {
+                continue;
+            }
+            let Some(comp) = row.get(comp_col).map(|s| s.trim()) else {
+                continue;
+            };
+            if comp.is_empty() {
+                continue;
+            }
+            let mut roster: BTreeMap<String, u32> = BTreeMap::new();
+            for entry in comp.split(" / ") {
+                let entry = entry.trim();
+                if entry.is_empty() {
+                    continue;
+                }
+                let (base_name, mult) = match entry.rsplit_once(" x") {
+                    Some((lhs, rhs)) if !rhs.is_empty() && rhs.chars().all(|c| c.is_ascii_digit()) => {
+                        let m = rhs.parse::<u32>().unwrap_or(1).max(1);
+                        (lhs.trim(), m)
+                    }
+                    _ => (entry, 1),
+                };
+                if let Some(raw) = name_to_raw.get(base_name) {
+                    *roster.entry(raw.clone()).or_insert(0) += mult;
+                }
+            }
+            if roster.is_empty() {
+                continue;
+            }
+
+            let mut row_recipes = std::collections::BTreeSet::new();
+            let mut goals = Vec::new();
+            for (out_raw, count) in &roster {
+                collect_ancestor_recipes(
+                    out_raw,
+                    &producer_by_raw,
+                    &tables.recipes,
+                    &mut row_recipes,
+                );
+                let Some(ab) = producer_by_raw.get(out_raw) else {
+                    continue;
+                };
+                let Some(&out_id) = combo.unit_id_by_raw.get(out_raw) else {
+                    continue;
+                };
+                let is_apex = ab.starts_with("ET")
+                    || ab.starts_with("IM")
+                    || ab.starts_with("TR")
+                    || ab.starts_with("IF");
+                // Include both apex carries (`ET`/`IM`/`TR`/`IF`) and every craftable Special/Rare/
+                // Legendary/`YY` support (`unit_height >= 2`, e.g. armor-shred, slow, stun, aura).
+                if !is_apex
+                    && combo.unit_high_tier_weight[out_id].is_none()
+                    && combo.unit_height[out_id] < 2
+                {
+                    continue;
+                }
+                let Some(recipe) = tables.recipes.get(ab) else {
+                    continue;
+                };
+                let needs: Vec<(usize, u32)> = recipe
+                    .needs
+                    .iter()
+                    .filter_map(|(raw, &q)| {
+                        (q > 0)
+                            .then(|| combo.unit_id_by_raw.get(raw).map(|&id| (id, q as u32)))
+                            .flatten()
+                    })
+                    .collect();
+                if needs.is_empty() {
+                    continue;
+                }
+                let mut vis = UnitBitset::default();
+                vis.set(out_id);
+                let unit_base_cost = needs
+                    .iter()
+                    .map(|&(v, q)| {
+                        f64::from(q) * calc_base_cost(v, 1, &vis, &combo.canonical_producer)
+                    })
+                    .sum::<f64>()
+                    .max(1.0);
+                let is_ifct = ab.starts_with("IF");
+                let is_king = ab.starts_with("TR") || ab.starts_with("IM");
+                goals.push(ReplayGoalItem {
+                    out_id,
+                    qty: (*count).min(3),
+                    needs,
+                    unit_base_cost,
+                    wood_cost: recipe.wood.max(0.0),
+                    is_ifct,
+                    is_king,
+                    is_apex,
+                });
+            }
+            for ab in row_recipes {
+                *recipe_breadth.entry(ab).or_insert(0) += 1;
+            }
+            goals.sort_by(|a, b| {
+                b.is_apex
+                    .cmp(&a.is_apex)
+                    .then_with(|| b.unit_base_cost.total_cmp(&a.unit_base_cost))
+                    .then_with(|| a.out_id.cmp(&b.out_id))
+            });
+            if !goals.is_empty() {
+                let sig: Vec<(usize, u32)> = goals.iter().map(|g| (g.out_id, g.qty)).collect();
+                let entry = plan_buckets
+                    .entry(sig)
+                    .or_insert_with(|| (0, row_idx, ReplayBuildPlan { goals }));
+                entry.0 += 1;
+            }
+        }
+
+        let mut ranked_plans: Vec<(usize, usize, ReplayBuildPlan)> =
+            plan_buckets.into_values().collect();
+        ranked_plans.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let cap = if max_plans == 0 {
+            ranked_plans.len()
+        } else {
+            max_plans
+        };
+        let plans = ranked_plans
+            .into_iter()
+            .take(cap)
+            .map(|(_, _, p)| p)
+            .collect();
+        Ok((Self { plans }, recipe_breadth))
+    }
+
+    /// Reconstruct each trajectory's final board carries & high-tier supports by simulating its
+    /// chronological `fuse:<ability>` sequence on `tables().recipes`.
+    pub(crate) fn from_fusion_sequences(sequences: &[Vec<String>]) -> Self {
+        let tables = tables();
+        let combo = &tables.combo_tree;
+        let mut plans = Vec::new();
+
+        for seq in sequences {
+            if seq.is_empty() {
+                continue;
+            }
+            let mut net: BTreeMap<String, (i64, String)> = BTreeMap::new();
+            for ab in seq {
+                if matches!(
+                    ab.as_str(),
+                    "A0QG" | "A19S" | "A19T" | "A19U" | "A19V" | "A19W"
+                ) {
+                    continue;
+                }
+                let Some(recipe) = tables.recipes.get(ab) else {
+                    continue;
+                };
+                for (in_raw, &q) in &recipe.needs {
+                    if q > 0 {
+                        if let Some(entry) = net.get_mut(in_raw) {
+                            entry.0 = (entry.0 - q).max(0);
+                        }
+                    }
+                }
+                for (out_raw, q) in &recipe.outputs {
+                    if *q > 0 {
+                        let entry = net
+                            .entry(out_raw.clone())
+                            .or_insert_with(|| (0, ab.clone()));
+                        entry.0 += *q;
+                        entry.1 = ab.clone();
+                    }
+                }
+            }
+
+            let mut goals = Vec::new();
+            for (out_raw, (count, ab)) in net {
+                if count <= 0 {
+                    continue;
+                }
+                let Some(&out_id) = combo.unit_id_by_raw.get(&out_raw) else {
+                    continue;
+                };
+                let is_apex = ab.starts_with("ET")
+                    || ab.starts_with("IM")
+                    || ab.starts_with("TR")
+                    || ab.starts_with("IF");
+                if !is_apex && combo.unit_high_tier_weight[out_id].is_none() {
+                    continue;
+                }
+                let Some(recipe) = tables.recipes.get(&ab) else {
+                    continue;
+                };
+                let needs: Vec<(usize, u32)> = recipe
+                    .needs
+                    .iter()
+                    .filter_map(|(raw, &q)| {
+                        (q > 0)
+                            .then(|| combo.unit_id_by_raw.get(raw).map(|&id| (id, q as u32)))
+                            .flatten()
+                    })
+                    .collect();
+                if needs.is_empty() {
+                    continue;
+                }
+                let mut vis = UnitBitset::default();
+                vis.set(out_id);
+                let unit_base_cost = needs
+                    .iter()
+                    .map(|&(v, q)| {
+                        f64::from(q) * calc_base_cost(v, 1, &vis, &combo.canonical_producer)
+                    })
+                    .sum::<f64>()
+                    .max(1.0);
+                let is_ifct = ab.starts_with("IF");
+                let is_king = ab.starts_with("TR") || ab.starts_with("IM");
+                goals.push(ReplayGoalItem {
+                    out_id,
+                    qty: (count as u32).min(3),
+                    needs,
+                    unit_base_cost,
+                    wood_cost: recipe.wood.max(0.0),
+                    is_ifct,
+                    is_king,
+                    is_apex,
+                });
+            }
+
+            goals.sort_by(|a, b| {
+                b.is_apex
+                    .cmp(&a.is_apex)
+                    .then_with(|| b.unit_base_cost.total_cmp(&a.unit_base_cost))
+                    .then_with(|| a.out_id.cmp(&b.out_id))
+            });
+            if goals.iter().any(|g| g.is_apex) {
+                plans.push(ReplayBuildPlan { goals });
+            }
+        }
+
+        Self { plans }
+    }
+
+    pub(crate) fn evaluate<F>(
+        &self,
+        observation: &Observation,
+        legal: &[ActionId],
+        power: f64,
+        fuse_breadth: F,
+    ) -> Option<CoherentEval>
+    where
+        F: Fn(&str) -> usize,
+    {
+        if self.plans.is_empty() {
+            return None;
+        }
+        let tables = tables();
+        let combo = &tables.combo_tree;
+        let n = combo.num_units;
+        let mut base_counts = vec![0u32; n];
+        for raw in &observation.army {
+            if let Some(&uid) = combo.unit_id_by_raw.get(raw) {
+                base_counts[uid] += 1;
+            }
+        }
+
+        let king_blocked_all = (observation.vv - 1.0).abs() < 1e-6;
+        let king_cap_one = observation.vv > 0.5 && !king_blocked_all;
+        let owned_king = observation.top_tier.round().max(0.0) as u32;
+        let ifct_lv = observation.ifct_lv.max(0.0);
+
+        let mut scratch = vec![0u32; n];
+        let mut consumed = vec![0u32; n];
+        let mut touched: Vec<usize> = Vec::with_capacity(32);
+
+        let mut score_plan = |plan: &ReplayBuildPlan,
+                              counts: &[u32]|
+         -> (f64, f64, f64, bool, UnitBitset) {
+            scratch.copy_from_slice(counts);
+            let mut king_used = owned_king;
+            let mut total_weighted = 0.0f64;
+            let mut completed_weighted = 0.0f64;
+            let mut rem_goals: Vec<(&ReplayGoalItem, u32, f64)> =
+                Vec::with_capacity(plan.goals.len());
+
+            for g in &plan.goals {
+                let allowed_qty = if g.is_king {
+                    if king_blocked_all {
+                        0
+                    } else if king_cap_one {
+                        1u32.saturating_sub(king_used)
+                    } else {
+                        g.qty
+                    }
+                } else {
+                    g.qty
+                };
+                if allowed_qty == 0 {
+                    continue;
+                }
+                if g.is_king {
+                    king_used = king_used.saturating_add(allowed_qty);
+                }
+                let mult_w = if g.is_apex { 1.5 } else { 1.0 };
+                total_weighted += f64::from(allowed_qty) * g.unit_base_cost * mult_w;
+                let owned = scratch[g.out_id].min(allowed_qty);
+                scratch[g.out_id] -= owned;
+                completed_weighted += f64::from(owned) * g.unit_base_cost * mult_w;
+                if owned < allowed_qty {
+                    rem_goals.push((g, allowed_qty - owned, mult_w));
+                }
+            }
+
+            let mut missing_mask = UnitBitset::default();
+            let mut needed_wood = 0.0f64;
+            let mut covered_weighted = 0.0f64;
+            let has_uncompleted = !rem_goals.is_empty();
+
+            let mut army_mask = UnitBitset::default();
+            for (u, &q) in scratch.iter().enumerate() {
+                if q > 0 {
+                    army_mask.set(u);
+                }
+            }
+
+            for (g, rem_qty, mult_w) in rem_goals.into_iter().take(6) {
+                if g.is_apex {
+                    let w_need = if g.is_ifct {
+                        3.0 + ifct_lv
+                    } else {
+                        g.wood_cost
+                    };
+                    if w_need > needed_wood {
+                        needed_wood = w_need;
+                    }
+                }
+                missing_mask.set(g.out_id);
+                let mut vis = UnitBitset::default();
+                vis.set(g.out_id);
+                touched.clear();
+                let cov = match_needs(
+                    combo,
+                    &g.needs,
+                    rem_qty,
+                    1,
+                    &vis,
+                    &army_mask,
+                    &mut scratch,
+                    &mut consumed,
+                    &mut touched,
+                    &mut missing_mask,
+                );
+                if !touched.is_empty() {
+                    for &u in &touched {
+                        consumed[u] = 0;
+                    }
+                    army_mask = UnitBitset::default();
+                    for (u, &q) in scratch.iter().enumerate() {
+                        if q > 0 {
+                            army_mask.set(u);
+                        }
+                    }
+                }
+                covered_weighted += cov * mult_w;
+            }
+
+            let progress = completed_weighted + covered_weighted;
+            let ratio = if total_weighted > 0.0 {
+                progress / total_weighted
+            } else {
+                0.0
+            };
+            (progress, ratio, needed_wood, has_uncompleted, missing_mask)
+        };
+
+        let mut best: Option<(usize, f64, f64, f64, bool, UnitBitset)> = None;
+        for (idx, plan) in self.plans.iter().enumerate() {
+            let (prog, ratio, wood, has_uncomp, mask) = score_plan(plan, &base_counts);
+            if prog <= 0.0 && ratio <= 0.0 && !has_uncomp {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some((_, _, best_ratio, _, best_uncomp, _)) => {
+                    (has_uncomp && !*best_uncomp)
+                        || (has_uncomp == *best_uncomp && ratio > *best_ratio + 1e-12)
+                }
+            };
+            if better {
+                best = Some((idx, prog, ratio, wood, has_uncomp, mask));
+            }
+        }
+
+        let (best_idx, pre_prog, _pre_ratio, reserve_wood, _has_uncomp, missing_mask) = best?;
+        let best_plan = &self.plans[best_idx];
+        let protect_active = pre_prog > 0.0;
+
+        // 1. Coherent `fuse:<ability>` step:
+        //    - Pass A (`in_plan = true`): output unit is in `missing_mask` of `best_plan` and
+        //      executing it preserves/advances `best_plan` (`post_prog >= pre_prog`).
+        //    - Pass B (`in_plan = false`, spare-unit tempo fusions): corpus-attested `fuse:*`
+        //      (`fuse_breadth(ability) > 0`) that consumes ZERO reserved ingredients of `best_plan`
+        //      (`post_prog >= pre_prog`), spends no reserved lumber, and avoids piling duplicate
+        //      Rare+ units (`unit_height >= 2` requires `base_counts[out_id] == 0`), keeping early-
+        //      and mid-game combat tempo strong while `best_plan` assembles.
+        if legal.iter().any(|a| a.as_str().starts_with("fuse:")) {
+            let mut post_counts = base_counts.clone();
+            for in_plan_pass in [true, false] {
+                let mut weights = vec![0.0f64; legal.len()];
+                let mut any_fuse = false;
+                for (idx, action) in legal.iter().enumerate() {
+                    let Some(ability) = action.as_str().strip_prefix("fuse:") else {
+                        continue;
+                    };
+                    let Some(recipe) = tables.recipes.get(ability) else {
+                        continue;
+                    };
+                    let Some((out_raw, _)) = recipe.outputs.first() else {
+                        continue;
+                    };
+                    let Some(&out_id) = combo.unit_id_by_raw.get(out_raw) else {
+                        continue;
+                    };
+                    let in_plan = missing_mask.contains(out_id);
+                    if in_plan_pass != in_plan {
+                        continue;
+                    }
+                    let breadth = fuse_breadth(ability);
+                    if !in_plan {
+                        if breadth == 0 {
+                            continue;
+                        }
+                        if combo.unit_height[out_id] >= 2 && base_counts[out_id] >= 1 {
+                            continue;
+                        }
+                        let w_cost = if ability.starts_with("IF") {
+                            3.0 + ifct_lv
+                        } else {
+                            recipe.wood.max(0.0)
+                        };
+                        if w_cost > 0.0
+                            && reserve_wood > 0.0
+                            && observation.wood - w_cost + 1e-6 < reserve_wood
+                        {
+                            continue;
+                        }
+                    }
+                    post_counts.copy_from_slice(&base_counts);
+                    let mut valid = true;
+                    for (in_raw, &q) in &recipe.needs {
+                        if q > 0 {
+                            if let Some(&in_id) = combo.unit_id_by_raw.get(in_raw) {
+                                if post_counts[in_id] < q as u32 {
+                                    valid = false;
+                                    break;
+                                }
+                                post_counts[in_id] -= q as u32;
+                            }
+                        }
+                    }
+                    if !valid {
+                        continue;
+                    }
+                    for (o_raw, q) in &recipe.outputs {
+                        if *q > 0 {
+                            if let Some(&o_id) = combo.unit_id_by_raw.get(o_raw) {
+                                post_counts[o_id] += *q as u32;
+                            }
+                        }
+                    }
+                    let (post_prog, _, _, _, _) = score_plan(best_plan, &post_counts);
+                    if (in_plan || protect_active) && post_prog + 1e-9 < pre_prog {
+                        continue;
+                    }
+                    let is_apex = ability.starts_with("ET")
+                        || ability.starts_with("IM")
+                        || ability.starts_with("TR")
+                        || ability.starts_with("IF");
+                    let gain = (post_prog - pre_prog).max(0.0);
+                    let w = if is_apex {
+                        10.0 + gain
+                    } else if in_plan {
+                        (1.0 + gain + (breadth as f64) * 0.1).powf(power.max(0.5))
+                    } else {
+                        (breadth as f64).powf(power)
+                    };
+                    if w.is_finite() && w > 0.0 {
+                        weights[idx] = w;
+                        any_fuse = true;
+                    }
+                }
+                if any_fuse {
+                    return Some(CoherentEval {
+                        action_weights: Some((weights, false)),
+                        reserve_wood,
+                    });
+                }
+            }
+        }
+
+        // 2. Coherent `open_e01A:<mc|Gc|rc>` choice aligned with `best_plan`.
+        if legal.iter().any(|a| a.as_str().starts_with("open_e01A:")) {
+            let mut weights = vec![0.0f64; legal.len()];
+            let mut any_e01a = false;
+            let mut post_counts = base_counts.clone();
+            for (idx, action) in legal.iter().enumerate() {
+                let grants: &[&str] = match action.as_str() {
+                    "open_e01A:Gc" => &["h04S"],
+                    "open_e01A:mc" => &["h0BR"],
+                    "open_e01A:rc" => &["h05X", "h060"],
+                    _ => continue,
+                };
+                post_counts.copy_from_slice(&base_counts);
+                let mut in_mask = false;
+                for &g_raw in grants {
+                    if let Some(&gid) = combo.unit_id_by_raw.get(g_raw) {
+                        post_counts[gid] += 1;
+                        if missing_mask.contains(gid) {
+                            in_mask = true;
+                        }
+                    }
+                }
+                let (post_prog, _, _, _, _) = score_plan(best_plan, &post_counts);
+                let delta = post_prog - pre_prog;
+                if delta > 1e-9 || in_mask {
+                    weights[idx] = delta.max(1.0);
+                    any_e01a = true;
+                }
+            }
+            if any_e01a {
+                return Some(CoherentEval {
+                    action_weights: Some((weights, true)),
+                    reserve_wood,
+                });
+            }
+        }
+
+        // 3. Coherent `select_wisp:<raw>` choice: pick common wisps that strictly advance
+        // `best_plan`'s uncompleted `.w3g` recipes (`tree:select_wisp_demand` alignment).
+        if legal.iter().any(|a| a.as_str().starts_with("select_wisp:")) {
+            let mut weights = vec![0.0f64; legal.len()];
+            let mut any_delta = false;
+            let mut post_counts = base_counts.clone();
+            for (idx, action) in legal.iter().enumerate() {
+                let Some(raw) = action.as_str().strip_prefix("select_wisp:") else {
+                    continue;
+                };
+                let Some(&raw_id) = combo.unit_id_by_raw.get(raw) else {
+                    continue;
+                };
+                post_counts.copy_from_slice(&base_counts);
+                post_counts[raw_id] += 1;
+                let (post_prog, _, _, _, _) = score_plan(best_plan, &post_counts);
+                let delta = post_prog - pre_prog;
+                if delta > 1e-9 {
+                    weights[idx] = delta.powf(power.max(0.5));
+                    any_delta = true;
+                }
+            }
+            if !any_delta {
+                for (idx, action) in legal.iter().enumerate() {
+                    let Some(raw) = action.as_str().strip_prefix("select_wisp:") else {
+                        continue;
+                    };
+                    if let Some(&raw_id) = combo.unit_id_by_raw.get(raw) {
+                        if missing_mask.contains(raw_id) {
+                            weights[idx] = 1.0;
+                            any_delta = true;
+                        }
+                    }
+                }
+            }
+            if any_delta {
+                return Some(CoherentEval {
+                    action_weights: Some((weights, true)),
+                    reserve_wood,
+                });
+            }
+        }
+
+        Some(CoherentEval {
+            action_weights: None,
+            reserve_wood,
+        })
     }
 }
 

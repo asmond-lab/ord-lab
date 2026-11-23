@@ -47,6 +47,7 @@ pub mod bc;
 pub mod device;
 pub mod eval;
 pub mod fast_train;
+pub mod gpu_train;
 pub mod net;
 pub mod ppo;
 

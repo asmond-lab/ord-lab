@@ -20,10 +20,9 @@ pub(crate) fn grant_clear_berries(state: &mut EpisodeState, dealt: Option<&Quest
     let unit_count_zero = state.qp == 0;
     let all_personal_missions =
         dealt.is_some_and(|dealt| (0..crate::quest::SLOTS).all(|slot| dealt.is_done(0, slot)));
-    // `eE[p]` (the clear count) is not carried by `EpisodeState`, so `clears_so_far` is 0 and the
-    // reported `clears_after` is dropped: the map never reads it back (no rule consumes `eE`
-    // except its own save slot at :51357).
-    let gain = crate::berry::clear_gain(lp, unit_count_zero, all_personal_missions, 0);
+    let clears_so_far = state.config.clear_count.max(0);
+    let gain =
+        crate::berry::clear_gain(lp, unit_count_zero, all_personal_missions, clears_so_far);
     state.berries += gain.total;
 }
 
@@ -98,7 +97,9 @@ pub(crate) fn berry_shop(state: &mut EpisodeState, token: &str) {
         let Ok(tid) = parts[2].parse::<i64>() else {
             return;
         };
-        let Some(claim) = crate::berry::claim_title(tid, 0, state.berries, 0) else {
+        let Some(claim) =
+            crate::berry::claim_title(tid, state.config.clear_count.max(0), state.berries, 0)
+        else {
             return;
         };
         if !claim.allowed {

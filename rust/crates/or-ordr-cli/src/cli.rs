@@ -421,6 +421,10 @@ pub(crate) enum Command {
         /// How many train seeds to cycle through.
         #[arg(long, default_value_t = 20)]
         episodes: usize,
+        /// Optional comma-separated train seed half-open intervals inside `2000..3000`
+        /// (e.g. `2000..2500,2600..3000`); overrides `--seed-start`/`--episodes` when set.
+        #[arg(long)]
+        seed_bands: Option<String>,
         /// PPO updates; each one collects `--episodes-per-update` fresh episodes.
         #[arg(long, default_value_t = 50)]
         updates: usize,
@@ -466,6 +470,10 @@ pub(crate) enum Command {
         /// before PPO (mutually compatible with `--init`).
         #[arg(long)]
         replay_bc: Option<PathBuf>,
+        /// Optional `ord-recommend-*.csv` `unit-count-0` clear combo table (paired with sibling
+        /// `ord-units.csv`) for coherent build-tree guidance during `--replay-bc` warm start.
+        #[arg(long)]
+        combo_csv: Option<PathBuf>,
         /// Exponent applied to replay order counts in `TimelineBuckets::soft_distribution`.
         #[arg(long, default_value_t = 0.75)]
         replay_bc_power: f64,
@@ -496,10 +504,26 @@ pub(crate) enum Command {
         /// (`PpoConfig::grpo_group`; `0` runs standard cross-seed PPO).
         #[arg(long, default_value_t = 0)]
         grpo_group: usize,
+        /// Same-seed Greedy-vs-Exploratory Contrastive PPO search attempts per seed
+        /// (`PpoConfig::contrast_attempts`; `0` disables).
+        #[arg(long, default_value_t = 0)]
+        contrast_attempts: usize,
         /// Drop truncated episodes instead of grading them by survival depth
         /// (`PpoConfig::grade_truncated = false`).
         #[arg(long)]
         no_grade_truncated: bool,
+        /// Scale factor `(0, 1]` applied once to `q_out` when loading `--init` (`1.0` = unchanged).
+        #[arg(long, default_value_t = 1.0)]
+        init_logit_scale: f32,
+        /// Optional L2 norm floor on `q_out.weight` (`0.0` = disabled).
+        #[arg(long, default_value_t = 0.0)]
+        min_qout_norm: f32,
+        /// Optional L2 norm ceiling on `q_out.weight` (`0.0` = unbounded).
+        #[arg(long, default_value_t = 0.0)]
+        max_qout_norm: f32,
+        /// Score non-winning episodes as pure `-1.0` whenever a batch/group has at least one win.
+        #[arg(long)]
+        flat_defeat_on_win: bool,
         /// Continue from an MLP checkpoint instead of a fresh initialisation.
         #[arg(long)]
         init: Option<PathBuf>,

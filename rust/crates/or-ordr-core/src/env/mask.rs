@@ -468,8 +468,13 @@ fn build_mask_into<S: MaskSink>(
                 }
             }
             for (tid, _) in crate::berry::BERRY_TITLE_COSTS {
-                let allowed = crate::berry::claim_title(tid, 0, state.berries, 0)
-                    .is_some_and(|claim| claim.allowed);
+                let allowed = crate::berry::claim_title(
+                    tid,
+                    state.config.clear_count.max(0),
+                    state.berries,
+                    0,
+                )
+                .is_some_and(|claim| claim.allowed);
                 sink.insert_if(allowed, || format!("berry_shop:title:{tid}"));
             }
         }

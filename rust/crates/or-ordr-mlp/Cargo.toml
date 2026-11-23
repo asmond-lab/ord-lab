@@ -14,6 +14,8 @@ thiserror.workspace = true
 or-ordr-core.workspace = true
 or-ordr-learn.workspace = true
 rayon = "1"
+bytemuck = "=1.25.2"
+wgpu = { version = "=29.0.4", features = ["fragile-send-sync-non-atomic-wasm"] }
 # `default-features = false` on purpose: the umbrella `default` set pulls `burn-train` (and its
 # egui/winit metrics UI) plus every optional backend. The four features below are exactly the ones
 # this crate needs, so the dependency tree stays small enough for `cargo test --workspace` on a

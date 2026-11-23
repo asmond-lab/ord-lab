@@ -27,6 +27,7 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) mode: &'a str,
     pub(crate) seed_start: u64,
     pub(crate) episodes: usize,
+    pub(crate) seed_bands: Option<&'a str>,
     pub(crate) updates: usize,
     pub(crate) episodes_per_update: usize,
     pub(crate) device: &'a str,
@@ -42,6 +43,7 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) threads: usize,
     pub(crate) bc_dataset: Option<&'a Path>,
     pub(crate) replay_bc: Option<&'a Path>,
+    pub(crate) combo_csv: Option<&'a Path>,
     pub(crate) replay_bc_power: f64,
     pub(crate) replay_bc_tf: f64,
     pub(crate) bc_epochs: usize,
@@ -52,7 +54,12 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) sil_steps: usize,
     pub(crate) rft_attempts: usize,
     pub(crate) grpo_group: usize,
+    pub(crate) contrast_attempts: usize,
     pub(crate) no_grade_truncated: bool,
+    pub(crate) init_logit_scale: f32,
+    pub(crate) min_qout_norm: f32,
+    pub(crate) max_qout_norm: f32,
+    pub(crate) flat_defeat_on_win: bool,
     pub(crate) init: Option<&'a Path>,
     pub(crate) out: &'a Path,
     pub(crate) best_seeds: usize,
@@ -92,6 +99,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         mode,
         seed_start,
         episodes,
+        seed_bands,
         updates,
         episodes_per_update,
         device,
@@ -106,6 +114,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         threads,
         bc_dataset,
         replay_bc,
+        combo_csv,
         replay_bc_power,
         replay_bc_tf,
         bc_epochs,
@@ -116,7 +125,12 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         sil_steps,
         rft_attempts,
         grpo_group,
+        contrast_attempts,
         no_grade_truncated,
+        init_logit_scale,
+        min_qout_norm,
+        max_qout_norm,
+        flat_defeat_on_win,
         init,
         out,
         best_seeds,
@@ -127,7 +141,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         dump_actions,
         allow_open_gates,
     } = args;
-    if episodes == 0 {
+    if seed_bands.is_none() && episodes == 0 {
         return Err("--episodes must be greater than zero".into());
     }
     if !(replay_bc_power.is_finite() && replay_bc_power >= 0.0) {
@@ -150,7 +164,34 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     let (threads, available) = resolve_threads(threads)?;
     let difficulty = parse_difficulty(difficulty)?;
     require_mode(mode, difficulty)?;
-    let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
+    let seeds: Vec<u64> = if let Some(spec_str) = seed_bands {
+        let mut parsed = Vec::new();
+        for part in spec_str.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (lo_s, hi_s) = part.split_once("..").ok_or_else(|| {
+                format!("invalid --seed-bands segment {part:?}; expected START..END")
+            })?;
+            let lo: u64 = lo_s
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid start seed in --seed-bands segment {part:?}"))?;
+            let hi: u64 = hi_s
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid end seed in --seed-bands segment {part:?}"))?;
+            if hi <= lo {
+                return Err(
+                    format!("empty --seed-bands segment {part:?} (END must exceed START)").into(),
+                );
+            }
+            parsed.extend(lo..hi);
+        }
+        if parsed.is_empty() {
+            return Err("--seed-bands produced zero seeds".into());
+        }
+        parsed
+    } else {
+        (seed_start..seed_start + episodes as u64).collect()
+    };
     or_ordr_learn::curriculum::validate_seeds(
         &seeds,
         Some(&or_ordr_learn::curriculum::TRAIN_SPLIT),
@@ -303,13 +344,33 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     if let Some(replay_path) = replay_bc {
         let order_map = build_full_order_map()?;
         let timelines = load_replay_timelines(replay_path, &order_map)?;
-        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let mut buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let coherent_plans = TimelineBuckets::build_coherent_plans(&timelines, &order_map, None);
+        if let Some(csv_path) = combo_csv {
+            let units_path = csv_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("ord-units.csv");
+            let (csv_plans, recipe_breadth) =
+                or_ordr_learn::ReplayBuildPlanSet::from_combo_csv(csv_path, &units_path, 256)
+                    .map_err(|e| format!("--combo-csv {}: {e}", csv_path.display()))?;
+            let csv_plan_count = csv_plans.len();
+            let csv_recipe_count = recipe_breadth.len();
+            buckets.augment_fusion_breadth(&recipe_breadth);
+            println!(
+                "combo-csv loaded: {} unique unit-count-0 clear plan(s), {} ancestor fusion recipe(s) merged into corpus breadth from {}",
+                csv_plan_count,
+                csv_recipe_count,
+                csv_path.display()
+            );
+        }
         let stats = buckets.matched_order_stats(&order_map);
         println!(
-            "replay-bc corpus: {} trajectory(s), {} orders ({} abilities/triggers, {} army), {} round(s); \
+            "replay-bc corpus: {} trajectory(s), {} coherent_plan(s), {} orders ({} abilities/triggers, {} army), {} round(s); \
              mapped={} ({} events), fusions={} ({} events: ET={}/{} IM={}/{} TR={}/{} IF={}/{} YY={}/{}), \
              traits={} ({} events), navi={} ({} events), unmapped={} ({} events)",
             buckets.replays,
+            coherent_plans.len(),
             buckets.orders,
             buckets.ability_orders,
             buckets.army_orders,
@@ -352,13 +413,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             current.as_ref(),
             |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
             |observation, legal| {
-                buckets.soft_primary_or_advance_obs(
+                buckets.soft_primary_or_advance_for_mode(
                     observation,
                     &order_map,
                     legal,
                     DEFAULT_BUCKET_WINDOW,
                     replay_bc_power,
                     DEFAULT_ADVANCE_RESERVE,
+                    mode,
                 )
             },
         )?;
@@ -484,6 +546,11 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         sil_steps,
         rft_attempts,
         grpo_group,
+        contrast_attempts,
+        init_logit_scale,
+        min_qout_norm,
+        max_qout_norm,
+        flat_defeat_on_win,
         ..PpoConfig::default()
     };
     // Where a best score goes, decided before the run starts: the run hands each new best over as it

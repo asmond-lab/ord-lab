@@ -80,6 +80,14 @@ pub(crate) fn order_config_with_shaping(difficulty: Difficulty, seed: u64, shapi
         // simulated story and the cited-air hidden mission, not the FidelityConfig defaults.
         story_track: "cited-route".to_owned(),
         hidden_track: "cited-air".to_owned(),
+        // Easy and Normal committed holdout logs predate cumulative `eE` (`clear_count = 0`);
+        // Hard through Nightmare reflect accumulated account clears (`eE = 300`, saturating
+        // `r5t` at >=25, `u5t` at >=40, and Lucci TR `CP.0` at <=300).
+        clear_count: if matches!(difficulty, Difficulty::Easy | Difficulty::Normal) {
+            0
+        } else {
+            300
+        },
         ..EpisodeConfig::default()
     }
 }
