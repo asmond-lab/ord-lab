@@ -26,7 +26,10 @@ use dump_cmd::{
 };
 use eval_cmd::{run_episode, run_eval_command};
 use golden_cmd::{run_diff, run_golden, run_golden_actions, run_golden_episodes};
-use mlp_cmd::{MlpEvalArgs, MlpTrainArgs, run_eval_mlp_command, run_train_mlp};
+use mlp_cmd::{
+    MlpEvalArgs, MlpTrainArgs, run_compare_evals, run_eval_mlp_command, run_train_mlp,
+    run_value_probe,
+};
 use status_cmd::run_status;
 use train_cmd::{TrainRequest, run_train};
 
@@ -254,9 +257,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             sample_temp,
             sil_top_k,
             sil_steps,
-            rft_attempts,
             grpo_group,
-            contrast_attempts,
             no_grade_truncated,
             init_logit_scale,
             min_qout_norm,
@@ -267,6 +268,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             best_seeds,
             best_seed_start,
             best_every,
+            confirm_seed_start,
+            confirm_seeds,
+            overlap_rollouts,
             best_out,
             prior_log,
             dump_actions,
@@ -300,9 +304,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             sample_temp,
             sil_top_k,
             sil_steps,
-            rft_attempts,
             grpo_group,
-            contrast_attempts,
             no_grade_truncated,
             init_logit_scale,
             min_qout_norm,
@@ -313,6 +315,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             best_seeds,
             best_seed_start,
             best_every,
+            confirm_seed_start,
+            confirm_seeds,
+            overlap_rollouts,
             best_out: best_out.as_deref(),
             prior_log: prior_log.as_deref(),
             dump_actions: dump_actions.as_deref(),
@@ -343,6 +348,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             keep_actions,
             out: out.as_deref(),
         }),
+        Command::CompareEvals { a, b } => run_compare_evals(&a, &b),
+        Command::ValueProbe {
+            policy,
+            difficulty,
+            mode,
+            seed_start,
+            episodes,
+            max_steps,
+            threads,
+            out,
+        } => run_value_probe(
+            &policy, &difficulty, &mode, seed_start, episodes, max_steps, threads, &out,
+        ),
         Command::UnitsCount { w3u } => run_units_count(&w3u),
         Command::UnitsDump { w3u, correct, out } => run_units_dump(&w3u, correct, &out),
         Command::FusionDump { script, out } => run_fusion_dump(&script, &out),
@@ -575,6 +593,9 @@ mod mlp_cli_tests {
                 best_seeds,
                 best_seed_start,
                 best_every,
+                confirm_seed_start,
+                confirm_seeds,
+                overlap_rollouts,
                 best_out,
                 ..
             } => {
@@ -589,14 +610,17 @@ mod mlp_cli_tests {
                 // KL valve on.
                 assert_eq!(lr, 1.0e-4);
                 assert_eq!(target_kl, 0.02);
-                // The best-checkpoint measurement is on by default and lands on the model-selection
-                // band, never on the holdout: a run that improves nothing emits what it was handed.
-                assert_eq!(best_seeds, 20);
-                assert_eq!(best_seed_start, or_ordr_learn::curriculum::SELECTION_SPLIT.start);
-                // Scoring a band costs 20 argmax episodes of the map, on the CPU: once every tenth
-                // update leaves the run's time to learning, and the start and last update are always
-                // scored, so nothing about what gets chosen changes.
-                assert_eq!(best_every, 10);
+                // The best-checkpoint measurement is on by default on a 200-seed check band carved
+                // out of the train split (removed from the train seeds by the CLI), never on the
+                // holdout: 20 seeds cannot separate skill from luck on this map
+                // (`docs/design/2026-11-23-honest-eval-pipeline.md` 1-1).
+                assert_eq!(best_seeds, 200);
+                assert_eq!(best_seed_start, 2800);
+                assert_eq!(best_every, 5);
+                // The emitted checkpoint is re-scored once on a separate confirm band (1-2).
+                assert_eq!(confirm_seed_start, 2600);
+                assert_eq!(confirm_seeds, 200);
+                assert!(!overlap_rollouts, "overlapped rollouts are opt-in");
                 // A 128-decision minibatch is what the 3080 Ti's kernel-launch overhead pays for, and
                 // the batch is built from decisions of similar legal-set size, so it does not carry
                 // twice the padding a 64-decision one did.

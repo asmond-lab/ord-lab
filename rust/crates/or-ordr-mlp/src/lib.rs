@@ -50,6 +50,8 @@ pub mod fast_train;
 pub mod gpu_train;
 pub mod net;
 pub mod ppo;
+pub mod probe;
+pub mod stats;
 
 use thiserror::Error;
 
@@ -71,7 +73,7 @@ pub use net::{
     CHECKPOINT_KIND, HIDDEN,
 };
 pub use ppo::{
-    compute_gae, train_ppo, BestSelection, MlpTrainSpec, PpoConfig, PpoReport, PpoSelectionReport,
+    compute_gae, score_argmax_band, train_ppo, BestSelection, MlpTrainSpec, PpoConfig, PpoReport, PpoSelectionReport,
     PpoUpdateReport, SelectionScore, SelectionSpec, TrainHooks, TrainOutcome,
 };
 
