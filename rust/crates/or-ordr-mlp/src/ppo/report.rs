@@ -1,0 +1,226 @@
+//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+
+#[allow(unused_imports)]
+use super::*;
+
+/// One score the run took while it trained, as its log reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PpoSelectionReport {
+    /// `0` is the run's starting point (the `--init` policy or the BC warm start); `n` is after
+    /// update `n`.
+    pub update: usize,
+    pub score: SelectionScore,
+    /// True when this score became the run's best. The first score always does, so the starting
+    /// point is a candidate and nothing later can be worse than it.
+    pub best: bool,
+}
+
+/// What a run reports while it is still running.
+///
+/// The three things a reader of a long run needs before it ends, each at the moment it happens:
+///
+/// * [`TrainHooks::on_update`] — one line per update, once its rollout and its optimizer steps are
+///   final, with its losses and its k/l numbers. A job that prints nothing until the last update
+///   leaves a cancelled log with no progress in it at all.
+/// * [`TrainHooks::on_selection`] — every selection score, including the run's starting point, so the
+///   band that the best is chosen on is visible as it is measured.
+/// * [`TrainHooks::on_best`] — the new best weights, as they become the best. The caller writes them
+///   to disk (`train-mlp` -> `<stem>-best.json`), which is what makes a 240-minute timeout cost the
+///   run nothing: the best policy it found is already on disk when the process is killed.
+///
+/// The crate writes no files and prints nothing itself; these are the caller's, and the order is the
+/// order the run produces them in (`on_selection` before `on_best` for the same score). A hook gets
+/// the report by reference and is free to record it, print it or ignore it.
+#[derive(Default)]
+pub struct TrainHooks<'a> {
+    pub on_update: Option<&'a mut dyn FnMut(&PpoUpdateReport)>,
+    pub on_selection: Option<&'a mut dyn FnMut(&PpoSelectionReport)>,
+    pub on_best: Option<&'a mut dyn FnMut(&BestSelection)>,
+}
+
+impl TrainHooks<'_> {
+    pub(super) fn update(&mut self, report: &PpoUpdateReport) {
+        if let Some(hook) = self.on_update.as_mut() {
+            (**hook)(report);
+        }
+    }
+
+    pub(super) fn selection(&mut self, report: &PpoSelectionReport) {
+        if let Some(hook) = self.on_selection.as_mut() {
+            (**hook)(report);
+        }
+    }
+
+    pub(super) fn best(&mut self, best: &BestSelection) {
+        if let Some(hook) = self.on_best.as_mut() {
+            (**hook)(best);
+        }
+    }
+}
+
+/// What a training run produced.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrainOutcome {
+    /// The last update's weights, always.
+    pub final_checkpoint: Checkpoint,
+    /// The best-measured weights, when the run scored itself at all (`MlpTrainSpec::selection`).
+    pub best: Option<BestSelection>,
+    pub report: PpoReport,
+}
+
+/// One PPO update's run log.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PpoUpdateReport {
+    pub update: usize,
+    pub episodes: usize,
+    pub wins: usize,
+    pub losses: usize,
+    pub truncated: usize,
+    /// Wins with an empty line (`win and len(line) == 0`), the linear lane's promotion metric.
+    pub clears_unit_zero: usize,
+    /// The batch's mean terminal return: `+1` per clear, [`defeat_reward`] per defeat, so a batch of
+    /// defeats reads above `-1.0` in proportion to how deep they got.
+    ///
+    /// It is not the training signal (the update acts on the centred advantage); it is what the run's
+    /// progress line prints.
+    pub mean_return: f64,
+    pub mean_rounds: f64,
+    pub decisions: usize,
+    pub usable_decisions: usize,
+    pub policy_loss: f64,
+    pub value_loss: f64,
+    pub entropy: f64,
+    /// What the update's own `A = R - V` averaged to over the episodes it trained on, *before* it was
+    /// centred: the batch's offset. A value near `0` means the value head already predicted the
+    /// outcomes this policy got, and the advantages are comparisons between its actions. A strongly
+    /// negative value is the head sitting above the outcomes ("nearly everything I did lost"), and
+    /// the update is then mostly a constant downward push: `-1.089` is what
+    /// `checkpoints/easy-off-44219973651.json` measures, with the head at `+0.489` against outcomes
+    /// averaging `-0.60` (`notes/PPO_SIGNAL_20261119.md`).
+    #[serde(default)]
+    pub mean_advantage: f64,
+    /// The spread of those per-episode advantages. `0` means the value head gave the same number to
+    /// every step of every episode it kept.
+    #[serde(default)]
+    pub advantage_std: f64,
+    /// True when every episode this update trained on ended the same way. Its advantage is then
+    /// exactly `0.0` — one outcome repeated is no comparison between actions — so the policy does not
+    /// move and only the value head trains. Run #44482450381 kept stepping through batches of eight
+    /// losses and no win, and every one of them pushed the policy down.
+    ///
+    /// Since defeats pay by depth ([`defeat_reward`]), a batch of nothing but defeats is no longer
+    /// one outcome: it carries the same flag only when its defeats are within [`MIN_CONTRAST_ROUNDS`]
+    /// of each other, i.e. when the batch holds no depth difference worth learning from.
+    #[serde(default)]
+    pub one_outcome: bool,
+    pub mean_ratio: f64,
+    pub clip_fraction: f64,
+    pub params_l2: f64,
+    /// Seconds the update spent rolling the episodes out (the CPU half).
+    pub rollout_s: f64,
+    /// Seconds it spent on the minibatch forward/backward passes (the device half), excluding the
+    /// rollout and the final weight copy.
+    pub train_s: f64,
+    /// Seconds from the start of this update to its log line, so a reader of a tee'd stdout can
+    /// total the run without timing the process around it.
+    pub elapsed_s: f64,
+    /// How many optimizer (Adam) steps this update took: all of them unless the KL valve stopped it
+    /// early. With a fixed `lr`, `lr × this` is how far the update could have moved every parameter.
+    #[serde(default)]
+    pub optimizer_steps: usize,
+    /// How many epochs of its batch the update actually ran (`0` when the batch held nothing
+    /// usable).
+    #[serde(default)]
+    pub epochs_run: usize,
+    /// Fraction of the rows this update's minibatches carried that were padding:
+    /// `1 - sum(real rows) / sum(batch × widest legal set)`. `0.0` means no minibatch padded at all
+    /// (one decision per batch, or every decision in a batch with the same legal-set size). It is
+    /// reported because the bucketing is invisible otherwise: the padding is masked out of the loss,
+    /// so the only place its cost shows is here and in `train_s`.
+    #[serde(default)]
+    pub padding_ratio: f64,
+    /// Mean KL from the behaviour policy over the minibatches this update measured
+    /// (`mean(ratio - 1 - log ratio)`), the number `target_kl` is compared against.
+    #[serde(default)]
+    pub mean_kl: f64,
+    /// True when `target_kl` cut the update short: the rest of its epochs were skipped.
+    #[serde(default)]
+    pub early_stop: bool,
+    /// Steps the round clock played instead of a policy decision. A sampled rollout never takes
+    /// one (see [`run_episode`]), so this is the measured half of that contract.
+    pub forced_advances: usize,
+    /// How many of `guard_steps` removed a 창고 `store:N` / `take:N` round trip (or a second `Ao`
+    /// flip from one state key) instead of a repeated token.
+    #[serde(default)]
+    pub reversal_blocks: usize,
+    /// Number of elite episodes from [`EliteBuffer`] whose return exceeded this update's batch mean
+    /// and fed Self-Imitation Learning (SIL) steps.
+    #[serde(default)]
+    pub sil_episodes: usize,
+    /// Mean cross-entropy loss across this update's SIL steps (`0.0` when no SIL step ran).
+    #[serde(default)]
+    pub sil_loss: f64,
+    /// Explained variance of the value head over this update's usable decisions,
+    /// `1 - Var(R - V) / Var(R)` ([`explained_variance`]): `1` a perfect forecast, `0` no better
+    /// than the batch mean, negative worse. GAE hands out per-decision credit through this
+    /// forecast, so it is reported rather than assumed (`docs/design/2026-11-23-honest-eval-pipeline.md`
+    /// 3). `NaN` when the batch holds no spread to forecast.
+    #[serde(default)]
+    pub value_explained: f64,
+}
+
+/// The whole run's report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PpoReport {
+    pub device: String,
+    pub updates: Vec<PpoUpdateReport>,
+    /// Every score the run took while it trained, in order: the starting point first.
+    #[serde(default)]
+    pub selections: Vec<PpoSelectionReport>,
+    /// The update whose weights scored best (`0` is the starting point), when the run scored itself.
+    #[serde(default)]
+    pub best_update: Option<usize>,
+}
+
+impl PpoReport {
+    pub fn last(&self) -> Option<&PpoUpdateReport> {
+        self.updates.last()
+    }
+
+    /// Wins over the final update's episodes, the only number a caller should read as progress.
+    pub fn final_win_rate(&self) -> f64 {
+        match self.last() {
+            Some(report) if report.episodes > 0 => report.wins as f64 / report.episodes as f64,
+            _ => 0.0,
+        }
+    }
+}
+
+/// `1 - Var(R - V) / Var(R)` over an update's usable decisions: how much of the spread in the
+/// outcomes the value head saw coming when the rollout played them. `1` is a perfect forecast, `0`
+/// no better than predicting the batch mean, negative worse than that. `NaN` when there are fewer
+/// than two decisions or the outcomes do not vary.
+pub(crate) fn explained_variance(samples: &[StepSample]) -> f64 {
+    let n = samples.len();
+    if n < 2 {
+        return f64::NAN;
+    }
+    let nf = n as f64;
+    let mean_r = samples.iter().map(|s| s.episode_return).sum::<f64>() / nf;
+    let var_r = samples
+        .iter()
+        .map(|s| (s.episode_return - mean_r).powi(2))
+        .sum::<f64>()
+        / nf;
+    if var_r <= 1e-12 {
+        return f64::NAN;
+    }
+    let resid = |s: &StepSample| s.episode_return - f64::from(s.value);
+    let mean_e = samples.iter().map(resid).sum::<f64>() / nf;
+    let var_e = samples
+        .iter()
+        .map(|s| (resid(s) - mean_e).powi(2))
+        .sum::<f64>()
+        / nf;
+    1.0 - var_e / var_r
+}

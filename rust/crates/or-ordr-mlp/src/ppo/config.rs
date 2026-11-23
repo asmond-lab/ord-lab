@@ -1,0 +1,234 @@
+//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+
+#[allow(unused_imports)]
+use super::*;
+
+/// What a training run is told: which difficulty, which train seeds, how long.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MlpTrainSpec {
+    pub difficulty: Difficulty,
+    /// The episode mode the rollout drives (`off` or `isekai`), stamped into the checkpoint's
+    /// provenance so an eval can be read against the game the policy learned (`net::TrainProvenance`).
+    pub mode: String,
+    /// Seeds from the train split (`2000..3000`). The run cycles through them; the CLI is what
+    /// refuses a seed outside the band.
+    pub seeds: Vec<u64>,
+    /// Episodes rolled out per PPO update.
+    pub episodes_per_update: usize,
+    pub updates: usize,
+    /// Step cap per episode. A capped episode is truncated and never trains.
+    pub max_steps: usize,
+    /// The caller bypassed the difficulty's fidelity gate on purpose (`train-mlp
+    /// --allow-open-gates`). It changes nothing about the run; it stamps the checkpoint's provenance
+    /// so a diagnostic checkpoint cannot be mistaken for promotion evidence later.
+    pub diagnostic_only: bool,
+    /// Where the run scores its own greed while it trains, and which weights it keeps as its best.
+    /// `None` scores nothing and emits the last update's weights only, which is what every run did
+    /// before [`SelectionSpec`] existed.
+    pub selection: Option<SelectionSpec>,
+}
+
+/// The band a run scores itself on while it trains, and how often.
+///
+/// `train-mlp` used to keep only the last update's weights. Run #44296388841 measured what that
+/// costs: continuing from `checkpoints/easy-off-44219973651.json` (easy/off argmax 6/20 clears, 37.9
+/// rounds) for 20 updates left the sampled band at 6/20 but took the argmax read to 1/20, and 80
+/// updates took both to 0/20. Nothing in the written file said a better policy had existed earlier in
+/// the run, and the run that could still clear 6/20 was gone.
+///
+/// So a run now scores the argmax policy on the reserved model-selection band
+/// (`or_ordr_learn::curriculum::SELECTION_SPLIT`, `4000..4020`) at its starting point, after every
+/// `every`-th update, and after the last one, and keeps the weights of the best score seen
+/// ([`TrainOutcome::best`]). The band is the selection split, not the holdout: choosing between
+/// checkpoints is exactly what it is reserved for, and the holdout (`3000..3020`) is read once per
+/// promotion decision, never mid-run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectionSpec {
+    /// First check-band seed. The CLI accepts a band inside `SELECTION_SPLIT` or inside
+    /// `TRAIN_SPLIT`; a train-split band is removed from the run's train seeds before the run starts
+    /// (`docs/design/2026-11-23-honest-eval-pipeline.md` 1-1), so the run never scores itself on a
+    /// seed it trained on.
+    pub seed_start: u64,
+    pub episodes: usize,
+    /// Score after every `every`-th update. The start and the last update are always scored.
+    pub every: usize,
+}
+
+/// PPO and optimiser hyper-parameters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PpoConfig {
+    pub learning_rate: f64,
+    /// PPO's clip range `ε`.
+    pub clip: f64,
+    /// Passes over each collected batch.
+    pub epochs: usize,
+    /// Samples per optimizer step. `128` by default: a minibatch's payload is
+    /// `batch × max(actions) × 1,043` floats and every step is a burst of Vulkan kernel launches whose
+    /// fixed cost is paid per step, not per sample. The batches are built from decisions with similar
+    /// legal-set sizes ([`minibatch_chunks`]), so doubling the batch does not double the padding it
+    /// carries — measured on the `easy/off` lane, a 128-decision bucketed batch uploads about what a
+    /// 64-decision random one did, for half the steps.
+    pub minibatch: usize,
+    pub value_coef: f64,
+    /// `0.0` by default: the reward stays the map's win/loss only.
+    pub entropy_coef: f64,
+    /// Seed for the minibatch shuffle and for the CPU initialisation, so a run replays its own
+    /// order. The weights themselves come from the framework's initialiser.
+    pub seed: u64,
+    /// Stop an update once the KL from the behaviour policy, averaged over the minibatches it has
+    /// measured so far, passes `EARLY_STOP_KL_FACTOR × target_kl`; the rest of that update's epochs
+    /// are skipped and its weights kept. `None` runs every epoch of every update.
+    ///
+    /// This is the second half of the step-size bound `lr` sets (see the module docs): it is the
+    /// only thing here that reacts to *how far* the update actually moved the policy, and it is the
+    /// reason a batch with one win among three losses cannot spend four epochs pushing that win.
+    pub target_kl: Option<f64>,
+    /// GAE decay `λ ∈ (0, 1]` with `γ = 1.0` and pure terminal return (no per-step reward shaping).
+    /// `1.0` recovers exact Monte Carlo `R - V(s_t)`.
+    pub gae_lambda: f64,
+    /// When `true` (default), episodes that hit `max_steps` are graded with
+    /// `defeat_reward(run.rounds)` instead of being silently dropped from training.
+    pub grade_truncated: bool,
+    /// Softmax temperature applied during `Selection::Sample` rollouts (`1.0` = unscaled).
+    /// `old_log_prob` is still recorded from the unscaled `T = 1.0` policy so PPO ratios start at
+    /// `1.0`.
+    pub sample_temp: f32,
+    /// Maximum number of elite completed episodes kept for Self-Imitation Learning (SIL). `0`
+    /// disables SIL.
+    pub sil_top_k: usize,
+    /// Maximum number of SIL cross-entropy minibatches run after each PPO update.
+    pub sil_steps: usize,
+    /// Multiplier on `learning_rate` for SIL steps (`lr_sil = learning_rate * sil_lr_scale`).
+    pub sil_lr_scale: f64,
+    /// Same-seed Group Relative Policy Optimization (GRPO) group size (`0` or `1` = standard
+    /// cross-seed PPO). When `>= 2`, each train seed in the batch is
+    /// rolled out `grpo_group` times independently on the exact same RNG seed and advantages are
+    /// normalized strictly WITHIN each seed's own group (`(r_i - mean_g) / std_g`), canceling
+    /// 100% of cross-seed map-RNG variance while explicitly rewarding `win && line_count == 0`
+    /// (`1.0`) over non-zero wins (`0.5`) and defeats (`defeat_reward`).
+    pub grpo_group: usize,
+    /// Play update `n + 1`'s rollout on the CPU while update `n` trains (`false` by default,
+    /// `docs/design/2026-11-23-honest-eval-pipeline.md` 4). The prefetched episodes are played by
+    /// the weights from before update `n`'s optimizer steps, one update behind the weights they
+    /// train; their recorded behaviour log-probs are what the PPO ratio is taken against, so the
+    /// ratio stays exact, and the clip bounds the gap.
+    pub overlap_rollouts: bool,
+    /// Positive factor applied once to `q_out.weight` and `q_out.bias` when loading `--init`
+    /// (`1.0` = unchanged). Preserves exact `argmax` action rankings at update 0 while shrinking
+    /// saturated logit gaps to reopen stochastic exploration.
+    pub init_logit_scale: f32,
+    /// Optional L2 norm floor on `q_out.weight` (`0.0` = disabled). Prevents negative-advantage
+    /// updates from shrinking `q_out` into high-entropy uniform noise while preserving `argmax`.
+    pub min_qout_norm: f32,
+    /// Optional L2 norm ceiling on `q_out.weight` (`0.0` = unbounded). Projects `q_out` by a
+    /// positive scalar after each optimizer step, preventing unbounded logit growth without
+    /// changing `argmax`.
+    pub max_qout_norm: f32,
+    /// When `true` and the current batch (or GRPO group) contains at least one win, non-winning
+    /// episodes receive the map's pure terminal `DEFEAT_REWARD` (`-1.0`) instead of
+    /// `defeat_reward(rounds)` (`-0.2` at R66), removing the deep-defeat local-optimum trap while
+    /// preserving `defeat_reward` bootstrap on zero-win batches.
+    pub flat_defeat_on_win: bool,
+}
+
+impl Default for PpoConfig {
+    fn default() -> Self {
+        Self {
+            learning_rate: 1.0e-4,
+            clip: 0.2,
+            epochs: 4,
+            minibatch: 128,
+            value_coef: 0.5,
+            entropy_coef: 0.0,
+            seed: 0x0d15_ea5e_5bad_5eed,
+            target_kl: Some(DEFAULT_TARGET_KL),
+            gae_lambda: 0.95,
+            grade_truncated: true,
+            sample_temp: 1.0,
+            sil_top_k: 8,
+            sil_steps: 2,
+            sil_lr_scale: 0.5,
+            grpo_group: 0,
+            overlap_rollouts: false,
+            init_logit_scale: 1.0,
+            min_qout_norm: 0.0,
+            max_qout_norm: 0.0,
+            flat_defeat_on_win: false,
+        }
+    }
+}
+
+/// PPO's usual KL safety valve, and the factor an update has to pass to be cut short.
+pub const DEFAULT_TARGET_KL: f64 = 0.02;
+pub const EARLY_STOP_KL_FACTOR: f64 = 1.5;
+
+impl PpoConfig {
+    pub fn validate(&self) -> Result<(), MlpError> {
+        if !(self.learning_rate.is_finite() && self.learning_rate > 0.0) {
+            return Err(MlpError::Config(
+                "--lr must be a positive finite number".to_owned(),
+            ));
+        }
+        if !(self.clip.is_finite() && self.clip > 0.0 && self.clip < 1.0) {
+            return Err(MlpError::Config(
+                "--clip must be in (0, 1): a clip of 0 freezes the ratio and 1 disables clipping"
+                    .to_owned(),
+            ));
+        }
+        if self.epochs == 0 {
+            return Err(MlpError::Config("--epochs must be >= 1".to_owned()));
+        }
+        if self.minibatch == 0 {
+            return Err(MlpError::Config("--minibatch must be >= 1".to_owned()));
+        }
+        if !(self.value_coef.is_finite() && self.value_coef >= 0.0) {
+            return Err(MlpError::Config(
+                "--value-coef must be a finite number >= 0".to_owned(),
+            ));
+        }
+        if !(self.entropy_coef.is_finite() && self.entropy_coef >= 0.0) {
+            return Err(MlpError::Config(
+                "--entropy-coef must be a finite number >= 0".to_owned(),
+            ));
+        }
+        if let Some(target) = self.target_kl {
+            if !(target.is_finite() && target > 0.0) {
+                return Err(MlpError::Config(
+                    "--target-kl must be a positive finite number (0 disables it in the CLI)"
+                        .to_owned(),
+                ));
+            }
+        }
+        if !(self.gae_lambda.is_finite() && self.gae_lambda > 0.0 && self.gae_lambda <= 1.0) {
+            return Err(MlpError::Config(
+                "--gae-lambda must be a finite number in (0, 1]".to_owned(),
+            ));
+        }
+        if !(self.sample_temp.is_finite() && self.sample_temp > 0.0) {
+            return Err(MlpError::Config(
+                "--sample-temp must be a positive finite number".to_owned(),
+            ));
+        }
+        if !(self.sil_lr_scale.is_finite() && self.sil_lr_scale >= 0.0) {
+            return Err(MlpError::Config(
+                "--sil-lr-scale must be a finite number >= 0".to_owned(),
+            ));
+        }
+        if !(self.init_logit_scale.is_finite() && self.init_logit_scale > 0.0) {
+            return Err(MlpError::Config(
+                "--init-logit-scale must be a positive finite number".to_owned(),
+            ));
+        }
+        if !(self.min_qout_norm.is_finite() && self.min_qout_norm >= 0.0) {
+            return Err(MlpError::Config(
+                "--min-qout-norm must be a finite number >= 0".to_owned(),
+            ));
+        }
+        if !(self.max_qout_norm.is_finite() && self.max_qout_norm >= 0.0) {
+            return Err(MlpError::Config(
+                "--max-qout-norm must be a finite number >= 0".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
