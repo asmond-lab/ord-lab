@@ -1,6 +1,7 @@
-//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+//! Self-imitation: the elite episode buffer the SIL steps replay.
+//!
+//! Part of [`super`] (docs/design/2026-11-23-honest-eval-pipeline.md 10).
 
-#[allow(unused_imports)]
 use super::*;
 
 /// One completed, non-truncated high-return episode retained for Self-Imitation Learning (SIL).

@@ -1,6 +1,7 @@
-//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+//! Terminal rewards, GAE and advantage normalisation.
+//!
+//! Part of [`super`] (docs/design/2026-11-23-honest-eval-pipeline.md 10).
 
-#[allow(unused_imports)]
 use super::*;
 
 /// The round the map's own clock stops at (`max_rounds: 66` in every training env): `o0o` ends the

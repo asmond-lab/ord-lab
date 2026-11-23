@@ -1,6 +1,7 @@
-//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+//! Playing episodes: `run_episode*`, the repeat watch and loop filter, each update's seeds and the rollout collection (overlapped with the previous update when `overlap_rollouts` is on).
+//!
+//! Part of [`super`] (docs/design/2026-11-23-honest-eval-pipeline.md 10).
 
-#[allow(unused_imports)]
 use super::*;
 
 /// One episode's rollouts and its map outcome.

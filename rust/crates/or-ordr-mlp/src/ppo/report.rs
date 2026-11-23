@@ -1,6 +1,7 @@
-//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+//! What a run reports: the per-update and per-score reports, the hooks that carry them while the run is still going, and the log lines `train-mlp` prints from them.
+//!
+//! Part of [`super`] (docs/design/2026-11-23-honest-eval-pipeline.md 10).
 
-#[allow(unused_imports)]
 use super::*;
 
 /// One score the run took while it trained, as its log reports it.
@@ -182,6 +183,96 @@ pub struct PpoReport {
     pub best_update: Option<usize>,
 }
 
+/// `72/200 (36.0%, 95% 29.7-42.9%)`: a clear count with its rate and its 95% Wilson interval
+/// ([`crate::stats::wilson_interval`]). Every clear count a log prints goes through this, so none
+/// is printed without its spread (`docs/design/2026-11-23-honest-eval-pipeline.md` 1-3).
+pub fn clears_with_interval(clears: usize, episodes: usize) -> String {
+    let (lo, hi) = crate::stats::wilson_interval(clears, episodes);
+    let rate = if episodes == 0 {
+        0.0
+    } else {
+        clears as f64 / episodes as f64
+    };
+    format!(
+        "{clears}/{episodes} ({:.1}%, 95% {:.1}-{:.1}%)",
+        rate * 100.0,
+        lo * 100.0,
+        hi * 100.0
+    )
+}
+
+impl PpoUpdateReport {
+    /// The `update N: ...` line `train-mlp` prints for this update: counts, losses, the KL valve,
+    /// timings and the value head's explained variance (`value_ev`, design doc 3).
+    pub fn log_line(&self) -> String {
+        let stop_note = match (self.early_stop, self.one_outcome) {
+            (true, _) => " (stopped by --target-kl)",
+            (false, true) => " (one outcome: no comparison, the policy did not move)",
+            (false, false) => "",
+        };
+        let sil = if self.sil_episodes > 0 {
+            format!(" sil={}/{:.4}", self.sil_episodes, self.sil_loss)
+        } else {
+            String::new()
+        };
+        format!(
+            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} adv={:+.3}/{:.3} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} pad={:.3} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2} value_ev={:.3}{}",
+            self.update,
+            self.episodes,
+            self.wins,
+            self.losses,
+            self.truncated,
+            self.clears_unit_zero,
+            self.mean_return,
+            self.mean_rounds,
+            self.usable_decisions,
+            self.decisions,
+            self.policy_loss,
+            self.value_loss,
+            self.entropy,
+            self.mean_advantage,
+            self.advantage_std,
+            self.mean_ratio,
+            self.clip_fraction,
+            self.params_l2,
+            self.optimizer_steps,
+            self.epochs_run,
+            self.padding_ratio,
+            self.mean_kl,
+            stop_note,
+            self.rollout_s,
+            self.train_s,
+            self.elapsed_s,
+            self.value_explained,
+            sil
+        )
+    }
+}
+
+impl PpoSelectionReport {
+    /// The `selection N: ...` line `train-mlp` prints for this score, the clear count with its
+    /// Wilson interval ([`clears_with_interval`]).
+    pub fn log_line(&self) -> String {
+        let interval = clears_with_interval(self.score.clears, self.score.episodes);
+        let note = if self.update == 0 {
+            " | the run's starting point"
+        } else if self.best {
+            " | new best"
+        } else {
+            ""
+        };
+        format!(
+            "selection {:>4}: argmax clears={} wins={}/{} mean_rounds={:.1}{}",
+            self.update,
+            interval,
+            self.score.wins,
+            self.score.episodes,
+            self.score.mean_rounds,
+            note
+        )
+    }
+}
+
 impl PpoReport {
     pub fn last(&self) -> Option<&PpoUpdateReport> {
         self.updates.last()
@@ -223,4 +314,60 @@ pub(crate) fn explained_variance(samples: &[StepSample]) -> f64 {
         .sum::<f64>()
         / nf;
     1.0 - var_e / var_r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ppo::tests::fixture;
+
+    #[test]
+    fn a_clear_count_is_printed_with_its_wilson_interval() {
+        assert_eq!(
+            clears_with_interval(72, 200),
+            "72/200 (36.0%, 95% 29.7-42.9%)"
+        );
+        assert_eq!(clears_with_interval(0, 0), "0/0 (0.0%, 95% 0.0-100.0%)");
+        let start = PpoSelectionReport {
+            update: 0,
+            score: SelectionScore {
+                episodes: 200,
+                clears: 80,
+                wins: 124,
+                mean_rounds: 61.67,
+            },
+            best: true,
+        };
+        assert_eq!(
+            start.log_line(),
+            "selection    0: argmax clears=80/200 (40.0%, 95% 33.5-46.9%) wins=124/200 mean_rounds=61.7 | the run's starting point"
+        );
+        let later = PpoSelectionReport {
+            update: 5,
+            best: false,
+            ..start.clone()
+        };
+        assert!(later.log_line().ends_with("mean_rounds=61.7"));
+    }
+
+    #[test]
+    fn explained_variance_reads_perfect_mean_and_worse_forecasts() {
+        let make = |pairs: &[(f64, f32)]| -> Vec<StepSample> {
+            pairs
+                .iter()
+                .map(|(ret, value)| fixture(2, 0, *ret, *value, 1))
+                .collect()
+        };
+        let perfect = make(&[(1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-0.5, -0.5)]);
+        assert!((explained_variance(&perfect) - 1.0).abs() < 1e-6);
+        // Predicting the batch mean everywhere explains nothing.
+        let mean = make(&[(1.0, 0.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 0.0)]);
+        assert!(explained_variance(&mean).abs() < 1e-6);
+        // Predicting the opposite outcome is worse than the mean.
+        let wrong = make(&[(1.0, -1.0), (-1.0, 1.0)]);
+        assert!(explained_variance(&wrong) < 0.0);
+        // No spread to forecast, or too few decisions: undefined.
+        assert!(explained_variance(&make(&[(1.0, 0.3), (1.0, 0.9)])).is_nan());
+        assert!(explained_variance(&make(&[(1.0, 0.3)])).is_nan());
+    }
 }

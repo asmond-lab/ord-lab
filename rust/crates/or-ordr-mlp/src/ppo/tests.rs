@@ -1,4 +1,3 @@
-
 use super::*;
 use or_ordr_learn::ActionId;
 
@@ -240,17 +239,6 @@ fn an_all_zero_reward_bandit_still_produces_a_value_target() {
     let report = &outcome.report;
     assert_eq!(report.final_win_rate(), 0.0);
     assert!(report.updates.iter().all(|update| update.losses == 1));
-}
-
-#[test]
-fn a_clip_outside_the_open_unit_interval_is_refused() {
-    for clip in [0.0, 1.0, -0.2, f64::NAN] {
-        let config = PpoConfig {
-            clip,
-            ..PpoConfig::default()
-        };
-        assert!(config.validate().is_err(), "clip {clip} must be refused");
-    }
 }
 
 #[test]
@@ -518,37 +506,6 @@ fn every_update_reports_its_own_seconds() {
             "a training rollout samples, so the clock never plays for it"
         );
     }
-}
-
-/// The step size is a measurement, not a taste: run #44296388841 moved `|θ|` by 13% in 20 updates
-/// at `3e-4` and took the greedy read from 6/20 clears to 1/20, so the lane's default is a
-/// decade below it and the KL valve is on. A future change to either has to say so here.
-#[test]
-fn the_default_step_is_the_one_the_measured_run_asked_for() {
-    let config = PpoConfig::default();
-    assert_eq!(config.learning_rate, 1.0e-4);
-    assert_eq!(config.target_kl, Some(DEFAULT_TARGET_KL));
-    assert_eq!(config.clip, 0.2, "PPO's clip range is unchanged");
-}
-
-/// Clears first, then wins, then rounds — and a tie is not an improvement, which is what makes
-/// the starting point win every tie.
-#[test]
-fn a_selection_score_orders_by_clears_then_wins_then_rounds() {
-    let score = |clears, wins, mean_rounds| SelectionScore {
-        episodes: 20,
-        clears,
-        wins,
-        mean_rounds,
-    };
-    assert!(score(6, 8, 20.0).better_than(&score(5, 19, 60.0)));
-    assert!(score(6, 9, 20.0).better_than(&score(6, 8, 60.0)));
-    assert!(score(6, 8, 30.0).better_than(&score(6, 8, 29.9)));
-    assert!(
-        !score(6, 8, 30.0).better_than(&score(6, 8, 30.0)),
-        "a tie is not an improvement"
-    );
-    assert!(!score(6, 8, 30.0).better_than(&score(6, 9, 10.0)));
 }
 
 /// The starting point is scored before the first update, every `every`-th update after it, and
@@ -1005,8 +962,9 @@ fn the_update_reports_the_padding_its_minibatches_carried() {
 }
 
 /// One decision's sample, built by hand: `legal` actions whose rows differ only in their own
-/// slot, and an advantage of `episode_return - value`.
-fn fixture(
+/// slot, and an advantage of `episode_return - value`. Shared with the unit tests beside the code
+/// they test (`report.rs`).
+pub(super) fn fixture(
     legal: usize,
     chosen: usize,
     episode_return: f64,
@@ -1866,30 +1824,6 @@ fn elite_buffer_purges_and_rejects_defeats_once_a_win_exists_even_below_capacity
 }
 
 #[test]
-fn invalid_gae_lambda_and_sample_temp_are_refused() {
-    for bad_lambda in [0.0, -0.1, 1.01, f64::NAN] {
-        let cfg = PpoConfig {
-            gae_lambda: bad_lambda,
-            ..PpoConfig::default()
-        };
-        assert!(cfg.validate().is_err(), "lambda {bad_lambda} must fail");
-    }
-    for bad_temp in [0.0f32, -1.0, f32::NAN, f32::INFINITY] {
-        let cfg = PpoConfig {
-            sample_temp: bad_temp,
-            ..PpoConfig::default()
-        };
-        assert!(cfg.validate().is_err(), "temp {bad_temp} must fail");
-    }
-    let ok = PpoConfig {
-        gae_lambda: 1.0,
-        sample_temp: 1.25,
-        ..PpoConfig::default()
-    };
-    assert!(ok.validate().is_ok());
-}
-
-#[test]
 fn best_ratchet_and_update_varied_sampling_seed_run_cleanly() {
     use or_ordr_learn::BanditSim;
     use rayon::ThreadPoolBuilder;
@@ -1959,27 +1893,6 @@ fn best_ratchet_and_update_varied_sampling_seed_run_cleanly() {
     .expect("ratchet train");
     assert!(outcome.best.is_some());
     assert_eq!(outcome.report.updates.len(), 3);
-}
-
-#[test]
-fn explained_variance_reads_perfect_mean_and_worse_forecasts() {
-    let make = |pairs: &[(f64, f32)]| -> Vec<StepSample> {
-        pairs
-            .iter()
-            .map(|(ret, value)| fixture(2, 0, *ret, *value, 1))
-            .collect()
-    };
-    let perfect = make(&[(1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-0.5, -0.5)]);
-    assert!((explained_variance(&perfect) - 1.0).abs() < 1e-6);
-    // Predicting the batch mean everywhere explains nothing.
-    let mean = make(&[(1.0, 0.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 0.0)]);
-    assert!(explained_variance(&mean).abs() < 1e-6);
-    // Predicting the opposite outcome is worse than the mean.
-    let wrong = make(&[(1.0, -1.0), (-1.0, 1.0)]);
-    assert!(explained_variance(&wrong) < 0.0);
-    // No spread to forecast, or too few decisions: undefined.
-    assert!(explained_variance(&make(&[(1.0, 0.3), (1.0, 0.9)])).is_nan());
-    assert!(explained_variance(&make(&[(1.0, 0.3)])).is_nan());
 }
 
 #[test]
@@ -2244,25 +2157,6 @@ fn host_trainer_matches_burn_autodiff_ppo_sil_and_soft_bc() {
             );
         }
     }
-}
-
-#[test]
-fn catastrophic_selection_drop_requires_at_least_six_incumbent_clears() {
-    // The name is kept so the design doc (1-4) can point at it; the rule is now the
-    // two-proportion 3-SE test and these are exactly the doc's values.
-    let score = |episodes: usize, clears: usize| SelectionScore {
-        episodes,
-        clears,
-        wins: clears,
-        mean_rounds: 50.0,
-    };
-    // 20 seeds: 10 -> 1 is a collapse, 10 -> 3 and 6 -> 2 are not.
-    assert!(score(20, 10).is_catastrophic_drop_to(&score(20, 1)));
-    assert!(!score(20, 10).is_catastrophic_drop_to(&score(20, 3)));
-    assert!(!score(20, 6).is_catastrophic_drop_to(&score(20, 2)));
-    // 200 seeds: 80 -> 50 is a collapse, 80 -> 55 is not.
-    assert!(score(200, 80).is_catastrophic_drop_to(&score(200, 50)));
-    assert!(!score(200, 80).is_catastrophic_drop_to(&score(200, 55)));
 }
 
 #[test]

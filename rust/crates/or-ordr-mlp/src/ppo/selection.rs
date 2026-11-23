@@ -1,6 +1,7 @@
-//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+//! Scoring a policy on a band: [`SelectionScore`], [`score_argmax_band`], the collapse test and the best checkpoint.
+//!
+//! Part of [`super`] (docs/design/2026-11-23-honest-eval-pipeline.md 10).
 
-#[allow(unused_imports)]
 use super::*;
 
 /// One argmax score on the selection band.
@@ -133,5 +134,48 @@ pub(super) fn best_checkpoint(
         update,
         score: score.clone(),
         checkpoint: Checkpoint::new(params, provenance),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Clears first, then wins, then rounds — and a tie is not an improvement, which is what makes
+    /// the starting point win every tie.
+    #[test]
+    fn a_selection_score_orders_by_clears_then_wins_then_rounds() {
+        let score = |clears, wins, mean_rounds| SelectionScore {
+            episodes: 20,
+            clears,
+            wins,
+            mean_rounds,
+        };
+        assert!(score(6, 8, 20.0).better_than(&score(5, 19, 60.0)));
+        assert!(score(6, 9, 20.0).better_than(&score(6, 8, 60.0)));
+        assert!(score(6, 8, 30.0).better_than(&score(6, 8, 29.9)));
+        assert!(
+            !score(6, 8, 30.0).better_than(&score(6, 8, 30.0)),
+            "a tie is not an improvement"
+        );
+        assert!(!score(6, 8, 30.0).better_than(&score(6, 9, 10.0)));
+    }
+
+    #[test]
+    fn a_catastrophic_drop_takes_three_pooled_standard_errors() {
+        // The design doc's values (docs/design/2026-11-23-honest-eval-pipeline.md 1-4).
+        let score = |episodes: usize, clears: usize| SelectionScore {
+            episodes,
+            clears,
+            wins: clears,
+            mean_rounds: 50.0,
+        };
+        // 20 seeds: 10 -> 1 is a collapse, 10 -> 3 and 6 -> 2 are not.
+        assert!(score(20, 10).is_catastrophic_drop_to(&score(20, 1)));
+        assert!(!score(20, 10).is_catastrophic_drop_to(&score(20, 3)));
+        assert!(!score(20, 6).is_catastrophic_drop_to(&score(20, 2)));
+        // 200 seeds: 80 -> 50 is a collapse, 80 -> 55 is not.
+        assert!(score(200, 80).is_catastrophic_drop_to(&score(200, 50)));
+        assert!(!score(200, 80).is_catastrophic_drop_to(&score(200, 55)));
     }
 }

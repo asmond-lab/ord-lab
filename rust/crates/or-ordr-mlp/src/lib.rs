@@ -73,7 +73,7 @@ pub use net::{
     CHECKPOINT_KIND, HIDDEN,
 };
 pub use ppo::{
-    compute_gae, score_argmax_band, train_ppo, BestSelection, MlpTrainSpec, PpoConfig, PpoReport, PpoSelectionReport,
+    clears_with_interval, compute_gae, score_argmax_band, train_ppo, BestSelection, MlpTrainSpec, PpoConfig, PpoReport, PpoSelectionReport,
     PpoUpdateReport, SelectionScore, SelectionSpec, TrainHooks, TrainOutcome,
 };
 

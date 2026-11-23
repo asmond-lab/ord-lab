@@ -621,75 +621,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     // cancelled job with nothing in its log at all: no progress line, and no file holding the best
     // policy it had found. Each line is flushed as it is written so the tee sees it immediately.
     let mut on_update = |update: &or_ordr_mlp::PpoUpdateReport| {
-        let sil_suffix = if update.sil_episodes > 0 {
-            format!(" sil={}/{:.4}", update.sil_episodes, update.sil_loss)
-        } else {
-            String::new()
-        };
-        // The value head's explained variance on this update's batch (design doc 3).
-        let sil_suffix = format!(" value_ev={:.3}{sil_suffix}", update.value_explained);
-        println!(
-            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} adv={:+.3}/{:.3} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} pad={:.3} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}{}",
-            update.update,
-            update.episodes,
-            update.wins,
-            update.losses,
-            update.truncated,
-            update.clears_unit_zero,
-            update.mean_return,
-            update.mean_rounds,
-            update.usable_decisions,
-            update.decisions,
-            update.policy_loss,
-            update.value_loss,
-            update.entropy,
-            update.mean_advantage,
-            update.advantage_std,
-            update.mean_ratio,
-            update.clip_fraction,
-            update.params_l2,
-            update.optimizer_steps,
-            update.epochs_run,
-            update.padding_ratio,
-            update.mean_kl,
-            match (update.early_stop, update.one_outcome) {
-                (true, _) => " (stopped by --target-kl)",
-                (false, true) => " (one outcome: no comparison, the policy did not move)",
-                (false, false) => "",
-            },
-            update.rollout_s,
-            update.train_s,
-            update.elapsed_s,
-            sil_suffix
-        );
+        // The line, value_ev included (design doc 3), is `PpoUpdateReport::log_line`.
+        println!("{}", update.log_line());
         let _ = std::io::stdout().flush();
     };
     let mut on_selection = |score: &or_ordr_mlp::PpoSelectionReport| {
         // Every score carries its 95% Wilson interval: a clear count on a band of this map is a
         // binomial draw, and a number printed without its spread invites choosing luck (1-3).
-        let interval = clears_with_interval(score.score.clears, score.score.episodes);
-        if score.update == 0 {
-            // The starting point's score: the number every later score has to beat, so a reader of
-            // the log can see what the run was handed before its first update.
-            println!(
-                "selection {:>4}: argmax clears={} wins={}/{} mean_rounds={:.1} | the run's starting point",
-                0,
-                interval,
-                score.score.wins,
-                score.score.episodes,
-                score.score.mean_rounds
-            );
-        } else {
-            println!(
-                "selection {:>4}: argmax clears={} wins={}/{} mean_rounds={:.1}{}",
-                score.update,
-                interval,
-                score.score.wins,
-                score.score.episodes,
-                score.score.mean_rounds,
-                if score.best { " | new best" } else { "" }
-            );
-        }
+        println!("{}", score.log_line());
         let _ = std::io::stdout().flush();
     };
     let mut on_best = |best: &or_ordr_mlp::BestSelection| {
@@ -1173,21 +1112,8 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// `72/200 (36.0%, 95% 29.7-42.9%)`: a clear count with its rate and its 95% Wilson interval.
-fn clears_with_interval(clears: usize, episodes: usize) -> String {
-    let (lo, hi) = or_ordr_mlp::stats::wilson_interval(clears, episodes);
-    let rate = if episodes == 0 {
-        0.0
-    } else {
-        clears as f64 / episodes as f64
-    };
-    format!(
-        "{clears}/{episodes} ({:.1}%, 95% {:.1}-{:.1}%)",
-        rate * 100.0,
-        lo * 100.0,
-        hi * 100.0
-    )
-}
+use or_ordr_mlp::clears_with_interval;
+
 
 /// A measurement band (`start..start + episodes`) for `train-mlp`: inside the model-selection split
 /// or inside the train split, and clear of every banned range. The holdout is refused.

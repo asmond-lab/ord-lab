@@ -1,6 +1,7 @@
-//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+//! The optimizer side: the trainer engine (GPU or host), the minibatch shuffle, the update aggregate, and the burn-autodiff reference helpers the tests compare against.
+//!
+//! Part of [`super`] (docs/design/2026-11-23-honest-eval-pipeline.md 10).
 
-#[allow(unused_imports)]
 use super::*;
 
 pub(super) enum TrainerEngine {

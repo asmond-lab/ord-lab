@@ -1,6 +1,7 @@
-//! Part of [super]: see the module docs there and docs/design/2026-11-23-honest-eval-pipeline.md 10.
+//! What a PPO run is told: [`MlpTrainSpec`], [`SelectionSpec`], [`PpoConfig`] and its validation.
+//!
+//! Part of [`super`] (docs/design/2026-11-23-honest-eval-pipeline.md 10).
 
-#[allow(unused_imports)]
 use super::*;
 
 /// What a training run is told: which difficulty, which train seeds, how long.
@@ -230,5 +231,56 @@ impl PpoConfig {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The step size is a measurement, not a taste: run #44296388841 moved `|θ|` by 13% in 20 updates
+    /// at `3e-4` and took the greedy read from 6/20 clears to 1/20, so the lane's default is a
+    /// decade below it and the KL valve is on. A future change to either has to say so here.
+    #[test]
+    fn the_default_step_is_the_one_the_measured_run_asked_for() {
+        let config = PpoConfig::default();
+        assert_eq!(config.learning_rate, 1.0e-4);
+        assert_eq!(config.target_kl, Some(DEFAULT_TARGET_KL));
+        assert_eq!(config.clip, 0.2, "PPO's clip range is unchanged");
+    }
+
+    #[test]
+    fn a_clip_outside_the_open_unit_interval_is_refused() {
+        for clip in [0.0, 1.0, -0.2, f64::NAN] {
+            let config = PpoConfig {
+                clip,
+                ..PpoConfig::default()
+            };
+            assert!(config.validate().is_err(), "clip {clip} must be refused");
+        }
+    }
+
+    #[test]
+    fn invalid_gae_lambda_and_sample_temp_are_refused() {
+        for bad_lambda in [0.0, -0.1, 1.01, f64::NAN] {
+            let cfg = PpoConfig {
+                gae_lambda: bad_lambda,
+                ..PpoConfig::default()
+            };
+            assert!(cfg.validate().is_err(), "lambda {bad_lambda} must fail");
+        }
+        for bad_temp in [0.0f32, -1.0, f32::NAN, f32::INFINITY] {
+            let cfg = PpoConfig {
+                sample_temp: bad_temp,
+                ..PpoConfig::default()
+            };
+            assert!(cfg.validate().is_err(), "temp {bad_temp} must fail");
+        }
+        let ok = PpoConfig {
+            gae_lambda: 1.0,
+            sample_temp: 1.25,
+            ..PpoConfig::default()
+        };
+        assert!(ok.validate().is_ok());
     }
 }
