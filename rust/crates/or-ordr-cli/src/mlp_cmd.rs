@@ -27,10 +27,13 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) mode: &'a str,
     pub(crate) seed_start: u64,
     pub(crate) episodes: usize,
+    pub(crate) seed_bands: Option<&'a str>,
     pub(crate) updates: usize,
     pub(crate) episodes_per_update: usize,
     pub(crate) device: &'a str,
     pub(crate) lr: f64,
+    pub(crate) value_lr: f64,
+    pub(crate) value_warmup_updates: usize,
     /// PPO's KL valve on one update; `0` runs every epoch of every update.
     pub(crate) target_kl: f64,
     pub(crate) clip: f64,
@@ -42,6 +45,7 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) threads: usize,
     pub(crate) bc_dataset: Option<&'a Path>,
     pub(crate) replay_bc: Option<&'a Path>,
+    pub(crate) combo_csv: Option<&'a Path>,
     pub(crate) replay_bc_power: f64,
     pub(crate) replay_bc_tf: f64,
     pub(crate) bc_epochs: usize,
@@ -50,14 +54,20 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) sample_temp: f32,
     pub(crate) sil_top_k: usize,
     pub(crate) sil_steps: usize,
-    pub(crate) rft_attempts: usize,
     pub(crate) grpo_group: usize,
     pub(crate) no_grade_truncated: bool,
+    pub(crate) init_logit_scale: f32,
+    pub(crate) min_qout_norm: f32,
+    pub(crate) max_qout_norm: f32,
+    pub(crate) flat_defeat_on_win: bool,
     pub(crate) init: Option<&'a Path>,
     pub(crate) out: &'a Path,
     pub(crate) best_seeds: usize,
     pub(crate) best_seed_start: u64,
     pub(crate) best_every: usize,
+    pub(crate) confirm_seed_start: u64,
+    pub(crate) confirm_seeds: usize,
+    pub(crate) overlap_rollouts: bool,
     pub(crate) best_out: Option<&'a Path>,
     pub(crate) prior_log: Option<&'a Path>,
     pub(crate) dump_actions: Option<&'a Path>,
@@ -92,10 +102,13 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         mode,
         seed_start,
         episodes,
+        seed_bands,
         updates,
         episodes_per_update,
         device,
         lr,
+        value_lr,
+        value_warmup_updates,
         target_kl,
         clip,
         epochs,
@@ -106,6 +119,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         threads,
         bc_dataset,
         replay_bc,
+        combo_csv,
         replay_bc_power,
         replay_bc_tf,
         bc_epochs,
@@ -114,20 +128,26 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         sample_temp,
         sil_top_k,
         sil_steps,
-        rft_attempts,
         grpo_group,
         no_grade_truncated,
+        init_logit_scale,
+        min_qout_norm,
+        max_qout_norm,
+        flat_defeat_on_win,
         init,
         out,
         best_seeds,
         best_seed_start,
         best_every,
+        confirm_seed_start,
+        confirm_seeds,
+        overlap_rollouts,
         best_out,
         prior_log,
         dump_actions,
         allow_open_gates,
     } = args;
-    if episodes == 0 {
+    if seed_bands.is_none() && episodes == 0 {
         return Err("--episodes must be greater than zero".into());
     }
     if !(replay_bc_power.is_finite() && replay_bc_power >= 0.0) {
@@ -136,6 +156,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     if best_seeds > 0 && best_every == 0 {
         return Err("--best-every must be at least 1 update".into());
     }
+    if !(value_lr.is_finite() && value_lr >= 0.0) {
+        return Err("--value-lr must be a finite number >= 0 (0 uses --lr)".into());
+    }
+    let value_lr = if value_lr > 0.0 {
+        Some(value_lr)
+    } else {
+        None
+    };
     if !(target_kl.is_finite() && target_kl >= 0.0) {
         return Err("--target-kl must be a finite number >= 0 (0 disables the valve)".into());
     }
@@ -150,7 +178,34 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     let (threads, available) = resolve_threads(threads)?;
     let difficulty = parse_difficulty(difficulty)?;
     require_mode(mode, difficulty)?;
-    let seeds: Vec<u64> = (seed_start..seed_start + episodes as u64).collect();
+    let seeds: Vec<u64> = if let Some(spec_str) = seed_bands {
+        let mut parsed = Vec::new();
+        for part in spec_str.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (lo_s, hi_s) = part.split_once("..").ok_or_else(|| {
+                format!("invalid --seed-bands segment {part:?}; expected START..END")
+            })?;
+            let lo: u64 = lo_s
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid start seed in --seed-bands segment {part:?}"))?;
+            let hi: u64 = hi_s
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid end seed in --seed-bands segment {part:?}"))?;
+            if hi <= lo {
+                return Err(
+                    format!("empty --seed-bands segment {part:?} (END must exceed START)").into(),
+                );
+            }
+            parsed.extend(lo..hi);
+        }
+        if parsed.is_empty() {
+            return Err("--seed-bands produced zero seeds".into());
+        }
+        parsed
+    } else {
+        (seed_start..seed_start + episodes as u64).collect()
+    };
     or_ordr_learn::curriculum::validate_seeds(
         &seeds,
         Some(&or_ordr_learn::curriculum::TRAIN_SPLIT),
@@ -185,24 +240,74 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     if decision.unordered {
         eprintln!("{}", or_ordr_learn::UNORDERED_WARNING);
     }
-    // The band a run scores itself on while it trains. It is the model-selection split on purpose:
-    // choosing between a run's own checkpoints is what it is reserved for, and the holdout is read
-    // once per promotion decision. A band outside it is refused here, not at the first score, so a
-    // run cannot quietly measure itself on the seeds it trained on.
-    let selection = if best_seeds == 0 {
+    // The band a run scores itself on while it trains (the check band), and the band the emitted
+    // checkpoint is scored on once more after the run (the confirm band). Each may sit inside the
+    // model-selection split or inside the train split; a train-split band is removed from the train
+    // seeds here, before anything trains, and the removal is printed, so a run cannot measure itself
+    // on the seeds it trained on (`docs/design/2026-11-23-honest-eval-pipeline.md` 1-1, 1-2). The
+    // holdout is never accepted: it is read once per promotion decision.
+    let check_band: Option<std::ops::Range<u64>> = if best_seeds == 0 {
         None
     } else {
-        let seeds: Vec<u64> = (best_seed_start..best_seed_start + best_seeds as u64).collect();
-        or_ordr_learn::curriculum::validate_seeds(
-            &seeds,
-            Some(&or_ordr_learn::curriculum::SELECTION_SPLIT),
-        )
-        .map_err(|error| format!("selection seeds rejected: {error}"))?;
-        Some(SelectionSpec {
-            seed_start: best_seed_start,
-            episodes: best_seeds,
-            every: best_every.max(1),
-        })
+        Some(measurement_band("check (--best-seed-start/--best-seeds)", best_seed_start, best_seeds)?)
+    };
+    let confirm_band: Option<std::ops::Range<u64>> = if confirm_seeds == 0 {
+        None
+    } else {
+        Some(measurement_band(
+            "confirm (--confirm-seed-start/--confirm-seeds)",
+            confirm_seed_start,
+            confirm_seeds,
+        )?)
+    };
+    if let (Some(check), Some(confirm)) = (&check_band, &confirm_band) {
+        if check.start < confirm.end && confirm.start < check.end {
+            return Err(format!(
+                "the check band {check:?} and the confirm band {confirm:?} overlap: the confirm score \
+                 has to come from seeds the best checkpoint was not chosen on"
+            )
+            .into());
+        }
+    }
+    let selection = check_band.as_ref().map(|band| SelectionSpec {
+        seed_start: band.start,
+        episodes: best_seeds,
+        every: best_every.max(1),
+    });
+    let seeds: Vec<u64> = {
+        let before = seeds.len();
+        let kept: Vec<u64> = seeds
+            .into_iter()
+            .filter(|seed| {
+                !check_band.as_ref().is_some_and(|band| band.contains(seed))
+                    && !confirm_band.as_ref().is_some_and(|band| band.contains(seed))
+            })
+            .collect();
+        for (label, band) in [("check", &check_band), ("confirm", &confirm_band)] {
+            if let Some(band) = band {
+                println!(
+                    "{label} band {}..{} ({} seeds): {}",
+                    band.start,
+                    band.end,
+                    band.end - band.start,
+                    if or_ordr_learn::curriculum::TRAIN_SPLIT.contains(&band.start) {
+                        "inside the train split, excluded from the train seeds"
+                    } else {
+                        "model-selection split"
+                    }
+                );
+            }
+        }
+        println!(
+            "train seeds: {} of {} kept after excluding the measurement bands ({} removed)",
+            kept.len(),
+            before,
+            before - kept.len()
+        );
+        if kept.is_empty() {
+            return Err("no train seeds remain after excluding the check and confirm bands".into());
+        }
+        kept
     };
     let starting = match init {
         Some(path) => Some(MlpCheckpoint::load(path)?),
@@ -303,13 +408,33 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     if let Some(replay_path) = replay_bc {
         let order_map = build_full_order_map()?;
         let timelines = load_replay_timelines(replay_path, &order_map)?;
-        let buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let mut buckets = TimelineBuckets::from_timelines(&timelines, None);
+        let coherent_plans = TimelineBuckets::build_coherent_plans(&timelines, &order_map, None);
+        if let Some(csv_path) = combo_csv {
+            let units_path = csv_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("ord-units.csv");
+            let (csv_plans, recipe_breadth) =
+                or_ordr_learn::ReplayBuildPlanSet::from_combo_csv(csv_path, &units_path, 256)
+                    .map_err(|e| format!("--combo-csv {}: {e}", csv_path.display()))?;
+            let csv_plan_count = csv_plans.len();
+            let csv_recipe_count = recipe_breadth.len();
+            buckets.augment_fusion_breadth(&recipe_breadth);
+            println!(
+                "combo-csv loaded: {} unique unit-count-0 clear plan(s), {} ancestor fusion recipe(s) merged into corpus breadth from {}",
+                csv_plan_count,
+                csv_recipe_count,
+                csv_path.display()
+            );
+        }
         let stats = buckets.matched_order_stats(&order_map);
         println!(
-            "replay-bc corpus: {} trajectory(s), {} orders ({} abilities/triggers, {} army), {} round(s); \
+            "replay-bc corpus: {} trajectory(s), {} coherent_plan(s), {} orders ({} abilities/triggers, {} army), {} round(s); \
              mapped={} ({} events), fusions={} ({} events: ET={}/{} IM={}/{} TR={}/{} IF={}/{} YY={}/{}), \
              traits={} ({} events), navi={} ({} events), unmapped={} ({} events)",
             buckets.replays,
+            coherent_plans.len(),
             buckets.orders,
             buckets.ability_orders,
             buckets.army_orders,
@@ -352,13 +477,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             current.as_ref(),
             |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
             |observation, legal| {
-                buckets.soft_primary_or_advance_obs(
+                buckets.soft_primary_or_advance_for_mode(
                     observation,
                     &order_map,
                     legal,
                     DEFAULT_BUCKET_WINDOW,
                     replay_bc_power,
                     DEFAULT_ADVANCE_RESERVE,
+                    mode,
                 )
             },
         )?;
@@ -471,6 +597,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     };
     let config = PpoConfig {
         learning_rate: lr,
+        value_lr,
+        value_warmup_updates,
         clip,
         epochs,
         minibatch,
@@ -482,8 +610,12 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         sample_temp,
         sil_top_k,
         sil_steps,
-        rft_attempts,
         grpo_group,
+        overlap_rollouts,
+        init_logit_scale,
+        min_qout_norm,
+        max_qout_norm,
+        flat_defeat_on_win,
         ..PpoConfig::default()
     };
     // Where a best score goes, decided before the run starts: the run hands each new best over as it
@@ -502,121 +634,64 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     // stdout goes through `Tee-Object`, and a run that printed its updates only at the end left a
     // cancelled job with nothing in its log at all: no progress line, and no file holding the best
     // policy it had found. Each line is flushed as it is written so the tee sees it immediately.
-    let mut on_update = |update: &or_ordr_mlp::PpoUpdateReport| {
-        let sil_suffix = if update.sil_episodes > 0 {
-            format!(" sil={}/{:.4}", update.sil_episodes, update.sil_loss)
-        } else {
-            String::new()
-        };
-        println!(
-            "update {:>4}: episodes={} wins={} losses={} truncated={} clears0={} mean_return={:+.2} mean_rounds={:.1} decisions={}/{} policy_loss={:.4} value_loss={:.4} entropy={:.4} adv={:+.3}/{:.3} ratio={:.3} clipped={:.3} |theta|={:.3} steps={} epochs={} pad={:.3} kl={:.4}{} rollout_s={:.2} train_s={:.2} elapsed_s={:.2}{}",
-            update.update,
-            update.episodes,
-            update.wins,
-            update.losses,
-            update.truncated,
-            update.clears_unit_zero,
-            update.mean_return,
-            update.mean_rounds,
-            update.usable_decisions,
-            update.decisions,
-            update.policy_loss,
-            update.value_loss,
-            update.entropy,
-            update.mean_advantage,
-            update.advantage_std,
-            update.mean_ratio,
-            update.clip_fraction,
-            update.params_l2,
-            update.optimizer_steps,
-            update.epochs_run,
-            update.padding_ratio,
-            update.mean_kl,
-            match (update.early_stop, update.one_outcome) {
-                (true, _) => " (stopped by --target-kl)",
-                (false, true) => " (one outcome: no comparison, the policy did not move)",
-                (false, false) => "",
-            },
-            update.rollout_s,
-            update.train_s,
-            update.elapsed_s,
-            sil_suffix
-        );
-        let _ = std::io::stdout().flush();
-    };
-    let mut on_selection = |score: &or_ordr_mlp::PpoSelectionReport| {
-        if score.update == 0 {
-            // The starting point's score: the number every later score has to beat, so a reader of
-            // the log can see what the run was handed before its first update.
-            println!(
-                "selection {:>4}: argmax clears={}/{} wins={}/{} mean_rounds={:.1} | the run's starting point",
-                0,
-                score.score.clears,
-                score.score.episodes,
-                score.score.wins,
-                score.score.episodes,
-                score.score.mean_rounds
-            );
-        } else {
-            println!(
-                "selection {:>4}: argmax clears={}/{} wins={}/{} mean_rounds={:.1}{}",
-                score.update,
-                score.score.clears,
-                score.score.episodes,
-                score.score.wins,
-                score.score.episodes,
-                score.score.mean_rounds,
-                if score.best { " | new best" } else { "" }
-            );
-        }
-        let _ = std::io::stdout().flush();
-    };
-    let mut on_best = |best: &or_ordr_mlp::BestSelection| {
-        let mut checkpoint = best.checkpoint.clone();
-        checkpoint.provenance.init_checkpoint = init_path.clone();
-        checkpoint.provenance.unordered |= effective_unordered;
-        checkpoint.provenance.diagnostic_only |= effective_diagnostic_only;
-        // Atomic on purpose: this file is written while the run is still going, and the reason it is
-        // written is that the run may be killed. A half-written checkpoint would be worse than none.
-        match checkpoint.save_atomic(&best_path) {
-            Ok(()) => println!(
-                "best saved: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} -> {}",
-                best.update,
-                best.score.clears,
-                best.score.episodes,
-                best.score.wins,
-                best.score.episodes,
-                best.score.mean_rounds,
-                best_path.display()
-            ),
-            // Not fatal: the run keeps training and the save at the end tries again with the error
-            // propagated. Losing the mid-run copy is exactly what the end-of-run write is for.
-            Err(error) => eprintln!(
-                "warning: could not write the best checkpoint {} while training: {error}",
-                best_path.display()
-            ),
-        }
-        let _ = std::io::stdout().flush();
-    };
-    let mut hooks = or_ordr_mlp::TrainHooks {
-        on_update: Some(&mut on_update),
-        on_selection: Some(&mut on_selection),
-        on_best: Some(&mut on_best),
-    };
     let TrainOutcome {
         final_checkpoint,
         best,
         report,
-    } = train_ppo(
-        &spec,
-        &config,
-        &pool,
-        &resolved,
-        current.as_ref(),
-        &mut hooks,
-        |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
-    )?;
-    drop(hooks);
+    } = {
+        let mut on_update = |update: &or_ordr_mlp::PpoUpdateReport| {
+            // The line, value_ev included (design doc 3), is `PpoUpdateReport::log_line`.
+            println!("{}", update.log_line());
+            let _ = std::io::stdout().flush();
+        };
+        let mut on_selection = |score: &or_ordr_mlp::PpoSelectionReport| {
+            // Every score carries its 95% Wilson interval: a clear count on a band of this map is a
+            // binomial draw, and a number printed without its spread invites choosing luck (1-3).
+            println!("{}", score.log_line());
+            let _ = std::io::stdout().flush();
+        };
+        let mut on_best = |best: &or_ordr_mlp::BestSelection| {
+            let mut checkpoint = best.checkpoint.clone();
+            checkpoint.provenance.init_checkpoint = init_path.clone();
+            checkpoint.provenance.unordered |= effective_unordered;
+            checkpoint.provenance.diagnostic_only |= effective_diagnostic_only;
+            // Atomic on purpose: this file is written while the run is still going, and the reason it is
+            // written is that the run may be killed. A half-written checkpoint would be worse than none.
+            match checkpoint.save_atomic(&best_path) {
+                Ok(()) => println!(
+                    "best saved: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} -> {}",
+                    best.update,
+                    best.score.clears,
+                    best.score.episodes,
+                    best.score.wins,
+                    best.score.episodes,
+                    best.score.mean_rounds,
+                    best_path.display()
+                ),
+                // Not fatal: the run keeps training and the save at the end tries again with the error
+                // propagated. Losing the mid-run copy is exactly what the end-of-run write is for.
+                Err(error) => eprintln!(
+                    "warning: could not write the best checkpoint {} while training: {error}",
+                    best_path.display()
+                ),
+            }
+            let _ = std::io::stdout().flush();
+        };
+        let mut hooks = or_ordr_mlp::TrainHooks {
+            on_update: Some(&mut on_update),
+            on_selection: Some(&mut on_selection),
+            on_best: Some(&mut on_best),
+        };
+        train_ppo(
+            &spec,
+            &config,
+            &pool,
+            &resolved,
+            current.as_ref(),
+            &mut hooks,
+            |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+        )?
+    };
     let mut final_checkpoint = final_checkpoint;
     final_checkpoint.provenance.init_checkpoint = init_path.clone();
     final_checkpoint.provenance.unordered |= effective_unordered;
@@ -692,6 +767,37 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         println!("best: none measured (--best-seeds 0): the last update's weights are all this run has");
     }
     let _ = std::io::stdout().flush();
+    // The emitted weights were chosen as the best of several check scores, so that score is biased
+    // upward. Scored once more on a band they were not chosen on, the number reads without that bias
+    // (`docs/design/2026-11-23-honest-eval-pipeline.md` 1-2).
+    let confirm = match &confirm_band {
+        Some(band) => {
+            let score = or_ordr_mlp::score_argmax_band(
+                &emitted.params,
+                band.start,
+                confirm_seeds,
+                max_steps,
+                &pool,
+                &|seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+            )?;
+            println!(
+                "confirm: emitted update {} argmax clears={} wins={}/{} mean_rounds={:.1} (seeds {}..={})",
+                match &best {
+                    Some(best) => best.update,
+                    None => last_update,
+                },
+                clears_with_interval(score.clears, score.episodes),
+                score.wins,
+                score.episodes,
+                score.mean_rounds,
+                band.start,
+                band.end - 1
+            );
+            let _ = std::io::stdout().flush();
+            Some((band.clone(), score))
+        }
+        None => None,
+    };
     if let Some(path) = dump_actions {
         dump_policy_actions(
             emitted,
@@ -786,6 +892,17 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             "episodes": best.score.episodes,
             "wins": best.score.wins,
             "mean_rounds": best.score.mean_rounds,
+        });
+    }
+    if let Some((band, score)) = &confirm {
+        let (lo, hi) = score.clear_interval();
+        summary["confirm"] = serde_json::json!({
+            "seed_start": band.start,
+            "clears": score.clears,
+            "episodes": score.episodes,
+            "wins": score.wins,
+            "mean_rounds": score.mean_rounds,
+            "clear_ci95": [lo, hi],
         });
     }
     summary["emitted_update"] = serde_json::json!(match &best {
@@ -946,13 +1063,16 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
             }
             None => print!("{jsonl}"),
         }
+        let (ci_lo, ci_hi) = or_ordr_mlp::stats::wilson_interval(report.clears, report.episodes);
         eprintln!(
-            "{} {}: {}/{} clear(s) ({:.2}%), {}/{} win(s), mean rounds {:.1}, threshold {:.2} -> {}{}{}",
+            "{} {}: {}/{} clear(s) ({:.2}%, 95% {:.1}-{:.1}%), {}/{} win(s), mean rounds {:.1}, threshold {:.2} -> {}{}{}",
             report.difficulty,
             report.selection,
             report.clears,
             report.episodes,
             report.clear_rate * 100.0,
+            ci_lo * 100.0,
+            ci_hi * 100.0,
             report.wins,
             report.episodes,
             report.mean_rounds,
@@ -1004,6 +1124,272 @@ pub(crate) fn run_eval_mlp_command(args: MlpEvalArgs<'_>) -> Result<(), Box<dyn 
             sample.truncated
         );
     }
+    Ok(())
+}
+
+use or_ordr_mlp::clears_with_interval;
+
+
+/// A measurement band (`start..start + episodes`) for `train-mlp`: inside the model-selection split
+/// or inside the train split, and clear of every banned range. The holdout is refused.
+fn measurement_band(
+    label: &str,
+    start: u64,
+    episodes: usize,
+) -> Result<std::ops::Range<u64>, Box<dyn Error>> {
+    let band = start..start + episodes as u64;
+    let seeds: Vec<u64> = band.clone().collect();
+    let in_selection = or_ordr_learn::curriculum::validate_seeds(
+        &seeds,
+        Some(&or_ordr_learn::curriculum::SELECTION_SPLIT),
+    );
+    if in_selection.is_ok() {
+        return Ok(band);
+    }
+    or_ordr_learn::curriculum::validate_seeds(
+        &seeds,
+        Some(&or_ordr_learn::curriculum::TRAIN_SPLIT),
+    )
+    .map_err(|error| {
+        format!(
+            "{label} band {band:?} rejected: it must sit inside the model-selection split {:?} or the \
+             train split {:?} ({error})",
+            or_ordr_learn::curriculum::SELECTION_SPLIT,
+            or_ordr_learn::curriculum::TRAIN_SPLIT
+        )
+    })?;
+    Ok(band)
+}
+
+/// The simulator scalars `value-probe` records for every decision (design doc 9-2 step 2). They
+/// are read from the observation the policy saw, so each is something the map shows the player;
+/// the round-boundary diagnostics (`boss_timeout`, `boss_hp_left`, `boss_max_hp`,
+/// `boss_auto_damage`, `boss_proc_damage`) are left out on purpose: they describe how an episode
+/// ended, which is the leak the audit must not reintroduce.
+const PROBE_FIELDS: [&str; 44] = [
+    "round", "gold", "wood", "deaths", "army_size", "stock_supply", "select_wisps", "wood_stock",
+    "rare_left", "line_count", "line_armor_max", "graduated", "high_stock", "high_won",
+    "fusions_total", "high_made", "fuses_this_round", "ifct_lv", "upgrades_sum", "army_distinct",
+    "boss", "phase_combat", "combat_frac", "units", "held_wisps", "trait_points", "top_tier",
+    "kompu", "vv", "story_stage", "story_hp_frac", "pending_casts", "on_cooldown", "nv", "ao",
+    "berries", "recycle_count", "qt", "lumber_gathered", "h0aw_tickets", "army_power",
+    "army_top", "army_depth_max", "army_potential",
+];
+
+fn probe_scalars(o: &or_ordr_learn::Observation) -> Vec<f64> {
+    let flag = |b: bool| if b { 1.0 } else { 0.0 };
+    let distinct = o.army_counts().len() as f64;
+    vec![
+        o.round,
+        o.gold,
+        o.wood,
+        o.deaths,
+        o.army_size,
+        o.stock_supply,
+        o.select_wisps,
+        o.wood_stock,
+        o.rare_left,
+        o.line_count,
+        o.line_armor_max,
+        flag(o.graduated),
+        o.high_stock,
+        o.high_won,
+        o.fusions_total,
+        o.high_made,
+        o.fuses_this_round,
+        o.ifct_lv,
+        o.upgrades.values().map(|v| f64::from(*v)).sum(),
+        distinct,
+        flag(o.boss),
+        flag(o.phase_combat),
+        if o.combat_length > 0.0 {
+            o.combat_time / o.combat_length
+        } else {
+            0.0
+        },
+        o.units.len() as f64,
+        o.held_wisps,
+        o.trait_points,
+        o.top_tier,
+        o.kompu,
+        o.vv,
+        o.story_stage,
+        o.story_hp_frac,
+        o.pending_casts,
+        o.on_cooldown,
+        o.nv,
+        flag(o.ao),
+        o.berries,
+        o.recycle_count,
+        o.qt,
+        o.lumber_gathered,
+        o.h0aw_tickets,
+        or_ordr_learn::army_power(&o.army),
+        or_ordr_learn::army_top(&o.army),
+        or_ordr_learn::army_depth_max(&o.army),
+        or_ordr_learn::army_potential(&o.army),
+    ]
+}
+
+/// `value-probe`: see `cli::Command::ValueProbe`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_value_probe(
+    policy: &Path,
+    difficulty: &str,
+    mode: &str,
+    seed_start: u64,
+    episodes: usize,
+    max_steps: usize,
+    threads: usize,
+    out: &Path,
+) -> Result<(), Box<dyn Error>> {
+    if episodes == 0 {
+        return Err("--episodes must be greater than zero".into());
+    }
+    let (threads, _available) = resolve_threads(threads)?;
+    let difficulty = parse_difficulty(difficulty)?;
+    require_mode(mode, difficulty)?;
+    let band = measurement_band("probe (--seed-start/--episodes)", seed_start, episodes)?;
+    let seeds: Vec<u64> = band.collect();
+    let checkpoint = MlpCheckpoint::load(policy)?;
+    let pool = training_pool(threads)?;
+    let started = std::time::Instant::now();
+    let runs = or_ordr_mlp::probe::probe_argmax_values(
+        &checkpoint.params,
+        &seeds,
+        max_steps,
+        &pool,
+        &|seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+        &probe_scalars,
+    )?;
+    let mut text = String::new();
+    let mut rows = 0usize;
+    for run in &runs {
+        let cleared = run.won && run.line_count == 0.0 && !run.truncated;
+        for (index, decision) in run.decisions.iter().enumerate() {
+            if decision.forced {
+                continue;
+            }
+            let mut x = serde_json::Map::new();
+            for (name, value) in PROBE_FIELDS.iter().zip(&decision.extra) {
+                x.insert((*name).to_owned(), serde_json::json!(value));
+            }
+            text.push_str(&serde_json::to_string(&serde_json::json!({
+                "seed": run.seed,
+                "i": index,
+                "round": decision.round,
+                "v": decision.value,
+                "r": run.terminal_reward,
+                "won": run.won,
+                "cleared": cleared,
+                "truncated": run.truncated,
+                "final_rounds": run.rounds,
+                "token": decision.token,
+                "x": x,
+            }))?);
+            text.push('\n');
+            rows += 1;
+        }
+    }
+    std::fs::write(out, text)?;
+    let clears = runs
+        .iter()
+        .filter(|run| run.won && run.line_count == 0.0 && !run.truncated)
+        .count();
+    println!(
+        "value-probe: {} episodes, clears={}, {} policy decisions -> {} ({:.0}s)",
+        runs.len(),
+        clears_with_interval(clears, runs.len()),
+        rows,
+        out.display(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// One `mlp-episode` row of an `eval-mlp` log, as `compare-evals` reads it.
+fn read_eval_clears(path: &Path) -> Result<std::collections::BTreeMap<u64, bool>, Box<dyn Error>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    let mut rows = std::collections::BTreeMap::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_str(line)
+            .map_err(|error| format!("{}:{}: {error}", path.display(), index + 1))?;
+        if value["kind"] != "mlp-episode" {
+            continue;
+        }
+        let seed = value["seed"]
+            .as_u64()
+            .ok_or_else(|| format!("{}:{}: no seed", path.display(), index + 1))?;
+        let clear = match value["unit_count_zero"].as_bool() {
+            Some(flag) => flag,
+            None => {
+                value["win"].as_bool().unwrap_or(false)
+                    && value["line_count"].as_f64() == Some(0.0)
+            }
+        };
+        if rows.insert(seed, clear).is_some() {
+            return Err(format!("{} holds seed {seed} twice", path.display()).into());
+        }
+    }
+    Ok(rows)
+}
+
+/// `compare-evals`: pair two `eval-mlp` logs by seed and report McNemar and the 95% interval of the
+/// clear-rate difference (`docs/design/2026-11-23-honest-eval-pipeline.md` 5).
+pub(crate) fn run_compare_evals(a: &Path, b: &Path) -> Result<(), Box<dyn Error>> {
+    let rows_a = read_eval_clears(a)?;
+    let rows_b = read_eval_clears(b)?;
+    let pairs: Vec<(bool, bool)> = rows_a
+        .iter()
+        .filter_map(|(seed, clear_a)| rows_b.get(seed).map(|clear_b| (*clear_a, *clear_b)))
+        .collect();
+    if pairs.is_empty() {
+        return Err("the two logs share no seed: nothing to compare".into());
+    }
+    let unpaired = rows_a.len() + rows_b.len() - 2 * pairs.len();
+    let cmp = or_ordr_mlp::stats::paired_comparison(&pairs);
+    println!(
+        "paired seeds: {} ({} unpaired seed(s) ignored)",
+        cmp.pairs, unpaired
+    );
+    println!("a: clears={}", clears_with_interval(cmp.a_successes, cmp.pairs));
+    println!("b: clears={}", clears_with_interval(cmp.b_successes, cmp.pairs));
+    println!(
+        "discordant: only a cleared {}, only b cleared {}; McNemar exact p={:.4}",
+        cmp.only_a, cmp.only_b, cmp.mcnemar_p
+    );
+    let excludes_zero = cmp.diff_ci.0 > 0.0 || cmp.diff_ci.1 < 0.0;
+    println!(
+        "difference b-a: {:+.1}% (95% {:+.1}% .. {:+.1}%){}",
+        cmp.diff * 100.0,
+        cmp.diff_ci.0 * 100.0,
+        cmp.diff_ci.1 * 100.0,
+        if excludes_zero {
+            " | the interval excludes 0"
+        } else {
+            " | the interval includes 0: no evidence of a difference"
+        }
+    );
+    if cmp.pairs < 100 {
+        println!("note: fewer than 100 paired seeds; the design doc does not accept a decision on this");
+    }
+    let summary = serde_json::json!({
+        "command": "compare-evals",
+        "pairs": cmp.pairs,
+        "a_clears": cmp.a_successes,
+        "b_clears": cmp.b_successes,
+        "only_a": cmp.only_a,
+        "only_b": cmp.only_b,
+        "diff": cmp.diff,
+        "diff_ci95": [cmp.diff_ci.0, cmp.diff_ci.1],
+        "mcnemar_p": cmp.mcnemar_p,
+    });
+    println!("summary {summary}");
     Ok(())
 }
 

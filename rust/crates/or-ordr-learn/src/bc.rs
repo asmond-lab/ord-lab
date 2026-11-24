@@ -57,7 +57,9 @@ use or_ordr_core::episode::round_seconds;
 use serde::Serialize;
 
 use crate::curriculum::validate_seeds;
-use crate::linear::{compute_state_features, ActionId, LinearSoftmaxPolicy, Observation};
+use crate::linear::{
+    compute_state_features, ActionId, LinearSoftmaxPolicy, Observation, ReplayBuildPlanSet,
+};
 use crate::sim::Sim;
 use crate::LearnError;
 
@@ -861,6 +863,783 @@ impl TimelineBuckets {
         let round = observation.round.max(0.0) as u32;
         self.target_bucket(round, window)?
             .soft_primary_or_advance_obs(map, observation, legal, power, advance_reserve)
+    }
+
+    /// Mode-aware, trajectory-breadth-calibrated Replay-DAgger target distribution over `legal`.
+    ///
+    /// Resolves three projection mismatches between `.w3g` order timelines and `EpisodeEnv`:
+    /// 1. **Mode compatibility**: in `mode == "off"`, skips Isekai-ticket casino navigation
+    ///    branches (`navi:PPo:1`, `navi:PPo:2`) whose ticket/reroll mechanics are inactive.
+    /// 2. **Corpus-wide lookup for state-contingent completions (`navi:*`, `fuse:*`, `trait:*`)**:
+    ///    multiplayer clock drift scatters Round-20 `NAVI_*IDX` events across rounds 20..30, and
+    ///    RNG-gated unit fusions (`ET`/`IM`/`TR`/`IF`/`YY`/`A0..`) occur in whichever round their
+    ///    ingredients complete rather than a fixed round number. Querying `self.global.breadth`
+    ///    labels them immediately whenever their prerequisites become legal.
+    /// 3. **Empirical per-trajectory breadth (`breadth / replays`) for repeatable round orders**:
+    ///    prevents a small minority of players spam-clicking `gamble_h06B` 30x in one round from
+    ///    turning a `5%..15%` corpus action into a `99%` forced lumber drain over `"advance"`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn soft_primary_or_advance_for_mode(
+        &self,
+        observation: &Observation,
+        map: &OrderMap,
+        legal: &[ActionId],
+        window: u32,
+        power: f64,
+        advance_reserve: f32,
+        mode: &str,
+    ) -> Option<Vec<(usize, f32)>> {
+        if legal.is_empty() || !power.is_finite() || !advance_reserve.is_finite() {
+            return None;
+        }
+        for urgent_single in [
+            "open_wisp",
+            "open_chest",
+            "open_evolution",
+            "open_e015",
+            "open_e019",
+            "open_e017",
+            "open_e016",
+        ] {
+            if let Some(idx) = legal.iter().position(|a| a.as_str() == urgent_single) {
+                return Some(vec![(idx, 1.0)]);
+            }
+        }
+        // `open_e01A:<mc|Gc|rc>` (초월 위습): `.w3g` files do not record wisp-circle walks, and
+        // ALL 30 `TR` (초월) recipes require `h04S` (초월쿠마, granted only by `open_e01A:Gc`).
+        // Take `open_e01A:Gc` whenever `h04S` is not yet held and `KING` (`TR`) is unblocked;
+        // once `h04S` is already on the board or `KING` is capped (`vv > 0 && top_tier >= 1`),
+        // take `open_e01A:rc` (`h05X` + `h060`, unlocking `ET` 영원 recipes).
+        if legal.iter().any(|a| a.as_str().starts_with("open_e01A:")) {
+            let have_kuma = observation.army.iter().any(|r| r == "h04S");
+            let king_blocked = (observation.vv - 1.0).abs() < 1e-6
+                || (observation.vv > 0.5 && observation.top_tier >= 1.0);
+            let preferred = if !have_kuma && !king_blocked {
+                "open_e01A:Gc"
+            } else {
+                "open_e01A:rc"
+            };
+            if let Some(idx) = legal.iter().position(|a| a.as_str() == preferred) {
+                return Some(vec![(idx, 1.0)]);
+            }
+        }
+        let has_held_open_or_choice = legal.iter().any(|action| {
+            let tok = action.as_str();
+            is_urgent_open_action(tok)
+                || tok.starts_with("open_e01A")
+                || matches!(tok, "open_e015" | "open_e016" | "open_e017" | "open_e019")
+        });
+        let reserve = if has_held_open_or_choice {
+            0.0
+        } else {
+            advance_reserve.clamp(0.0, 1.0)
+        };
+        let advance_idx = legal.iter().position(|action| action.as_str() == "advance");
+        let is_off_mode = mode.eq_ignore_ascii_case("off");
+
+        let normalize_with_reserve = |weights: Vec<f64>, adv_prob: f32| -> Option<Vec<(usize, f32)>> {
+            let total: f64 = weights.iter().sum();
+            if !total.is_finite() || total <= 0.0 {
+                return None;
+            }
+            let eff_adv = if advance_idx.is_some() {
+                adv_prob.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let primary_scale = (1.0 - f64::from(eff_adv)).max(0.0);
+            let mut probs: Vec<f32> = weights
+                .into_iter()
+                .map(|w| {
+                    if w > 0.0 {
+                        ((w / total) * primary_scale) as f32
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            if let Some(idx) = advance_idx {
+                if eff_adv > 0.0 {
+                    probs[idx] += eff_adv;
+                }
+            }
+            let dist: Vec<(usize, f32)> = probs
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, p)| (p > 0.0).then_some((i, p)))
+                .collect();
+            (!dist.is_empty()).then_some(dist)
+        };
+
+        // 1. Round-20+ navigation choice from corpus-wide breadth (mode-filtered: in `mode == "off"`
+        // exclude `PPo:1`/`PPo:2` isekai-only branches AND `gPo:1..3` `vv > 0` single-carry caps so
+        // `UPo:1` 일석이조 / `UPo:2` 긴급소집 / `PPo:3` 환전소 keep unlimited `TR`/`IM`/`IF`/`ET` open).
+        if legal.iter().any(|a| a.as_str().starts_with("navi:")) {
+            let mut weights = vec![0.0f64; legal.len()];
+            let mut matched = false;
+            for (order, breadth) in &self.global.breadth {
+                if *breadth == 0 {
+                    continue;
+                }
+                let Some(mapped) = map.lookup(order) else {
+                    continue;
+                };
+                if !mapped.starts_with("navi:") {
+                    continue;
+                }
+                if is_off_mode
+                    && matches!(
+                        mapped.as_str(),
+                        "navi:PPo:1" | "navi:PPo:2" | "navi:PPo:3" | "navi:gPo:1"
+                    )
+                {
+                    continue;
+                }
+                let matching: Vec<usize> = legal
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, a)| {
+                        let tok = a.as_str();
+                        if is_off_mode
+                            && matches!(
+                                tok,
+                                "navi:PPo:1" | "navi:PPo:2" | "navi:PPo:3" | "navi:gPo:1"
+                            )
+                        {
+                            return None;
+                        }
+                        token_matches(&mapped, tok).then_some(i)
+                    })
+                    .collect();
+                if matching.is_empty() {
+                    continue;
+                }
+                let w = (*breadth as f64).powf(power);
+                if w.is_finite() && w > 0.0 {
+                    let share = w / (matching.len() as f64);
+                    for i in matching {
+                        weights[i] += share;
+                    }
+                    matched = true;
+                }
+            }
+            if matched {
+                if let Some(dist) = normalize_with_reserve(weights, 0.0) {
+                    return Some(dist);
+                }
+            }
+        }
+
+        // 2. Corpus-attested endgame gated culminations (`ET`/`IM`/`TR`/`IF`), then map-native
+        // `Kdt(12)` carry traits (`trait:<spell>@<uid>` on Legendary/`YY`/`IF`/`TR`/`IM`/`ET`
+        // units), then single unified `fuse:*` pass softly boosted on tree-completing/advancing
+        // slots (`1047`, `1074`, `1076`) and softly discounted only when stealing from a >65%
+        // complete high-tier recipe (`1075`) while blocking x3+ low-tier duplicate hoarding.
+        let state_feats_lazy = std::cell::OnceCell::new();
+        let get_state_feats = || state_feats_lazy.get_or_init(|| compute_state_features(observation));
+        for pass in [0u8, 1, 2] {
+            if pass == 1 {
+                let mut trait_weights = vec![0.0f64; legal.len()];
+                let mut any_carry_trait = false;
+                for (i, a) in legal.iter().enumerate() {
+                    let tok = a.as_str();
+                    let Some(rest) = tok.strip_prefix("trait:") else {
+                        continue;
+                    };
+                    let Some((_spell, uid)) = rest.split_once('@') else {
+                        continue;
+                    };
+                    let (max_dmg, depth) = match observation.unit(uid) {
+                        Some(unit) => (
+                            crate::linear::shown_damage(&unit.raw, observation).1,
+                            crate::linear::unit_depth(&unit.raw),
+                        ),
+                        None => (0.0, 4.0),
+                    };
+                    let w = (1.0 + 0.5 * depth + max_dmg / 50_000.0).powi(2);
+                    if w.is_finite() && w > 0.0 {
+                        trait_weights[i] = w;
+                        any_carry_trait = true;
+                    }
+                }
+                if any_carry_trait {
+                    if let Some(dist) = normalize_with_reserve(trait_weights, 0.0) {
+                        return Some(dist);
+                    }
+                }
+                continue;
+            }
+
+            let mut weights = vec![0.0f64; legal.len()];
+            let mut matched = false;
+            for (order, breadth) in &self.global.breadth {
+                if *breadth == 0 {
+                    continue;
+                }
+                let Some(mapped) = map.lookup(order) else {
+                    continue;
+                };
+                if !mapped.starts_with("fuse:") {
+                    continue;
+                }
+                let is_top_gated = mapped
+                    .strip_prefix("fuse:")
+                    .is_some_and(|r| {
+                        r.starts_with("ET")
+                            || r.starts_with("IM")
+                            || r.starts_with("TR")
+                            || r.starts_with("IF")
+                    });
+                let family_ok = match pass {
+                    0 => is_top_gated,
+                    _ => !is_top_gated,
+                };
+                if !family_ok {
+                    continue;
+                }
+                let matching: Vec<(usize, f64)> = legal
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, a)| {
+                        let tok = a.as_str();
+                        if !token_matches(&mapped, tok) {
+                            return None;
+                        }
+                        if pass == 0 {
+                            return Some((i, 1.0));
+                        }
+                        let sf = get_state_feats();
+                        if crate::linear::fuse_creates_excess_low_duplicate(sf, observation, tok) {
+                            return None;
+                        }
+                        let fv = crate::linear::feature_vector_with_state_str(sf, observation, tok);
+                        let feeds_high = fv[1047];
+                        let advances = fv[1074];
+                        let steals = fv[1075];
+                        let completes_high = fv[1076];
+                        let shred = fv[1079];
+                        let tree_boost = 1.0
+                            + 3.0 * completes_high
+                            + 1.5 * advances
+                            + 0.8 * feeds_high
+                            + 0.5 * shred;
+                        let steal_discount = if steals > 0.70 && completes_high <= 1e-6 {
+                            (1.0 - 0.65 * steals).max(0.30)
+                        } else {
+                            1.0
+                        };
+                        Some((i, tree_boost * steal_discount))
+                    })
+                    .collect();
+                if matching.is_empty() {
+                    continue;
+                }
+                let w_base = (*breadth as f64).powf(power);
+                if w_base.is_finite() && w_base > 0.0 {
+                    let share = w_base / (matching.len() as f64);
+                    for (i, mult) in matching {
+                        weights[i] += share * mult;
+                    }
+                    matched = true;
+                }
+            }
+            if matched {
+                let pass_reserve = if pass == 0 { 0.0 } else { reserve };
+                if let Some(dist) = normalize_with_reserve(weights, pass_reserve) {
+                    return Some(dist);
+                }
+            }
+        }
+
+        // 2.5. Markov `select_wisp:<raw>` supervision directly over the policy's own pinned feature
+        // slots (`1043` `held_frac`, `1045` `completes_recipe`, `1046` `high_recipe_gain`, `1073`
+        // `tree:select_wisp_demand`) so `PolicyValueNet` learns dynamic recipe-completing wisp picks
+        // instead of collapsing onto 1-2 static common raws.
+        if legal.iter().any(|a| a.as_str().starts_with("select_wisp:")) {
+            let state_feats = compute_state_features(observation);
+            let mut weights = vec![0.0f64; legal.len()];
+            let mut any_sw = false;
+            for (i, a) in legal.iter().enumerate() {
+                let tok = a.as_str();
+                if !tok.starts_with("select_wisp:") {
+                    continue;
+                }
+                let fv = crate::linear::feature_vector_with_state_str(&state_feats, observation, tok);
+                let held_frac = fv[1043];
+                let completes = fv[1045];
+                let high_gain = fv[1046];
+                let demand = fv[1073];
+                let scarcity = (2.0 - held_frac).max(0.0);
+                let score = 4.5 * completes + 3.5 * demand + 2.0 * high_gain + 0.8 * scarcity;
+                let w = (0.05 + score).powi(4);
+                if w.is_finite() && w > 0.0 {
+                    weights[i] = w;
+                    any_sw = true;
+                }
+            }
+            if any_sw {
+                if let Some(dist) = normalize_with_reserve(weights, 0.0) {
+                    return Some(dist);
+                }
+            }
+        }
+
+        // 2.8. When `observation.army` already holds 100% of the unit ingredients of a lumber- or
+        // gold-costing recipe (`3`-wood Legendary `A0..`, `IF..`, `5`-wood Restricted `A02O`/`A0S0`,
+        // `10`-wood `A0K4`, `TR..`/`IM..`/`ET..`), buy lumber immediately if affordable (`buy_wood`)
+        // or conserve lumber/gold across repeatable shop/research actions for 1-2 rounds so the
+        // completed Legendary/Restricted/Random recipe can actually fuse instead of having its wood
+        // drained every round by 1-wood gambles/upgrades.
+        let ready_deficit = crate::linear::unit_ready_resource_deficit(observation);
+        let hold_wood_for_ready = ready_deficit.is_some_and(|(w, _)| observation.wood + 1e-6 < w);
+        let hold_gold_for_ready = ready_deficit.is_some_and(|(_, g)| observation.gold + 1e-6 < g);
+        if hold_wood_for_ready && !hold_gold_for_ready {
+            if let Some(bw_idx) = legal.iter().position(|a| a.as_str() == "buy_wood") {
+                let (_, g_need) = ready_deficit.unwrap_or((0.0, 0.0));
+                if observation.gold - 10_000.0 + 1e-6 >= g_need {
+                    return Some(vec![(bw_idx, 1.0)]);
+                }
+            }
+        }
+
+        // 3. Per-round repeatable primary actions (`buy_*`, `gamble_*`, `research:*`, `search`,
+        // etc.) weighted by trajectory breadth, with `"advance"` receiving the empirical fraction
+        // of corpus trajectories `1 - sum_matched_breadth / replays` that took none of them.
+        let round = observation.round.max(0.0) as u32;
+        let bucket = self.target_bucket(round, window)?;
+        let mut weights = vec![0.0f64; legal.len()];
+        let mut matched_any = false;
+        let mut matched_breadth_sum = 0usize;
+        for (order, breadth) in &bucket.breadth {
+            if *breadth == 0 {
+                continue;
+            }
+            if map.tier(order).unwrap_or(OrderTier::Primary) != OrderTier::Primary {
+                continue;
+            }
+            let Some(mapped) = map.lookup(order) else {
+                continue;
+            } ;
+            if mapped.starts_with("navi:")
+                || mapped.starts_with("fuse:")
+                || mapped.starts_with("trait:")
+            {
+                continue;
+            }
+            let matching: Vec<usize> = legal
+                .iter()
+                .enumerate()
+                .filter_map(|(index, action)| {
+                    let token = action.as_str();
+                    if !token_matches(&mapped, token) {
+                        return None;
+                    }
+                    if token.starts_with("warehouse:store:")
+                        || token.starts_with("warehouse:take:")
+                        || token == "warehouse:ao_toggle"
+                        || token.starts_with("alchemy:")
+                        || token.starts_with("quest_swap:")
+                        || token.starts_with("berry_shop:")
+                    {
+                        return None;
+                    }
+                    if hold_wood_for_ready || hold_gold_for_ready {
+                        let (g_cost, w_cost) = crate::linear::action_cost(token, observation);
+                        if (hold_wood_for_ready && w_cost > 0.0)
+                            || (hold_gold_for_ready && g_cost > 0.0)
+                        {
+                            return None;
+                        }
+                    }
+                    if let Some(uid) = token.strip_prefix("research:") {
+                        if !crate::linear::research_benefits_army(uid, observation) {
+                            return None;
+                        }
+                    }
+                    Some(index)
+                })
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            let weight = (*breadth as f64).powf(power);
+            if !weight.is_finite() || weight <= 0.0 {
+                continue;
+            }
+            let share = weight / (matching.len() as f64);
+            for index in matching {
+                weights[index] += share;
+            }
+            matched_breadth_sum += *breadth;
+            matched_any = true;
+        }
+
+        if !matched_any {
+            if legal.iter().any(|action| {
+                let tok = action.as_str();
+                is_instant_value_action(tok) || tok.starts_with("open_e01A")
+            }) {
+                return None;
+            }
+            return advance_idx.map(|idx| vec![(idx, 1.0)]);
+        }
+
+        let corpus_n = (self.replays.max(1)) as f64;
+        let active_frac = (matched_breadth_sum as f64 / corpus_n).clamp(0.0, 1.0);
+        let empirical_adv = if has_held_open_or_choice {
+            0.0
+        } else {
+            ((1.0 - active_frac) as f32).max(reserve)
+        };
+        normalize_with_reserve(weights, empirical_adv)
+    }
+
+    /// Build coherent per-trajectory `.w3g` build plans from `timelines`.
+    pub fn build_coherent_plans(
+        timelines: &[ReplayTimeline],
+        map: &OrderMap,
+        player: Option<u8>,
+    ) -> ReplayBuildPlanSet {
+        let mut sequences = Vec::with_capacity(timelines.len());
+        for timeline in timelines {
+            let channel = player.or_else(|| timeline.dominant_player());
+            let mut timed_fuses: Vec<(u32, String)> = timeline
+                .all_orders()
+                .filter_map(|order| {
+                    if let Some(ch) = channel {
+                        if order.player_id != ch {
+                            return None;
+                        }
+                    }
+                    let mapped = map.lookup(&order.order)?;
+                    let ab = mapped.strip_prefix("fuse:")?.to_owned();
+                    Some((order.time_ms, ab))
+                })
+                .collect();
+            timed_fuses.sort_by_key(|(t, _)| *t);
+            if !timed_fuses.is_empty() {
+                sequences.push(timed_fuses.into_iter().map(|(_, ab)| ab).collect());
+            }
+        }
+        ReplayBuildPlanSet::from_fusion_sequences(&sequences)
+    }
+
+    /// Merge empirical fusion recipe breadths (`ability -> clear_count`) extracted from human
+    /// `unit-count-0` clear rosters into `self.global.breadth` so `soft_coherent_for_mode` and
+    /// `soft_primary_or_advance_for_mode` cover all `ET`/`IM`/`TR`/`IF`/`YY` and support recipes.
+    pub fn augment_fusion_breadth(&mut self, recipe_breadth: &BTreeMap<String, usize>) {
+        let mut by_order: BTreeMap<String, usize> = self.global.breadth.iter().cloned().collect();
+        for (ab, &cnt) in recipe_breadth {
+            if cnt == 0 {
+                continue;
+            }
+            let entry = by_order.entry(ab.clone()).or_insert(0);
+            *entry = (*entry).saturating_add(cnt);
+            if !self.global.sequence.iter().any(|s| s == ab) {
+                self.global.sequence.push(ab.clone());
+            }
+        }
+        let mut merged: Vec<(String, usize)> = by_order.into_iter().collect();
+        merged.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        self.global.breadth = merged;
+    }
+
+    /// Coherent per-trajectory Replay-DAgger target distribution over `legal` that aligns every
+    /// `fuse:*`, `open_e01A:*`, `select_wisp:*`, and lumber-reserve decision with the single
+    /// `.w3g` clearer plan in `plans` best matching `observation.army` (falling back to
+    /// [`Self::soft_primary_or_advance_for_mode`] when `plans` is empty).
+    #[allow(clippy::too_many_arguments)]
+    pub fn soft_coherent_for_mode(
+        &self,
+        plans: &ReplayBuildPlanSet,
+        observation: &Observation,
+        map: &OrderMap,
+        legal: &[ActionId],
+        window: u32,
+        power: f64,
+        advance_reserve: f32,
+        mode: &str,
+    ) -> Option<Vec<(usize, f32)>> {
+        if plans.is_empty() {
+            return self.soft_primary_or_advance_for_mode(
+                observation,
+                map,
+                legal,
+                window,
+                power,
+                advance_reserve,
+                mode,
+            );
+        }
+        if legal.is_empty() || !power.is_finite() || !advance_reserve.is_finite() {
+            return None;
+        }
+        // Pop deterministic single-button free wisps/chests BEFORE spending `select_wisp:*`.
+        for urgent_single in [
+            "open_wisp",
+            "open_chest",
+            "open_evolution",
+            "open_e019",
+            "open_e017",
+            "open_e016",
+            "open_e015",
+        ] {
+            if let Some(idx) = legal.iter().position(|a| a.as_str() == urgent_single) {
+                return Some(vec![(idx, 1.0)]);
+            }
+        }
+
+        let has_held_open_or_choice = legal.iter().any(|action| {
+            let tok = action.as_str();
+            is_urgent_open_action(tok) || tok.starts_with("open_e01A")
+        });
+        let reserve = if has_held_open_or_choice {
+            0.0
+        } else {
+            advance_reserve.clamp(0.0, 1.0)
+        };
+        let advance_idx = legal.iter().position(|action| action.as_str() == "advance");
+        let is_off_mode = mode.eq_ignore_ascii_case("off");
+
+        let normalize_with_reserve =
+            |weights: Vec<f64>, adv_prob: f32| -> Option<Vec<(usize, f32)>> {
+                let total: f64 = weights.iter().sum();
+                if !total.is_finite() || total <= 0.0 {
+                    return None;
+                }
+                let eff_adv = if advance_idx.is_some() {
+                    adv_prob.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let primary_scale = (1.0 - f64::from(eff_adv)).max(0.0);
+                let mut probs: Vec<f32> = weights
+                    .into_iter()
+                    .map(|w| {
+                        if w > 0.0 {
+                            ((w / total) * primary_scale) as f32
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect();
+                if let Some(idx) = advance_idx {
+                    if eff_adv > 0.0 {
+                        probs[idx] += eff_adv;
+                    }
+                }
+                let dist: Vec<(usize, f32)> = probs
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, p)| (p > 0.0).then_some((i, p)))
+                    .collect();
+                (!dist.is_empty()).then_some(dist)
+            };
+
+        // 1. Round-20+ navigation choice from corpus-wide breadth (mode-filtered).
+        if legal.iter().any(|a| a.as_str().starts_with("navi:")) {
+            let mut weights = vec![0.0f64; legal.len()];
+            let mut matched = false;
+            for (order, breadth) in &self.global.breadth {
+                if *breadth == 0 {
+                    continue;
+                }
+                let Some(mapped) = map.lookup(order) else {
+                    continue;
+                };
+                if !mapped.starts_with("navi:") {
+                    continue;
+                }
+                if is_off_mode && matches!(mapped.as_str(), "navi:PPo:1" | "navi:PPo:2") {
+                    continue;
+                }
+                let matching: Vec<usize> = legal
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, a)| {
+                        let tok = a.as_str();
+                        if is_off_mode && matches!(tok, "navi:PPo:1" | "navi:PPo:2") {
+                            return None;
+                        }
+                        token_matches(&mapped, tok).then_some(i)
+                    })
+                    .collect();
+                if matching.is_empty() {
+                    continue;
+                }
+                let w = (*breadth as f64).powf(power);
+                if w.is_finite() && w > 0.0 {
+                    let share = w / (matching.len() as f64);
+                    for i in matching {
+                        weights[i] += share;
+                    }
+                    matched = true;
+                }
+            }
+            if matched {
+                if let Some(dist) = normalize_with_reserve(weights, 0.0) {
+                    return Some(dist);
+                }
+            }
+        }
+
+        // 2. Coherent per-trajectory `fuse:*`, `open_e01A:*`, and `select_wisp:*` supervision.
+        let mut needed_wood = 0.0f64;
+        if let Some(coh) = plans.evaluate(observation, legal, power, |ability| {
+            self.global
+                .breadth
+                .iter()
+                .find_map(|(ord, br)| {
+                    (ord == ability
+                        || map
+                            .lookup(ord)
+                            .and_then(|m| m.strip_prefix("fuse:").map(|s| s == ability))
+                            .unwrap_or(false))
+                    .then_some(*br)
+                })
+                .unwrap_or(0)
+        }) {
+            needed_wood = coh.reserve_wood;
+            if let Some((weights, zero_adv)) = coh.action_weights {
+                let adv_p = if zero_adv { 0.0 } else { reserve };
+                if let Some(dist) = normalize_with_reserve(weights, adv_p) {
+                    return Some(dist);
+                }
+            }
+        }
+
+        // 3. Corpus-attested `trait:*` actions from `self.global.breadth`.
+        if legal.iter().any(|a| a.as_str().starts_with("trait:")) {
+            let mut weights = vec![0.0f64; legal.len()];
+            let mut matched = false;
+            for (order, breadth) in &self.global.breadth {
+                if *breadth == 0 {
+                    continue;
+                }
+                let Some(mapped) = map.lookup(order) else {
+                    continue;
+                };
+                if !mapped.starts_with("trait:") {
+                    continue;
+                }
+                let matching: Vec<usize> = legal
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, a)| token_matches(&mapped, a.as_str()).then_some(i))
+                    .collect();
+                if !matching.is_empty() {
+                    let w = (*breadth as f64).powf(power);
+                    if w.is_finite() && w > 0.0 {
+                        let share = w / (matching.len() as f64);
+                        for i in matching {
+                            weights[i] += share;
+                        }
+                        matched = true;
+                    }
+                }
+            }
+            if matched {
+                if let Some(dist) = normalize_with_reserve(weights, reserve) {
+                    return Some(dist);
+                }
+            }
+        }
+
+        // 4. Per-round repeatable primary actions (`buy_*`, `gamble_*`, `research:*`, `search`,
+        // etc.), conserving lumber while `observation.wood < needed_wood` for the active `.w3g`
+        // plan's uncompleted `IF`/`IM`/`ET` recipe.
+        let hold_lumber = needed_wood > 0.0 && observation.wood + 1e-6 < needed_wood;
+        let round = observation.round.max(0.0) as u32;
+        let bucket = self.target_bucket(round, window)?;
+        let mut weights = vec![0.0f64; legal.len()];
+        let mut matched_any = false;
+        let mut matched_breadth_sum = 0usize;
+        for (order, breadth) in &bucket.breadth {
+            if *breadth == 0 {
+                continue;
+            }
+            if map.tier(order).unwrap_or(OrderTier::Primary) != OrderTier::Primary {
+                continue;
+            }
+            let Some(mapped) = map.lookup(order) else {
+                continue;
+            };
+            if mapped.starts_with("navi:")
+                || mapped.starts_with("fuse:")
+                || mapped.starts_with("trait:")
+            {
+                continue;
+            }
+            let matching: Vec<usize> = legal
+                .iter()
+                .enumerate()
+                .filter_map(|(index, action)| {
+                    let token = action.as_str();
+                    if !token_matches(&mapped, token) {
+                        return None;
+                    }
+                    if token.starts_with("warehouse:store:")
+                        || token.starts_with("warehouse:take:")
+                        || token == "warehouse:ao_toggle"
+                        || token.starts_with("alchemy:")
+                        || token.starts_with("quest_swap:")
+                        || token.starts_with("berry_shop:")
+                    {
+                        return None;
+                    }
+                    if hold_lumber
+                        && matches!(
+                            token,
+                            "gamble"
+                                | "gamble_h06B"
+                                | "gamble_h069"
+                                | "gamble_h06C"
+                                | "gamble_h06D"
+                        )
+                    {
+                        return None;
+                    }
+                    if let Some(uid) = token.strip_prefix("research:") {
+                        if !crate::linear::research_benefits_army(uid, observation) {
+                            return None;
+                        }
+                    }
+                    Some(index)
+                })
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            let weight = (*breadth as f64).powf(power);
+            if !weight.is_finite() || weight <= 0.0 {
+                continue;
+            }
+            let share = weight / (matching.len() as f64);
+            for index in matching {
+                weights[index] += share;
+            }
+            matched_breadth_sum += *breadth;
+            matched_any = true;
+        }
+
+        if !matched_any {
+            if legal.iter().any(|action| {
+                let tok = action.as_str();
+                tok.starts_with("select_wisp:") || tok.starts_with("open_e01A") || tok.starts_with("mission:")
+            }) {
+                return None;
+            }
+            return advance_idx.map(|idx| vec![(idx, 1.0)]);
+        }
+
+        let corpus_n = (self.replays.max(1)) as f64;
+        let active_frac = (matched_breadth_sum as f64 / corpus_n).clamp(0.0, 1.0);
+        let empirical_adv = if has_held_open_or_choice {
+            0.0
+        } else {
+            ((1.0 - active_frac) as f32).max(reserve)
+        };
+        normalize_with_reserve(weights, empirical_adv)
     }
 
     /// Summary of how many distinct orders and total events in this corpus map under `map`, broken

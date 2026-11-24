@@ -52,8 +52,8 @@ pub use linear::{
     fill_action_slots_with_state, fill_feature_vector_with_state, fill_state_features, line_limit,
     prioritize, python_schema_json, research_benefits_army, schema_names, schema_sha256,
     shown_damage, ActionId,
-    Checkpoint, FeatureSchema, LinearSoftmaxPolicy, Observation, QuestSlot, StateFeatures, UnitObs,
-    FEATURE_WIDTH, SCHEMA_VERSION, STATE_SCALARS,
+    Checkpoint, FeatureSchema, LinearSoftmaxPolicy, Observation, QuestSlot, ReplayBuildPlanSet,
+    StateFeatures, UnitObs, FEATURE_WIDTH, SCHEMA_VERSION, STATE_SCALARS,
 };
 pub use reinforce::{
     discounted_return, reinforce_batch, rollout, rollout_argmax, step_advantage, step_return,

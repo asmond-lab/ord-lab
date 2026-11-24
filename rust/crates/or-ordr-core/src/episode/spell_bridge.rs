@@ -1007,6 +1007,13 @@ impl RoundCombat {
         let mut oi = state.shared.state();
         let vm_was_none = state.spell_vm.is_none();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
+        if vm_was_none && state.config.clear_count != 0 {
+            let cc = state
+                .config
+                .clear_count
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            vm.set_global_elem(&layer.prog, "eE", 0, crate::jass_vm::Value::Int(cc));
+        }
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_GOLD), state.gold);
         vm.player_states.insert((0, crate::spell::PLAYER_STATE_RESOURCE_LUMBER), state.lumber);
         if vm_was_none || !self.techs_synced {
@@ -1099,6 +1106,13 @@ impl RoundCombat {
         let mut oi = state.shared.state();
         let vm_was_none = state.spell_vm.is_none();
         let vm = std::sync::Arc::make_mut(state.spell_vm.get_or_insert_with(|| layer.init.clone()));
+        if vm_was_none && state.config.clear_count != 0 {
+            let cc = state
+                .config
+                .clear_count
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            vm.set_global_elem(&layer.prog, "eE", 0, crate::jass_vm::Value::Int(cc));
+        }
         // FOUNDATION checkpoint 33: the purse a dispatch reads is the episode's own. The map's player
         // 0 is the army's owner (`spell_world` presents it that way), so `GetPlayerState(Player(0),…)`
         // must answer the episode's gold and lumber, and `SetPlayerState`'s write lands back on them

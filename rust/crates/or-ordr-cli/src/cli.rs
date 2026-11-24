@@ -19,6 +19,7 @@ pub(crate) struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Command {
     /// Re-check every rule citation against the recovered map script.
     Audit {
@@ -421,6 +422,10 @@ pub(crate) enum Command {
         /// How many train seeds to cycle through.
         #[arg(long, default_value_t = 20)]
         episodes: usize,
+        /// Optional comma-separated train seed half-open intervals inside `2000..3000`
+        /// (e.g. `2000..2500,2600..3000`); overrides `--seed-start`/`--episodes` when set.
+        #[arg(long)]
+        seed_bands: Option<String>,
         /// PPO updates; each one collects `--episodes-per-update` fresh episodes.
         #[arg(long, default_value_t = 50)]
         updates: usize,
@@ -434,6 +439,13 @@ pub(crate) enum Command {
         /// `|θ|` by 13% in 20 updates on run #44296388841 and took argmax from 6/20 clears to 1/20.
         #[arg(long, default_value_t = 0.0001)]
         lr: f64,
+        /// Optional separate Adam step size for the value head (`0` shares `--lr`).
+        #[arg(long, default_value_t = 0.0)]
+        value_lr: f64,
+        /// Number of initial updates that calibrate only the value head while keeping policy weights
+        /// frozen (`PpoConfig::value_warmup_updates`).
+        #[arg(long, default_value_t = 0)]
+        value_warmup_updates: usize,
         /// KL valve for one update: once the mean KL from the behaviour policy passes
         /// `1.5 × this`, the update's remaining epochs are skipped. `0` runs every epoch.
         #[arg(long, default_value_t = 0.02)]
@@ -466,6 +478,10 @@ pub(crate) enum Command {
         /// before PPO (mutually compatible with `--init`).
         #[arg(long)]
         replay_bc: Option<PathBuf>,
+        /// Optional `ord-recommend-*.csv` `unit-count-0` clear combo table (paired with sibling
+        /// `ord-units.csv`) for coherent build-tree guidance during `--replay-bc` warm start.
+        #[arg(long)]
+        combo_csv: Option<PathBuf>,
         /// Exponent applied to replay order counts in `TimelineBuckets::soft_distribution`.
         #[arg(long, default_value_t = 0.75)]
         replay_bc_power: f64,
@@ -488,18 +504,28 @@ pub(crate) enum Command {
         /// Self-Imitation Learning minibatches per PPO update (`PpoConfig::sil_steps`).
         #[arg(long, default_value_t = 2)]
         sil_steps: usize,
-        /// Hard-seed Best-of-N Expert Iteration (RFT) search attempts per train seed
-        /// (`PpoConfig::rft_attempts`; `0` runs standard PPO+SIL).
-        #[arg(long, default_value_t = 0)]
-        rft_attempts: usize,
+
         /// Same-seed Group Relative Policy Optimization (GRPO) group size
         /// (`PpoConfig::grpo_group`; `0` runs standard cross-seed PPO).
         #[arg(long, default_value_t = 0)]
         grpo_group: usize,
+
         /// Drop truncated episodes instead of grading them by survival depth
         /// (`PpoConfig::grade_truncated = false`).
         #[arg(long)]
         no_grade_truncated: bool,
+        /// Scale factor `(0, 1]` applied once to `q_out` when loading `--init` (`1.0` = unchanged).
+        #[arg(long, default_value_t = 1.0)]
+        init_logit_scale: f32,
+        /// Optional L2 norm floor on `q_out.weight` (`0.0` = disabled).
+        #[arg(long, default_value_t = 0.0)]
+        min_qout_norm: f32,
+        /// Optional L2 norm ceiling on `q_out.weight` (`0.0` = unbounded).
+        #[arg(long, default_value_t = 0.0)]
+        max_qout_norm: f32,
+        /// Score non-winning episodes as pure `-1.0` whenever a batch/group has at least one win.
+        #[arg(long)]
+        flat_defeat_on_win: bool,
         /// Continue from an MLP checkpoint instead of a fresh initialisation.
         #[arg(long)]
         init: Option<PathBuf>,
@@ -508,20 +534,35 @@ pub(crate) enum Command {
         /// update's — so a run can no longer overwrite a better policy with a degraded one.
         #[arg(long)]
         out: PathBuf,
-        /// Score the argmax policy on the model-selection band while training and keep the weights
-        /// that scored best: how many selection seeds to score, `0` to score nothing. The run's own
-        /// starting point is scored too, so a run that improves nothing emits what it was handed.
-        #[arg(long, default_value_t = 20)]
+        /// Score the argmax policy on the check band while training and keep the weights that
+        /// scored best: how many check seeds to score, `0` to score nothing. The run's own starting
+        /// point is scored too, so a run that improves nothing emits what it was handed. `200`
+        /// because one game of this map is close to a lottery: 20 seeds cannot tell 34% from 50%
+        /// (`docs/design/2026-11-23-honest-eval-pipeline.md` 1-1).
+        #[arg(long, default_value_t = 200)]
         best_seeds: usize,
-        /// First selection seed; the band has to stay inside the model-selection split
-        /// `4000..4020` (the holdout `3000..3020` is read once per promotion, never mid-run).
-        #[arg(long, default_value_t = 4000)]
+        /// First check-band seed. The band may sit inside the model-selection split `4000..4020` or
+        /// inside the train split `2000..3000`; a train-split band is removed from the train seeds
+        /// automatically (and the removal is printed), so the run never scores itself on a seed it
+        /// trained on. The holdout `3000..3020` is never accepted.
+        #[arg(long, default_value_t = 2800)]
         best_seed_start: u64,
-        /// Score after every Nth update. The start and the last update are always scored. `10`
-        /// because scoring is 20 argmax episodes of the map on the CPU fan-out: at `5` half of a
-        /// run's wall clock could go to choosing between checkpoints rather than to learning.
-        #[arg(long, default_value_t = 10)]
+        /// Score after every Nth update. The start and the last update are always scored.
+        #[arg(long, default_value_t = 5)]
         best_every: usize,
+        /// First confirm-band seed: after the run, the emitted checkpoint is scored once more here.
+        /// The best of several check scores is biased upward; a band it was not chosen on is not.
+        /// Removed from the train seeds like the check band; must not overlap the check band.
+        #[arg(long, default_value_t = 2600)]
+        confirm_seed_start: u64,
+        /// How many confirm seeds to score after the run; `0` skips the confirmation.
+        #[arg(long, default_value_t = 200)]
+        confirm_seeds: usize,
+        /// Play update n+1's rollout on the CPU while update n trains (`PpoConfig::overlap_rollouts`).
+        /// The prefetched episodes are played by weights one update behind; their recorded
+        /// behaviour log-probs keep the PPO ratio exact and the clip bounds the gap.
+        #[arg(long)]
+        overlap_rollouts: bool,
         /// Where to write the best-scoring checkpoint; `<out>` with `-best` on the stem when
         /// omitted. The last update's weights are kept beside it as `-final` when the two differ.
         #[arg(long)]
@@ -575,6 +616,40 @@ pub(crate) enum Command {
         /// JSON-lines log destination; stdout when omitted.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Diagnostic for the observation audit (design doc 9-2): play an MLP checkpoint greedily on a
+    /// band and write one JSON line per policy decision with the value forecast `V`, the episode's
+    /// final return `R` and a fixed set of simulator scalars read from the observation the policy
+    /// saw. Nothing trains; the scalars are candidates, not features.
+    ValueProbe {
+        #[arg(long)]
+        policy: PathBuf,
+        #[arg(long, default_value = "hard")]
+        difficulty: String,
+        #[arg(long, default_value = "off")]
+        mode: String,
+        /// The confirm band by default; must sit inside the train or model-selection split.
+        #[arg(long, default_value_t = 2600)]
+        seed_start: u64,
+        #[arg(long, default_value_t = 200)]
+        episodes: usize,
+        #[arg(long, default_value_t = 2500)]
+        max_steps: usize,
+        #[arg(long, default_value_t = DEFAULT_THREADS)]
+        threads: usize,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Compare two `eval-mlp` logs seed by seed: a paired McNemar test on the unit-count-0 clears
+    /// and the 95% interval of the clear-rate difference (`b - a`). Only seeds both logs played
+    /// are compared (`docs/design/2026-11-23-honest-eval-pipeline.md` 5).
+    CompareEvals {
+        /// The baseline `eval-mlp` JSON-lines log.
+        #[arg(long)]
+        a: PathBuf,
+        /// The candidate `eval-mlp` JSON-lines log.
+        #[arg(long)]
+        b: PathBuf,
     },
     /// Report w3u entry counts and the in-place-keying defect under both key modes.
     UnitsCount {

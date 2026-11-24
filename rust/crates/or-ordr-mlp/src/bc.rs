@@ -598,8 +598,31 @@ pub(crate) fn is_unobserved_replay_action(token: &str) -> bool {
         )
 }
 
+fn is_endgame_gated_fuse(token: &str) -> bool {
+    token.strip_prefix("fuse:").is_some_and(|recipe| {
+        recipe.starts_with("ET")
+            || recipe.starts_with("IM")
+            || recipe.starts_with("TR")
+            || recipe.starts_with("IF")
+    })
+}
+
+fn is_unattested_gated_fuse(token: &str) -> bool {
+    is_endgame_gated_fuse(token)
+        || token
+            .strip_prefix("fuse:")
+            .is_some_and(|recipe| recipe.starts_with("YY"))
+}
+
 /// Filter unobserved replay actions (those with zero target mass) out of a labelled `SoftBcSample`,
 /// slicing `features` to the kept action rows and remapping `target_dist` indices.
+///
+/// When at least one `navi:*` branch carries positive target mass (a Round-20 navigation step),
+/// all `navi:*` rows are retained so cross-entropy explicitly ranks corpus-attested paths ahead of
+/// zero-mass paths (`navi:gPo:1` `무왕`, or `navi:PPo:1` `카지노` in `mode == "off"`). Conversely,
+/// gated top-tier recipes (`ET`/`IM`/`TR`/`IF`/`YY`) with zero target mass on a step are omitted
+/// so recipes absent from a finite replay sample never receive negative gradient on shared
+/// top-tier features.
 ///
 /// Returns `None` if fewer than 2 rows remain (a 1-action softmax has identically zero gradient).
 fn filter_soft_bc_sample(
@@ -609,15 +632,42 @@ fn filter_soft_bc_sample(
 ) -> Option<SoftBcSample> {
     let n = allowed.len().min(features.len());
     let mut has_target_mass = vec![false; n];
+    let mut any_navi_targeted = false;
+    let mut any_select_wisp_targeted = false;
+    let mut any_e01a_targeted = false;
+    let mut any_trait_targeted = false;
     for &(idx, prob) in &target_dist {
         if idx < n && prob.is_finite() && prob > 0.0 {
             has_target_mass[idx] = true;
+            let tok = allowed[idx].as_str();
+            if tok.starts_with("navi:") {
+                any_navi_targeted = true;
+            } else if tok.starts_with("select_wisp:") {
+                any_select_wisp_targeted = true;
+            } else if tok.starts_with("open_e01A:") {
+                any_e01a_targeted = true;
+            } else if tok.starts_with("trait:") {
+                any_trait_targeted = true;
+            }
         }
     }
     let mut keep_indices = Vec::with_capacity(n);
     let mut old_to_new = vec![None; n];
     for (old_idx, action) in allowed.iter().take(n).enumerate() {
-        if !is_unobserved_replay_action(action.as_str()) || has_target_mass[old_idx] {
+        let tok = action.as_str();
+        let keep = if has_target_mass[old_idx]
+            || (any_navi_targeted && tok.starts_with("navi:"))
+            || (any_select_wisp_targeted && tok.starts_with("select_wisp:"))
+            || (any_e01a_targeted && tok.starts_with("open_e01A:"))
+            || (any_trait_targeted && tok.starts_with("trait:"))
+        {
+            true
+        } else {
+            !is_unobserved_replay_action(tok)
+                && !is_unattested_gated_fuse(tok)
+                && !tok.starts_with("trait:")
+        };
+        if keep {
             old_to_new[old_idx] = Some(keep_indices.len());
             keep_indices.push(old_idx);
         }
@@ -656,16 +706,22 @@ fn filter_soft_bc_sample(
 }
 
 fn sample_target(targets: &[(usize, f32)], allowed: &[ActionId], uniform: f64) -> usize {
-    let primary_total: f32 = targets
-        .iter()
-        .filter(|&&(idx, _)| {
-            allowed
-                .get(idx)
-                .is_none_or(|action| action.as_str() != "advance")
-        })
-        .map(|(_, prob)| *prob)
-        .sum();
-    if primary_total > 0.0 {
+    let mut advance_prob = 0.0f32;
+    let mut primary_total = 0.0f32;
+    for &(idx, prob) in targets {
+        if allowed
+            .get(idx)
+            .is_some_and(|action| action.as_str() == "advance")
+        {
+            advance_prob += prob;
+        } else {
+            primary_total += prob;
+        }
+    }
+    // Only strip `"advance"` when it holds the small smoothing reserve (`<= 0.05`); when empirical
+    // breadth assigns genuine corpus majority/plurality mass to `"advance"` (e.g. conserving lumber
+    // instead of spam-clicking `gamble_h06B`), sample from the full calibrated distribution.
+    if primary_total > 0.0 && advance_prob <= 0.05 {
         let threshold = (uniform.clamp(0.0, 1.0) as f32) * primary_total;
         let mut cumulative = 0.0f32;
         let mut last_primary = targets[0].0;
@@ -726,6 +782,7 @@ where
     let mut current_round = u32::MAX;
     let mut round_primary_taken = 0usize;
     let mut round_advance_labelled = false;
+    let mut round_open_labelled = false;
 
     while !done && decisions < config.max_steps {
         let observation = sim.observe();
@@ -738,6 +795,7 @@ where
             current_round = round;
             round_primary_taken = 0;
             round_advance_labelled = false;
+            round_open_labelled = false;
         }
         let key = DecisionKey::of(&observation);
         loops.begin(round);
@@ -794,8 +852,32 @@ where
             // `hidden:*`) with 0 target mass are filtered out so cross-entropy never drives their
             // logits negative.
             if !pure_advance {
-                if let Some(sample) = filter_soft_bc_sample(features, &allowed, target_dist) {
-                    primary_samples.push(sample);
+                let pure_open_wisp = target_dist.len() == 1
+                    && allowed
+                        .get(target_dist[0].0)
+                        .is_some_and(|a| a.as_str() == "open_wisp");
+                let is_rare_pivot = target_dist.iter().any(|&(idx, prob)| {
+                    prob > 0.0
+                        && allowed.get(idx).is_some_and(|a| {
+                            let tok = a.as_str();
+                            tok.starts_with("navi:")
+                                || tok.starts_with("trait:")
+                                || tok.starts_with("open_e01A:")
+                                || is_endgame_gated_fuse(tok)
+                        })
+                });
+                if !pure_open_wisp || !round_open_labelled {
+                    if let Some(sample) = filter_soft_bc_sample(features, &allowed, target_dist) {
+                        if pure_open_wisp {
+                            round_open_labelled = true;
+                        }
+                        if is_rare_pivot {
+                            for _ in 0..15 {
+                                primary_samples.push(sample.clone());
+                            }
+                        }
+                        primary_samples.push(sample);
+                    }
                 }
             } else if !round_advance_labelled {
                 if let Some(sample) = filter_soft_bc_sample(features, &allowed, target_dist) {

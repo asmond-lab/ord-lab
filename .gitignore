@@ -3,6 +3,7 @@
 /rust/target-dbg/
 /rust/target-inter/
 /rust/target-story/
+/rust/target-dev/
 /target/
 target/
 
@@ -15,6 +16,8 @@ target/
 
 # Large local artifacts (kept on disk, not in git)
 /logs/
+# Local data drops (replays, probe dumps); never committed (honest-eval design 6.4)
+/data/
 /ordr_frozen_*/
 *.w3x
 /.git_local_backup_*/

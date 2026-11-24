@@ -88,6 +88,12 @@ pub struct EpisodeConfig {
     /// rewards.
     #[serde(default)]
     pub shaping: bool,
+    /// Cumulative clear count `eE[0]` (`war3map-recovered.j:66088-66190`, `:20355`, `:58623`,
+    /// `:74777`), feeding `qfo`'s Round-10 (`r5t`) and Round-31 (`u5t`) clear-milestone grants as
+    /// well as Lucci TR (`H08W`/`H0CL`) `CP.0` (`A0R4`) scaling and clear-count titles. Defaults
+    /// to `0` so goldens, scenarios, and Easy/Normal checkpoints remain bit-for-bit unchanged.
+    #[serde(default)]
+    pub clear_count: i64,
 }
 
 impl Default for EpisodeConfig {
@@ -112,6 +118,7 @@ impl Default for EpisodeConfig {
             order_actions: false,
             oracle_compat: false,
             shaping: false,
+            clear_count: 0,
         }
     }
 }
@@ -180,6 +187,7 @@ impl EpisodeConfig {
             // Goldens pin the map's terminal-only reward; shaping would change every recorded
             // reward and break the byte-exact replay.
             shaping: false,
+            clear_count: 0,
         }
     }
 

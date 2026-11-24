@@ -947,6 +947,44 @@ fn deaths_suffered_counts_spent_credits_across_the_reset() {
     assert_eq!(state.deaths_remaining(), 0);
 }
 
+#[test]
+fn cumulative_clear_count_grants_r5t_at_round_10_and_u5t_at_round_31() {
+    // Compare `clear_count == 300` directly against `clear_count == 0` so regular per-round
+    // `income()` wisps (+2/round) cancel out and the exact `r5t` / `u5t` deltas are pinned.
+    let mut base = EpisodeState::new(EpisodeConfig {
+        difficulty: Difficulty::Hard,
+        clear_count: 0,
+        ..EpisodeConfig::default()
+    });
+    let mut full = EpisodeState::new(EpisodeConfig {
+        difficulty: Difficulty::Hard,
+        clear_count: 300,
+        ..EpisodeConfig::default()
+    });
+
+    base.round = 9;
+    full.round = 9;
+    advance_end(&mut base);
+    advance_end(&mut full);
+    assert_eq!(base.round, 10);
+    assert_eq!(full.round, 10);
+    assert_eq!(full.traits, base.traits + 3, "r5t: +3 trait points at >=25 clears");
+    assert_eq!(full.held_wisps, base.held_wisps + 1, "r5t: +1 e0IX wisp at >=10 clears");
+    assert_eq!(full.lumber, base.lumber + 1, "r5t: +1 lumber at >=20 clears");
+
+    base.round = 30;
+    full.round = 30;
+    let base_before_31 = base.held_wisps;
+    let full_before_31 = full.held_wisps;
+    advance_end(&mut base);
+    advance_end(&mut full);
+    assert_eq!(base.round, 31);
+    assert_eq!(full.round, 31);
+    let base_gain_31 = base.held_wisps - base_before_31;
+    let full_gain_31 = full.held_wisps - full_before_31;
+    assert_eq!(full_gain_31, base_gain_31 + 3, "u5t: +3 e0IX wisps at >=40 clears");
+}
+
 /// One lane body at `position`, one army unit, autonomous profile: the shape every aura test
 /// below needs. `item_as` is zero so the only attack-speed term is the aura sum.
 fn aura_state(unit_raw: &str) -> EpisodeState {

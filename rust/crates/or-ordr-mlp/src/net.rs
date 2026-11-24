@@ -74,16 +74,16 @@ impl ParamRow {
 /// The policy/value network.
 #[derive(Module, Debug)]
 pub struct PolicyValueNet<B: Backend> {
-    q1: Linear<B>,
-    ln_q1: LayerNorm<B>,
-    q2: Linear<B>,
-    ln_q2: LayerNorm<B>,
-    q_out: Linear<B>,
-    v1: Linear<B>,
-    ln_v1: LayerNorm<B>,
-    v2: Linear<B>,
-    ln_v2: LayerNorm<B>,
-    v_out: Linear<B>,
+    pub(crate) q1: Linear<B>,
+    pub(crate) ln_q1: LayerNorm<B>,
+    pub(crate) q2: Linear<B>,
+    pub(crate) ln_q2: LayerNorm<B>,
+    pub(crate) q_out: Linear<B>,
+    pub(crate) v1: Linear<B>,
+    pub(crate) ln_v1: LayerNorm<B>,
+    pub(crate) v2: Linear<B>,
+    pub(crate) ln_v2: LayerNorm<B>,
+    pub(crate) v_out: Linear<B>,
 }
 
 impl<B: Backend> PolicyValueNet<B> {
@@ -513,6 +513,17 @@ fn overrides_bits_eq(a: &[(u16, f32)], b: &[(u16, f32)]) -> bool {
             .all(|((s0, v0), (s1, v1))| s0 == s1 && v0.to_bits() == v1.to_bits())
 }
 
+#[inline]
+fn hash_overrides(ov: &[(u16, f32)]) -> usize {
+    let mut h: u64 = 0x9e37_79b9_7f4a_7c15 ^ (ov.len() as u64);
+    for &(slot, val) in ov {
+        let word = ((slot as u64) << 32) | (val.to_bits() as u64);
+        h = (h ^ word).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    }
+    h ^= h >> 30;
+    (h.wrapping_mul(0x94d0_49bb_1331_11eb) ^ (h >> 31)) as usize
+}
+
 /// The buffers one rollout thread reuses for every decision.
 ///
 /// A 6,000-step episode makes that many decisions, and each used to build a Burn tensor for the rows
@@ -526,6 +537,7 @@ pub struct PolicyScratch {
     h2: Vec<f32>,
     vh1: Vec<f32>,
     vh2: Vec<f32>,
+    dedup_table: Vec<u32>,
     unique_actions: Vec<u32>,
     action_to_unique: Vec<u32>,
     unique_logits: Vec<f32>,
@@ -665,6 +677,7 @@ impl CpuPolicy {
             base,
             h1,
             h2,
+            dedup_table,
             unique_actions,
             action_to_unique,
             unique_logits,
@@ -681,27 +694,35 @@ impl CpuPolicy {
             base,
         );
         // Deduplicate bit-identical action override slices (`move:<uid>:*`, `warehouse:store:<uid>`,
-        // `kc_cast:*`, etc.) so `ln_q1 -> q2 (512x256) -> ln_q2 -> q_out` runs once per distinct
-        // action feature row with bit-identical `f32` results.
+        // `kc_cast:*`, etc.) in O(actions) via open-addressed hash table so `ln_q1 -> q2 (512x256)
+        // -> ln_q2 -> q_out` runs once per distinct action feature row with bit-identical `f32` results.
         unique_actions.clear();
         action_to_unique.clear();
         action_to_unique.reserve(actions);
+        let table_cap = (actions * 2).next_power_of_two().max(64);
+        if dedup_table.len() < table_cap {
+            dedup_table.resize(table_cap, 0);
+        }
+        let table = &mut dedup_table[..table_cap];
+        table.fill(0);
+        let mask = table_cap - 1;
         for action_idx in 0..actions {
             let ov = features.overrides(action_idx);
-            let mut matched = None;
-            for (u_pos, &rep_idx) in unique_actions.iter().enumerate().rev() {
-                if overrides_bits_eq(ov, features.overrides(rep_idx as usize)) {
-                    matched = Some(u_pos as u32);
-                    break;
-                }
-            }
-            let u_idx = match matched {
-                Some(existing) => existing,
-                None => {
+            let mut slot_idx = hash_overrides(ov) & mask;
+            let u_idx = loop {
+                let entry = table[slot_idx];
+                if entry == 0 {
                     let idx = unique_actions.len() as u32;
                     unique_actions.push(action_idx as u32);
-                    idx
+                    table[slot_idx] = idx + 1;
+                    break idx;
                 }
+                let u_pos = (entry - 1) as usize;
+                let rep_idx = unique_actions[u_pos] as usize;
+                if overrides_bits_eq(ov, features.overrides(rep_idx)) {
+                    break u_pos as u32;
+                }
+                slot_idx = (slot_idx + 1) & mask;
             };
             action_to_unique.push(u_idx);
         }
@@ -730,14 +751,97 @@ impl CpuPolicy {
                 relu_in_place(h1_b);
                 h2[b * d1..(b + 1) * d1].copy_from_slice(&self.q2.bias);
             }
-            for i in 0..d0 {
-                let row = &self.q2.weight[i * d1..(i + 1) * d1];
-                for b in 0..k {
-                    let v = h1[b * d0 + i];
-                    if v != 0.0 {
-                        let h2_b = &mut h2[b * d1..(b + 1) * d1];
-                        for (unit, weight) in h2_b.iter_mut().zip(row) {
-                            *unit += v * *weight;
+            if k == LOGIT_TILE {
+                let (s0, rest) = h2.split_at_mut(d1);
+                let (s1, rest) = rest.split_at_mut(d1);
+                let (s2, rest) = rest.split_at_mut(d1);
+                let (s3, rest) = rest.split_at_mut(d1);
+                let (s4, rest) = rest.split_at_mut(d1);
+                let (s5, rest) = rest.split_at_mut(d1);
+                let (s6, rest) = rest.split_at_mut(d1);
+                let s7 = &mut rest[..d1];
+                let h2_0: &mut [f32; 256] = s0.try_into().unwrap();
+                let h2_1: &mut [f32; 256] = s1.try_into().unwrap();
+                let h2_2: &mut [f32; 256] = s2.try_into().unwrap();
+                let h2_3: &mut [f32; 256] = s3.try_into().unwrap();
+                let h2_4: &mut [f32; 256] = s4.try_into().unwrap();
+                let h2_5: &mut [f32; 256] = s5.try_into().unwrap();
+                let h2_6: &mut [f32; 256] = s6.try_into().unwrap();
+                let h2_7: &mut [f32; 256] = s7.try_into().unwrap();
+                for i in 0..d0 {
+                    let v0 = h1[i];
+                    let v1 = h1[d0 + i];
+                    let v2 = h1[2 * d0 + i];
+                    let v3 = h1[3 * d0 + i];
+                    let v4 = h1[4 * d0 + i];
+                    let v5 = h1[5 * d0 + i];
+                    let v6 = h1[6 * d0 + i];
+                    let v7 = h1[7 * d0 + i];
+                    if (v0 != 0.0)
+                        | (v1 != 0.0)
+                        | (v2 != 0.0)
+                        | (v3 != 0.0)
+                        | (v4 != 0.0)
+                        | (v5 != 0.0)
+                        | (v6 != 0.0)
+                        | (v7 != 0.0)
+                    {
+                        let row: &[f32; 256] =
+                            self.q2.weight[i * d1..(i + 1) * d1].try_into().unwrap();
+                        if v0 != 0.0 {
+                            for j in 0..256 {
+                                h2_0[j] += v0 * row[j];
+                            }
+                        }
+                        if v1 != 0.0 {
+                            for j in 0..256 {
+                                h2_1[j] += v1 * row[j];
+                            }
+                        }
+                        if v2 != 0.0 {
+                            for j in 0..256 {
+                                h2_2[j] += v2 * row[j];
+                            }
+                        }
+                        if v3 != 0.0 {
+                            for j in 0..256 {
+                                h2_3[j] += v3 * row[j];
+                            }
+                        }
+                        if v4 != 0.0 {
+                            for j in 0..256 {
+                                h2_4[j] += v4 * row[j];
+                            }
+                        }
+                        if v5 != 0.0 {
+                            for j in 0..256 {
+                                h2_5[j] += v5 * row[j];
+                            }
+                        }
+                        if v6 != 0.0 {
+                            for j in 0..256 {
+                                h2_6[j] += v6 * row[j];
+                            }
+                        }
+                        if v7 != 0.0 {
+                            for j in 0..256 {
+                                h2_7[j] += v7 * row[j];
+                            }
+                        }
+                    }
+                }
+            } else {
+                for i in 0..d0 {
+                    let row: &[f32; 256] =
+                        self.q2.weight[i * d1..(i + 1) * d1].try_into().unwrap();
+                    for b in 0..k {
+                        let v = h1[b * d0 + i];
+                        if v != 0.0 {
+                            let h2_b: &mut [f32; 256] =
+                                (&mut h2[b * d1..(b + 1) * d1]).try_into().unwrap();
+                            for j in 0..256 {
+                                h2_b[j] += v * row[j];
+                            }
                         }
                     }
                 }
@@ -1667,12 +1771,12 @@ mod tests {
         let got = scratch.logits.clone();
 
         let single_logits = policy.logits_of_rows(&[row_move, row_adv, row_store]).expect("single");
-        for i in 0..12 {
-            assert_eq!(got[i].to_bits(), single_logits[0].to_bits());
+        for &g in &got[..12] {
+            assert_eq!(g.to_bits(), single_logits[0].to_bits());
         }
         assert_eq!(got[12].to_bits(), single_logits[1].to_bits());
-        for i in 13..23 {
-            assert_eq!(got[i].to_bits(), single_logits[2].to_bits());
+        for &g in &got[13..23] {
+            assert_eq!(g.to_bits(), single_logits[2].to_bits());
         }
     }
 }

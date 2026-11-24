@@ -2892,6 +2892,39 @@ pub fn advance_end(state: &mut EpisodeState) {
     state.game_time += f64::from(state.config.round_seconds(played));
     state.advance_evolution();
     state.story_tick(state.game_time);
+    // `qfo` (`:66148-:66190`, `:80830` on round-start trigger `bk` alongside `M0o` `:80841`):
+    // - `Hfo == 10` calls `r5t(Player(0))` (`:66088-:66112`): +1 trait at `eE >= 5`, +1 `e0IX` wisp
+    //   at `eE >= 10`, +1 trait at `eE >= 15`, +1 lumber at `eE >= 20`, +1 trait at `eE >= 25`.
+    // - `Hfo == 31` calls `u5t(Player(0))` (`:66113-:66132`): +3 `e0IX` wisps at `eE >= 40`, else
+    //   +2 at `eE >= 35`, else +1 at `eE >= 30`.
+    let cc = state.config.clear_count;
+    if cc > 0 {
+        if state.round == 10 {
+            if cc >= 5 {
+                state.traits += 1;
+            }
+            if cc >= 10 {
+                crate::env::grant_e0ix(state, 1);
+            }
+            if cc >= 15 {
+                state.traits += 1;
+            }
+            if cc >= 20 {
+                state.lumber += 1;
+            }
+            if cc >= 25 {
+                state.traits += 1;
+            }
+        } else if state.round == 31 {
+            if cc >= 40 {
+                crate::env::grant_e0ix(state, 3);
+            } else if cc >= 35 {
+                crate::env::grant_e0ix(state, 2);
+            } else if cc >= 30 {
+                crate::env::grant_e0ix(state, 1);
+            }
+        }
+    }
     // `M0o` (:19844-:19874) runs on the round-start trigger `bk` at `Dk==50`, and only when `gp`
     // (Lp>=3: :5033/:5059/:5092/:5127): `set wp[u0o]=0` zeroes the death credits, retires mission
     // tickets `H0AO..H0AU`, grants `AUt(Player, Gp)` (`e015` legendary wisps: 2 Hard/Hell, 1 God,
