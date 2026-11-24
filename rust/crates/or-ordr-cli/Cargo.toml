@@ -23,3 +23,4 @@ rayon = "1"
 # `play`: the manual GUI. eframe/egui is pure-Rust and needs no system SDK beyond what
 # winit already pulls, so a bare `cargo build` still works without it on other hosts.
 eframe = "0.29"
+mimalloc = { version = "0.1", default-features = false }
