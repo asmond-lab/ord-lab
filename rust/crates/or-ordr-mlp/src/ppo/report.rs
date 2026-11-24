@@ -4,6 +4,10 @@
 
 use super::*;
 
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
 /// One score the run took while it trained, as its log reports it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PpoSelectionReport {
@@ -14,6 +18,16 @@ pub struct PpoSelectionReport {
     /// True when this score became the run's best. The first score always does, so the starting
     /// point is a candidate and nothing later can be worse than it.
     pub best: bool,
+    /// Extra `Selection::Sample` passes averaged alongside the 1 deterministic `Argmax` pass
+    /// (`0` = pure argmax).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub sample_passes: usize,
+    /// Separate argmax-only clear count on the base band when `sample_passes > 0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argmax_clears: Option<usize>,
+    /// Number of base seeds in the check band when `sample_passes > 0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argmax_episodes: Option<usize>,
 }
 
 /// What a run reports while it is still running.
@@ -32,11 +46,15 @@ pub struct PpoSelectionReport {
 /// The crate writes no files and prints nothing itself; these are the caller's, and the order is the
 /// order the run produces them in (`on_selection` before `on_best` for the same score). A hook gets
 /// the report by reference and is free to record it, print it or ignore it.
+/// Callback invoked periodically when `--save-every` / `PpoConfig::save_every` emits a snapshot.
+pub type SnapshotHook<'a> = &'a mut dyn FnMut(usize, &Checkpoint);
+
 #[derive(Default)]
 pub struct TrainHooks<'a> {
     pub on_update: Option<&'a mut dyn FnMut(&PpoUpdateReport)>,
     pub on_selection: Option<&'a mut dyn FnMut(&PpoSelectionReport)>,
     pub on_best: Option<&'a mut dyn FnMut(&BestSelection)>,
+    pub on_snapshot: Option<SnapshotHook<'a>>,
 }
 
 impl TrainHooks<'_> {
@@ -55,6 +73,12 @@ impl TrainHooks<'_> {
     pub(super) fn best(&mut self, best: &BestSelection) {
         if let Some(hook) = self.on_best.as_mut() {
             (**hook)(best);
+        }
+    }
+
+    pub(super) fn snapshot(&mut self, update: usize, checkpoint: &Checkpoint) {
+        if let Some(hook) = self.on_snapshot.as_mut() {
+            (**hook)(update, checkpoint);
         }
     }
 }
@@ -261,15 +285,33 @@ impl PpoSelectionReport {
         } else {
             ""
         };
-        format!(
-            "selection {:>4}: argmax clears={} wins={}/{} mean_rounds={:.1}{}",
-            self.update,
-            interval,
-            self.score.wins,
-            self.score.episodes,
-            self.score.mean_rounds,
-            note
-        )
+        if self.sample_passes == 0 {
+            format!(
+                "selection {:>4}: argmax clears={} wins={}/{} mean_rounds={:.1}{}",
+                self.update,
+                interval,
+                self.score.wins,
+                self.score.episodes,
+                self.score.mean_rounds,
+                note
+            )
+        } else {
+            let argmax_note = match (self.argmax_clears, self.argmax_episodes) {
+                (Some(c), Some(n)) => format!(" [argmax {c}/{n}]"),
+                _ => String::new(),
+            };
+            format!(
+                "selection {:>4}: argmax+{}xSample clears={}{} wins={}/{} mean_rounds={:.1}{}",
+                self.update,
+                self.sample_passes,
+                interval,
+                argmax_note,
+                self.score.wins,
+                self.score.episodes,
+                self.score.mean_rounds,
+                note
+            )
+        }
     }
 }
 
@@ -350,6 +392,9 @@ mod tests {
                 mean_rounds: 61.67,
             },
             best: true,
+            sample_passes: 0,
+            argmax_clears: None,
+            argmax_episodes: None,
         };
         assert_eq!(
             start.log_line(),
@@ -361,6 +406,23 @@ mod tests {
             ..start.clone()
         };
         assert!(later.log_line().ends_with("mean_rounds=61.7"));
+        let multi = PpoSelectionReport {
+            update: 10,
+            score: SelectionScore {
+                episodes: 600,
+                clears: 270,
+                wins: 390,
+                mean_rounds: 62.0,
+            },
+            best: true,
+            sample_passes: 2,
+            argmax_clears: Some(92),
+            argmax_episodes: Some(200),
+        };
+        assert_eq!(
+            multi.log_line(),
+            "selection   10: argmax+2xSample clears=270/600 (45.0%, 95% 41.1-49.0%) [argmax 92/200] wins=390/600 mean_rounds=62.0 | new best"
+        );
     }
 
     #[test]
@@ -468,6 +530,7 @@ mod tests {
                 on_update: Some(&mut on_update),
                 on_selection: Some(&mut on_selection),
                 on_best: None,
+                on_snapshot: None,
             };
             train_ppo(
                 &spec,

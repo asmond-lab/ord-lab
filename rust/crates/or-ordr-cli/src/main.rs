@@ -273,6 +273,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             best_seeds,
             best_seed_start,
             best_every,
+            best_sample_passes,
+            save_every,
             confirm_seed_start,
             confirm_seeds,
             overlap_rollouts,
@@ -322,6 +324,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             best_seeds,
             best_seed_start,
             best_every,
+            best_sample_passes,
+            save_every,
             confirm_seed_start,
             confirm_seeds,
             overlap_rollouts,
@@ -602,6 +606,8 @@ mod mlp_cli_tests {
                 best_seeds,
                 best_seed_start,
                 best_every,
+                best_sample_passes,
+                save_every,
                 confirm_seed_start,
                 confirm_seeds,
                 overlap_rollouts,
@@ -628,6 +634,8 @@ mod mlp_cli_tests {
                 assert_eq!(best_seeds, 200);
                 assert_eq!(best_seed_start, 2800);
                 assert_eq!(best_every, 5);
+                assert_eq!(best_sample_passes, 0);
+                assert_eq!(save_every, 0);
                 // The emitted checkpoint is re-scored once on a separate confirm band (1-2).
                 assert_eq!(confirm_seed_start, 2600);
                 assert_eq!(confirm_seeds, 200);

@@ -109,6 +109,80 @@ where
     })
 }
 
+/// Score the check band with 1 deterministic `Selection::Argmax` pass plus `sample_passes`
+/// `Selection::Sample` passes (at `sample_temp`) over the exact same seeds.
+///
+/// When `sample_passes == 0`, behaves identically to [`score_argmax_band`] and returns `None` for
+/// the separate `argmax_clears` count. When `sample_passes > 0`, returns `(combined_score,
+/// Some(argmax_clears))` across `(1 + sample_passes) * episodes` total episodes so checkpoint
+/// selection sees lower binomial/map-RNG variance without touching more seeds.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn score_selection_band<S, F>(
+    params: &[ParamRow],
+    seed_start: u64,
+    episodes: usize,
+    max_steps: usize,
+    sample_passes: usize,
+    sample_temp: f32,
+    pool: &rayon::ThreadPool,
+    make: &F,
+) -> Result<(SelectionScore, Option<usize>), MlpError>
+where
+    S: Sim + Send,
+    F: Fn(u64) -> S + Sync,
+{
+    let argmax_score = score_argmax_band(params, seed_start, episodes, max_steps, pool, make)?;
+    if sample_passes == 0 {
+        return Ok((argmax_score, None));
+    }
+    let policy = CpuPolicy::from_params(params)?;
+    let mut tasks: Vec<(u64, u64)> = Vec::with_capacity(sample_passes.saturating_mul(episodes));
+    for pass in 1..=sample_passes {
+        let salt = (pass as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for offset in 0..episodes as u64 {
+            let seed = seed_start + offset;
+            tasks.push((seed, seed.wrapping_add(salt)));
+        }
+    }
+    let sample_runs: Vec<EpisodeRun> = pool.install(|| {
+        tasks
+            .par_iter()
+            .map(|(seed, sample_seed)| {
+                let mut sim = make(*seed);
+                run_episode_with_rng_seed(
+                    &mut sim,
+                    &policy,
+                    *seed,
+                    *sample_seed,
+                    max_steps,
+                    Selection::Sample,
+                    false,
+                    sample_temp,
+                )
+            })
+            .collect::<Result<Vec<_>, MlpError>>()
+    })?;
+    let sample_clears = sample_runs
+        .iter()
+        .filter(|run| run.won && run.line_count == 0.0)
+        .count();
+    let sample_wins = sample_runs.iter().filter(|run| run.won).count();
+    let sample_rounds_sum: f64 = sample_runs.iter().map(|run| f64::from(run.rounds)).sum();
+    let argmax_rounds_sum = argmax_score.mean_rounds * argmax_score.episodes as f64;
+    let total_episodes = argmax_score.episodes + sample_runs.len();
+    let combined = SelectionScore {
+        episodes: total_episodes,
+        clears: argmax_score.clears + sample_clears,
+        wins: argmax_score.wins + sample_wins,
+        mean_rounds: if total_episodes == 0 {
+            0.0
+        } else {
+            (argmax_rounds_sum + sample_rounds_sum) / total_episodes as f64
+        },
+    };
+    Ok((combined, Some(argmax_score.clears)))
+}
+
 /// The weights that took `score`, with the provenance that says which update they are and what band
 /// they were measured on.
 ///
@@ -400,6 +474,7 @@ mod tests {
                 on_update: None,
                 on_selection: None,
                 on_best: Some(&mut record),
+                on_snapshot: None,
             };
             train_ppo(
                 &spec,
@@ -527,5 +602,60 @@ mod tests {
         .expect("ratchet train");
         assert!(outcome.best.is_some());
         assert_eq!(outcome.report.updates.len(), 3);
+    }
+
+    #[test]
+    fn score_selection_band_combines_argmax_and_sample_passes() {
+        use crate::net::CpuPolicy;
+        use crate::ppo::Sim;
+        use or_ordr_learn::{ActionId, Observation, StepResult};
+
+        struct AlwaysClearSim;
+        impl Sim for AlwaysClearSim {
+            fn observe(&mut self) -> Observation {
+                Observation {
+                    round: 66.0,
+                    line_count: 0.0,
+                    ..Observation::default()
+                }
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                vec![ActionId::from("advance")]
+            }
+            fn step(&mut self, _action: ActionId) -> StepResult {
+                StepResult {
+                    reward: 1.0,
+                    done: true,
+                    info: or_ordr_learn::StepInfo {
+                        accepted: true,
+                        won: true,
+                        lost: false,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {}
+        }
+
+        let policy = CpuPolicy::fresh().expect("policy");
+        let params = policy.params();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("pool");
+        let (pure, pure_argmax) =
+            score_selection_band(&params, 2800, 4, 8, 0, 0.6, &pool, &|_| AlwaysClearSim)
+                .expect("pure argmax");
+        assert_eq!(pure.episodes, 4);
+        assert_eq!(pure.clears, 4);
+        assert!(pure_argmax.is_none());
+
+        let (combined, some_argmax) =
+            score_selection_band(&params, 2800, 4, 8, 2, 0.6, &pool, &|_| AlwaysClearSim)
+                .expect("argmax + 2 sample passes");
+        assert_eq!(combined.episodes, 12);
+        assert_eq!(combined.clears, 12);
+        assert_eq!(combined.wins, 12);
+        assert_eq!(some_argmax, Some(4));
+        assert!(some_argmax.unwrap() <= combined.clears);
     }
 }

@@ -303,11 +303,13 @@ where
     let mut best: Option<BestSelection> = None;
     if let Some(selection) = &spec.selection {
         let params: Vec<ParamRow> = trainer.params();
-        let score = score_argmax_band(
+        let (score, argmax_clears) = score_selection_band(
             &params,
             selection.seed_start,
             selection.episodes,
             spec.max_steps,
+            config.best_sample_passes,
+            config.sample_temp,
             pool,
             &make,
         )?;
@@ -315,6 +317,9 @@ where
             update: 0,
             score: score.clone(),
             best: true,
+            sample_passes: config.best_sample_passes,
+            argmax_clears,
+            argmax_episodes: argmax_clears.map(|_| selection.episodes),
         };
         hooks.selection(&report);
         selections.push(report);
@@ -860,6 +865,10 @@ where
             if let Some(report) = updates.last() {
                 hooks.update(report);
             }
+            if config.save_every > 0 && (update + 1) % config.save_every == 0 {
+                let snapshot = Checkpoint::new(current_params.clone(), base_provenance.clone());
+                hooks.snapshot(update + 1, &snapshot);
+            }
             if let Some(selection) = &spec.selection {
                 // Every `every`-th update, and always the last one: a run has to score the weights it
                 // would emit, or "the best" is only the best of the ones it happened to look at.
@@ -873,11 +882,13 @@ where
                         })??);
                     }
                     let scored = update + 1;
-                    let score = score_argmax_band(
+                    let (score, argmax_clears) = score_selection_band(
                         &current_params,
                         selection.seed_start,
                         selection.episodes,
                         spec.max_steps,
+                        config.best_sample_passes,
+                        config.sample_temp,
                         pool,
                         &make,
                     )?;
@@ -889,6 +900,9 @@ where
                         update: scored,
                         score: score.clone(),
                         best: improved,
+                        sample_passes: config.best_sample_passes,
+                        argmax_clears,
+                        argmax_episodes: argmax_clears.map(|_| selection.episodes),
                     };
                     hooks.selection(&report);
                     selections.push(report);
