@@ -343,7 +343,7 @@ where
         let preseed_temp = config.sample_temp.min(0.5);
         let init_params: Vec<ParamRow> = trainer.params();
         let init_policy = CpuPolicy::from_params(&init_params)?;
-        let preseed_runs: Vec<EpisodeRun> = pool.install(|| {
+        let mut preseed_runs: Vec<EpisodeRun> = pool.install(|| {
             preseed_seeds
                 .par_iter()
                 .map(|seed| {
@@ -363,6 +363,7 @@ where
                 })
                 .collect::<Result<Vec<_>, MlpError>>()
         })?;
+        apply_leaky_win_reward(&mut preseed_runs, config.leaky_win_reward);
         for (seed, run) in preseed_seeds.iter().zip(preseed_runs.iter()) {
             elite_buffer.consider(*seed, run);
         }
@@ -388,7 +389,7 @@ where
             // `overlap_rollouts` is on (played by the weights one update behind; the behaviour
             // log-probs recorded with it keep the PPO ratio exact and the clip bounds the gap),
             // otherwise played here synchronously on `pool`.
-            let runs: Vec<EpisodeRun> = if let Some(ready) = prefetched_ready.take() {
+            let mut runs: Vec<EpisodeRun> = if let Some(ready) = prefetched_ready.take() {
                 ready
             } else if let Some(handle) = prefetched_handle.take() {
                 handle.join().map_err(|_| {
@@ -402,6 +403,7 @@ where
                 let policy = CpuPolicy::from_params(&params)?;
                 collect_rollouts(spec, config, update, &seeds, &policy, pool, &make)?
             };
+            apply_leaky_win_reward(&mut runs, config.leaky_win_reward);
             // With `overlap_rollouts` this is the time the update waited for its prefetched rollout,
             // i.e. the part of the rollout the optimizer steps did not hide.
             let rollout_s = started.elapsed().as_secs_f64();
@@ -735,8 +737,10 @@ where
             let mut sil_episodes = 0usize;
             let mut sil_loss = 0.0f64;
             if !value_only && config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
-                let sil_threshold = if elite_buffer.has_clear_zero() {
-                    mean_return.max(LEAKY_WIN_REWARD)
+                let sil_threshold = if elite_buffer.has_clear_zero()
+                    && config.leaky_win_reward < CLEAR_REWARD - 1e-9
+                {
+                    mean_return.max(config.leaky_win_reward)
                 } else {
                     mean_return
                 };
@@ -958,4 +962,23 @@ where
             best_update,
         },
     })
+}
+
+/// Apply configured pure-terminal `leaky_win_reward` to non-truncated leaky wins
+/// (`won && line_count > 0.0`) so `EliteBuffer`, GAE, value regression, and PPO advantages
+/// share the exact same terminal scalar while keeping `eval-mlp` unchanged.
+pub(crate) fn apply_leaky_win_reward(runs: &mut [EpisodeRun], leaky_win_reward: f64) {
+    if (leaky_win_reward - LEAKY_WIN_REWARD).abs() <= f64::EPSILON {
+        return;
+    }
+    for run in runs {
+        if !run.truncated && run.won && run.line_count > 0.0 {
+            run.terminal_reward = leaky_win_reward;
+            for sample in &mut run.samples {
+                if !sample.forced {
+                    sample.episode_return = leaky_win_reward;
+                }
+            }
+        }
+    }
 }

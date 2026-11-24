@@ -1043,3 +1043,82 @@ fn train_ppo_value_warmup_freezes_policy_while_updating_value_head() {
         "value slabs must move during value warmup"
     );
 }
+
+#[test]
+fn apply_leaky_win_reward_updates_only_leaky_wins_and_non_forced_samples() {
+    let mut forced_sample = fixture(2, 0, LEAKY_WIN_REWARD, 0.0, 2);
+    forced_sample.forced = true;
+    forced_sample.episode_return = 0.0;
+    let non_forced_leaky = fixture(2, 1, LEAKY_WIN_REWARD, 0.0, 2);
+
+    let defeat_ret = defeat_reward(55);
+    let mut runs = vec![
+        EpisodeRun {
+            samples: vec![fixture(2, 0, CLEAR_REWARD, 0.0, 1)],
+            won: true,
+            lost: false,
+            truncated: false,
+            rounds: 66,
+            steps: 1,
+            line_count: 0.0,
+            terminal_reward: CLEAR_REWARD,
+            forced_advances: 0,
+            guard_steps: 0,
+            reversal_blocks: 0,
+        },
+        EpisodeRun {
+            samples: vec![forced_sample, non_forced_leaky],
+            won: true,
+            lost: false,
+            truncated: false,
+            rounds: 66,
+            steps: 2,
+            line_count: 12.0,
+            terminal_reward: LEAKY_WIN_REWARD,
+            forced_advances: 0,
+            guard_steps: 1,
+            reversal_blocks: 0,
+        },
+        EpisodeRun {
+            samples: vec![fixture(2, 0, defeat_ret, 0.0, 1)],
+            won: false,
+            lost: true,
+            truncated: false,
+            rounds: 55,
+            steps: 1,
+            line_count: 35.0,
+            terminal_reward: defeat_ret,
+            forced_advances: 0,
+            guard_steps: 0,
+            reversal_blocks: 0,
+        },
+        EpisodeRun {
+            samples: vec![fixture(2, 0, 0.0, 0.0, 1)],
+            won: true,
+            lost: false,
+            truncated: true,
+            rounds: 40,
+            steps: 1,
+            line_count: 5.0,
+            terminal_reward: 0.0,
+            forced_advances: 0,
+            guard_steps: 0,
+            reversal_blocks: 0,
+        },
+    ];
+
+    apply_leaky_win_reward(&mut runs, 0.0);
+
+    assert_eq!(runs[0].terminal_reward, CLEAR_REWARD);
+    assert_eq!(runs[0].samples[0].episode_return, CLEAR_REWARD);
+
+    assert_eq!(runs[1].terminal_reward, 0.0);
+    assert_eq!(runs[1].samples[0].episode_return, 0.0);
+    assert_eq!(runs[1].samples[1].episode_return, 0.0);
+
+    assert_eq!(runs[2].terminal_reward, defeat_ret);
+    assert_eq!(runs[2].samples[0].episode_return, defeat_ret);
+
+    assert_eq!(runs[3].terminal_reward, 0.0);
+    assert_eq!(runs[3].samples[0].episode_return, 0.0);
+}

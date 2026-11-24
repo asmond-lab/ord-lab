@@ -60,6 +60,7 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) min_qout_norm: f32,
     pub(crate) max_qout_norm: f32,
     pub(crate) flat_defeat_on_win: bool,
+    pub(crate) leaky_win_reward: f64,
     pub(crate) init: Option<&'a Path>,
     pub(crate) out: &'a Path,
     pub(crate) best_seeds: usize,
@@ -136,6 +137,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         min_qout_norm,
         max_qout_norm,
         flat_defeat_on_win,
+        leaky_win_reward,
         init,
         out,
         best_seeds,
@@ -620,6 +622,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         min_qout_norm,
         max_qout_norm,
         flat_defeat_on_win,
+        leaky_win_reward,
         best_sample_passes,
         save_every,
         ..PpoConfig::default()
