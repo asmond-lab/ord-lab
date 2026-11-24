@@ -1,4 +1,4 @@
-// Custom RTX 3080 Ti WGSL Sparse Compute Engine for PolicyValueNet (1114 -> 512 -> 256 -> 1).
+// Custom RTX 3080 Ti WGSL Sparse Compute Engine for PolicyValueNet (1118 -> 512 -> 256 -> 1).
 //
 // Zero dynamic allocation: operates exclusively on pre-allocated arena storage buffers with
 // 256-thread workgroups, on-chip shared-memory LayerNorm/ReLU activations, 4-action register
@@ -10,31 +10,31 @@ const H1: u32 = 256u;
 const LN_EPS: f32 = 1.0e-5;
 const MAX_LEGAL: u32 = 1024u;
 
-// Policy parameter offsets (total = 704,001 f32s).
-const Q1_W_OFF: u32 = 0u;          // [1114, 512] = 570,368
-const Q1_B_OFF: u32 = 570368u;     // [512]
-const LNQ1_G_OFF: u32 = 570880u;   // [512]
-const LNQ1_B_OFF: u32 = 571392u;   // [512]
-const Q2_W_OFF: u32 = 571904u;     // [512, 256] = 131,072
-const Q2_B_OFF: u32 = 702976u;     // [256]
-const LNQ2_G_OFF: u32 = 703232u;   // [256]
-const LNQ2_B_OFF: u32 = 703488u;   // [256]
-const QOUT_W_OFF: u32 = 703744u;   // [256]
-const QOUT_B_OFF: u32 = 704000u;   // [1]
-const POLICY_PARAMS: u32 = 704001u;
+// Policy parameter offsets (total = 706,049 f32s).
+const Q1_W_OFF: u32 = 0u;          // [1118, 512] = 572,416
+const Q1_B_OFF: u32 = 572416u;     // [512]
+const LNQ1_G_OFF: u32 = 572928u;   // [512]
+const LNQ1_B_OFF: u32 = 573440u;   // [512]
+const Q2_W_OFF: u32 = 573952u;     // [512, 256] = 131,072
+const Q2_B_OFF: u32 = 705024u;     // [256]
+const LNQ2_G_OFF: u32 = 705280u;   // [256]
+const LNQ2_B_OFF: u32 = 705536u;   // [256]
+const QOUT_W_OFF: u32 = 705792u;   // [256]
+const QOUT_B_OFF: u32 = 706048u;   // [1]
+const POLICY_PARAMS: u32 = 706049u;
 
-// Value parameter offsets (total = 704,001 f32s, overall = 1,408,002 f32s).
-const V1_W_OFF: u32 = 704001u;
-const V1_B_OFF: u32 = 1274369u;
-const LNV1_G_OFF: u32 = 1274881u;
-const LNV1_B_OFF: u32 = 1275393u;
-const V2_W_OFF: u32 = 1275905u;
-const V2_B_OFF: u32 = 1406977u;
-const LNV2_G_OFF: u32 = 1407233u;
-const LNV2_B_OFF: u32 = 1407489u;
-const VOUT_W_OFF: u32 = 1407745u;
-const VOUT_B_OFF: u32 = 1408001u;
-const TOTAL_PARAMS: u32 = 1408002u;
+// Value parameter offsets (total = 706,049 f32s, overall = 1,412,098 f32s).
+const V1_W_OFF: u32 = 706049u;
+const V1_B_OFF: u32 = 1278465u;
+const LNV1_G_OFF: u32 = 1278977u;
+const LNV1_B_OFF: u32 = 1279489u;
+const V2_W_OFF: u32 = 1280001u;
+const V2_B_OFF: u32 = 1411073u;
+const LNV2_G_OFF: u32 = 1411329u;
+const LNV2_B_OFF: u32 = 1411585u;
+const VOUT_W_OFF: u32 = 1411841u;
+const VOUT_B_OFF: u32 = 1412097u;
+const TOTAL_PARAMS: u32 = 1412098u;
 
 const MODE_PPO: u32 = 0u;
 const MODE_BC_HARD: u32 = 1u;

@@ -3,15 +3,15 @@
 Source: `FeatureSchema::v28()` in `crates/or-ordr-learn/src/linear.rs` (frozen v28 oracle names from
 `data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` / `action:kind:*` / `alchemy:*` / `state:*` / `tree:*` tail).
 
-- Count: **1114** (`FEATURE_WIDTH`)
-- Fingerprint: `3857a5ed4a6501b260ebdb9d05d2c6e531d11cd6eaf7de3c74f21494c50b2e57` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
+- Count: **1118** (`FEATURE_WIDTH`)
+- Fingerprint: `97df071c851c50fc39d09549f6643b53f319a1c8c851c0575223071260c8a995` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
 - Pinned by `crates/or-ordr-learn/tests/learning_contract.rs::the_observation_feature_list_is_pinned`.
 - Regenerate: `cargo test -p or-ordr-learn --test learning_contract -- --ignored --nocapture dump_observation_feature_list`
 
 Any change to this list is a learning-contract change: update this file, the pin and the width together,
 and re-audit every new name for observation leaks (hidden state the player cannot see in-game).
 
-Families by prefix: action 647, state 344, obs 31, fuse 24, interaction 19, select_wisp 12, fuse_output 7, trait 5,
+Families by prefix: action 647, state 348, obs 31, fuse 24, interaction 19, select_wisp 12, fuse_output 7, trait 5,
 reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
 
 ## Open audit items (not changed in FOUNDATION; for the DeepSeek/OmO handoff)
@@ -1141,6 +1141,22 @@ reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 
 | 1111 | `fuse:range_norm` |
 | 1112 | `fuse:speed_norm` |
 | 1113 | `state:army_min_speed` |
+| 1114 | `state:end_rounds_left` |
+| 1115 | `state:end_proximity_flag` |
+| 1116 | `state:end_line_pressure` |
+| 1117 | `state:end_final_line` |
+
+
+## Leak Audit — Rule 9-4 Endgame-Clock & Final-Stretch Line Pressure (2026-11-24, 1114 -> 1118)
+
+- Explicitly approved by Asmond (`msg:1574706780636844204`) under Rule 9-4 (`learning_contract.rs` Rule 5) after cross-validated ridge EV verification across both `probe_r02.jsonl` and `probe_r03.jsonl`.
+- Strictly appended 4 map-visible, deterministic state tail features (`1114..=1117`) after `state:army_min_speed` (`1113`), preserving `0..1114` as an exact prefix so `LinearSoftmaxPolicy::from_json` and `or_ordr_mlp::Checkpoint::upgrade_prefix` zero-pad 1,114-wide checkpoints (including `r03.json` u20) seamlessly with bit-identical logits and values:
+  - `state:end_rounds_left` (`1114`): `((final_round - observation.round).max(0.0) / 16.0).clamp(0.0, 1.0)` where `final_round` is the mode's public schedule (`41.0` Easy / `51.0` Normal / `66.0` Hard+). (`R51..66` CV EV gain: `r02-final +0.0295 [+0.0141, +0.0448]`, `r03 +0.0136 [+0.0018, +0.0252]`)
+  - `state:end_proximity_flag` (`1115`): `1.0` when `rounds_to_end <= 6.0` (e.g. R60..66 on Hard+), `0.0` otherwise. (`r02-final +0.0272 [+0.0116, +0.0422]`, `r03 +0.0124 [+0.0014, +0.0238]`)
+  - `state:end_line_pressure` (`1116`): `line_frac * (1.0 - end_rounds_left)` combining visible lane fill (`line_count / cap`) with endgame countdown progress. (`r02-final +0.0424 [+0.0096, +0.0761]`, `r03 +0.0390 [+0.0091, +0.0720]`)
+  - `state:end_final_line` (`1117`): `line_frac` when `rounds_to_end <= 2.0` (R64..66 unit-count-0 closing window), `0.0` otherwise. (`r02-final +0.0262 [+0.0116, +0.0411]`, `r03 +0.0118 [+0.0023, +0.0227]`)
+- **No hidden-state leak:** none of the 4 features reads RNG state, future spawns, hidden enemy internals, or `boss_timeout`, verified by `v7_endgame_clock_features_work_and_do_not_leak`.
+- Updated `FEATURE_WIDTH = 1118`, `PINNED_FEATURE_COUNT = 1118`, and `PINNED_FEATURE_FINGERPRINT = 97df071c851c50fc39d09549f6643b53f319a1c8c851c0575223071260c8a995`.
 
 
 ## Leak Audit — Exhaustive Map-Native Unit-Card & Skill Specs (2026-11-20, 1079 -> 1114)

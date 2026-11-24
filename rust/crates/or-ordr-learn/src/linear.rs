@@ -39,9 +39,10 @@ use crate::sha256;
 use crate::LearnError;
 
 /// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block (19) plus
-/// the strictly-appended tail block (79 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
-/// combination-tree + 35 v6 exhaustive map-native unit-card & skill specs, total 1,114).
-pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 79;
+/// the strictly-appended tail block (83 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
+/// combination-tree + 35 v6 exhaustive map-native unit-card & skill specs + 4 v7 Rule 9-4
+/// endgame-clock & final-stretch line pressure, total 1,118).
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 83;
 
 /// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
 /// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
@@ -105,7 +106,7 @@ const _: () = assert!(
     "FEATURE_SCHEMA_V29 keeps the oracle block"
 );
 const _: () = assert!(
-    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 79,
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 83,
     "feature_vector returns [f64; FEATURE_WIDTH]"
 );
 /// `linear_policy.SCHEMA_VERSION`.
@@ -2620,6 +2621,11 @@ impl FeatureSchema {
             "fuse:range_norm",
             "fuse:speed_norm",
             "state:army_min_speed",
+            // 1114..1118: v7 Rule 9-4 endgame-clock & final-stretch line pressure (strictly appended after 1113).
+            "state:end_rounds_left",
+            "state:end_proximity_flag",
+            "state:end_line_pressure",
+            "state:end_final_line",
         ] {
             names.push(name.to_owned());
         }
@@ -6169,6 +6175,32 @@ fn fill<const ACTION_PASS: bool>(
     act!(if is_acquired_action { v6_spec.speed_norm } else { 0.0 });
     state!(synergy.army_min_speed);
 
+    // 1114..1118: v7 Rule 9-4 endgame-clock & final-stretch line pressure (strictly appended after 1113).
+    let (end_rounds_left, end_proximity_flag, end_line_pressure, end_final_line) = if !ACTION_PASS {
+        let final_round: f64 = match observation.difficulty {
+            Difficulty::Easy => 41.0,
+            Difficulty::Normal => 51.0,
+            _ => 66.0,
+        };
+        let rounds_to_end = (final_round - observation.round).max(0.0);
+        let rounds_left = (rounds_to_end / 16.0).clamp(0.0, 1.0);
+        let proximity = if rounds_to_end <= 6.0 { 1.0 } else { 0.0 };
+        let line_frac = if cap > 0.0 {
+            (observation.line_count / cap).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let line_pressure = line_frac * (1.0 - rounds_left);
+        let final_line = if rounds_to_end <= 2.0 { line_frac } else { 0.0 };
+        (rounds_left, proximity, line_pressure, final_line)
+    } else {
+        (0.0, 0.0, 0.0, 0.0)
+    };
+    state!(end_rounds_left);
+    state!(end_proximity_flag);
+    state!(end_line_pressure);
+    state!(end_final_line);
+
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
     // overrides), so the pick is not what separates wins from losses and the slot stays out.
@@ -6684,7 +6716,7 @@ mod tests {
             let vector = fv(&case.obs, &case.action);
             assert_eq!(
                 vector.len(),
-                case.features.len() + INTERACTION_TERMS.len() + 79,
+                case.features.len() + INTERACTION_TERMS.len() + 83,
                 "width for {}",
                 case.action
             );
@@ -6724,8 +6756,8 @@ mod tests {
 
     #[test]
     fn the_schema_is_the_frozen_v28_schema() {
-        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 79);
-        assert_eq!(FEATURE_WIDTH, 1114);
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 83);
+        assert_eq!(FEATURE_WIDTH, 1118);
         assert_eq!(schema_names().len(), 1016);
         assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
         assert_eq!(
@@ -8577,7 +8609,7 @@ mod tests {
         }
 
         // 5) Strict-prefix checkpoint upgrade: a v5 (1079-wide) checkpoint loads cleanly with
-        //    0.0 padding on slots 1079..=1113.
+        //    0.0 padding on slots 1079..=1117.
         let mut v5_ckpt = LinearSoftmaxPolicy::new().checkpoint();
         v5_ckpt.feature_schema.truncate(1079);
         v5_ckpt.weights = vec![0.25; 1079];
@@ -8586,9 +8618,96 @@ mod tests {
         let upgraded = LinearSoftmaxPolicy::from_json(
             &serde_json::to_string(&v5_ckpt).expect("serialize v5 ckpt"),
         )
-        .expect("v5 (1079) checkpoint must upgrade cleanly to 1114");
-        assert_eq!(upgraded.weights.len(), 1114);
+        .expect("v5 (1079) checkpoint must upgrade cleanly to 1118");
+        assert_eq!(upgraded.weights.len(), 1118);
         assert_eq!(&upgraded.weights[0..1079], &[0.25; 1079]);
-        assert_eq!(&upgraded.weights[1079..1114], &[0.0; 35]);
+        assert_eq!(&upgraded.weights[1079..1118], &[0.0; 39]);
+    }
+
+    #[test]
+    fn v7_endgame_clock_features_work_and_do_not_leak() {
+        let schema = FeatureSchema::v28();
+        let expected_names = [
+            (1114, "state:end_rounds_left"),
+            (1115, "state:end_proximity_flag"),
+            (1116, "state:end_line_pressure"),
+            (1117, "state:end_final_line"),
+        ];
+        for (idx, name) in expected_names {
+            assert_eq!(schema.names[idx], name, "slot {idx} schema name");
+        }
+
+        let obs_hard_65 = Observation {
+            difficulty: Difficulty::Hard,
+            round: 65.0,
+            line_count: 40.0,
+            ..Observation::default()
+        };
+        let cap_hard_65 = cap_for(&obs_hard_65);
+        assert!(cap_hard_65 > 0.0);
+        let line_frac = (40.0 / cap_hard_65).clamp(0.0, 1.0);
+        let state = compute_state_features(&obs_hard_65);
+        let tmpl = state.template();
+        assert!((tmpl[1114] - 1.0 / 16.0).abs() < 1e-12);
+        assert_eq!(tmpl[1115], 1.0);
+        assert!((tmpl[1116] - line_frac * (1.0 - 1.0 / 16.0)).abs() < 1e-12);
+        assert!((tmpl[1117] - line_frac).abs() < 1e-12);
+
+        // State-only invariance across actions and `fill_action`.
+        let mut reused = *state.template();
+        for action in ["advance", "fuse:A005", "open_wisp"] {
+            let row = state.vector(&obs_hard_65, action);
+            assert_eq!(&row[1114..1118], &tmpl[1114..1118]);
+            state.fill_action(&obs_hard_65, action, &mut reused);
+            assert_eq!(reused, row, "reused buffer fill_action mismatch for {action}");
+        }
+
+        // Round schedule check across Easy (41), Normal (51), and Hard (66).
+        for (diff, rnd, exp_left, exp_prox, exp_final_nonzero) in [
+            (Difficulty::Easy, 35.0, 6.0 / 16.0, 1.0, false),
+            (Difficulty::Normal, 50.0, 1.0 / 16.0, 1.0, true),
+            (Difficulty::Hard, 60.0, 6.0 / 16.0, 1.0, false),
+            (Difficulty::Hard, 35.0, 1.0, 0.0, false),
+        ] {
+            let obs = Observation {
+                difficulty: diff,
+                round: rnd,
+                line_count: 40.0,
+                ..Observation::default()
+            };
+            let v = feature_vector(&obs, &ActionId::from("advance"));
+            assert!((v[1114] - exp_left).abs() < 1e-12, "{diff:?} r{rnd}");
+            assert_eq!(v[1115], exp_prox, "{diff:?} r{rnd}");
+            if exp_final_nonzero {
+                assert!(v[1117] > 0.0, "{diff:?} r{rnd}");
+            } else {
+                assert_eq!(v[1117], 0.0, "{diff:?} r{rnd}");
+            }
+        }
+
+        // Leak check: flipping `boss_timeout` must not alter any of the 1,118 slots.
+        let mut leaked = obs_hard_65.clone();
+        leaked.boss_timeout = !obs_hard_65.boss_timeout;
+        for action in ["advance", "fuse:A005", "open_wisp"] {
+            let aid = ActionId::from(action);
+            assert_eq!(
+                feature_vector(&obs_hard_65, &aid),
+                feature_vector(&leaked, &aid)
+            );
+        }
+
+        // Strict-prefix upgrade: a v6 (1114-wide) checkpoint upgrades cleanly to 1118.
+        let mut v6_ckpt = LinearSoftmaxPolicy::new().checkpoint();
+        v6_ckpt.feature_schema.truncate(1114);
+        v6_ckpt.weights = vec![0.125; 1114];
+        v6_ckpt.dim = 1114;
+        v6_ckpt.schema_sha256 = FeatureSchema::new(v6_ckpt.feature_schema.clone()).fingerprint();
+        let upgraded = LinearSoftmaxPolicy::from_json(
+            &serde_json::to_string(&v6_ckpt).expect("serialize v6 ckpt"),
+        )
+        .expect("v6 (1114) checkpoint must upgrade cleanly to 1118");
+        assert_eq!(upgraded.weights.len(), 1118);
+        assert_eq!(&upgraded.weights[0..1114], &[0.125; 1114]);
+        assert_eq!(&upgraded.weights[1114..1118], &[0.0; 4]);
     }
 }
