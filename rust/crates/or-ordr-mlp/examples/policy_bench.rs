@@ -28,15 +28,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // actions that each override forty of their own slots: measured on a checkpoint's late rounds,
     // this is the shape of a real decision.
     let mut template = vec![0.0f32; FEATURE_WIDTH];
-    for slot in 0..10 {
-        template[slot] = 0.5 + slot as f32 * 0.25;
+    for (slot, val) in template[..10].iter_mut().enumerate() {
+        *val = 0.5 + slot as f32 * 0.25;
     }
-    for slot in 30..50 {
-        template[slot] = slot as f32 * 0.01;
+    for (offset, val) in template[30..50].iter_mut().enumerate() {
+        *val = (30 + offset) as f32 * 0.01;
     }
-    for slot in 1016..1024 {
-        template[slot] = 0.25;
-    }
+    template[1016..1024].fill(0.25);
     let mut features = FeatureRows::from_template(template.clone())?;
     for action in 0..ACTIONS {
         let mut row = template.clone();

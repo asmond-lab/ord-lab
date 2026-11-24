@@ -287,32 +287,45 @@ impl PpoReport {
     }
 }
 
-/// `1 - Var(R - V) / Var(R)` over an update's usable decisions: how much of the spread in the
-/// outcomes the value head saw coming when the rollout played them. `1` is a perfect forecast, `0`
-/// no better than predicting the batch mean, negative worse than that. `NaN` when there are fewer
-/// than two decisions or the outcomes do not vary.
+/// `1 - Var(R - V) / Var(R)` weighted per episode (`1 / T_episode`) over an update's usable
+/// decisions: how much of the spread in the outcomes the value head saw coming when the rollout
+/// played them. `1` is a perfect forecast, `0` no better than predicting the batch mean, negative
+/// worse than that. `NaN` when there are fewer than two decisions or the outcomes do not vary.
 pub(crate) fn explained_variance(samples: &[StepSample]) -> f64 {
-    let n = samples.len();
-    if n < 2 {
+    if samples.len() < 2 {
         return f64::NAN;
     }
-    let nf = n as f64;
-    let mean_r = samples.iter().map(|s| s.episode_return).sum::<f64>() / nf;
+    let w_sum: f64 = samples
+        .iter()
+        .map(|s| f64::from(episode_weight(s)))
+        .sum();
+    if w_sum <= 0.0 {
+        return f64::NAN;
+    }
+    let mean_r = samples
+        .iter()
+        .map(|s| f64::from(episode_weight(s)) * s.episode_return)
+        .sum::<f64>()
+        / w_sum;
     let var_r = samples
         .iter()
-        .map(|s| (s.episode_return - mean_r).powi(2))
+        .map(|s| f64::from(episode_weight(s)) * (s.episode_return - mean_r).powi(2))
         .sum::<f64>()
-        / nf;
+        / w_sum;
     if var_r <= 1e-12 {
         return f64::NAN;
     }
     let resid = |s: &StepSample| s.episode_return - f64::from(s.value);
-    let mean_e = samples.iter().map(resid).sum::<f64>() / nf;
+    let mean_e = samples
+        .iter()
+        .map(|s| f64::from(episode_weight(s)) * resid(s))
+        .sum::<f64>()
+        / w_sum;
     let var_e = samples
         .iter()
-        .map(|s| (resid(s) - mean_e).powi(2))
+        .map(|s| f64::from(episode_weight(s)) * (resid(s) - mean_e).powi(2))
         .sum::<f64>()
-        / nf;
+        / w_sum;
     1.0 - var_e / var_r
 }
 
@@ -369,5 +382,216 @@ mod tests {
         // No spread to forecast, or too few decisions: undefined.
         assert!(explained_variance(&make(&[(1.0, 0.3), (1.0, 0.9)])).is_nan());
         assert!(explained_variance(&make(&[(1.0, 0.3)])).is_nan());
+    }
+
+    #[test]
+    fn explained_variance_weights_episodes_equally_across_lengths() {
+        let mut samples = Vec::new();
+        for _ in 0..10 {
+            samples.push(fixture(2, 0, 1.0, 1.0, 10));
+            samples.push(fixture(2, 0, -1.0, -1.0, 10));
+        }
+        samples.push(fixture(2, 0, -1.0, 0.0, 1));
+        samples.push(fixture(2, 0, 1.0, 0.0, 1));
+        assert!((explained_variance(&samples) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn every_update_reports_its_own_seconds() {
+        use crate::ppo::config::{MlpTrainSpec, PpoConfig};
+        use crate::ppo::tests::run;
+        use or_ordr_core::episode::Difficulty;
+
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 1,
+            updates: 2,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let report = run(&spec, &PpoConfig::default()).report;
+        for update in &report.updates {
+            assert!(
+                update.elapsed_s.is_finite() && update.elapsed_s >= 0.0,
+                "{update:?}"
+            );
+            assert!(update.rollout_s >= 0.0, "{update:?}");
+            assert!(update.train_s >= 0.0, "{update:?}");
+            assert!(
+                update.rollout_s + update.train_s <= update.elapsed_s + 1e-6,
+                "the two halves are measured inside the update: {update:?}"
+            );
+            assert_eq!(
+                update.forced_advances, 0,
+                "a training rollout samples, so the clock never plays for it"
+            );
+        }
+    }
+
+    /// The run's progress is reported update by update, in the order the run makes it, so a tee'd
+    /// log holds the history of a job that never reaches its last update.
+    #[test]
+    fn every_update_and_score_is_reported_once_in_order() {
+        use crate::device::ResolvedDevice;
+        use crate::ppo::config::{MlpTrainSpec, PpoConfig, SelectionSpec};
+        use crate::ppo::tests::ToggleSim;
+        use crate::ppo::{TrainHooks, train_ppo};
+        use or_ordr_core::episode::Difficulty;
+
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 1,
+            updates: 3,
+            max_steps: 4,
+            diagnostic_only: false,
+            selection: Some(SelectionSpec {
+                seed_start: 4000,
+                episodes: 1,
+                every: 2,
+            }),
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let mut reported_updates: Vec<usize> = Vec::new();
+        let mut reported_scores: Vec<usize> = Vec::new();
+        let outcome = {
+            let mut on_update = |report: &PpoUpdateReport| reported_updates.push(report.update);
+            let mut on_selection = |report: &PpoSelectionReport| reported_scores.push(report.update);
+            let mut hooks = TrainHooks {
+                on_update: Some(&mut on_update),
+                on_selection: Some(&mut on_selection),
+                on_best: None,
+            };
+            train_ppo(
+                &spec,
+                &PpoConfig::default(),
+                &pool,
+                &ResolvedDevice::Cpu,
+                None,
+                &mut hooks,
+                |_seed| ToggleSim { decided: false },
+            )
+            .expect("train")
+        };
+        assert_eq!(
+            reported_updates,
+            vec![1, 2, 3],
+            "one line per update, in order"
+        );
+        assert_eq!(
+            reported_scores,
+            outcome
+                .report
+                .selections
+                .iter()
+                .map(|score| score.update)
+                .collect::<Vec<_>>(),
+            "every score, including the starting point, as it is measured"
+        );
+    }
+
+    /// The padding a minibatch carries is reported, because it is the only place the bucketing shows:
+    /// the padded rows are masked out of the loss, so the work they cost is invisible in every other
+    /// number. One decision per batch pads nothing by construction, which pins the metric.
+    #[test]
+    fn the_update_reports_the_padding_its_minibatches_carried() {
+        use crate::device::ResolvedDevice;
+        use crate::ppo::config::{MlpTrainSpec, PpoConfig};
+        use crate::ppo::{Sim, TrainHooks, train_ppo};
+        use or_ordr_core::episode::Difficulty;
+        use or_ordr_learn::{ActionId, Observation};
+
+        /// Legal sets of 2, 22, 42, 62 and 82 actions, a twelve-step episode: the spread a random
+        /// minibatch would pad every decision to.
+        struct VariedSim {
+            step: usize,
+        }
+        impl Sim for VariedSim {
+            fn observe(&mut self) -> Observation {
+                Observation {
+                    round: self.step as f64,
+                    ..Default::default()
+                }
+            }
+            fn legal_actions(&mut self) -> Vec<ActionId> {
+                let count = 2 + (self.step % 5) * 20;
+                (0..count)
+                    .map(|index| ActionId::new(format!("a{index:03}")))
+                    .collect()
+            }
+            fn step(&mut self, _action: ActionId) -> or_ordr_learn::StepResult {
+                self.step += 1;
+                let done = self.step >= 12;
+                or_ordr_learn::StepResult {
+                    reward: if done { 1.0 } else { 0.0 },
+                    done,
+                    info: or_ordr_learn::StepInfo {
+                        accepted: true,
+                        won: done,
+                        lost: false,
+                    },
+                }
+            }
+            fn reset(&mut self, _seed: u64) {
+                self.step = 0;
+            }
+        }
+        let spec = MlpTrainSpec {
+            difficulty: Difficulty::Easy,
+            mode: "off".to_owned(),
+            seeds: vec![2000, 2001],
+            episodes_per_update: 2,
+            updates: 1,
+            max_steps: 12,
+            diagnostic_only: false,
+            selection: None,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("pool");
+        let train = |minibatch: usize| {
+            let config = PpoConfig {
+                minibatch,
+                epochs: 1,
+                ..PpoConfig::default()
+            };
+            train_ppo(
+                &spec,
+                &config,
+                &pool,
+                &ResolvedDevice::Cpu,
+                None,
+                &mut TrainHooks::default(),
+                |_seed| VariedSim { step: 0 },
+            )
+            .expect("train")
+            .report
+            .updates[0]
+                .clone()
+        };
+        // Each group of twelve decisions shares one legal-set size and a minibatch of two never
+        // straddles two groups, so the bucketed split pads nothing at all.
+        let bucketed = train(2);
+        assert_eq!(bucketed.usable_decisions, 24);
+        assert_eq!(
+            bucketed.padding_ratio, 0.0,
+            "sorted by size, every batch is one size: {bucketed:?}"
+        );
+        let single = train(1);
+        assert_eq!(
+            single.padding_ratio, 0.0,
+            "one decision per batch pads nothing"
+        );
+        // The update trains either way: the padding is a cost, never a term.
+        assert!(bucketed.policy_loss.is_finite());
+        assert!(single.policy_loss.is_finite());
     }
 }

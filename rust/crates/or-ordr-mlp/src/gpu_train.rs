@@ -117,7 +117,7 @@ struct ArenaCaps {
 
 impl ArenaCaps {
     fn for_limits(lim: &wgpu::Limits) -> Self {
-        let max_bind = (lim.max_storage_buffer_binding_size as u64).min(lim.max_buffer_size);
+        let max_bind = lim.max_storage_buffer_binding_size.min(lim.max_buffer_size);
         let grad_one_bytes = (TOTAL_PARAMS * 4) as u64;
         let max_stripes = (max_bind / grad_one_bytes).clamp(8, N_STRIPES as u64) as u32;
 
@@ -126,7 +126,7 @@ impl ArenaCaps {
         let ov_bytes = (512u64 << 20).min(max_bind);
 
         Self {
-            max_samples: 131_072,
+            max_samples: 262_144,
             max_state_csr: (state_bytes / 8) as usize,
             max_act_spans: (spans_bytes / 8) as usize,
             max_ov_csr: (ov_bytes / 8) as usize,
@@ -167,7 +167,7 @@ struct WgslRuntime {
     arena_pool: Mutex<Vec<ArenaBuffers>>,
 }
 
-const UNIFORM_BYTES: u64 = 80; // 20 x u32/f32
+const UNIFORM_BYTES: u64 = 96; // 24 x u32/f32
 
 impl WgslRuntime {
     fn get() -> Result<&'static Self, MlpError> {
@@ -189,17 +189,23 @@ impl WgslRuntime {
         .map_err(|e| format!("wgpu request_adapter failed: {e}"))?;
 
         let alim = adapter.limits();
-        let mut limits = wgpu::Limits::default();
-        limits.max_storage_buffer_binding_size =
-            alim.max_storage_buffer_binding_size.min(1024 * 1024 * 1024);
-        limits.max_buffer_size = alim.max_buffer_size.min(1024 * 1024 * 1024);
-        limits.max_storage_buffers_per_shader_stage =
-            alim.max_storage_buffers_per_shader_stage.max(8).min(16);
-        limits.max_compute_workgroup_storage_size =
-            alim.max_compute_workgroup_storage_size.min(32_768);
-        limits.max_compute_invocations_per_workgroup =
-            alim.max_compute_invocations_per_workgroup.min(256);
-        limits.max_compute_workgroup_size_x = alim.max_compute_workgroup_size_x.min(256);
+        let limits = wgpu::Limits {
+            max_storage_buffer_binding_size: alim
+                .max_storage_buffer_binding_size
+                .min(1024 * 1024 * 1024),
+            max_buffer_size: alim.max_buffer_size.min(1024 * 1024 * 1024),
+            max_storage_buffers_per_shader_stage: alim
+                .max_storage_buffers_per_shader_stage
+                .clamp(8, 16),
+            max_compute_workgroup_storage_size: alim
+                .max_compute_workgroup_storage_size
+                .min(32_768),
+            max_compute_invocations_per_workgroup: alim
+                .max_compute_invocations_per_workgroup
+                .min(256),
+            max_compute_workgroup_size_x: alim.max_compute_workgroup_size_x.min(256),
+            ..Default::default()
+        };
 
         let (device, queue) = block_on_lite(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("ord-wgsl-sparse-engine"),
@@ -458,11 +464,12 @@ struct UniformParams {
     metrics_slot: u32,
     min_qout_norm: f32,
     max_qout_norm: f32,
+    val_lr: f32,
 }
 
 impl UniformParams {
     fn encode_into(&self, dst: &mut [u8]) {
-        let words: [u32; 20] = [
+        let words: [u32; 24] = [
             self.mode,
             self.batch_len,
             self.step_offset,
@@ -483,6 +490,10 @@ impl UniformParams {
             self.metrics_slot,
             self.min_qout_norm.to_bits(),
             self.max_qout_norm.to_bits(),
+            self.val_lr.to_bits(),
+            0,
+            0,
+            0,
         ];
         let bytes = bytemuck::cast_slice(&words);
         dst[..bytes.len()].copy_from_slice(bytes);
@@ -524,11 +535,13 @@ fn hash_ov(ov: &[(u16, f32)]) -> usize {
     (h.wrapping_mul(0x94d0_49bb_1331_11eb) ^ (h >> 31)) as usize
 }
 
+type PackedUniqueOverrides = (Vec<[u32; 2]>, Vec<[u32; 2]>, Vec<[u32; 2]>, u32);
+
 fn pack_unique_overrides(
     features: &crate::batch::FeatureRows,
     dedup_table: &mut Vec<u32>,
     rep_actions: &mut Vec<u32>,
-) -> (Vec<[u32; 2]>, Vec<[u32; 2]>, Vec<[u32; 2]>, u32) {
+) -> PackedUniqueOverrides {
     let legal = features.len();
     let table_cap = (legal * 2).next_power_of_two().max(64);
     if dedup_table.len() < table_cap {
@@ -812,6 +825,7 @@ impl GpuTrainer {
             metrics_slot: 0,
             min_qout_norm: scale,
             max_qout_norm: 0.0,
+            val_lr: 0.0,
         };
         let stride = self.rt.caps.uniform_stride;
         self.staging.uniform_bytes.resize(stride, 0);
@@ -877,6 +891,7 @@ impl GpuTrainer {
             metrics_slot: 0,
             min_qout_norm: min_n,
             max_qout_norm: max_n,
+            val_lr: 0.0,
         };
         let stride = self.rt.caps.uniform_stride;
         self.staging.uniform_bytes.resize(stride, 0);
@@ -1049,6 +1064,7 @@ impl GpuTrainer {
 
     /// Execute one PPO epoch entirely against the resident VRAM dataset uploaded by
     /// [`Self::prepare_ppo_update`], transferring only the `16-byte` per-sample step permutation.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_ppo_resident_epoch(
         &mut self,
         order: &[usize],
@@ -1057,6 +1073,7 @@ impl GpuTrainer {
         config: &PpoConfig,
         prior_kl_total: f64,
         prior_steps: usize,
+        policy_frozen: bool,
     ) -> Result<(Vec<UpdateMetrics>, usize, usize, bool), MlpError> {
         debug_assert_eq!(sample_advantages.len(), self.staging.resident_count);
         self.staging.step_inputs.clear();
@@ -1108,14 +1125,20 @@ impl GpuTrainer {
             );
         }
 
-        let (metrics, stopped) =
-            self.execute_ppo_steps(&step_spans, config, prior_kl_total, prior_steps)?;
+        let (metrics, stopped) = self.execute_ppo_steps(
+            &step_spans,
+            config,
+            prior_kl_total,
+            prior_steps,
+            policy_frozen,
+        )?;
         Ok((metrics, padded_slots, real_rows, stopped))
     }
 
     /// Execute one PPO epoch from host slice references, automatically packing into fixed-arena
     /// super-batches (`1` transfer when it fits, multiple super-batches if oversized; `0` dynamic
     /// VRAM allocations).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_ppo_epoch(
         &mut self,
         raw_batches: Vec<(Vec<&StepSample>, Vec<f32>)>,
@@ -1123,6 +1146,7 @@ impl GpuTrainer {
         prior_kl_total: f64,
         prior_steps: usize,
         pool: &rayon::ThreadPool,
+        policy_frozen: bool,
     ) -> Result<(Vec<UpdateMetrics>, usize, usize, bool), MlpError> {
         if raw_batches.is_empty() {
             return Ok((Vec::new(), 0, 0, false));
@@ -1246,8 +1270,13 @@ impl GpuTrainer {
                     bytemuck::cast_slice(&self.staging.step_inputs),
                 );
             }
-            let (m_sub, stop_sub) =
-                self.execute_ppo_steps(&sb_steps, config, kl_total, total_steps)?;
+            let (m_sub, stop_sub) = self.execute_ppo_steps(
+                &sb_steps,
+                config,
+                kl_total,
+                total_steps,
+                policy_frozen,
+            )?;
             for m in m_sub {
                 kl_total += m.kl;
                 total_steps += 1;
@@ -1268,6 +1297,7 @@ impl GpuTrainer {
         config: &PpoConfig,
         mut kl_total: f64,
         mut total_steps: usize,
+        policy_frozen: bool,
     ) -> Result<(Vec<UpdateMetrics>, bool), MlpError> {
         let mut out_metrics = Vec::with_capacity(step_spans.len());
         let mut early_stop = false;
@@ -1291,7 +1321,13 @@ impl GpuTrainer {
         } else {
             0.0
         };
-        let need_clamp = min_qn > 0.0 || max_qn > 0.0;
+        let need_clamp = !policy_frozen && (min_qn > 0.0 || max_qn > 0.0);
+        let pol_lr = if policy_frozen {
+            0.0f32
+        } else {
+            config.learning_rate as f32
+        };
+        let val_lr = config.effective_value_lr() as f32;
         let adam_wg = (TOTAL_PARAMS as u32).div_ceil(256);
 
         for win in step_spans.chunks(SYNC_STEPS) {
@@ -1300,10 +1336,18 @@ impl GpuTrainer {
             self.staging.uniform_bytes.resize(win_len * stride, 0);
 
             for (slot_i, &(step_off, b_len)) in win.iter().enumerate() {
-                self.adam_t_pol += 1;
+                if !policy_frozen {
+                    self.adam_t_pol += 1;
+                }
                 self.adam_t_val += 1;
-                let bc1_p = 1.0f32 - ADAM_BETA1.powi(self.adam_t_pol as i32);
-                let bc2_p = 1.0f32 - ADAM_BETA2.powi(self.adam_t_pol as i32);
+                let (bc1_p, bc2_p) = if self.adam_t_pol == 0 {
+                    (1.0f32, 1.0f32)
+                } else {
+                    (
+                        1.0f32 - ADAM_BETA1.powi(self.adam_t_pol as i32),
+                        1.0f32 - ADAM_BETA2.powi(self.adam_t_pol as i32),
+                    )
+                };
                 let bc1_v = 1.0f32 - ADAM_BETA1.powi(self.adam_t_val as i32);
                 let bc2_v = 1.0f32 - ADAM_BETA2.powi(self.adam_t_val as i32);
 
@@ -1319,7 +1363,7 @@ impl GpuTrainer {
                     value_coef: config.value_coef as f32,
                     entropy_coef: config.entropy_coef as f32,
                     min_adv: 0.0,
-                    lr: config.learning_rate as f32,
+                    lr: pol_lr,
                     bc1_pol: bc1_p,
                     bc2_pol: bc2_p,
                     bc1_val: bc1_v,
@@ -1328,6 +1372,7 @@ impl GpuTrainer {
                     metrics_slot: slot_i as u32,
                     min_qout_norm: min_qn,
                     max_qout_norm: max_qn,
+                    val_lr,
                 };
                 u.encode_into(
                     &mut self.staging.uniform_bytes[slot_i * stride..(slot_i + 1) * stride],
@@ -1588,6 +1633,7 @@ impl GpuTrainer {
             metrics_slot: 0,
             min_qout_norm: 0.0,
             max_qout_norm: max_qn,
+            val_lr: 0.0,
         };
         self.staging.uniform_bytes.resize(stride, 0);
         u.encode_into(&mut self.staging.uniform_bytes[..stride]);
@@ -1765,11 +1811,13 @@ mod tests {
         let refs: Vec<&StepSample> = samples.iter().collect();
         let advs: Vec<f32> = samples.iter().map(|s| s.advantage()).collect();
 
-        let mut cfg = PpoConfig::default();
-        cfg.sample_temp = 0.45;
-        cfg.entropy_coef = 0.002;
-        cfg.learning_rate = 2e-4;
-        cfg.target_kl = None;
+        let cfg = PpoConfig {
+            sample_temp: 0.45,
+            entropy_coef: 0.002,
+            learning_rate: 2e-4,
+            target_kl: None,
+            ..Default::default()
+        };
 
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(8)
@@ -1779,12 +1827,13 @@ mod tests {
         // Verify Whole-Update VRAM Residency path (`prepare_ppo_update` + `run_ppo_resident_epoch`).
         assert!(gpu.prepare_ppo_update(&samples, &pool).expect("resident"));
         let order: Vec<usize> = (0..samples.len()).collect();
-        let chunks = vec![0..samples.len()];
+        let full_chunk = 0..samples.len();
+        let chunks = std::slice::from_ref(&full_chunk);
 
         for step in 0..2 {
-            let m_host = host.step_ppo(&refs, &advs, &cfg).expect("host ppo");
+            let m_host = host.step_ppo(&refs, &advs, &cfg, false).expect("host ppo");
             let (m_vec, _, _, _) = gpu
-                .run_ppo_resident_epoch(&order, &chunks, &advs, &cfg, 0.0, 0)
+                .run_ppo_resident_epoch(&order, chunks, &advs, &cfg, 0.0, 0, false)
                 .expect("gpu resident ppo");
             let m_gpu = &m_vec[0];
             assert!(
@@ -1892,6 +1941,96 @@ mod tests {
     }
 
     #[test]
+    fn gpu_trainer_matches_host_trainer_with_decoupled_value_lr_and_frozen_policy() {
+        use crate::ppo::run_episode_with_temp;
+        use or_ordr_learn::{BanditSim, Selection};
+
+        let _ = probe_gpu().expect("RTX 3080 Ti / WGPU adapter required");
+        let policy = CpuPolicy::fresh().expect("fresh");
+        let params0 = policy.params();
+        let mut host = HostTrainer::from_params(&params0).expect("host");
+        let mut gpu = GpuTrainer::from_params(&params0).expect("gpu");
+
+        let mut samples = Vec::new();
+        for seed in 2000..2006 {
+            let mut sim = BanditSim::new();
+            let mut run =
+                run_episode_with_temp(&mut sim, &policy, seed, 4, Selection::Sample, true, 0.5)
+                    .expect("rollout");
+            samples.append(&mut run.samples);
+        }
+        for (i, s) in samples.iter_mut().enumerate() {
+            s.usable = true;
+            s.episode_return = if i % 2 == 0 { 1.0 } else { -1.0 };
+            s.gae_advantage = Some(if i % 2 == 0 { 0.8 } else { -0.8 });
+        }
+        let refs: Vec<&StepSample> = samples.iter().collect();
+        let advs: Vec<f32> = samples.iter().map(|s| s.advantage()).collect();
+
+        let cfg = PpoConfig {
+            sample_temp: 0.5,
+            learning_rate: 1e-4,
+            value_lr: Some(5e-3),
+            target_kl: None,
+            ..PpoConfig::default()
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .expect("pool");
+        assert!(gpu.prepare_ppo_update(&samples, &pool).expect("resident"));
+        let order: Vec<usize> = (0..samples.len()).collect();
+        let full_chunk = 0..samples.len();
+        let chunks = std::slice::from_ref(&full_chunk);
+
+        // Phase 1: frozen policy (warmup): policy weights 0..10 must stay bit-identical and
+        // value weights 10..20 must move and match HostTrainer within 1e-4.
+        let m_host_frozen = host
+            .step_ppo(&refs, &advs, &cfg, true)
+            .expect("host frozen");
+        let (m_vec_frozen, _, _, _) = gpu
+            .run_ppo_resident_epoch(&order, chunks, &advs, &cfg, 0.0, 0, true)
+            .expect("gpu frozen");
+        let m_gpu_frozen = &m_vec_frozen[0];
+        assert_eq!(m_host_frozen.policy_loss, 0.0);
+        assert_eq!(m_gpu_frozen.policy_loss, 0.0);
+        assert_eq!(m_host_frozen.kl, 0.0);
+        assert_eq!(m_gpu_frozen.kl, 0.0);
+        assert!((m_host_frozen.mean_ratio - 1.0).abs() < 1e-6);
+        assert!((m_gpu_frozen.mean_ratio - 1.0).abs() < 1e-6);
+        assert!((m_host_frozen.value_loss - m_gpu_frozen.value_loss).abs() < 1e-4);
+
+        assert_eq!(&host.params()[..10], &params0[..10]);
+        assert_eq!(&gpu.params()[..10], &params0[..10]);
+        assert_ne!(&gpu.params()[10..], &params0[10..]);
+
+        // Phase 2: unfrozen policy with decoupled `value_lr` (50x higher than policy `lr`).
+        let m_host = host
+            .step_ppo(&refs, &advs, &cfg, false)
+            .expect("host active");
+        let (m_vec, _, _, _) = gpu
+            .run_ppo_resident_epoch(&order, chunks, &advs, &cfg, 0.0, 0, false)
+            .expect("gpu active");
+        let m_gpu = &m_vec[0];
+        assert!((m_host.policy_loss - m_gpu.policy_loss).abs() < 1e-4);
+        assert!((m_host.value_loss - m_gpu.value_loss).abs() < 1e-4);
+        assert!((m_host.kl - m_gpu.kl).abs() < 1e-4);
+
+        for (a, b) in host.params().iter().zip(&gpu.params()) {
+            assert_eq!(a.name, b.name);
+            for (&va, &vb) in a.values.iter().zip(&b.values) {
+                assert!(
+                    (va - vb).abs() < 1e-4,
+                    "decoupled value_lr param {} diverged: host={} gpu={}",
+                    a.name,
+                    va,
+                    vb
+                );
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "Gate 1: 10-update 450-action worst-case VRAM stability & throughput benchmark on RTX 3080 Ti"]
     fn gate1_stress_10_updates_450_actions_zero_oom_flat_vram() {
         let adapter = probe_gpu().expect("GPU required");
@@ -1962,10 +2101,12 @@ mod tests {
             .num_threads(16)
             .build()
             .expect("pool");
-        let mut cfg = PpoConfig::default();
-        cfg.sample_temp = 0.45;
-        cfg.minibatch = 1024;
-        cfg.target_kl = None;
+        let cfg = PpoConfig {
+            sample_temp: 0.45,
+            minibatch: 1024,
+            target_kl: None,
+            ..Default::default()
+        };
 
         for upd in 1..=10 {
             let t0 = std::time::Instant::now();
@@ -1974,7 +2115,7 @@ mod tests {
             for _ep in 0..4 {
                 if resident {
                     let _ = gpu
-                        .run_ppo_resident_epoch(&order, &chunks, &advs, &cfg, 0.0, 0)
+                        .run_ppo_resident_epoch(&order, &chunks, &advs, &cfg, 0.0, 0, false)
                         .expect("resident epoch");
                 } else {
                     let mut raw = Vec::with_capacity(chunks.len());
@@ -1983,7 +2124,9 @@ mod tests {
                         let a: Vec<f32> = r.clone().map(|i| advs[i]).collect();
                         raw.push((b, a));
                     }
-                    let _ = gpu.run_ppo_epoch(raw, &cfg, 0.0, 0, &pool).expect("epoch");
+                    let _ = gpu
+                        .run_ppo_epoch(raw, &cfg, 0.0, 0, &pool, false)
+                        .expect("epoch");
                 }
             }
             let p = gpu.params();

@@ -445,3 +445,322 @@ where
             .collect::<Result<Vec<_>, MlpError>>()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::batch::{log_prob_of, softmax_into};
+    use crate::net::{CpuPolicy, PolicyScratch};
+    use crate::ppo::tests::{ClockSim, ToggleSim};
+    use or_ordr_learn::{ActionId, Observation, Sim, compute_state_features};
+
+    #[test]
+    fn one_rollout_keeps_the_terminal_reward_and_drops_a_truncated_episode() {
+        let policy = CpuPolicy::fresh().expect("policy");
+        let mut sim = ToggleSim { decided: false };
+        let run =
+            run_episode(&mut sim, &policy, 2000, 4, Selection::Sample, true).expect("episode");
+        assert_eq!(run.steps, 1);
+        assert!(run.won || run.lost);
+        assert!(!run.truncated);
+        assert!(run.samples[0].usable);
+        assert_eq!(run.samples[0].episode_return, run.terminal_reward);
+        assert_eq!(run.samples[0].features.len(), 2);
+
+        let truncated = run_episode(&mut sim, &policy, 2001, 0, Selection::Sample, true)
+            .expect("an empty cap is not an error");
+        assert_eq!(truncated.steps, 0);
+        assert!(truncated.truncated);
+    }
+
+    /// A policy hard-wired to prefer `noop`, so a round can only move if the clock plays it.
+    ///
+    /// The network is `relu`-based, so a hand-built weight vector with one live path is enough:
+    /// `q1` reads the one feature slot that only the `advance` row sets, and `q_out` negates it.
+    /// Every other weight is zero, so `advance`'s logit is `-1` and `noop`'s is `0` in every state.
+    /// This is the fixture the measured stall needs — a policy that cannot leave round 1 — and it is
+    /// not a trained prior: it exists only inside this test.
+    fn a_policy_that_never_advances() -> CpuPolicy {
+        let observation = Observation::default();
+        let state = compute_state_features(&observation);
+        let noop = or_ordr_learn::feature_vector_with_state(
+            &state,
+            &observation,
+            &ActionId::from("noop"),
+        );
+        let advance = or_ordr_learn::feature_vector_with_state(
+            &state,
+            &observation,
+            &ActionId::from("advance"),
+        );
+        let slot = (0..or_ordr_learn::FEATURE_WIDTH)
+            .find(|slot| advance[*slot] != 0.0 && noop[*slot] == 0.0)
+            .expect("a feature slot only the advance row sets");
+        let mut rows = CpuPolicy::fresh().expect("policy").params();
+        for row in &mut rows {
+            let fill = if row.name.ends_with(".gamma") {
+                1.0
+            } else {
+                0.0
+            };
+            for value in &mut row.values {
+                *value = fill;
+            }
+        }
+        // `q1.weight` is `[FEATURE_WIDTH, 512]`: row-major, input-major.
+        let q1 = rows
+            .iter_mut()
+            .find(|row| row.name == "q1.weight")
+            .expect("q1.weight");
+        let hidden = q1.shape[1];
+        q1.values[slot * hidden] = 1.0;
+        // `q2.weight` is `[512, 256]`: unit 0 of the first layer reaches unit 0 of the second.
+        rows.iter_mut()
+            .find(|row| row.name == "q2.weight")
+            .expect("q2.weight")
+            .values[0] = 1.0;
+        // `q_out.weight` is `[256, 1]`: the negated read is the logit.
+        rows.iter_mut()
+            .find(|row| row.name == "q_out.weight")
+            .expect("q_out.weight")
+            .values[0] = -1.0;
+        CpuPolicy::from_params(&rows).expect("policy")
+    }
+
+    #[test]
+    fn the_watch_fires_only_after_a_full_round_budget() {
+        let at = |round: u32| Observation {
+            round: f64::from(round),
+            ..Observation::default()
+        };
+        let mut watch = RepeatWatch::default();
+        for _ in 0..RepeatWatch::MAX_SAME_ROUND {
+            assert!(!watch.observe(&at(1)), "a round's budget is not spent yet");
+        }
+        assert!(
+            watch.observe(&at(1)),
+            "the decision after the budget plays the round"
+        );
+        watch.rearm();
+        assert!(
+            !watch.observe(&at(2)),
+            "the played round starts a fresh budget"
+        );
+        for _ in 1..RepeatWatch::MAX_SAME_ROUND {
+            assert!(!watch.observe(&at(2)));
+        }
+        assert!(watch.observe(&at(2)));
+        assert!(
+            !watch.observe(&at(3)),
+            "a round that moved counts from zero"
+        );
+    }
+
+    /// A greedy policy that never chooses `advance` still plays its rounds, because the free-action
+    /// guard takes the round's clock when the policy's own choice has answered twice at one state.
+    #[test]
+    fn the_free_action_guard_plays_the_round_a_greedy_policy_cannot() {
+        let policy = a_policy_that_never_advances();
+        let mut sim = ClockSim {
+            round: 1,
+            drift: false,
+            moves: 0,
+        };
+        let run =
+            run_episode(&mut sim, &policy, 4000, 12, Selection::Argmax, false).expect("episode");
+        assert!(run.rounds > 1, "the guard must leave round 1: {run:?}");
+        assert_eq!(run.forced_advances, 0, "the round's budget was never spent");
+        assert!(run.guard_steps > 0, "the guard is what took the round here");
+        assert!(
+            run.samples
+                .iter()
+                .all(|sample| sample.chosen_token == "noop" || sample.forced),
+            "the policy's own choice is `noop` every time"
+        );
+        let forced: Vec<_> = run.samples.iter().filter(|sample| sample.forced).collect();
+        assert_eq!(forced.len(), run.guard_steps);
+        for sample in forced {
+            assert_eq!(sample.chosen_token, "advance");
+            assert!(!sample.usable);
+            assert_eq!(sample.episode_return, 0.0);
+        }
+    }
+
+    /// The round's own decision budget, with the guard unable to help: a state that moves on every
+    /// decision never repeats a `(key, token)` pair, so only the clock can end the round.
+    #[test]
+    fn the_round_clock_plays_the_round_even_when_every_token_is_fresh() {
+        let policy = a_policy_that_never_advances();
+        let mut sim = ClockSim {
+            round: 1,
+            drift: true,
+            moves: 0,
+        };
+        let steps = RepeatWatch::MAX_SAME_ROUND + 3;
+        let run =
+            run_episode(&mut sim, &policy, 4000, steps, Selection::Argmax, false).expect("episode");
+        assert_eq!(
+            run.forced_advances, 1,
+            "the spent budget plays exactly one round"
+        );
+        assert_eq!(run.guard_steps, 0, "nothing repeated, so nothing to guard");
+        assert_eq!(run.rounds, 2);
+        for sample in run.samples.iter().filter(|sample| sample.forced) {
+            assert_eq!(sample.chosen_token, "advance");
+            assert!(!sample.usable);
+            assert_eq!(sample.episode_return, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_sampled_rollout_never_takes_a_clock_step() {
+        let policy = a_policy_that_never_advances();
+        let mut sim = ClockSim {
+            round: 1,
+            drift: false,
+            moves: 0,
+        };
+        let run = run_episode(
+            &mut sim,
+            &policy,
+            2000,
+            2 * RepeatWatch::MAX_SAME_ROUND + 5,
+            Selection::Sample,
+            true,
+        )
+        .expect("episode");
+        // A forced step in a training rollout would be a step the behaviour policy never took, so a
+        // stalling sampled episode is left alone and discarded as truncated instead.
+        assert_eq!(run.forced_advances, 0);
+        assert!(run.samples.iter().all(|sample| !sample.forced));
+        assert!(run.truncated);
+    }
+
+    #[test]
+    fn an_exactly_tied_policy_advances_instead_of_parking_on_noop() {
+        let mut rows = CpuPolicy::fresh().expect("policy").params();
+        for row in &mut rows {
+            for value in &mut row.values {
+                *value = 0.0;
+            }
+        }
+        let policy = CpuPolicy::from_params(&rows).expect("policy");
+        let mut sim = ClockSim {
+            round: 1,
+            drift: false,
+            moves: 0,
+        };
+        let run =
+            run_episode(&mut sim, &policy, 4000, 1, Selection::Argmax, false).expect("episode");
+        assert_eq!(run.samples[0].chosen_token, "advance");
+        assert!(
+            !run.samples[0].forced,
+            "a tie is a policy choice, not the clock's"
+        );
+        assert_eq!(run.rounds, 2);
+    }
+
+    /// A simulator that offers a 창고 store/take round-trip alongside `advance` until round 5.
+    struct WarehouseLoopSim {
+        round: u32,
+        stored: bool,
+    }
+
+    impl Sim for WarehouseLoopSim {
+        fn observe(&mut self) -> Observation {
+            Observation {
+                round: f64::from(self.round),
+                army_size: 4.0,
+                ..Observation::default()
+            }
+        }
+        fn legal_actions(&mut self) -> Vec<ActionId> {
+            let toggle = if self.stored {
+                "warehouse:take:1"
+            } else {
+                "warehouse:store:1"
+            };
+            vec![
+                ActionId::from(toggle),
+                ActionId::from("noop"),
+                ActionId::from("advance"),
+            ]
+        }
+        fn step(&mut self, action: ActionId) -> or_ordr_learn::StepResult {
+            match action.as_str() {
+                "warehouse:store:1" => self.stored = true,
+                "warehouse:take:1" => self.stored = false,
+                "advance" => self.round += 1,
+                _ => {}
+            }
+            let done = self.round >= 5;
+            or_ordr_learn::StepResult {
+                reward: if done { 1.0 } else { 0.0 },
+                done,
+                info: or_ordr_learn::StepInfo {
+                    accepted: true,
+                    won: done,
+                    lost: false,
+                },
+            }
+        }
+        fn reset(&mut self, _seed: u64) {
+            self.round = 1;
+            self.stored = false;
+        }
+    }
+
+    /// On-policy `LoopWatch` masking prevents sampled rollouts from stalling in warehouse/free-action
+    /// loops while keeping `forced = false`, `forced_advances = 0`, and exact on-policy `log_prob`.
+    #[test]
+    fn sampled_rollout_masks_loops_on_policy_without_forced_clock_steps() {
+        let policy = a_policy_that_never_advances();
+        let mut sim = WarehouseLoopSim {
+            round: 1,
+            stored: false,
+        };
+        let run =
+            run_episode(&mut sim, &policy, 2000, 64, Selection::Sample, true).expect("episode");
+        assert!(
+            run.won && !run.truncated,
+            "must finish instead of stalling: {run:?}"
+        );
+        assert_eq!(run.forced_advances, 0);
+        assert!(run.samples.iter().all(|sample| !sample.forced));
+        assert!(
+            run.steps < 40,
+            "loop masking must keep round decisions bounded, took {} steps",
+            run.steps
+        );
+        // Every recorded `log_prob` must match re-scoring `sample.features` under the same policy:
+        // that is the exact on-policy PPO guarantee.
+        let mut scratch = PolicyScratch::new();
+        for (step, sample) in run.samples.iter().enumerate() {
+            policy
+                .logits_into(&sample.features, &mut scratch)
+                .expect("logits");
+            softmax_into(&scratch.logits, &mut scratch.probabilities);
+            let recomputed = log_prob_of(&scratch.probabilities, sample.chosen);
+            assert!(
+                (recomputed - sample.log_prob).abs() < 1e-6,
+                "step {step}: stored {} vs recomputed {}",
+                sample.log_prob,
+                recomputed
+            );
+        }
+        // Verify the warehouse reversal rule actually fired: no round can store body 1 and then
+        // take body 1 back out in the same round.
+        let mut round_stored = std::collections::BTreeSet::new();
+        for sample in &run.samples {
+            if sample.chosen_token == "warehouse:store:1" {
+                round_stored.insert(sample.round);
+            } else if sample.chosen_token == "warehouse:take:1" {
+                assert!(
+                    !round_stored.contains(&sample.round),
+                    "warehouse round-trip in round {} should have been masked",
+                    sample.round
+                );
+            }
+        }
+    }
+}

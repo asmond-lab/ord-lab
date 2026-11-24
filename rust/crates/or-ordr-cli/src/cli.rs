@@ -19,6 +19,7 @@ pub(crate) struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Command {
     /// Re-check every rule citation against the recovered map script.
     Audit {
@@ -438,6 +439,13 @@ pub(crate) enum Command {
         /// `|θ|` by 13% in 20 updates on run #44296388841 and took argmax from 6/20 clears to 1/20.
         #[arg(long, default_value_t = 0.0001)]
         lr: f64,
+        /// Optional separate Adam step size for the value head (`0` shares `--lr`).
+        #[arg(long, default_value_t = 0.0)]
+        value_lr: f64,
+        /// Number of initial updates that calibrate only the value head while keeping policy weights
+        /// frozen (`PpoConfig::value_warmup_updates`).
+        #[arg(long, default_value_t = 0)]
+        value_warmup_updates: usize,
         /// KL valve for one update: once the mean KL from the behaviour policy passes
         /// `1.5 × this`, the update's remaining epochs are skipped. `0` runs every epoch.
         #[arg(long, default_value_t = 0.02)]

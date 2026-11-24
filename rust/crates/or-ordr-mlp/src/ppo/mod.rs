@@ -119,8 +119,6 @@ use std::borrow::Cow;
 use std::time::Instant;
 
 #[cfg(test)]
-use burn::module::AutodiffModule;
-#[cfg(test)]
 use burn::optim::{GradientsParams, Optimizer};
 use burn::prelude::*;
 #[cfg(test)]
@@ -142,8 +140,6 @@ use crate::batch::{
     argmax_with_priority, argmax_with_priority_allowed, decision_features, episode_weight,
     log_prob_of, minibatch_chunks, sample_index, softmax_into, FeatureRows, StepSample,
 };
-#[cfg(test)]
-use crate::batch::{build_factored_payload_into, build_payload_into};
 use crate::fast_train::HostTrainer;
 use crate::gpu_train::GpuTrainer;
 use crate::net::{
@@ -239,6 +235,7 @@ where
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn train_with<B, S, F>(
     spec: &MlpTrainSpec,
     config: &PpoConfig,
@@ -367,13 +364,14 @@ where
     }
 
     // The update loop runs inside a thread scope so the next update's rollout can be played on the
-    // CPU while this update's optimizer steps run (`PpoConfig::overlap_rollouts`,
+    // CPU while this update's GPU-resident optimizer steps run (`PpoConfig::overlap_rollouts`,
     // `docs/design/2026-11-23-honest-eval-pipeline.md` 4). With the flag off nothing is spawned and
     // the loop is the sequential one.
     std::thread::scope(|scope| -> Result<(), MlpError> {
-        let mut prefetched: Option<
+        let mut prefetched_handle: Option<
             std::thread::ScopedJoinHandle<'_, Result<Vec<EpisodeRun>, MlpError>>,
         > = None;
+        let mut prefetched_ready: Option<Vec<EpisodeRun>> = None;
         for update in 0..spec.updates {
             // Timed per update and printed per update by the CLI, so a tee'd stdout is enough to split
             // rollout from backprop: the machine that runs this is a Windows box whose `Tee-Object`
@@ -381,45 +379,29 @@ where
             let started = Instant::now();
             let use_grpo = config.grpo_group >= 2;
             let seeds: Vec<u64> = update_seeds(spec, config, update);
-            // The rollout this update trains on. With `overlap_rollouts` it was played on a scoped
-            // thread during the previous update's optimizer steps, by the weights one update behind;
-            // the behaviour log-probs recorded with it are what the PPO ratio is taken against, so the
-            // ratio stays exact and the clip bounds the gap. Otherwise it is played here, now.
-            let runs: Vec<EpisodeRun> = match prefetched.take() {
-                Some(handle) => handle.join().map_err(|_| {
+            // The rollout this update trains on: prefetched cleanly on `prefetch_pool` when
+            // `overlap_rollouts` is on (played by the weights one update behind; the behaviour
+            // log-probs recorded with it keep the PPO ratio exact and the clip bounds the gap),
+            // otherwise played here synchronously on `pool`.
+            let runs: Vec<EpisodeRun> = if let Some(ready) = prefetched_ready.take() {
+                ready
+            } else if let Some(handle) = prefetched_handle.take() {
+                handle.join().map_err(|_| {
                     MlpError::Config("the prefetched rollout thread panicked".to_owned())
-                })??,
-                None => {
-                    // Host weights once per update: the rollout threads share one flattened CPU copy
-                    // of the weights, so nothing tensor-shaped crosses a thread boundary and no
-                    // episode rebuilds it.
-                    let params: Vec<ParamRow> = trainer.params();
-                    let policy = CpuPolicy::from_params(&params)?;
-                    collect_rollouts(spec, config, update, &seeds, &policy, pool, &make)?
-                }
+                })??
+            } else {
+                // Host weights once per update: the rollout threads share one flattened CPU copy
+                // of the weights, so nothing tensor-shaped crosses a thread boundary and no
+                // episode rebuilds it.
+                let params: Vec<ParamRow> = trainer.params();
+                let policy = CpuPolicy::from_params(&params)?;
+                collect_rollouts(spec, config, update, &seeds, &policy, pool, &make)?
             };
-            // Start the next update's rollout before this update's optimizer steps, with the weights
-            // as they are now; it is joined at the top of the next update.
-            if config.overlap_rollouts && update + 1 < spec.updates {
-                let policy = CpuPolicy::from_params(&trainer.params())?;
-                let next_seeds = update_seeds(spec, config, update + 1);
-                let make_ref = &make;
-                prefetched = Some(scope.spawn(move || {
-                    collect_rollouts(
-                        spec,
-                        config,
-                        update + 1,
-                        &next_seeds,
-                        &policy,
-                        pool,
-                        make_ref,
-                    )
-                }));
-            }
             // With `overlap_rollouts` this is the time the update waited for its prefetched rollout,
             // i.e. the part of the rollout the optimizer steps did not hide.
             let rollout_s = started.elapsed().as_secs_f64();
             let training_started = Instant::now();
+            let value_only = update < config.value_warmup_updates;
 
             let mut usable: Vec<StepSample> = Vec::new();
             let mut decisions = 0usize;
@@ -536,6 +518,33 @@ where
                     usable.extend(ep_samples);
                 }
             }
+            let episodes = runs.len();
+            let wins = runs.iter().filter(|run| run.won).count();
+            let losses = runs.iter().filter(|run| run.lost).count();
+            let truncated = runs.iter().filter(|run| run.truncated).count();
+            let clears_unit_zero = runs
+                .iter()
+                .filter(|run| run.won && run.line_count == 0.0)
+                .count();
+            let mean_rounds = if episodes == 0 {
+                0.0
+            } else {
+                runs.iter().map(|run| f64::from(run.rounds)).sum::<f64>() / episodes as f64
+            };
+            let mean_return = if episodes == 0 {
+                0.0
+            } else {
+                return_sum / episodes as f64
+            };
+            let forced_advances: usize = runs.iter().map(|run| run.forced_advances).sum();
+            let reversal_blocks: usize = runs.iter().map(|run| run.reversal_blocks).sum();
+            // Admit completed elite episodes before dropping `runs` so large host rollout buffers
+            // are freed cleanly before launching an overlapped GPU-resident prefetch.
+            for (seed, run) in seeds.iter().zip(&runs) {
+                elite_buffer.consider(*seed, run);
+            }
+            drop(runs);
+
             let usable_decisions = usable.len();
             // Measured on the rollout's own value predictions (`StepSample::value`, recorded when the
             // decision was played) against the outcome the update trains towards.
@@ -545,6 +554,12 @@ where
             // offset ("most of what I did lost") is not a comparison between actions, and an update
             // built on one pushes every sampled action down.
             let normalisation = AdvantageNormalisation::of(&usable);
+            let one_outcome = if use_grpo {
+                usable.iter().all(|s| s.advantage() == 0.0)
+            } else {
+                !normalisation.has_contrast()
+            };
+            let usable_legal_lens: Vec<usize> = usable.iter().map(|s| s.features.len()).collect();
             let mut aggregate = UpdateAggregate::default();
             let mut epochs_run = 0usize;
             let mut optimizer_steps = 0usize;
@@ -555,8 +570,8 @@ where
             // `padding_ratio`, the one place the bucketing is visible.
             let mut padded_slots = 0usize;
             let mut real_rows = 0usize;
-            if !usable.is_empty() {
-                let (gpu_resident, sample_advantages) = match &mut trainer {
+            let (gpu_resident, sample_advantages) = if !usable.is_empty() {
+                match &mut trainer {
                     TrainerEngine::Gpu(gpu) => {
                         let advs: Vec<f32> = usable
                             .iter()
@@ -572,13 +587,40 @@ where
                         (res, advs)
                     }
                     TrainerEngine::Host(_) => (false, Vec::new()),
-                };
+                }
+            } else {
+                (false, Vec::new())
+            };
+            if gpu_resident {
+                usable.clear();
+                usable.shrink_to_fit();
+            }
+            // Start the next update's rollout on the single `pool` only after `prepare_ppo_update`
+            // has uploaded everything into VRAM and host sample buffers have been freed.
+            if config.overlap_rollouts && gpu_resident && update + 1 < spec.updates {
+                let next_params: Vec<ParamRow> = trainer.params();
+                let next_policy = CpuPolicy::from_params(&next_params)?;
+                let next_seeds = update_seeds(spec, config, update + 1);
+                let make_ref = &make;
+                prefetched_handle = Some(scope.spawn(move || {
+                    collect_rollouts(
+                        spec,
+                        config,
+                        update + 1,
+                        &next_seeds,
+                        &next_policy,
+                        pool,
+                        make_ref,
+                    )
+                }));
+            }
+            if usable_decisions > 0 {
                 // `target_kl` is the only bound on this update that reads what the update did rather
                 // than what it was told: once the mean KL from the behaviour policy passes the valve,
                 // the remaining epochs and minibatches are skipped and the weights stand.
                 'update: for epoch in 0..config.epochs {
                     epochs_run += 1;
-                    let mut order: Vec<usize> = (0..usable.len()).collect();
+                    let mut order: Vec<usize> = (0..usable_decisions).collect();
                     shuffle_permutation(&mut order, &mut shuffle);
                     // The shuffle decides what each minibatch is made of; the sort decides how much
                     // padding it pays for it. Both are needed: without the shuffle the same samples
@@ -587,7 +629,7 @@ where
                     let chunks = minibatch_chunks(
                         &mut order,
                         config.minibatch,
-                        |index| usable[index].features.len(),
+                        |index| usable_legal_lens[index],
                         &mut shuffle,
                     );
                     match &mut trainer {
@@ -600,6 +642,7 @@ where
                                     config,
                                     kl_total,
                                     optimizer_steps,
+                                    value_only,
                                 )?
                             } else {
                                 let mut raw_batches = Vec::with_capacity(chunks.len());
@@ -620,6 +663,7 @@ where
                                     kl_total,
                                     optimizer_steps,
                                     pool,
+                                    value_only,
                                 )?
                             };
                             padded_slots += p_slots;
@@ -658,8 +702,8 @@ where
                                         normalisation.apply(sample.advantage())
                                     });
                                 }
-                                let metrics =
-                                    pool.install(|| host.step_ppo(&batch, &adv_buf, config))?;
+                                let metrics = pool
+                                    .install(|| host.step_ppo(&batch, &adv_buf, config, value_only))?;
                                 optimizer_steps += 1;
                                 kl_total += metrics.kl;
                                 aggregate.absorb(&metrics, epoch);
@@ -678,19 +722,9 @@ where
                 aggregate.normalise();
             }
 
-            let episodes = runs.len();
-            let mean_return = if episodes == 0 {
-                0.0
-            } else {
-                return_sum / episodes as f64
-            };
-            // Admit completed elite episodes into the replay buffer.
-            for (seed, run) in seeds.iter().zip(&runs) {
-                elite_buffer.consider(*seed, run);
-            }
             let mut sil_episodes = 0usize;
             let mut sil_loss = 0.0f64;
-            if config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
+            if !value_only && config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
                 let sil_threshold = if elite_buffer.has_clear_zero() {
                     mean_return.max(LEAKY_WIN_REWARD)
                 } else {
@@ -722,18 +756,38 @@ where
                             .iter()
                             .map(|index| elite_samples[*index])
                             .collect();
-                        let loss = pool.install(|| {
-                            let l = trainer.step_sil(
-                                &batch,
-                                sil_lr,
-                                config.sample_temp,
-                                config.value_coef * 0.5,
-                                min_adv,
-                                config.max_qout_norm,
-                            )?;
-                            trainer.clamp_qout_range(config.min_qout_norm, config.max_qout_norm);
-                            Ok::<f64, MlpError>(l)
-                        })?;
+                        let loss = match &mut trainer {
+                            TrainerEngine::Host(host) => pool.install(|| {
+                                let l = host.step_sil(
+                                    &batch,
+                                    sil_lr,
+                                    config.sample_temp,
+                                    config.value_coef * 0.5,
+                                    min_adv,
+                                    config.max_qout_norm,
+                                )?;
+                                host.clamp_qout_range(
+                                    config.min_qout_norm,
+                                    config.max_qout_norm,
+                                );
+                                Ok::<f64, MlpError>(l)
+                            })?,
+                            TrainerEngine::Gpu(gpu) => {
+                                let l = gpu.step_sil(
+                                    &batch,
+                                    sil_lr,
+                                    config.sample_temp,
+                                    config.value_coef * 0.5,
+                                    min_adv,
+                                    config.max_qout_norm,
+                                )?;
+                                gpu.clamp_qout_range(
+                                    config.min_qout_norm,
+                                    config.max_qout_norm,
+                                );
+                                l
+                            }
+                        };
                         sil_loss_sum += loss;
                         sil_steps_run += 1;
                     }
@@ -744,18 +798,6 @@ where
             }
             let train_s = training_started.elapsed().as_secs_f64();
 
-            let wins = runs.iter().filter(|run| run.won).count();
-            let losses = runs.iter().filter(|run| run.lost).count();
-            let truncated = runs.iter().filter(|run| run.truncated).count();
-            let clears_unit_zero = runs
-                .iter()
-                .filter(|run| run.won && run.line_count == 0.0)
-                .count();
-            let mean_rounds = if episodes == 0 {
-                0.0
-            } else {
-                runs.iter().map(|run| f64::from(run.rounds)).sum::<f64>() / episodes as f64
-            };
             // Host weights once: the same rows name this update's `|θ|` and, when the run scores
             // itself here, are what a later score would have to beat to become the best.
             let current_params: Vec<ParamRow> = trainer.params();
@@ -781,11 +823,7 @@ where
                 entropy: aggregate.entropy,
                 mean_advantage: f64::from(normalisation.mean),
                 advantage_std: f64::from(normalisation.deviation),
-                one_outcome: if use_grpo {
-                    usable.iter().all(|s| s.advantage() == 0.0)
-                } else {
-                    !normalisation.has_contrast()
-                },
+                one_outcome,
                 mean_ratio: aggregate.mean_ratio,
                 clip_fraction: aggregate.clip_fraction,
                 params_l2,
@@ -805,8 +843,8 @@ where
                     kl_total / optimizer_steps as f64
                 },
                 early_stop,
-                forced_advances: runs.iter().map(|run| run.forced_advances).sum(),
-                reversal_blocks: runs.iter().map(|run| run.reversal_blocks).sum(),
+                forced_advances,
+                reversal_blocks,
                 sil_episodes,
                 sil_loss,
                 value_explained,
@@ -822,6 +860,13 @@ where
                 // would emit, or "the best" is only the best of the ones it happened to look at.
                 let due = (update + 1) % selection.every == 0 || update + 1 == spec.updates;
                 if due {
+                    // Finish any in-flight prefetched rollout before using the full `pool` for
+                    // selection scoring so CPU threads are not oversubscribed.
+                    if let Some(handle) = prefetched_handle.take() {
+                        prefetched_ready = Some(handle.join().map_err(|_| {
+                            MlpError::Config("the prefetched rollout thread panicked".to_owned())
+                        })??);
+                    }
                     let scored = update + 1;
                     let score = score_argmax_band(
                         &current_params,
@@ -868,7 +913,8 @@ where
                                 // A rollout prefetched by the collapsed weights is not what the
                                 // rolled-back policy would play: drop it and play the next update
                                 // afresh from the restored weights.
-                                if let Some(handle) = prefetched.take() {
+                                prefetched_ready = None;
+                                if let Some(handle) = prefetched_handle.take() {
                                     let _ = handle.join();
                                 }
                             }

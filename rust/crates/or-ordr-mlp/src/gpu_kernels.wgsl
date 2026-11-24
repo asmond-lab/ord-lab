@@ -66,6 +66,11 @@ struct EngineUniforms {
     metrics_slot: u32,
     min_qout_norm: f32,
     max_qout_norm: f32,
+
+    val_lr: f32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 }
 
 @group(0) @binding(0) var<uniform> cfg: EngineUniforms;
@@ -225,7 +230,12 @@ fn step_main(
         }
         if (tid == 0u) {
             m_count = m_count + 1.0;
-            wg_skip_sample = 0u;
+            if (cfg.mode == MODE_PPO && cfg.lr <= 0.0) {
+                wg_skip_sample = 1u;
+                m_ratio = m_ratio + 1.0;
+            } else {
+                wg_skip_sample = 0u;
+            }
             wg_sil_adv = 0.0;
         }
         let legal = workgroupUniformLoad(&wg_meta[5]);
@@ -988,17 +998,21 @@ fn adam_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         g = g + grad_partials[off];
         grad_partials[off] = 0.0;
     }
+    let is_val = p_idx >= POLICY_PARAMS;
+    let step_lr = select(cfg.lr, cfg.val_lr, is_val);
+    if (step_lr <= 0.0) {
+        return;
+    }
     let m_new = 0.9 * adam_m[p_idx] + 0.1 * g;
     let v_new = 0.999 * adam_v[p_idx] + 0.001 * g * g;
     adam_m[p_idx] = m_new;
     adam_v[p_idx] = v_new;
 
-    let is_val = p_idx >= POLICY_PARAMS;
     let bc1 = select(cfg.bc1_pol, cfg.bc1_val, is_val);
     let bc2 = select(cfg.bc2_pol, cfg.bc2_val, is_val);
     let m_hat = m_new / bc1;
     let v_hat = v_new / bc2;
-    params[p_idx] = params[p_idx] - cfg.lr * m_hat / (sqrt(v_hat) + 1.0e-5);
+    params[p_idx] = params[p_idx] - step_lr * m_hat / (sqrt(v_hat) + 1.0e-5);
 }
 
 // Clear partial gradient stripes without mutating parameters (used if a step aborts or SIL loss == 0).

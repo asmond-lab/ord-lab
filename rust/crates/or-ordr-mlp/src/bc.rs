@@ -655,9 +655,8 @@ fn filter_soft_bc_sample(
     let mut old_to_new = vec![None; n];
     for (old_idx, action) in allowed.iter().take(n).enumerate() {
         let tok = action.as_str();
-        let keep = if has_target_mass[old_idx] {
-            true
-        } else if (any_navi_targeted && tok.starts_with("navi:"))
+        let keep = if has_target_mass[old_idx]
+            || (any_navi_targeted && tok.starts_with("navi:"))
             || (any_select_wisp_targeted && tok.starts_with("select_wisp:"))
             || (any_e01a_targeted && tok.starts_with("open_e01A:"))
             || (any_trait_targeted && tok.starts_with("trait:"))

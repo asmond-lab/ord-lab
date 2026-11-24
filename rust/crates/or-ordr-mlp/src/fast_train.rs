@@ -823,10 +823,10 @@ impl NetWeights {
 
         let mut any_q1 = false;
         let b_q1: &mut [f32; H0] = (&mut ws.acc.slabs[S_Q1_B][..H0]).try_into().unwrap();
-        for i in 0..H0 {
-            if ws.g_q1_sum[i] != 0.0 {
+        for (b, &g) in b_q1.iter_mut().zip(ws.g_q1_sum.iter()).take(H0) {
+            if g != 0.0 {
                 any_q1 = true;
-                b_q1[i] += ws.g_q1_sum[i];
+                *b += g;
             }
         }
         if any_q1 {
@@ -877,11 +877,11 @@ impl NetWeights {
         let invstd2 = ln_forward(&ws.x_v2, &self.ln_v2, &mut ws.xhat_v2, &mut ws.h2_v);
         let vout_w: &[f32; H1] = self.v_out.w[..H1].try_into().unwrap();
         let mut val_pred = self.v_out.b[0];
-        for j in 0..H1 {
-            if ws.h2_v[j] < 0.0 {
-                ws.h2_v[j] = 0.0;
+        for (h, &w) in ws.h2_v.iter_mut().zip(vout_w.iter()).take(H1) {
+            if *h < 0.0 {
+                *h = 0.0;
             } else {
-                val_pred = ws.h2_v[j].mul_add(vout_w[j], val_pred);
+                val_pred = (*h).mul_add(w, val_pred);
             }
         }
 
@@ -990,9 +990,9 @@ impl NetWeights {
         let _ = ln_forward(&ws.x_v2, &self.ln_v2, &mut ws.xhat_v2, &mut ws.h2_v);
         let vout_w: &[f32; H1] = self.v_out.w[..H1].try_into().unwrap();
         let mut val_pred = self.v_out.b[0];
-        for j in 0..H1 {
-            if ws.h2_v[j] >= 0.0 {
-                val_pred = ws.h2_v[j].mul_add(vout_w[j], val_pred);
+        for (&h, &w) in ws.h2_v.iter().zip(vout_w.iter()).take(H1) {
+            if h >= 0.0 {
+                val_pred = h.mul_add(w, val_pred);
             }
         }
         val_pred
@@ -1147,18 +1147,24 @@ impl HostTrainer {
         }
     }
 
-    fn reduce_and_apply_adam(&mut self, active_workers: usize, lr: f64, include_value: bool) {
-        let step_lr = lr as f32;
+    fn reduce_and_apply_adam(
+        &mut self,
+        active_workers: usize,
+        pol_lr: f64,
+        val_lr: f64,
+        include_value: bool,
+    ) {
+        let include_policy = pol_lr > 0.0;
         let slab_limit = if include_value { 20 } else { 10 };
 
         // 1a. Sparse row-selective reduction for `q1.w` and `v1.w`.
-        let mut q1_any = [false; FEATURE_WIDTH];
-        for w in &self.workers[..active_workers] {
-            for &slot in &w.q1_dirty {
-                q1_any[slot as usize] = true;
+        if include_policy {
+            let mut q1_any = [false; FEATURE_WIDTH];
+            for w in &self.workers[..active_workers] {
+                for &slot in &w.q1_dirty {
+                    q1_any[slot as usize] = true;
+                }
             }
-        }
-        {
             let dst_q1 = &mut self.total_grads[S_Q1_W];
             let workers = &self.workers[..active_workers];
             dst_q1
@@ -1181,7 +1187,7 @@ impl HostTrainer {
                     }
                 });
         }
-        if include_value {
+        if include_value && val_lr > 0.0 {
             let mut v1_any = [false; FEATURE_WIDTH];
             for w in &self.workers[..active_workers] {
                 for &slot in &w.v1_dirty {
@@ -1214,6 +1220,12 @@ impl HostTrainer {
         // 1b. Dense reduction for the remaining small slabs.
         for slab_idx in 0..slab_limit {
             if slab_idx == S_Q1_W || slab_idx == S_V1_W {
+                continue;
+            }
+            if slab_idx < 10 && !include_policy {
+                continue;
+            }
+            if slab_idx >= 10 && val_lr <= 0.0 {
                 continue;
             }
             let dst = &mut self.total_grads[slab_idx];
@@ -1274,6 +1286,10 @@ impl HostTrainer {
             .zip(&mut self.adam_v)
             .take(slab_limit)
         {
+            let slab_lr = if slab_idx < 10 { pol_lr } else { val_lr } as f32;
+            if slab_lr <= 0.0 {
+                continue;
+            }
             self.adam_t[slab_idx] += 1;
             let t = self.adam_t[slab_idx] as i32;
             let bc1 = 1.0f32 - ADAM_BETA1.powi(t);
@@ -1292,7 +1308,7 @@ impl HostTrainer {
                             vs[i] = vi;
                             let m_hat = mi / bc1;
                             let v_hat = vi / bc2;
-                            ps[i] -= step_lr * m_hat / (v_hat.sqrt() + ADAM_EPS);
+                            ps[i] -= slab_lr * m_hat / (v_hat.sqrt() + ADAM_EPS);
                         }
                     });
             } else {
@@ -1304,7 +1320,7 @@ impl HostTrainer {
                     v[i] = vi;
                     let m_hat = mi / bc1;
                     let v_hat = vi / bc2;
-                    p[i] -= step_lr * m_hat / (v_hat.sqrt() + ADAM_EPS);
+                    p[i] -= slab_lr * m_hat / (v_hat.sqrt() + ADAM_EPS);
                 }
             }
         }
@@ -1316,6 +1332,7 @@ impl HostTrainer {
         batch: &[&StepSample],
         advantages: &[f32],
         config: &PpoConfig,
+        policy_frozen: bool,
     ) -> Result<UpdateMetrics, MlpError> {
         let b_len = batch.len();
         if b_len == 0 {
@@ -1384,74 +1401,78 @@ impl HostTrainer {
                         let chosen = sample.chosen;
                         let old_lp = sample.log_prob;
 
-                        net.policy_sample_grad(
-                            &sample.features,
-                            ws,
-                            |raw_logits, dl, log_probs, probs, _q_probs, acc_cb| {
-                                let legal = raw_logits.len();
-                                log_probs.resize(legal, 0.0);
-                                probs.resize(legal, 0.0);
-                                let mut max_u = f32::NEG_INFINITY;
-                                for &z in raw_logits {
-                                    let u = z * inv_temp;
-                                    if u > max_u {
-                                        max_u = u;
-                                    }
-                                }
-                                let mut sum_exp = 0.0f32;
-                                for (a, &z) in raw_logits.iter().enumerate() {
-                                    let e = (z * inv_temp - max_u).exp();
-                                    probs[a] = e;
-                                    sum_exp += e;
-                                }
-                                let lse = max_u + sum_exp.ln();
-                                let inv_sum = 1.0f32 / sum_exp;
-                                let mut ent = 0.0f32;
-                                for a in 0..legal {
-                                    let lp = raw_logits[a] * inv_temp - lse;
-                                    let p = probs[a] * inv_sum;
-                                    log_probs[a] = lp;
-                                    probs[a] = p;
-                                    ent -= p * lp;
-                                }
-                                acc_cb.entropy_sum += f64::from(ent);
-
-                                let new_lp = log_probs[chosen];
-                                let ratio = (new_lp - old_lp).exp();
-                                acc_cb.ratio_sum += f64::from(ratio);
-                                acc_cb.kl_sum += f64::from(ratio - 1.0 - (new_lp - old_lp));
-                                if ratio > clip_hi || ratio < clip_lo {
-                                    acc_cb.clipped_count += 1;
-                                }
-                                let s1 = ratio * adv;
-                                let r_clip = ratio.clamp(clip_lo, clip_hi);
-                                let s2 = r_clip * adv;
-                                let surr = s1.min(s2);
-                                acc_cb.policy_loss_sum += f64::from(-surr * w);
-
-                                let unclipped_active = if s1 < s2 {
-                                    true
-                                } else {
-                                    ratio >= clip_lo && ratio <= clip_hi
-                                };
-                                let d_new_lp = if unclipped_active && adv != 0.0 {
-                                    -inv_batch * w * ratio * adv
-                                } else {
-                                    0.0
-                                };
-                                let ent_scale = ent_coef * inv_batch;
-                                if d_new_lp != 0.0 || ent_scale != 0.0 {
-                                    for a in 0..legal {
-                                        let ind = if a == chosen { 1.0f32 } else { 0.0f32 };
-                                        let mut du = d_new_lp * (ind - probs[a]);
-                                        if ent_scale != 0.0 {
-                                            du += ent_scale * probs[a] * (log_probs[a] + ent);
+                        if policy_frozen {
+                            ws.acc.ratio_sum += 1.0;
+                        } else {
+                            net.policy_sample_grad(
+                                &sample.features,
+                                ws,
+                                |raw_logits, dl, log_probs, probs, _q_probs, acc_cb| {
+                                    let legal = raw_logits.len();
+                                    log_probs.resize(legal, 0.0);
+                                    probs.resize(legal, 0.0);
+                                    let mut max_u = f32::NEG_INFINITY;
+                                    for &z in raw_logits {
+                                        let u = z * inv_temp;
+                                        if u > max_u {
+                                            max_u = u;
                                         }
-                                        dl[a] = du * inv_temp;
                                     }
-                                }
-                            },
-                        );
+                                    let mut sum_exp = 0.0f32;
+                                    for (a, &z) in raw_logits.iter().enumerate() {
+                                        let e = (z * inv_temp - max_u).exp();
+                                        probs[a] = e;
+                                        sum_exp += e;
+                                    }
+                                    let lse = max_u + sum_exp.ln();
+                                    let inv_sum = 1.0f32 / sum_exp;
+                                    let mut ent = 0.0f32;
+                                    for a in 0..legal {
+                                        let lp = raw_logits[a] * inv_temp - lse;
+                                        let p = probs[a] * inv_sum;
+                                        log_probs[a] = lp;
+                                        probs[a] = p;
+                                        ent -= p * lp;
+                                    }
+                                    acc_cb.entropy_sum += f64::from(ent);
+
+                                    let new_lp = log_probs[chosen];
+                                    let ratio = (new_lp - old_lp).exp();
+                                    acc_cb.ratio_sum += f64::from(ratio);
+                                    acc_cb.kl_sum += f64::from(ratio - 1.0 - (new_lp - old_lp));
+                                    if ratio > clip_hi || ratio < clip_lo {
+                                        acc_cb.clipped_count += 1;
+                                    }
+                                    let s1 = ratio * adv;
+                                    let r_clip = ratio.clamp(clip_lo, clip_hi);
+                                    let s2 = r_clip * adv;
+                                    let surr = s1.min(s2);
+                                    acc_cb.policy_loss_sum += f64::from(-surr * w);
+
+                                    let unclipped_active = if s1 < s2 {
+                                        true
+                                    } else {
+                                        ratio >= clip_lo && ratio <= clip_hi
+                                    };
+                                    let d_new_lp = if unclipped_active && adv != 0.0 {
+                                        -inv_batch * w * ratio * adv
+                                    } else {
+                                        0.0
+                                    };
+                                    let ent_scale = ent_coef * inv_batch;
+                                    if d_new_lp != 0.0 || ent_scale != 0.0 {
+                                        for a in 0..legal {
+                                            let ind = if a == chosen { 1.0f32 } else { 0.0f32 };
+                                            let mut du = d_new_lp * (ind - probs[a]);
+                                            if ent_scale != 0.0 {
+                                                du += ent_scale * probs[a] * (log_probs[a] + ent);
+                                            }
+                                            dl[a] = du * inv_temp;
+                                        }
+                                    }
+                                },
+                            );
+                        }
 
                         net.value_sample_grad(
                             &sample.features,
@@ -1491,8 +1512,15 @@ impl HostTrainer {
             ));
         }
 
-        self.reduce_and_apply_adam(active_workers, config.learning_rate, true);
-        self.clamp_qout_range(config.min_qout_norm, config.max_qout_norm);
+        let pol_lr = if policy_frozen {
+            0.0
+        } else {
+            config.learning_rate
+        };
+        self.reduce_and_apply_adam(active_workers, pol_lr, config.effective_value_lr(), true);
+        if !policy_frozen {
+            self.clamp_qout_range(config.min_qout_norm, config.max_qout_norm);
+        }
 
         Ok(UpdateMetrics {
             policy_loss,
@@ -1558,10 +1586,10 @@ impl HostTrainer {
                                 let lse = max_z + sum_exp.ln();
                                 let inv_sum = 1.0f32 / sum_exp;
                                 acc_cb.bc_loss_sum += f64::from(-(raw_logits[chosen] - lse));
-                                for a in 0..legal {
-                                    let p = dl[a] * inv_sum;
+                                for (a, slot) in dl.iter_mut().enumerate().take(legal) {
+                                    let p = *slot * inv_sum;
                                     let target = if a == chosen { 1.0f32 } else { 0.0f32 };
-                                    dl[a] = inv_batch * (p - target);
+                                    *slot = inv_batch * (p - target);
                                 }
                             },
                         );
@@ -1579,7 +1607,7 @@ impl HostTrainer {
                 "the cross-entropy loss became non-finite; the update was refused".into(),
             ));
         }
-        self.reduce_and_apply_adam(active_workers, lr, false);
+        self.reduce_and_apply_adam(active_workers, lr, 0.0, false);
         Ok(loss_val)
     }
 
@@ -1688,7 +1716,7 @@ impl HostTrainer {
                 "the cross-entropy loss became non-finite; the update was refused".into(),
             ));
         }
-        self.reduce_and_apply_adam(active_workers, lr, false);
+        self.reduce_and_apply_adam(active_workers, lr, 0.0, false);
         Ok(loss_val)
     }
 
@@ -1787,10 +1815,10 @@ impl HostTrainer {
                                 let lp_chosen = raw_logits[chosen] * inv_temp - lse;
                                 acc_cb.bc_loss_sum += f64::from(-lp_chosen * adv_pos * w);
                                 let scale = inv_batch * w * adv_pos * inv_temp;
-                                for a in 0..legal {
-                                    let p = dl[a] * inv_sum;
+                                for (a, slot) in dl.iter_mut().enumerate().take(legal) {
+                                    let p = *slot * inv_sum;
                                     let target = if a == chosen { 1.0f32 } else { 0.0f32 };
-                                    dl[a] = scale * (p - target);
+                                    *slot = scale * (p - target);
                                 }
                             },
                         );
@@ -1811,7 +1839,7 @@ impl HostTrainer {
         if loss_val == 0.0 {
             return Ok(0.0);
         }
-        self.reduce_and_apply_adam(active_workers, lr, false);
+        self.reduce_and_apply_adam(active_workers, lr, 0.0, false);
         self.clamp_qout_norm(max_qout_norm);
         Ok(loss_val)
     }
@@ -1849,17 +1877,16 @@ impl HostTrainer {
                     }
                     ln_forward(&x_q1, &net.ln_q1, &mut xhat_q1, &mut h1_a);
                     let mut x_q2 = q2_bias;
-                    for i in 0..H0 {
-                        let act = h1_a[i];
+                    for (i, &act) in h1_a.iter().enumerate().take(H0) {
                         if act > 0.0 {
                             axpy_256(&mut x_q2, act, net.q2_row(i));
                         }
                     }
                     ln_forward(&x_q2, &net.ln_q2, &mut xhat_q2, &mut h2_a);
                     let mut z = net.q_out.b[0];
-                    for j in 0..H1 {
-                        if h2_a[j] > 0.0 {
-                            z = h2_a[j].mul_add(net.q_out.w[j], z);
+                    for (&h, &w) in h2_a.iter().zip(net.q_out.w.iter()).take(H1) {
+                        if h > 0.0 {
+                            z = h.mul_add(w, z);
                         }
                     }
                     if a == 0 || z > best_z {
@@ -1919,21 +1946,23 @@ mod tests {
         }
         let refs: Vec<&StepSample> = samples.iter().collect();
         let advs: Vec<f32> = samples.iter().map(|s| s.advantage()).collect();
-        let mut cfg = PpoConfig::default();
-        cfg.sample_temp = 0.35;
+        let cfg = PpoConfig {
+            sample_temp: 0.35,
+            ..Default::default()
+        };
 
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(28)
             .build()
             .expect("pool");
         // Warm up once.
-        pool.install(|| trainer.step_ppo(&refs, &advs, &cfg))
+        pool.install(|| trainer.step_ppo(&refs, &advs, &cfg, false))
             .expect("warmup");
 
         let t0 = std::time::Instant::now();
         let steps = 40;
         for _ in 0..steps {
-            pool.install(|| trainer.step_ppo(&refs, &advs, &cfg))
+            pool.install(|| trainer.step_ppo(&refs, &advs, &cfg, false))
                 .expect("step");
         }
         let elapsed = t0.elapsed().as_secs_f64();

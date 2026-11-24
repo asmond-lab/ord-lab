@@ -32,6 +32,8 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) episodes_per_update: usize,
     pub(crate) device: &'a str,
     pub(crate) lr: f64,
+    pub(crate) value_lr: f64,
+    pub(crate) value_warmup_updates: usize,
     /// PPO's KL valve on one update; `0` runs every epoch of every update.
     pub(crate) target_kl: f64,
     pub(crate) clip: f64,
@@ -105,6 +107,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         episodes_per_update,
         device,
         lr,
+        value_lr,
+        value_warmup_updates,
         target_kl,
         clip,
         epochs,
@@ -152,6 +156,14 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     if best_seeds > 0 && best_every == 0 {
         return Err("--best-every must be at least 1 update".into());
     }
+    if !(value_lr.is_finite() && value_lr >= 0.0) {
+        return Err("--value-lr must be a finite number >= 0 (0 uses --lr)".into());
+    }
+    let value_lr = if value_lr > 0.0 {
+        Some(value_lr)
+    } else {
+        None
+    };
     if !(target_kl.is_finite() && target_kl >= 0.0) {
         return Err("--target-kl must be a finite number >= 0 (0 disables the valve)".into());
     }
@@ -585,6 +597,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     };
     let config = PpoConfig {
         learning_rate: lr,
+        value_lr,
+        value_warmup_updates,
         clip,
         epochs,
         minibatch,
@@ -620,63 +634,64 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     // stdout goes through `Tee-Object`, and a run that printed its updates only at the end left a
     // cancelled job with nothing in its log at all: no progress line, and no file holding the best
     // policy it had found. Each line is flushed as it is written so the tee sees it immediately.
-    let mut on_update = |update: &or_ordr_mlp::PpoUpdateReport| {
-        // The line, value_ev included (design doc 3), is `PpoUpdateReport::log_line`.
-        println!("{}", update.log_line());
-        let _ = std::io::stdout().flush();
-    };
-    let mut on_selection = |score: &or_ordr_mlp::PpoSelectionReport| {
-        // Every score carries its 95% Wilson interval: a clear count on a band of this map is a
-        // binomial draw, and a number printed without its spread invites choosing luck (1-3).
-        println!("{}", score.log_line());
-        let _ = std::io::stdout().flush();
-    };
-    let mut on_best = |best: &or_ordr_mlp::BestSelection| {
-        let mut checkpoint = best.checkpoint.clone();
-        checkpoint.provenance.init_checkpoint = init_path.clone();
-        checkpoint.provenance.unordered |= effective_unordered;
-        checkpoint.provenance.diagnostic_only |= effective_diagnostic_only;
-        // Atomic on purpose: this file is written while the run is still going, and the reason it is
-        // written is that the run may be killed. A half-written checkpoint would be worse than none.
-        match checkpoint.save_atomic(&best_path) {
-            Ok(()) => println!(
-                "best saved: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} -> {}",
-                best.update,
-                best.score.clears,
-                best.score.episodes,
-                best.score.wins,
-                best.score.episodes,
-                best.score.mean_rounds,
-                best_path.display()
-            ),
-            // Not fatal: the run keeps training and the save at the end tries again with the error
-            // propagated. Losing the mid-run copy is exactly what the end-of-run write is for.
-            Err(error) => eprintln!(
-                "warning: could not write the best checkpoint {} while training: {error}",
-                best_path.display()
-            ),
-        }
-        let _ = std::io::stdout().flush();
-    };
-    let mut hooks = or_ordr_mlp::TrainHooks {
-        on_update: Some(&mut on_update),
-        on_selection: Some(&mut on_selection),
-        on_best: Some(&mut on_best),
-    };
     let TrainOutcome {
         final_checkpoint,
         best,
         report,
-    } = train_ppo(
-        &spec,
-        &config,
-        &pool,
-        &resolved,
-        current.as_ref(),
-        &mut hooks,
-        |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
-    )?;
-    drop(hooks);
+    } = {
+        let mut on_update = |update: &or_ordr_mlp::PpoUpdateReport| {
+            // The line, value_ev included (design doc 3), is `PpoUpdateReport::log_line`.
+            println!("{}", update.log_line());
+            let _ = std::io::stdout().flush();
+        };
+        let mut on_selection = |score: &or_ordr_mlp::PpoSelectionReport| {
+            // Every score carries its 95% Wilson interval: a clear count on a band of this map is a
+            // binomial draw, and a number printed without its spread invites choosing luck (1-3).
+            println!("{}", score.log_line());
+            let _ = std::io::stdout().flush();
+        };
+        let mut on_best = |best: &or_ordr_mlp::BestSelection| {
+            let mut checkpoint = best.checkpoint.clone();
+            checkpoint.provenance.init_checkpoint = init_path.clone();
+            checkpoint.provenance.unordered |= effective_unordered;
+            checkpoint.provenance.diagnostic_only |= effective_diagnostic_only;
+            // Atomic on purpose: this file is written while the run is still going, and the reason it is
+            // written is that the run may be killed. A half-written checkpoint would be worse than none.
+            match checkpoint.save_atomic(&best_path) {
+                Ok(()) => println!(
+                    "best saved: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} -> {}",
+                    best.update,
+                    best.score.clears,
+                    best.score.episodes,
+                    best.score.wins,
+                    best.score.episodes,
+                    best.score.mean_rounds,
+                    best_path.display()
+                ),
+                // Not fatal: the run keeps training and the save at the end tries again with the error
+                // propagated. Losing the mid-run copy is exactly what the end-of-run write is for.
+                Err(error) => eprintln!(
+                    "warning: could not write the best checkpoint {} while training: {error}",
+                    best_path.display()
+                ),
+            }
+            let _ = std::io::stdout().flush();
+        };
+        let mut hooks = or_ordr_mlp::TrainHooks {
+            on_update: Some(&mut on_update),
+            on_selection: Some(&mut on_selection),
+            on_best: Some(&mut on_best),
+        };
+        train_ppo(
+            &spec,
+            &config,
+            &pool,
+            &resolved,
+            current.as_ref(),
+            &mut hooks,
+            |seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+        )?
+    };
     let mut final_checkpoint = final_checkpoint;
     final_checkpoint.provenance.init_checkpoint = init_path.clone();
     final_checkpoint.provenance.unordered |= effective_unordered;

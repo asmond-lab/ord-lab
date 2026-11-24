@@ -209,3 +209,238 @@ impl AdvantageNormalisation {
         (advantage - self.mean) / self.deviation
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::batch::StepSample;
+    use crate::ppo::tests::fixture;
+
+    /// The advantage an update acts on is a comparison between its actions, not the batch's own
+    /// average: mean and spread are taken over the *episodes*, with `1 / T_episode` as the weight, so
+    /// ten decisions of one episode count once and two decisions of another count once as well.
+    #[test]
+    fn the_advantage_is_centred_on_the_episodes_not_on_the_decisions() {
+        let mut samples = Vec::new();
+        for (returned, decisions) in [(1.0, 10u32), (-1.0, 2u32)] {
+            for step in 0..decisions {
+                samples.push(fixture(2, step as usize % 2, returned, 0.0, decisions));
+            }
+        }
+        let normalisation = AdvantageNormalisation::of(&samples);
+        assert!(normalisation.has_contrast());
+        // Ten decisions of a win and two of a loss: a decision-weighted mean would be
+        // (10·1 + 2·-1)/12 = 0.667, the episode-weighted one is exactly zero.
+        assert!(normalisation.mean.abs() < 1e-6, "{normalisation:?}");
+        assert!(
+            (normalisation.deviation - 1.0).abs() < 1e-5,
+            "{normalisation:?}"
+        );
+        // A win is +1σ from the mean and a loss -1σ, whoever was longer.
+        assert!((normalisation.apply(1.0) - 1.0).abs() < 1e-5);
+        assert!((normalisation.apply(-1.0) + 1.0).abs() < 1e-5);
+    }
+
+    /// One episode is one observation of the map's win/loss, so its decisions weigh `1 / T`, rescaled
+    /// so the minibatch's mean weight is `1.0`.
+    #[test]
+    fn a_long_episode_does_not_outvote_a_short_one_in_the_payload() {
+        let long = fixture(2, 0, -1.0, 0.0, 1_000);
+        let short = fixture(2, 1, 1.0, 0.0, 2);
+        let payload = crate::batch::build_payload(&[&long, &short]).expect("payload");
+        // 1/1,000 against 1/2, rescaled to a mean of 1.0: the short episode weighs 500x the long one,
+        // which is the ratio of their lengths.
+        assert!(
+            payload.weights[1] > 400.0 * payload.weights[0],
+            "{:?}",
+            payload.weights
+        );
+        let mean = (payload.weights[0] + payload.weights[1]) / 2.0;
+        assert!((mean - 1.0).abs() < 1e-6, "the scale is the plain mean's");
+        // And the weighted surrogate of a short win against a long loss is *positive*: the update
+        // learns from the win instead of unlearning a thousand losing decisions.
+        let weighted = (payload.weights[0] * payload.advantage[0]
+            + payload.weights[1] * payload.advantage[1])
+            / 2.0;
+        assert!(weighted > 0.0, "weighted advantage {weighted}");
+    }
+
+    /// 지우 님, 2026-11-19: *"졌어도 길게 갔으면 잘한 거다"*. A defeat pays by how far it got, and no
+    /// defeat - however deep - ever pays as much as a clear.
+    #[test]
+    fn a_defeat_pays_by_how_long_it_survived() {
+        assert_eq!(
+            defeat_reward(0),
+            DEFEAT_REWARD,
+            "round zero is the unshaped defeat"
+        );
+        assert!(
+            (defeat_reward(1) + 0.99).abs() < 0.005,
+            "{}",
+            defeat_reward(1)
+        );
+        assert!(
+            (defeat_reward(33) + 0.60).abs() < 0.005,
+            "{}",
+            defeat_reward(33)
+        );
+        assert!(
+            (defeat_reward(60) + 0.27).abs() < 0.005,
+            "{}",
+            defeat_reward(60)
+        );
+        assert!(
+            (defeat_reward(66) + 0.2).abs() < 1e-12,
+            "{}",
+            defeat_reward(66)
+        );
+        assert_eq!(
+            defeat_reward(200),
+            defeat_reward(66),
+            "deeper than the clock clamps"
+        );
+        let mut previous = f64::NEG_INFINITY;
+        for rounds in 0..=80 {
+            let reward = defeat_reward(rounds);
+            assert!(reward >= previous, "round {rounds}: {reward} < {previous}");
+            assert!(
+                reward < CLEAR_REWARD,
+                "round {rounds}: a defeat outpaid a clear"
+            );
+            previous = reward;
+        }
+        assert_eq!(terminal_reward_of(true, false, 65, 0.0), CLEAR_REWARD);
+        assert_eq!(terminal_reward_of(true, false, 66, 35.0), LEAKY_WIN_REWARD);
+        assert_eq!(terminal_reward_of(false, true, 65, 45.0), defeat_reward(65));
+        assert_eq!(
+            terminal_reward_of(false, false, 65, 10.0),
+            0.0,
+            "a truncated episode is not a defeat and never trains"
+        );
+    }
+
+    /// One episode's samples: `decisions` of them, all carrying the same terminal return. An update
+    /// weighs each by `1 / T`, so an episode counts once however long it was - a fixture of one
+    /// sample from a 40-decision episode would weigh 1/40 of one.
+    fn episode_samples(legal: usize, returned: f64, decisions: u32) -> Vec<StepSample> {
+        (0..decisions)
+            .map(|step| fixture(legal, step as usize % legal, returned, 0.0, decisions))
+            .collect()
+    }
+
+    /// The point of the depth term: with no win in the batch, two defeats 40 rounds apart are a
+    /// comparison the update can act on - the long one becomes a positive advantage and the short one
+    /// a negative one, exactly as a win against a loss would.
+    #[test]
+    fn defeats_at_different_depths_are_a_comparison() {
+        let deep = defeat_reward(55);
+        let shallow = defeat_reward(15);
+        let mut samples = episode_samples(2, deep, 40);
+        samples.extend(episode_samples(2, deep, 30));
+        samples.extend(episode_samples(2, shallow, 9));
+        samples.extend(episode_samples(2, shallow, 11));
+        let normalisation = AdvantageNormalisation::of(&samples);
+        assert!(normalisation.has_contrast(), "{normalisation:?}");
+        assert!(
+            normalisation.apply(deep as f32) > 0.9,
+            "the round-55 defeat must be the batch's positive sample: {normalisation:?}"
+        );
+        assert!(
+            normalisation.apply(shallow as f32) < -0.9,
+            "the round-15 defeat must be the batch's negative sample: {normalisation:?}"
+        );
+        // And the win/loss ordering still dominates: a clear in the same batch is further above the
+        // mean than the deepest defeat is.
+        let mut mixed = episode_samples(2, CLEAR_REWARD, 900);
+        mixed.extend(episode_samples(2, deep, 600));
+        let mixed = AdvantageNormalisation::of(&mixed);
+        assert!(
+            mixed.apply(CLEAR_REWARD as f32) > mixed.apply(deep as f32),
+            "{mixed:?}"
+        );
+    }
+
+    /// The other side of the same gate: defeats that are the same run to within the map's own noise
+    /// must not become a direction. 35, 38 and 41 rounds are one distribution, not a comparison.
+    #[test]
+    fn defeats_within_noise_of_each_other_are_not_a_comparison() {
+        let mut samples = episode_samples(2, defeat_reward(38), 40);
+        samples.extend(episode_samples(2, defeat_reward(35), 30));
+        samples.extend(episode_samples(2, defeat_reward(41), 44));
+        let normalisation = AdvantageNormalisation::of(&samples);
+        assert!(!normalisation.has_contrast(), "{normalisation:?}");
+        assert_eq!(
+            normalisation.apply(defeat_reward(41) as f32),
+            0.0,
+            "a six-round spread is noise, not a comparison"
+        );
+        // Past the floor it counts: eleven rounds is more than `MIN_CONTRAST_ROUNDS`.
+        let mut wide = episode_samples(2, defeat_reward(15), 9);
+        wide.extend(episode_samples(2, defeat_reward(26), 30));
+        assert!(
+            AdvantageNormalisation::of(&wide).has_contrast(),
+            "eleven rounds apart is a comparison"
+        );
+    }
+
+    /// GAE with `λ = 1.0` telescopes identically to Monte Carlo `R - V(s_t)`, while `λ = 0.95`
+    /// blends TD residuals `V(s_{t+1}) - V(s_t)`.
+    #[test]
+    fn compute_gae_telescopes_to_monte_carlo_at_lambda_one_and_uses_next_value_at_095() {
+        let values = [0.1f32, -0.35, 0.6, 0.25];
+        let ret = 1.0f64;
+        let mut mc_samples: Vec<StepSample> = values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| fixture(2, i % 2, ret, v, values.len() as u32))
+            .collect();
+        compute_gae(&mut mc_samples, 1.0);
+        for (i, sample) in mc_samples.iter().enumerate() {
+            let expected = (ret as f32) - values[i];
+            let actual = sample.advantage();
+            assert!(
+                (actual - expected).abs() < 1e-5,
+                "step {i}: lambda=1.0 GAE {actual} must equal MC {expected}"
+            );
+        }
+
+        // Now verify λ = 0.95 against hand-computed backward recursion.
+        let mut gae_samples: Vec<StepSample> = values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| fixture(2, i % 2, ret, v, values.len() as u32))
+            .collect();
+        let lambda = 0.95f64;
+        compute_gae(&mut gae_samples, lambda);
+        let d3 = ret - f64::from(values[3]);
+        let d2 = f64::from(values[3]) - f64::from(values[2]);
+        let d1 = f64::from(values[2]) - f64::from(values[1]);
+        let d0 = f64::from(values[1]) - f64::from(values[0]);
+        let a3 = d3;
+        let a2 = d2 + lambda * a3;
+        let a1 = d1 + lambda * a2;
+        let a0 = d0 + lambda * a1;
+        for (i, expected) in [a0, a1, a2, a3].iter().enumerate() {
+            let actual = f64::from(gae_samples[i].advantage());
+            assert!(
+                (actual - expected).abs() < 1e-5,
+                "step {i}: lambda=0.95 GAE {actual} vs expected {expected}"
+            );
+        }
+        // Forced samples are skipped and do not break the chain between usable steps.
+        let mut with_forced = vec![
+            fixture(2, 0, ret, 0.1, 3),
+            {
+                let mut f = fixture(2, 0, 0.0, 99.0, 3);
+                f.forced = true;
+                f.usable = false;
+                f
+            },
+            fixture(2, 1, ret, 0.4, 3),
+        ];
+        compute_gae(&mut with_forced, 1.0);
+        assert!(with_forced[1].gae_advantage.is_none());
+        assert!((with_forced[0].advantage() - (ret as f32 - 0.1)).abs() < 1e-5);
+        assert!((with_forced[2].advantage() - (ret as f32 - 0.4)).abs() < 1e-5);
+    }
+}

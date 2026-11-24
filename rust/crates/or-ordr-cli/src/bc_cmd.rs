@@ -246,7 +246,7 @@ pub(crate) fn load_replay_corpus(
                             continue;
                         };
                         army_labelled += 1;
-                        if !army_map.is_some_and(|map| map.lookup(&label).is_some()) {
+                        if army_map.is_none_or(|map| map.lookup(&label).is_none()) {
                             army_unmapped += 1;
                             continue;
                         }

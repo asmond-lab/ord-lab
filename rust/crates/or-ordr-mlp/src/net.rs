@@ -1771,12 +1771,12 @@ mod tests {
         let got = scratch.logits.clone();
 
         let single_logits = policy.logits_of_rows(&[row_move, row_adv, row_store]).expect("single");
-        for i in 0..12 {
-            assert_eq!(got[i].to_bits(), single_logits[0].to_bits());
+        for &g in &got[..12] {
+            assert_eq!(g.to_bits(), single_logits[0].to_bits());
         }
         assert_eq!(got[12].to_bits(), single_logits[1].to_bits());
-        for i in 13..23 {
-            assert_eq!(got[i].to_bits(), single_logits[2].to_bits());
+        for &g in &got[13..23] {
+            assert_eq!(g.to_bits(), single_logits[2].to_bits());
         }
     }
 }

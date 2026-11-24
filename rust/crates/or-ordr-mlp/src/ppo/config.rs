@@ -59,6 +59,13 @@ pub struct SelectionSpec {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PpoConfig {
     pub learning_rate: f64,
+    /// Optional separate Adam step size for the value head (`v1`/`ln_v1`/`v2`/`ln_v2`/`v_out`).
+    /// When `None`, the value head shares [`Self::learning_rate`].
+    pub value_lr: Option<f64>,
+    /// Number of initial updates (`0..value_warmup_updates`) that update only the value head while
+    /// keeping the policy weights, policy Adam state, and SIL frozen. Allows calibrating `V(s)`
+    /// against current outcomes before moving the policy.
+    pub value_warmup_updates: usize,
     /// PPO's clip range `ε`.
     pub clip: f64,
     /// Passes over each collected batch.
@@ -136,6 +143,8 @@ impl Default for PpoConfig {
     fn default() -> Self {
         Self {
             learning_rate: 1.0e-4,
+            value_lr: None,
+            value_warmup_updates: 0,
             clip: 0.2,
             epochs: 4,
             minibatch: 128,
@@ -164,11 +173,23 @@ pub const DEFAULT_TARGET_KL: f64 = 0.02;
 pub const EARLY_STOP_KL_FACTOR: f64 = 1.5;
 
 impl PpoConfig {
+    /// Effective Adam step size applied to the value head.
+    pub fn effective_value_lr(&self) -> f64 {
+        self.value_lr.unwrap_or(self.learning_rate)
+    }
+
     pub fn validate(&self) -> Result<(), MlpError> {
         if !(self.learning_rate.is_finite() && self.learning_rate > 0.0) {
             return Err(MlpError::Config(
                 "--lr must be a positive finite number".to_owned(),
             ));
+        }
+        if let Some(vlr) = self.value_lr {
+            if !(vlr.is_finite() && vlr > 0.0) {
+                return Err(MlpError::Config(
+                    "--value-lr must be a positive finite number".to_owned(),
+                ));
+            }
         }
         if !(self.clip.is_finite() && self.clip > 0.0 && self.clip < 1.0) {
             return Err(MlpError::Config(
@@ -282,5 +303,25 @@ mod tests {
             ..PpoConfig::default()
         };
         assert!(ok.validate().is_ok());
+    }
+
+    #[test]
+    fn value_lr_validation_rejects_non_positive_and_non_finite() {
+        for bad in [0.0, -1e-4, f64::NAN, f64::INFINITY] {
+            let cfg = PpoConfig {
+                value_lr: Some(bad),
+                ..PpoConfig::default()
+            };
+            assert!(cfg.validate().is_err(), "value_lr {bad} must fail");
+        }
+        let default_cfg = PpoConfig::default();
+        assert_eq!(default_cfg.effective_value_lr(), default_cfg.learning_rate);
+        let ok = PpoConfig {
+            value_lr: Some(3.0e-4),
+            value_warmup_updates: 2,
+            ..PpoConfig::default()
+        };
+        assert!(ok.validate().is_ok());
+        assert_eq!(ok.effective_value_lr(), 3.0e-4);
     }
 }

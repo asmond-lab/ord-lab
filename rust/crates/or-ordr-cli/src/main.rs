@@ -238,6 +238,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             episodes_per_update,
             device,
             lr,
+            value_lr,
+            value_warmup_updates,
             target_kl,
             clip,
             epochs,
@@ -285,6 +287,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             episodes_per_update,
             device: &device,
             lr,
+            value_lr,
+            value_warmup_updates,
             target_kl,
             clip,
             epochs,
@@ -588,6 +592,8 @@ mod mlp_cli_tests {
                 bc_dataset,
                 entropy_coef,
                 lr,
+                value_lr,
+                value_warmup_updates,
                 target_kl,
                 minibatch,
                 best_seeds,
@@ -609,6 +615,8 @@ mod mlp_cli_tests {
                 // at 3e-4 and lost the greedy read, so the default is a decade below it, with the
                 // KL valve on.
                 assert_eq!(lr, 1.0e-4);
+                assert_eq!(value_lr, 0.0, "value_lr defaults to sharing --lr");
+                assert_eq!(value_warmup_updates, 0, "value_warmup_updates defaults to 0");
                 assert_eq!(target_kl, 0.02);
                 // The best-checkpoint measurement is on by default on a 200-seed check band carved
                 // out of the train split (removed from the train seeds by the CLI), never on the

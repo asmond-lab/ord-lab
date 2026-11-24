@@ -272,7 +272,7 @@ impl StepSample {
     /// Advantage for PPO: the GAE advantage when populated, otherwise Monte Carlo `R - V(s_t)`.
     pub fn advantage(&self) -> f32 {
         self.gae_advantage
-            .unwrap_or_else(|| (self.episode_return as f32) - self.value)
+            .unwrap_or((self.episode_return as f32) - self.value)
     }
 }
 
@@ -1325,7 +1325,7 @@ mod tests {
             assert_eq!(fresh, legacy, "counts {counts:?}: the allocating form");
 
             let mut reused = Payload::empty();
-            let priming = ragged_samples(&vec![counts.iter().copied().max().unwrap_or(1); 9]);
+            let priming = ragged_samples(&[counts.iter().copied().max().unwrap_or(1); 9]);
             let priming_refs: Vec<&StepSample> = priming.iter().collect();
             build_payload_into(&priming_refs, &mut reused).expect("priming payload");
             build_payload_into(&refs, &mut reused).expect("reused payload");

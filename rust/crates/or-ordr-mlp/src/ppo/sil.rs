@@ -135,3 +135,63 @@ impl EliteBuffer {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ppo::advantage::{CLEAR_REWARD, LEAKY_WIN_REWARD, terminal_reward_of};
+    use crate::ppo::rollout::EpisodeRun;
+    use crate::ppo::tests::fixture;
+
+    #[test]
+    fn elite_buffer_purges_and_rejects_defeats_once_a_win_exists_even_below_capacity() {
+        let make_run = |won: bool, rounds: u32, line_count: f64| -> EpisodeRun {
+            let terminal_reward = terminal_reward_of(won, !won, rounds, line_count);
+            EpisodeRun {
+                samples: vec![fixture(2, 0, terminal_reward, 0.0, 1)],
+                won,
+                lost: !won,
+                truncated: false,
+                rounds,
+                steps: 1,
+                line_count,
+                terminal_reward,
+                forced_advances: 0,
+                guard_steps: 0,
+                reversal_blocks: 0,
+            }
+        };
+
+        // Large buffer (capacity 64): before any win arrives, deep survivals (> -0.5) fill slots.
+        let mut buf = EliteBuffer::new(64);
+        assert!(buf.consider(2000, &make_run(false, 50, 45.0)));
+        assert!(buf.consider(2001, &make_run(false, 55, 45.0)));
+        assert!(buf.consider(2002, &make_run(false, 60, 45.0)));
+        assert_eq!(buf.len(), 3);
+        assert!(!buf.has_win());
+        assert_eq!(buf.better_than(-0.8).len(), 3);
+
+        // First win (even a leaky +0.5 survival) purges all fallback defeats immediately.
+        let leaky_win = make_run(true, 66, 35.0);
+        assert_eq!(leaky_win.terminal_reward, LEAKY_WIN_REWARD);
+        assert!(buf.consider(2010, &leaky_win));
+        assert!(buf.has_win());
+        assert_eq!(buf.len(), 1);
+        assert_eq!(buf.episodes()[0].seed, 2010);
+
+        // Subsequent deep defeats on new seeds are rejected even though len (1) << capacity (64).
+        assert!(!buf.consider(2003, &make_run(false, 65, 45.0)));
+        assert_eq!(buf.len(), 1);
+        assert_eq!(buf.better_than(-0.8).len(), 1);
+
+        // A true unit-count-0 clear (+1.0) outranks the leaky win (+0.5), and `better_than(0.5)`
+        // selects only the true clear!
+        let true_clear = make_run(true, 66, 0.0);
+        assert_eq!(true_clear.terminal_reward, CLEAR_REWARD);
+        assert!(buf.consider(2011, &true_clear));
+        assert_eq!(buf.len(), 2);
+        assert_eq!(buf.episodes()[0].seed, 2011);
+        assert_eq!(buf.better_than(0.5).len(), 1);
+        assert_eq!(buf.better_than(0.5)[0].seed, 2011);
+    }
+}
