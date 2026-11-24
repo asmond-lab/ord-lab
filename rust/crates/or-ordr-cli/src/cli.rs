@@ -526,6 +526,10 @@ pub(crate) enum Command {
         /// Score non-winning episodes as pure `-1.0` whenever a batch/group has at least one win.
         #[arg(long)]
         flat_defeat_on_win: bool,
+        /// Pure terminal return for surviving the final round with leaked creeps (`line_count > 0`,
+        /// strictly in `(-1.0, 1.0]`; `PpoConfig::leaky_win_reward`).
+        #[arg(long, default_value_t = 0.5)]
+        leaky_win_reward: f64,
         /// Continue from an MLP checkpoint instead of a fresh initialisation.
         #[arg(long)]
         init: Option<PathBuf>,

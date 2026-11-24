@@ -268,6 +268,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             min_qout_norm,
             max_qout_norm,
             flat_defeat_on_win,
+            leaky_win_reward,
             init,
             out,
             best_seeds,
@@ -319,6 +320,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             min_qout_norm,
             max_qout_norm,
             flat_defeat_on_win,
+            leaky_win_reward,
             init: init.as_deref(),
             out: &out,
             best_seeds,
@@ -875,6 +877,7 @@ mod mlp_cli_tests {
                 sil_top_k,
                 sil_steps,
                 no_grade_truncated,
+                leaky_win_reward,
                 ..
             } => {
                 assert!(replay_bc.is_none());
@@ -885,6 +888,7 @@ mod mlp_cli_tests {
                 assert_eq!(sil_top_k, 8);
                 assert_eq!(sil_steps, 2);
                 assert!(!no_grade_truncated);
+                assert_eq!(leaky_win_reward, 0.5);
             }
             _ => panic!("train-mlp parsed as another command"),
         }
@@ -909,6 +913,8 @@ mod mlp_cli_tests {
             "--sil-steps",
             "4",
             "--no-grade-truncated",
+            "--leaky-win-reward",
+            "0.0",
         ])
         .expect("explicit replay-bc & PPO flags parse");
         match cli.command {
@@ -921,6 +927,7 @@ mod mlp_cli_tests {
                 sil_top_k,
                 sil_steps,
                 no_grade_truncated,
+                leaky_win_reward,
                 ..
             } => {
                 assert_eq!(
@@ -934,6 +941,7 @@ mod mlp_cli_tests {
                 assert_eq!(sil_top_k, 0);
                 assert_eq!(sil_steps, 4);
                 assert!(no_grade_truncated);
+                assert_eq!(leaky_win_reward, 0.0);
             }
             _ => panic!("train-mlp parsed as another command"),
         }

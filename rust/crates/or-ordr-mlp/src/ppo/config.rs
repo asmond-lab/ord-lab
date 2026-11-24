@@ -137,6 +137,11 @@ pub struct PpoConfig {
     /// `defeat_reward(rounds)` (`-0.2` at R66), removing the deep-defeat local-optimum trap while
     /// preserving `defeat_reward` bootstrap on zero-win batches.
     pub flat_defeat_on_win: bool,
+    /// Pure terminal return for surviving the final round with leaked lane creeps
+    /// (`won && line_count > 0.0`). Must lie in `(DEFEAT_REWARD, CLEAR_REWARD]` so strict outcome
+    /// ordering (`defeat < leaky win <= clear`) is preserved without per-step shaping. Defaults to
+    /// [`LEAKY_WIN_REWARD`] (`0.5`).
+    pub leaky_win_reward: f64,
     /// Extra `Selection::Sample` passes (at `sample_temp`) added on top of the deterministic
     /// `Selection::Argmax` pass over the check band (`0` = pure argmax, unchanged). Reduces
     /// selection variance from picking a single 200-seed argmax peak across many updates.
@@ -171,6 +176,7 @@ impl Default for PpoConfig {
             min_qout_norm: 0.0,
             max_qout_norm: 0.0,
             flat_defeat_on_win: false,
+            leaky_win_reward: LEAKY_WIN_REWARD,
             best_sample_passes: 0,
             save_every: 0,
         }
@@ -260,6 +266,14 @@ impl PpoConfig {
                 "--max-qout-norm must be a finite number >= 0".to_owned(),
             ));
         }
+        if !(self.leaky_win_reward.is_finite()
+            && self.leaky_win_reward > DEFEAT_REWARD
+            && self.leaky_win_reward <= CLEAR_REWARD)
+        {
+            return Err(MlpError::Config(
+                "--leaky-win-reward must be a finite number in (-1.0, 1.0]".to_owned(),
+            ));
+        }
         Ok(())
     }
 }
@@ -332,5 +346,29 @@ mod tests {
         };
         assert!(ok.validate().is_ok());
         assert_eq!(ok.effective_value_lr(), 3.0e-4);
+    }
+
+    #[test]
+    fn leaky_win_reward_validation_requires_open_lower_and_closed_upper_bound() {
+        for bad in [-1.0, -1.5, 1.01, f64::NAN, f64::INFINITY] {
+            let cfg = PpoConfig {
+                leaky_win_reward: bad,
+                ..PpoConfig::default()
+            };
+            assert!(
+                cfg.validate().is_err(),
+                "leaky_win_reward {bad} must be refused"
+            );
+        }
+        for good in [-0.5, 0.0, 0.5, 1.0] {
+            let cfg = PpoConfig {
+                leaky_win_reward: good,
+                ..PpoConfig::default()
+            };
+            assert!(
+                cfg.validate().is_ok(),
+                "leaky_win_reward {good} should be accepted"
+            );
+        }
     }
 }
