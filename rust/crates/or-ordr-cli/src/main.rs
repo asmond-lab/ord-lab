@@ -3,6 +3,9 @@
 //! `main.rs` holds the dispatch table only: the grammar is in `cli`, each command's body in its own
 //! module (`train_cmd`, `eval_cmd`, `mlp_cmd`, `bc_cmd`, `golden_cmd`, `audit_cmd`, `dump_cmd`,
 //! `status_cmd`), and the gates and helpers they share in `common`.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod audit_cmd;
 mod bc_cmd;
 mod cli;

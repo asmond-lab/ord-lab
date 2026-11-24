@@ -146,6 +146,12 @@ impl MissingWeaponFields {
             self.entries.insert(raw.to_owned(), defects);
         }
     }
+
+    pub fn merge(&mut self, other: MissingWeaponFields) {
+        for (raw, defects) in other.entries {
+            self.entries.insert(raw, defects);
+        }
+    }
 }
 
 /// The base-SLK weapon block of one `w3u` parent row.

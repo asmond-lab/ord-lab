@@ -403,16 +403,44 @@ where
             let training_started = Instant::now();
             let value_only = update < config.value_warmup_updates;
 
+            let episodes = runs.len();
+            let wins = runs.iter().filter(|run| run.won).count();
+            let losses = runs.iter().filter(|run| run.lost).count();
+            let truncated = runs.iter().filter(|run| run.truncated).count();
+            let clears_unit_zero = runs
+                .iter()
+                .filter(|run| run.won && run.line_count == 0.0)
+                .count();
+            let mean_rounds = if episodes == 0 {
+                0.0
+            } else {
+                runs.iter().map(|run| f64::from(run.rounds)).sum::<f64>() / episodes as f64
+            };
+            let forced_advances: usize = runs.iter().map(|run| run.forced_advances).sum();
+            let reversal_blocks: usize = runs.iter().map(|run| run.reversal_blocks).sum();
+            if config.sil_top_k > 0 && config.sil_steps > 0 && config.sil_lr_scale > 0.0 {
+                // Admit completed elite episodes before consuming `runs` by value so step samples
+                // move without full-batch cloning.
+                for (seed, run) in seeds.iter().zip(&runs) {
+                    elite_buffer.consider(*seed, run);
+                }
+            }
+
             let mut usable: Vec<StepSample> = Vec::new();
             let mut decisions = 0usize;
             let mut return_sum = 0.0f64;
             if use_grpo {
                 let group = config.grpo_group;
-                for chunk in runs.chunks(group) {
+                let mut runs_iter = runs.into_iter();
+                loop {
+                    let chunk: Vec<EpisodeRun> = runs_iter.by_ref().take(group).collect();
+                    if chunk.is_empty() {
+                        break;
+                    }
                     let group_has_win =
                         config.flat_defeat_on_win && chunk.iter().any(|r| !r.truncated && r.won);
                     let mut scores: Vec<Option<f64>> = Vec::with_capacity(chunk.len());
-                    for run in chunk {
+                    for run in &chunk {
                         decisions += run.steps;
                         let non_win_ret = if group_has_win {
                             DEFEAT_REWARD
@@ -447,23 +475,22 @@ where
                     let var = valid.iter().map(|r| (r - mean) * (r - mean)).sum::<f64>()
                         / valid.len() as f64;
                     let std = var.sqrt().max(0.1);
-                    for (run, score) in chunk.iter().zip(scores.iter()) {
+                    for (run, score) in chunk.into_iter().zip(scores.into_iter()) {
                         let Some(r) = score else {
                             continue;
                         };
-                        let adv = ((*r - mean) / std) as f32;
+                        let adv = ((r - mean) / std) as f32;
                         let mut ep_samples: Vec<StepSample> = run
                             .samples
-                            .iter()
+                            .into_iter()
                             .filter(|sample| !sample.forced)
-                            .cloned()
                             .collect();
                         if ep_samples.is_empty() {
                             continue;
                         }
                         let ep_decisions = ep_samples.len() as u32;
                         for sample in &mut ep_samples {
-                            sample.episode_return = *r;
+                            sample.episode_return = r;
                             sample.usable = true;
                             sample.episode_decisions = ep_decisions;
                             sample.gae_advantage = Some(adv);
@@ -474,7 +501,7 @@ where
             } else {
                 let batch_has_win =
                     config.flat_defeat_on_win && runs.iter().any(|r| !r.truncated && r.won);
-                for run in &runs {
+                for run in runs {
                     decisions += run.steps;
                     let non_win_ret = if batch_has_win {
                         DEFEAT_REWARD
@@ -499,9 +526,8 @@ where
                     }
                     let mut ep_samples: Vec<StepSample> = run
                         .samples
-                        .iter()
+                        .into_iter()
                         .filter(|sample| !sample.forced)
-                        .cloned()
                         .collect();
                     if ep_samples.is_empty() {
                         continue;
@@ -518,32 +544,11 @@ where
                     usable.extend(ep_samples);
                 }
             }
-            let episodes = runs.len();
-            let wins = runs.iter().filter(|run| run.won).count();
-            let losses = runs.iter().filter(|run| run.lost).count();
-            let truncated = runs.iter().filter(|run| run.truncated).count();
-            let clears_unit_zero = runs
-                .iter()
-                .filter(|run| run.won && run.line_count == 0.0)
-                .count();
-            let mean_rounds = if episodes == 0 {
-                0.0
-            } else {
-                runs.iter().map(|run| f64::from(run.rounds)).sum::<f64>() / episodes as f64
-            };
             let mean_return = if episodes == 0 {
                 0.0
             } else {
                 return_sum / episodes as f64
             };
-            let forced_advances: usize = runs.iter().map(|run| run.forced_advances).sum();
-            let reversal_blocks: usize = runs.iter().map(|run| run.reversal_blocks).sum();
-            // Admit completed elite episodes before dropping `runs` so large host rollout buffers
-            // are freed cleanly before launching an overlapped GPU-resident prefetch.
-            for (seed, run) in seeds.iter().zip(&runs) {
-                elite_buffer.consider(*seed, run);
-            }
-            drop(runs);
 
             let usable_decisions = usable.len();
             // Measured on the rollout's own value predictions (`StepSample::value`, recorded when the
@@ -592,8 +597,8 @@ where
                 (false, Vec::new())
             };
             if gpu_resident {
-                usable.clear();
-                usable.shrink_to_fit();
+                let to_drop = std::mem::take(&mut usable);
+                pool.install(|| to_drop.into_par_iter().for_each(drop));
             }
             // Start the next update's rollout on the single `pool` only after `prepare_ppo_update`
             // has uploaded everything into VRAM and host sample buffers have been freed.

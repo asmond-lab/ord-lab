@@ -529,9 +529,16 @@ impl MapData {
             .get(raw)
             .ok_or_else(|| EpisodeError::UnknownUnit(raw.to_owned()))?;
         let entry = &self.entries[index];
-        let mut missing = self.missing.lock().expect("missing registry");
-        let mut attacker = Attacker::from_entry(raw, entry, &self.base, policy, &mut missing)
-            .map_err(|e| EpisodeError::Unit(e.to_string()))?;
+        let mut local_missing = MissingWeaponFields::default();
+        let mut attacker =
+            Attacker::from_entry(raw, entry, &self.base, policy, &mut local_missing)
+                .map_err(|e| EpisodeError::Unit(e.to_string()))?;
+        if !local_missing.is_empty() {
+            self.missing
+                .lock()
+                .expect("missing registry")
+                .merge(local_missing);
+        }
         attacker.hero = self.hero_stats(raw);
         Ok(attacker)
     }

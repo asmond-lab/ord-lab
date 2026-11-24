@@ -121,9 +121,9 @@ impl ArenaCaps {
         let grad_one_bytes = (TOTAL_PARAMS * 4) as u64;
         let max_stripes = (max_bind / grad_one_bytes).clamp(8, N_STRIPES as u64) as u32;
 
-        let state_bytes = (360u64 << 20).min(max_bind);
-        let spans_bytes = (256u64 << 20).min(max_bind);
-        let ov_bytes = (512u64 << 20).min(max_bind);
+        let state_bytes = (768u64 << 20).min(max_bind);
+        let spans_bytes = (384u64 << 20).min(max_bind);
+        let ov_bytes = (768u64 << 20).min(max_bind);
 
         Self {
             max_samples: 262_144,
@@ -994,10 +994,7 @@ impl GpuTrainer {
         }
     }
 
-    fn fits_in_arena(packed: &[PackedSampleCsr], caps: &ArenaCaps) -> bool {
-        if packed.len() > caps.max_samples {
-            return false;
-        }
+    fn arena_usage(packed: &[PackedSampleCsr]) -> (usize, usize, usize) {
         let mut st = 0usize;
         let mut sp = 0usize;
         let mut ov = 0usize;
@@ -1005,11 +1002,16 @@ impl GpuTrainer {
             st += p.tmpl.len() + p.state.len();
             sp += p.spans.len() + p.u_map.len() + p.soft.len();
             ov += p.ov.len();
-            if st > caps.max_state_csr || sp > caps.max_act_spans || ov > caps.max_ov_csr {
-                return false;
-            }
         }
-        true
+        (st, sp, ov)
+    }
+
+    fn fits_in_arena(packed: &[PackedSampleCsr], caps: &ArenaCaps) -> bool {
+        if packed.len() > caps.max_samples {
+            return false;
+        }
+        let (st, sp, ov) = Self::arena_usage(packed);
+        st <= caps.max_state_csr && sp <= caps.max_act_spans && ov <= caps.max_ov_csr
     }
 
     /// Pack and upload an entire PPO update's decisions to RTX 3080 Ti VRAM **once** before Epoch 0.
@@ -1023,7 +1025,15 @@ impl GpuTrainer {
         pool: &rayon::ThreadPool,
     ) -> Result<bool, MlpError> {
         self.staging.resident_count = 0;
-        if usable.is_empty() || usable.len() > self.rt.caps.max_samples {
+        if usable.is_empty() {
+            return Ok(false);
+        }
+        if usable.len() > self.rt.caps.max_samples {
+            eprintln!(
+                "warning: GPU resident arena exceeded (samples={}/{}); falling back to CPU streaming without overlap",
+                usable.len(),
+                self.rt.caps.max_samples
+            );
             return Ok(false);
         }
         let packed: Vec<PackedSampleCsr> = pool.install(|| {
@@ -1051,7 +1061,20 @@ impl GpuTrainer {
                 })
         })?;
 
-        if !Self::fits_in_arena(&packed, &self.rt.caps) {
+        let caps = &self.rt.caps;
+        let (st, sp, ov) = Self::arena_usage(&packed);
+        if st > caps.max_state_csr || sp > caps.max_act_spans || ov > caps.max_ov_csr {
+            eprintln!(
+                "warning: GPU resident arena exceeded (samples={}/{}, state_csr={}/{}, act_spans={}/{}, ov_csr={}/{}); falling back to CPU streaming without overlap",
+                packed.len(),
+                caps.max_samples,
+                st,
+                caps.max_state_csr,
+                sp,
+                caps.max_act_spans,
+                ov,
+                caps.max_ov_csr
+            );
             return Ok(false);
         }
 
