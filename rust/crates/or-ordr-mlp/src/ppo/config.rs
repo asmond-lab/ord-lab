@@ -137,6 +137,13 @@ pub struct PpoConfig {
     /// `defeat_reward(rounds)` (`-0.2` at R66), removing the deep-defeat local-optimum trap while
     /// preserving `defeat_reward` bootstrap on zero-win batches.
     pub flat_defeat_on_win: bool,
+    /// Extra `Selection::Sample` passes (at `sample_temp`) added on top of the deterministic
+    /// `Selection::Argmax` pass over the check band (`0` = pure argmax, unchanged). Reduces
+    /// selection variance from picking a single 200-seed argmax peak across many updates.
+    pub best_sample_passes: usize,
+    /// Emit periodic checkpoint snapshots via `TrainHooks::on_snapshot` every `N` updates (`0` =
+    /// disabled).
+    pub save_every: usize,
 }
 
 impl Default for PpoConfig {
@@ -164,6 +171,8 @@ impl Default for PpoConfig {
             min_qout_norm: 0.0,
             max_qout_norm: 0.0,
             flat_defeat_on_win: false,
+            best_sample_passes: 0,
+            save_every: 0,
         }
     }
 }

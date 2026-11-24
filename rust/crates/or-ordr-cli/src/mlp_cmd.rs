@@ -65,6 +65,8 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) best_seeds: usize,
     pub(crate) best_seed_start: u64,
     pub(crate) best_every: usize,
+    pub(crate) best_sample_passes: usize,
+    pub(crate) save_every: usize,
     pub(crate) confirm_seed_start: u64,
     pub(crate) confirm_seeds: usize,
     pub(crate) overlap_rollouts: bool,
@@ -139,6 +141,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         best_seeds,
         best_seed_start,
         best_every,
+        best_sample_passes,
+        save_every,
         confirm_seed_start,
         confirm_seeds,
         overlap_rollouts,
@@ -616,6 +620,8 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         min_qout_norm,
         max_qout_norm,
         flat_defeat_on_win,
+        best_sample_passes,
+        save_every,
         ..PpoConfig::default()
     };
     // Where a best score goes, decided before the run starts: the run hands each new best over as it
@@ -659,7 +665,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             // written is that the run may be killed. A half-written checkpoint would be worse than none.
             match checkpoint.save_atomic(&best_path) {
                 Ok(()) => println!(
-                    "best saved: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} -> {}",
+                    "best saved: update {} clears={}/{} wins={}/{} mean_rounds={:.1} -> {}",
                     best.update,
                     best.score.clears,
                     best.score.episodes,
@@ -677,10 +683,29 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             }
             let _ = std::io::stdout().flush();
         };
+        let mut on_snapshot = |update: usize, snap: &MlpCheckpoint| {
+            let mut checkpoint = snap.clone();
+            checkpoint.provenance.init_checkpoint = init_path.clone();
+            checkpoint.provenance.unordered |= effective_unordered;
+            checkpoint.provenance.diagnostic_only |= effective_diagnostic_only;
+            let snap_path = sibling_path(out, &format!("-u{update:04}"));
+            match checkpoint.save_atomic(&snap_path) {
+                Ok(()) => println!(
+                    "snapshot saved: update {update} -> {}",
+                    snap_path.display()
+                ),
+                Err(error) => eprintln!(
+                    "warning: could not write snapshot {} at update {update}: {error}",
+                    snap_path.display()
+                ),
+            }
+            let _ = std::io::stdout().flush();
+        };
         let mut hooks = or_ordr_mlp::TrainHooks {
             on_update: Some(&mut on_update),
             on_selection: Some(&mut on_selection),
             on_best: Some(&mut on_best),
+            on_snapshot: Some(&mut on_snapshot),
         };
         train_ppo(
             &spec,
@@ -743,24 +768,26 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         if best_path != out {
             best.checkpoint.save_atomic(&best_path)?;
         }
+        let (band_start, band_end) = check_band
+            .as_ref()
+            .map(|band| (band.start, band.end - 1))
+            .unwrap_or((0, 0));
+        let mode_label = if best_sample_passes > 0 {
+            format!("argmax+{best_sample_passes}xSample")
+        } else {
+            "argmax".to_owned()
+        };
         println!(
-            "best: update {} argmax clears={}/{} wins={}/{} mean_rounds={:.1} (seeds {}..={}) -> {}",
+            "best: update {} {} clears={}/{} wins={}/{} mean_rounds={:.1} (seeds {}..={}) -> {}",
             best.update,
+            mode_label,
             best.score.clears,
             best.score.episodes,
             best.score.wins,
             best.score.episodes,
             best.score.mean_rounds,
-            best.checkpoint
-                .provenance
-                .best_selection
-                .map(|record| record.seed_start)
-                .unwrap_or(0),
-            best.checkpoint
-                .provenance
-                .best_selection
-                .map(|record| record.seed_start + record.episodes as u64 - 1)
-                .unwrap_or(0),
+            band_start,
+            band_end,
             best_path.display()
         );
     } else {
@@ -797,6 +824,31 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
             Some((band.clone(), score))
         }
         None => None,
+    };
+    let confirm_final = match (&confirm_band, &final_path) {
+        (Some(band), Some(_)) => {
+            let score = or_ordr_mlp::score_argmax_band(
+                &final_checkpoint.params,
+                band.start,
+                confirm_seeds,
+                max_steps,
+                &pool,
+                &|seed| EpisodeEnv::new(order_config_with_mode(difficulty, seed, mode)),
+            )?;
+            println!(
+                "confirm (final): update {} argmax clears={} wins={}/{} mean_rounds={:.1} (seeds {}..={})",
+                last_update,
+                clears_with_interval(score.clears, score.episodes),
+                score.wins,
+                score.episodes,
+                score.mean_rounds,
+                band.start,
+                band.end - 1
+            );
+            let _ = std::io::stdout().flush();
+            Some((band.clone(), score))
+        }
+        _ => None,
     };
     if let Some(path) = dump_actions {
         dump_policy_actions(
@@ -897,6 +949,18 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     if let Some((band, score)) = &confirm {
         let (lo, hi) = score.clear_interval();
         summary["confirm"] = serde_json::json!({
+            "seed_start": band.start,
+            "clears": score.clears,
+            "episodes": score.episodes,
+            "wins": score.wins,
+            "mean_rounds": score.mean_rounds,
+            "clear_ci95": [lo, hi],
+        });
+    }
+    if let Some((band, score)) = &confirm_final {
+        let (lo, hi) = score.clear_interval();
+        summary["confirm_final"] = serde_json::json!({
+            "update": last_update,
             "seed_start": band.start,
             "clears": score.clears,
             "episodes": score.episodes,

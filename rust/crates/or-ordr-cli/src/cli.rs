@@ -550,6 +550,13 @@ pub(crate) enum Command {
         /// Score after every Nth update. The start and the last update are always scored.
         #[arg(long, default_value_t = 5)]
         best_every: usize,
+        /// Extra sampled evaluation passes averaged alongside 1 deterministic argmax pass over
+        /// `--best-seed-start..` when choosing the best checkpoint (`0` = pure argmax).
+        #[arg(long, default_value_t = 0)]
+        best_sample_passes: usize,
+        /// Save periodic checkpoint snapshots (`<stem>-uNNNN.json`) every N updates (`0` = off).
+        #[arg(long, default_value_t = 0)]
+        save_every: usize,
         /// First confirm-band seed: after the run, the emitted checkpoint is scored once more here.
         /// The best of several check scores is biased upward; a band it was not chosen on is not.
         /// Removed from the train seeds like the check band; must not overlap the check band.
