@@ -260,6 +260,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             bc_lr,
             gae_lambda,
             sample_temp,
+            sample_temp_end,
             sil_top_k,
             sil_steps,
             grpo_group,
@@ -312,6 +313,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             bc_lr,
             gae_lambda,
             sample_temp,
+            sample_temp_end,
             sil_top_k,
             sil_steps,
             grpo_group,
@@ -874,6 +876,7 @@ mod mlp_cli_tests {
                 replay_bc_tf,
                 gae_lambda,
                 sample_temp,
+                sample_temp_end,
                 sil_top_k,
                 sil_steps,
                 no_grade_truncated,
@@ -885,6 +888,7 @@ mod mlp_cli_tests {
                 assert_eq!(replay_bc_tf, 0.5);
                 assert_eq!(gae_lambda, 0.95);
                 assert_eq!(sample_temp, 1.0);
+                assert_eq!(sample_temp_end, 0.0);
                 assert_eq!(sil_top_k, 8);
                 assert_eq!(sil_steps, 2);
                 assert!(!no_grade_truncated);
@@ -908,6 +912,8 @@ mod mlp_cli_tests {
             "0.9",
             "--sample-temp",
             "1.25",
+            "--sample-temp-end",
+            "0.3",
             "--sil-top-k",
             "0",
             "--sil-steps",
@@ -924,6 +930,7 @@ mod mlp_cli_tests {
                 replay_bc_tf,
                 gae_lambda,
                 sample_temp,
+                sample_temp_end,
                 sil_top_k,
                 sil_steps,
                 no_grade_truncated,
@@ -938,6 +945,7 @@ mod mlp_cli_tests {
                 assert_eq!(replay_bc_tf, 0.8);
                 assert_eq!(gae_lambda, 0.9);
                 assert_eq!(sample_temp, 1.25);
+                assert_eq!(sample_temp_end, 0.3);
                 assert_eq!(sil_top_k, 0);
                 assert_eq!(sil_steps, 4);
                 assert!(no_grade_truncated);

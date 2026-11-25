@@ -385,6 +385,11 @@ where
             let started = Instant::now();
             let use_grpo = config.grpo_group >= 2;
             let seeds: Vec<u64> = update_seeds(spec, config, update);
+            let update_temp = config.sample_temp_at(update, spec.updates);
+            let update_config = PpoConfig {
+                sample_temp: update_temp,
+                ..config.clone()
+            };
             // The rollout this update trains on: prefetched cleanly on `prefetch_pool` when
             // `overlap_rollouts` is on (played by the weights one update behind; the behaviour
             // log-probs recorded with it keep the PPO ratio exact and the clip bounds the gap),
@@ -401,7 +406,7 @@ where
                 // episode rebuilds it.
                 let params: Vec<ParamRow> = trainer.params();
                 let policy = CpuPolicy::from_params(&params)?;
-                collect_rollouts(spec, config, update, &seeds, &policy, pool, &make)?
+                collect_rollouts(spec, &update_config, update, &seeds, &policy, pool, &make)?
             };
             apply_leaky_win_reward(&mut runs, config.leaky_win_reward);
             // With `overlap_rollouts` this is the time the update waited for its prefetched rollout,
@@ -613,11 +618,15 @@ where
                 let next_params: Vec<ParamRow> = trainer.params();
                 let next_policy = CpuPolicy::from_params(&next_params)?;
                 let next_seeds = update_seeds(spec, config, update + 1);
+                let next_config = PpoConfig {
+                    sample_temp: config.sample_temp_at(update + 1, spec.updates),
+                    ..config.clone()
+                };
                 let make_ref = &make;
                 prefetched_handle = Some(scope.spawn(move || {
                     collect_rollouts(
                         spec,
-                        config,
+                        &next_config,
                         update + 1,
                         &next_seeds,
                         &next_policy,
@@ -651,7 +660,7 @@ where
                                     &order,
                                     &chunks,
                                     &sample_advantages,
-                                    config,
+                                    &update_config,
                                     kl_total,
                                     optimizer_steps,
                                     value_only,
@@ -671,7 +680,7 @@ where
                                 }
                                 gpu.run_ppo_epoch(
                                     raw_batches,
-                                    config,
+                                    &update_config,
                                     kl_total,
                                     optimizer_steps,
                                     pool,
@@ -714,8 +723,9 @@ where
                                         normalisation.apply(sample.advantage())
                                     });
                                 }
-                                let metrics = pool
-                                    .install(|| host.step_ppo(&batch, &adv_buf, config, value_only))?;
+                                let metrics = pool.install(|| {
+                                    host.step_ppo(&batch, &adv_buf, &update_config, value_only)
+                                })?;
                                 optimizer_steps += 1;
                                 kl_total += metrics.kl;
                                 aggregate.absorb(&metrics, epoch);
@@ -775,7 +785,7 @@ where
                                 let l = host.step_sil(
                                     &batch,
                                     sil_lr,
-                                    config.sample_temp,
+                                    update_temp,
                                     config.value_coef * 0.5,
                                     min_adv,
                                     config.max_qout_norm,
@@ -790,7 +800,7 @@ where
                                 let l = gpu.step_sil(
                                     &batch,
                                     sil_lr,
-                                    config.sample_temp,
+                                    update_temp,
                                     config.value_coef * 0.5,
                                     min_adv,
                                     config.max_qout_norm,
