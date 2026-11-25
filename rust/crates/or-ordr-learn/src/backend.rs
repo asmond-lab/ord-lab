@@ -172,7 +172,7 @@ pub(crate) fn observation_from_core(env: &EpisodeEnv, core: CoreObservation) -> 
         stock_supply: core.stock_supply as f64, // env.py:518 `int(self.stock)`
         select_wisps: state.select_wisps as f64, // env.py:519
         wood_stock: state.wood_stock as f64, // env.py:520
-        rare_left: 1.0,               // env.py:521 constant: no rare-shop cap
+        rare_left: state.rare_stock as f64, // H0B0 usma=1 rare-shop stock
         line_count: f64::from(core.line_count), // env.py:530 `len(self.line)`
         line_armor_max: core.line_armor_max,
         graduated: state.graduated,          // env.py:543
@@ -224,6 +224,10 @@ pub(crate) fn observation_from_core(env: &EpisodeEnv, core: CoreObservation) -> 
         story_stage: f64::from(state.story_rv.max(0) as u32), // env.py:1108-1120 `k = int(live.story_k)`
         story_hp_frac: story_hp_fraction(env), // env.py:1120 `max(0.0, hp / ep.story_stats(k, difficulty)[0])`
         story_egghead_urgency: story_egghead_urgency(env),
+        dig_stack: state.dig_stack as f64,
+        active_items_count: state.active_items.len() as f64,
+        kc_mana: state.kc.mana,
+        hero_aj: state.hero_aj as f64,
         boss: state.line.iter().any(|row| row.boss_raw.is_some()),
         ..Observation::default()
     }
@@ -398,6 +402,11 @@ mod tests {
         env.state.wildcard_charges = 2;
         env.state.rare_reroll_charges = 4;
         env.state.unique_dig_stack = 6;
+        env.state.dig_stack = 7;
+        env.state.active_items.insert("AI11".to_owned());
+        env.state.active_items.insert("AI12".to_owned());
+        env.state.kc.mana = 450.0;
+        env.state.hero_aj = 2;
         env.state.ifct_lv = 5;
         env.state.have_r00h = true;
         env.state.graduated = false;
@@ -413,7 +422,15 @@ mod tests {
         assert_eq!(learn.stock_supply, core.stock_supply as f64, "env.py:518");
         assert_eq!(learn.select_wisps, 4.0, "env.py:519");
         assert_eq!(learn.wood_stock, 3.0, "env.py:520");
-        assert_eq!(learn.rare_left, 1.0, "env.py:521 constant");
+        assert_eq!(learn.rare_left, 1.0, "H0B0 rare_stock starts at 1");
+        assert_eq!(learn.dig_stack, 7.0);
+        assert_eq!(learn.active_items_count, 2.0);
+        assert_eq!(learn.kc_mana, 450.0);
+        assert_eq!(learn.hero_aj, 2.0);
+
+        env.state.rare_stock = 0;
+        let depleted = Sim::observe(&mut env);
+        assert_eq!(depleted.rare_left, 0.0, "rare_left reflects state.rare_stock");
         assert_eq!(learn.line_count, core.line_count as f64, "env.py:530");
         assert!(learn.have_r00h, "env.py:532");
         assert_eq!(learn.fusions_total, 11.0, "env.py:533");
