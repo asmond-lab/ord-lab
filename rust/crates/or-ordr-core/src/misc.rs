@@ -251,6 +251,16 @@ impl GameplayConstants {
         self.real("HeroExpRange", 1200.0)
     }
 
+    /// `MinUnitSpeed` (engine default 150.0; this map sets 89.0).
+    pub fn min_unit_speed(&self) -> f64 {
+        self.real("MinUnitSpeed", 150.0)
+    }
+
+    /// `MaxUnitSpeed` (engine default 400.0; this map sets 490.0).
+    pub fn max_unit_speed(&self) -> f64 {
+        self.real("MaxUnitSpeed", 400.0)
+    }
+
     /// Cumulative XP needed to REACH `level` (level 1 is 0). The table entries are the thresholds
     /// for levels 2, 3, ...; past the table the engine extends with
     /// `need(L) = A * need(L-1) + B * L + C` (Liquipedia Experience: "(Previous level's xp needed) +
@@ -331,7 +341,8 @@ pub fn armor_multiplier_with(armor: f64, k: f64) -> f64 {
     if armor >= 0.0 {
         1.0 - (k * armor) / (1.0 + k * armor)
     } else {
-        2.0 - (1.0 - k).powf(-armor)
+        // WC3 caps negative armor amplification at -20 (2 - (1-k)^20 = 1.3324 at k = 0.02).
+        2.0 - (1.0 - k).powf((-armor).min(20.0))
     }
 }
 

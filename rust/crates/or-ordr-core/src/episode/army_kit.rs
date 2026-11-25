@@ -685,7 +685,7 @@ impl RoundCombat {
                 }
             }
 
-            // (2) The phoenix volleys: no order, one per `acdn`, every body inside `aare`.
+            // (2) The phoenix volleys: no order, one per `acdn`, single nearest valid body inside `aare`, Spell/Fire.
             if let Some(rows) = map.army_phoenix.get(&raw) {
                 for row in rows {
                     let ready = state
@@ -698,40 +698,81 @@ impl RoundCombat {
                         .army_kit_next
                         .insert((uid, row.ability.clone()), now + row.cooldown.max(0.0));
                     self.ensure_lane_armors(state, now);
+                    let mut best_dist = f64::INFINITY;
+                    let mut best_lane: Option<(usize, &str)> = None;
                     for (row_index, lane_row) in state.line.iter().enumerate() {
-                        if dist(position, pos_at(lane_row.position)) > row.radius {
+                        let d = dist(position, pos_at(lane_row.position));
+                        if d > row.radius {
                             continue;
                         }
                         let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
                         if !army_targets_allow(map, &row.targets, target_raw) {
                             continue;
                         }
-                        let armor = self.lane_armors_cache[row_index];
-                        let amount = row.damage
-                            * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
-                            * map.type_multiplier(&raw, target_raw);
-                        *hits.entry(row_index).or_insert(0.0) += amount;
+                        if d < best_dist {
+                            best_dist = d;
+                            best_lane = Some((row_index, target_raw));
+                        }
                     }
+                    let mut hit_stage: Option<(usize, &str)> = None;
                     if let (Some((stage_index, stage_unit)), true) = (stage, story_gate) {
                         if let Some(layer_point) = map
                             .spell_layer()
                             .ok()
                             .map(|layer| (f64::from(layer.stage_xy.0), f64::from(layer.stage_xy.1)))
                         {
-                            if dist(position, layer_point) <= row.radius
+                            let d = dist(position, layer_point);
+                            if d <= row.radius
+                                && d < best_dist
                                 && army_targets_allow(map, &row.targets, stage_unit)
                             {
-                                let _ = stage_index;
-                                stage_hits += row.damage
-                                    * crate::misc::armor_multiplier_with(
-                                        state.stage_armor(map, now),
-                                        map.misc.defense_armor(),
-                                    )
-                                    * map.type_multiplier(&raw, stage_unit);
-                                stage_incoming =
-                                    crate::story::incoming_for_attack_type(&map.attack_type(&raw));
+                                best_lane = None;
+                                hit_stage = Some((stage_index, stage_unit));
                             }
                         }
+                    }
+                    if let Some((row_index, target_raw)) = best_lane {
+                        let armor = self.lane_armors_cache[row_index];
+                        let key = crate::spell::lane_key(row_index, state.line[row_index].sid);
+                        let base = spell_damage(
+                            map,
+                            row.damage as f32,
+                            crate::spell::ATTACK_TYPE_SPELLS,
+                            crate::spell::DAMAGE_TYPE_FIRE,
+                            target_raw,
+                            armor,
+                        );
+                        let eth = state.spell_ethereal_taken(
+                            map,
+                            key,
+                            now,
+                            Some(crate::misc::AttackKind::Spells),
+                            crate::spell::DAMAGE_TYPE_FIRE,
+                        );
+                        let tk = state.lane_taken_scale(map, row_index, IncomingAttack::Magic);
+                        let inc = 1.0 + state.spell_damage_increase(key, now);
+                        *hits.entry(row_index).or_insert(0.0) += base * eth * tk * inc;
+                    } else if let Some((stage_index, stage_unit)) = hit_stage {
+                        let key = crate::spell::stage_body_key(stage_index);
+                        let base = spell_damage(
+                            map,
+                            row.damage as f32,
+                            crate::spell::ATTACK_TYPE_SPELLS,
+                            crate::spell::DAMAGE_TYPE_FIRE,
+                            stage_unit,
+                            state.stage_armor(map, now),
+                        );
+                        let eth = state.spell_ethereal_taken(
+                            map,
+                            key,
+                            now,
+                            Some(crate::misc::AttackKind::Spells),
+                            crate::spell::DAMAGE_TYPE_FIRE,
+                        );
+                        let tk = state.stage_a04r_scale(map, IncomingAttack::Magic);
+                        let inc = 1.0 + state.spell_damage_increase(key, now);
+                        stage_hits += base * eth * tk * inc;
+                        stage_incoming = IncomingAttack::Magic;
                     }
                 }
             }
@@ -762,6 +803,7 @@ impl RoundCombat {
                             continue;
                         }
                         let armor = self.lane_armors_cache[row_index];
+                        let key = crate::spell::lane_key(row_index, lane_row.sid);
                         let amount = spell_damage(
                             map,
                             row.dps as f32,
@@ -769,13 +811,14 @@ impl RoundCombat {
                             crate::spell::DAMAGE_TYPE_FORCE,
                             target_raw,
                             armor,
-                        );
+                        ) * (1.0 + state.spell_damage_increase(key, now));
                         *hits.entry(row_index).or_insert(0.0) += amount;
                     }
-                    if let (Some((_, stage_unit)), true) = (stage, story_gate) {
+                    if let (Some((stage_index, stage_unit)), true) = (stage, story_gate) {
                         if body_is_structure(map, stage_unit)
                             && army_targets_allow(map, &row.targets, stage_unit)
                         {
+                            let key = crate::spell::stage_body_key(stage_index);
                             stage_hits += spell_damage(
                                 map,
                                 row.dps as f32,
@@ -783,7 +826,7 @@ impl RoundCombat {
                                 crate::spell::DAMAGE_TYPE_FORCE,
                                 stage_unit,
                                 state.stage_armor(map, now),
-                            );
+                            ) * (1.0 + state.spell_damage_increase(key, now));
                             stage_incoming = IncomingAttack::Magic;
                         }
                     }

@@ -349,7 +349,12 @@ impl RoundCombat {
             let buffs = state.spell_buffs_now(row_key, now);
             let has_nonzero_buff = buffs.keys().any(|&id| id != 0);
             let extra_levels = state.spell_ability_levels.get(&row_key);
+            let has_a11p = map
+                .spell_static
+                .get(raw)
+                .is_some_and(|m| m.uabi.contains_key(&crate::spell::A11P));
             let abilities: crate::jass_vm::AbilityMap = if row.a11s <= 0
+                && !has_a11p
                 && !row.is_mission
                 && !row.is_enraged
                 && row.boss_raw.is_none()
@@ -365,6 +370,9 @@ impl RoundCombat {
                 abilities.insert(type_id("A901"), i32::from(row.a9a1));
                 if row.a11s > 0 {
                     abilities.insert(type_id("A11S"), effective_a11s_level(row.a11s) as i32);
+                }
+                if has_a11p {
+                    abilities.insert(crate::spell::A11P, 1);
                 }
                 if row.is_mission {
                     abilities.insert(type_id("A911"), i32::from(row.a9a1));

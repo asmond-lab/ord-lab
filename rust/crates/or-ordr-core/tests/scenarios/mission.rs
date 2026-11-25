@@ -328,7 +328,11 @@ fn buying_a_ticket_spawns_the_boss_at_the_line_rect_and_arms_both_timers() {
     // `war3map.w3u` o02D: 12,000 life and 10 armour, plus the difficulty's line upgrades.
     let (_, hp, armor, speed) = state
         .map
-        .spawn_row("o02D", Difficulty::Easy)
+        .spawn_row_for(
+            "o02D",
+            Difficulty::Easy,
+            state.config.profile == "autonomous",
+        )
         .expect("o02D row");
     assert_eq!(row.hp, hp);
     assert_eq!(row.armor, armor);

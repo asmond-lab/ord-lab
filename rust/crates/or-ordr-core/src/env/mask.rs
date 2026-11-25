@@ -965,7 +965,12 @@ pub fn available_research(state: &EpisodeState) -> Vec<String> {
         {
             continue;
         }
-        let Ok((gold, wood)) = state.map.upgrades.next_cost(id, level) else {
+        let Ok((gold, wood)) =
+            state
+                .map
+                .upgrades
+                .next_cost_for(id, level, state.config.profile == "autonomous")
+        else {
             continue;
         };
         if i64::from(state.gold) < gold || i64::from(state.lumber) < wood {

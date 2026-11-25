@@ -565,6 +565,25 @@ pub fn player5_techs(difficulty: Difficulty) -> [(&'static str, f64); 5] {
     ]
 }
 
+/// Full `Player(5)` techs including `b9o :36558-36569` solo (`M9o==1`) and difficulty (`Lp>=3`)
+/// techs (`R01H`/`R01I`/`R01F`/`R02N`, `R02I`, `R02Y`) under `autonomous`.
+pub fn player5_techs_for(difficulty: Difficulty, autonomous: bool) -> Vec<(&'static str, f64)> {
+    let mut out = player5_techs(difficulty).to_vec();
+    if !autonomous {
+        return out;
+    }
+    match difficulty {
+        Difficulty::Hard => out.push(("R01H", 1.0)),
+        Difficulty::Hell => out.push(("R01I", 1.0)),
+        Difficulty::God => out.push(("R01F", 1.0)),
+        Difficulty::Nightmare => out.push(("R02N", 1.0)),
+        Difficulty::Easy | Difficulty::Normal => {}
+    }
+    out.push(("R02I", 1.0));
+    out.push(("R02Y", 1.0));
+    out
+}
+
 /// Initial `Iv[0..4]` (`A04Q` line magic resist/amp level): `:57268` `26` (Easy..Hard),
 /// `:5062/:5095` `21` (Hell/God), `:5130` `16` (Nightmare).
 pub fn initial_iv(difficulty: Difficulty) -> [i64; 4] {
@@ -581,13 +600,13 @@ fn initial_hidden_hp(
     difficulty: Difficulty,
     autonomous: bool,
 ) -> BTreeMap<String, f64> {
-    let techs = player5_techs(difficulty);
+    let techs = player5_techs_for(difficulty, autonomous);
     HIDDEN_TARGETS
         .iter()
         .map(|(name, hp, _, _, _)| {
             let scaled = if autonomous {
                 if let Some(raw) = crate::hidden::target_raw(name) {
-                    let (hp_mult, _) = map.tech_mods(raw, &techs);
+                    let (hp_mult, _) = map.tech_mods_with(raw, &techs, true);
                     *hp * hp_mult
                 } else {
                     *hp
@@ -1347,11 +1366,13 @@ impl EpisodeState {
         let Some(mission) = crate::mission::mission_for(ticket) else {
             return false;
         };
-        let Ok((_, base_hp, armor, speed)) = self.map.spawn_row(mission.boss, self.config.difficulty)
+        let armed = self.config.profile == "autonomous";
+        let Ok((_, base_hp, armor, speed)) =
+            self.map
+                .spawn_row_for(mission.boss, self.config.difficulty, armed)
         else {
             return false;
         };
-        let armed = self.config.profile == "autonomous";
         let hp = if armed {
             base_hp + self.gorosei_flat_hp(mission.boss)
         } else {
@@ -2319,24 +2340,42 @@ impl EpisodeState {
             + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
             + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
             + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
-            + self.spell_buff_armor(key, now)
-            + self.spell_aura_armor(p.0, p.1, now);
+            + map.ladder_armor(crate::spell::A11P, level_of(crate::spell::A11P))
+            + self.spell_buff_armor(key, now);
         if self.config.profile == "autonomous" {
-            // Army + item `AHad` armor shred (carrier's own ability level + carrier's live position,
-            // deduplicated by ability id so identical carriers never stack).
-            let mut seen: Vec<(&str, f64)> = Vec::new();
-            fn record_min<'a>(seen: &mut Vec<(&'a str, f64)>, ability: &'a str, val: f64) {
-                if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability) {
+            // Army + item + dummy `AHad` armor shred (effective 900.0 default radius, `atar`
+            // `sapper`/`nonsapper`/`nonancient` target filter, deduplicated by WC3 `abuf` buff id
+            // so shared-buff auras never stack; synthetic buff==0 dummies use distinct keys).
+            let target_raw = row
+                .boss_raw
+                .as_deref()
+                .unwrap_or_else(|| map.round_unit(self.round).unwrap_or_default());
+            let target_classes = map.spell_classes(target_raw);
+            let is_sapper = row.is_enraged || target_classes.contains("sapper");
+            let is_ancient = target_classes.contains("ancient");
+            let mut seen: Vec<(i64, f64)> = Vec::new();
+            fn record_min(seen: &mut Vec<(i64, f64)>, buff_key: i64, val: f64) {
+                if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == buff_key) {
                     if val < slot.1 {
                         slot.1 = val;
                     }
                 } else {
-                    seen.push((ability, val));
+                    seen.push((buff_key, val));
                 }
             }
+            let aura_allows = |aura: &DataAura| -> bool {
+                (!aura.requires_sapper || is_sapper)
+                    && (!aura.excludes_sapper || !is_sapper)
+                    && (!aura.excludes_ancient || !is_ancient)
+            };
             for aura in &self.item_auras {
-                if dist(p, LC) <= aura.radius {
-                    record_min(&mut seen, &aura.ability, aura_level_value(aura, 1));
+                if aura_allows(aura) && dist(p, LC) <= aura_effective_radius(aura, 1) {
+                    let key_id = if aura.buff != 0 {
+                        i64::from(aura.buff)
+                    } else {
+                        i64::from(crate::spell::type_id("BHad"))
+                    };
+                    record_min(&mut seen, key_id, aura_level_value(aura, 1));
                 }
             }
             for carrier in &self.army.units {
@@ -2345,11 +2384,29 @@ impl EpisodeState {
                 };
                 let cpos = self.army_unit_pos(carrier);
                 for aura in rows {
-                    let level = self.army_ability_level(carrier, &aura.ability);
-                    let radius = aura_level_radius(aura, level);
-                    if dist(p, cpos) <= radius {
-                        record_min(&mut seen, &aura.ability, aura_level_value(aura, level));
+                    if !aura_allows(aura) {
+                        continue;
                     }
+                    let level = self.army_ability_level(carrier, &aura.ability);
+                    let radius = aura_effective_radius(aura, level);
+                    if dist(p, cpos) <= radius {
+                        let key_id = if aura.buff != 0 {
+                            i64::from(aura.buff)
+                        } else {
+                            i64::from(crate::spell::type_id("BHad"))
+                        };
+                        record_min(&mut seen, key_id, aura_level_value(aura, level));
+                    }
+                }
+            }
+            for (&dummy_id, aura) in &self.spell_auras {
+                if aura.armor != 0.0 && aura.covers(p.0, p.1, now) {
+                    let key_id = if aura.buff != 0 {
+                        i64::from(aura.buff)
+                    } else {
+                        -1 - (dummy_id as i64)
+                    };
+                    record_min(&mut seen, key_id, aura.armor);
                 }
             }
             for (_, val) in seen {
@@ -2394,6 +2451,8 @@ impl EpisodeState {
             }
             // Gorosei Warcury `A13D` global enemy armor (+10 God / +15 Nightmare).
             total += self.gorosei_enemy_armor();
+        } else {
+            total += self.spell_aura_armor(p.0, p.1, now);
         }
         total
     }
@@ -2407,12 +2466,26 @@ impl EpisodeState {
             return Vec::new();
         }
         let autonomous = self.config.profile == "autonomous";
-        let mut item_ahad: Vec<(f64, &str, f64)> = Vec::new();
-        let mut army_ahad: Vec<((f64, f64), f64, &str, f64)> = Vec::new();
+        let mut item_ahad: Vec<(f64, i64, f64, bool, bool, bool)> = Vec::new();
+        let mut army_ahad: Vec<((f64, f64), f64, i64, f64, bool, bool, bool)> = Vec::new();
+        let mut dummy_ahad: Vec<(u64, &crate::spell::AuraSource)> = Vec::new();
         let mut enemy_auras: Vec<((f64, f64), bool, bool, bool)> = Vec::new();
+        let default_bhad = i64::from(crate::spell::type_id("BHad"));
         let gorosei = if autonomous {
             for aura in &self.item_auras {
-                item_ahad.push((aura.radius, aura.ability.as_str(), aura_level_value(aura, 1)));
+                let key_id = if aura.buff != 0 {
+                    i64::from(aura.buff)
+                } else {
+                    default_bhad
+                };
+                item_ahad.push((
+                    aura_effective_radius(aura, 1),
+                    key_id,
+                    aura_level_value(aura, 1),
+                    aura.requires_sapper,
+                    aura.excludes_sapper,
+                    aura.excludes_ancient,
+                ));
             }
             for carrier in &self.army.units {
                 let Some(rows) = map.auras.get(&carrier.raw) else {
@@ -2421,13 +2494,26 @@ impl EpisodeState {
                 let cpos = self.army_unit_pos(carrier);
                 for aura in rows {
                     let level = self.army_ability_level(carrier, &aura.ability);
-                    let radius = aura_level_radius(aura, level);
+                    let radius = aura_effective_radius(aura, level);
+                    let key_id = if aura.buff != 0 {
+                        i64::from(aura.buff)
+                    } else {
+                        default_bhad
+                    };
                     army_ahad.push((
                         cpos,
                         radius,
-                        aura.ability.as_str(),
+                        key_id,
                         aura_level_value(aura, level),
+                        aura.requires_sapper,
+                        aura.excludes_sapper,
+                        aura.excludes_ancient,
                     ));
+                }
+            }
+            for (&dummy_id, aura) in &self.spell_auras {
+                if aura.armor != 0.0 && aura.active(now) {
+                    dummy_ahad.push((dummy_id, aura));
                 }
             }
             let diff = self.config.difficulty;
@@ -2452,17 +2538,19 @@ impl EpisodeState {
             0.0
         };
 
-        fn record_min<'a>(seen: &mut Vec<(&'a str, f64)>, ability: &'a str, val: f64) {
-            if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability) {
+        fn record_min(seen: &mut Vec<(i64, f64)>, buff_key: i64, val: f64) {
+            if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == buff_key) {
                 if val < slot.1 {
                     slot.1 = val;
                 }
             } else {
-                seen.push((ability, val));
+                seen.push((buff_key, val));
             }
         }
 
-        let mut seen: Vec<(&str, f64)> = Vec::with_capacity(item_ahad.len() + army_ahad.len());
+        let round_raw = map.round_unit(self.round).unwrap_or_default();
+        let mut seen: Vec<(i64, f64)> =
+            Vec::with_capacity(item_ahad.len() + army_ahad.len() + dummy_ahad.len());
         let mut out = Vec::with_capacity(len);
         for (index, row) in self.line.iter().enumerate() {
             let key = crate::spell::lane_key(index, row.sid);
@@ -2480,18 +2568,35 @@ impl EpisodeState {
                 + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
                 + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
                 + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
-                + self.spell_buff_armor(key, now)
-                + self.spell_aura_armor(p.0, p.1, now);
+                + map.ladder_armor(crate::spell::A11P, level_of(crate::spell::A11P))
+                + self.spell_buff_armor(key, now);
             if autonomous {
+                let target_raw = row.boss_raw.as_deref().unwrap_or(round_raw);
+                let target_classes = map.spell_classes(target_raw);
+                let is_sapper = row.is_enraged || target_classes.contains("sapper");
+                let is_ancient = target_classes.contains("ancient");
+                let allows = |req_s: bool, exc_s: bool, exc_a: bool| -> bool {
+                    (!req_s || is_sapper) && (!exc_s || !is_sapper) && (!exc_a || !is_ancient)
+                };
                 seen.clear();
-                for &(radius, ability, val) in &item_ahad {
-                    if dist(p, LC) <= radius {
-                        record_min(&mut seen, ability, val);
+                for &(radius, buff_key, val, req_s, exc_s, exc_a) in &item_ahad {
+                    if allows(req_s, exc_s, exc_a) && dist(p, LC) <= radius {
+                        record_min(&mut seen, buff_key, val);
                     }
                 }
-                for &(cpos, radius, ability, val) in &army_ahad {
-                    if dist(p, cpos) <= radius {
-                        record_min(&mut seen, ability, val);
+                for &(cpos, radius, buff_key, val, req_s, exc_s, exc_a) in &army_ahad {
+                    if allows(req_s, exc_s, exc_a) && dist(p, cpos) <= radius {
+                        record_min(&mut seen, buff_key, val);
+                    }
+                }
+                for &(dummy_id, aura) in &dummy_ahad {
+                    if aura.covers(p.0, p.1, now) {
+                        let key_id = if aura.buff != 0 {
+                            i64::from(aura.buff)
+                        } else {
+                            -1 - (dummy_id as i64)
+                        };
+                        record_min(&mut seen, key_id, aura.armor);
                     }
                 }
                 for &(_, val) in &seen {
@@ -2518,6 +2623,8 @@ impl EpisodeState {
                     total += 10.0;
                 }
                 total += gorosei;
+            } else {
+                total += self.spell_aura_armor(p.0, p.1, now);
             }
             out.push(total);
         }
@@ -2527,11 +2634,8 @@ impl EpisodeState {
     /// Effective armor of the live Story Stage body (`Body::Stage`) at `now`.
     ///
     /// Under `compat`, returns raw `self.story_armor` so golden replays stay bit-identical.
-    /// Under `autonomous`, folds `A04M..A04P` armor-shred ladders (carried by every `n000..n009`
-    /// stage in `war3map.w3u`), `BuffKind::Armor` (`faerie_fire` / `orb_corruption`), dummy
-    /// `AHad` auras at `Oc`, army + item `AHad` devotion/shred auras when engaged at the stage
-    /// (`story_contact` or explicit carrier placement within radius of `Oc`), and Gorosei Warcury
-    /// global enemy armor (`+10` God / `+15` Nightmare).
+    /// Under `autonomous`, folds `A04M..A04P` and `A11P` ladders, `BuffKind::Armor`, dummy + army
+    /// + item `AHad` auras deduplicated by WC3 `abuf`, and Gorosei Warcury armor.
     pub fn stage_armor(&self, map: &MapData, now: f64) -> f64 {
         if self.config.profile != "autonomous" || !(0..14).contains(&self.story_stage) {
             return self.story_armor;
@@ -2552,27 +2656,42 @@ impl EpisodeState {
             + map.ladder_armor(crate::spell::A04N, level_of(crate::spell::A04N))
             + map.ladder_armor(crate::spell::A04O, level_of(crate::spell::A04O))
             + map.ladder_armor(crate::spell::A04P, level_of(crate::spell::A04P))
+            + map.ladder_armor(crate::spell::A11P, level_of(crate::spell::A11P))
             + self.spell_buff_armor(key, now)
-            + self.spell_aura_armor(p.0, p.1, now)
             + self.gorosei_enemy_armor();
 
+        let stage_raw = crate::story::STAGES[index].unit;
+        let stage_classes = map.spell_classes(stage_raw);
+        let is_sapper = stage_classes.contains("sapper");
+        let is_ancient = stage_classes.contains("ancient");
+        let aura_allows = |aura: &DataAura| -> bool {
+            (!aura.requires_sapper || is_sapper)
+                && (!aura.excludes_sapper || !is_sapper)
+                && (!aura.excludes_ancient || !is_ancient)
+        };
+        let default_bhad = i64::from(crate::spell::type_id("BHad"));
         let engaged = self
             .story_walk_seconds()
             .is_some_and(|need| self.story_travel + 1e-9 >= need);
-        let mut seen: Vec<(&str, f64)> = Vec::new();
-        fn record_min<'a>(seen: &mut Vec<(&'a str, f64)>, ability: &'a str, val: f64) {
-            if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == ability) {
+        let mut seen: Vec<(i64, f64)> = Vec::new();
+        fn record_min(seen: &mut Vec<(i64, f64)>, buff_key: i64, val: f64) {
+            if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == buff_key) {
                 if val < slot.1 {
                     slot.1 = val;
                 }
             } else {
-                seen.push((ability, val));
+                seen.push((buff_key, val));
             }
         }
         if engaged {
             for aura in &self.item_auras {
-                if aura.radius > 0.0 {
-                    record_min(&mut seen, &aura.ability, aura_level_value(aura, 1));
+                if aura_allows(aura) && aura_effective_radius(aura, 1) > 0.0 {
+                    let key_id = if aura.buff != 0 {
+                        i64::from(aura.buff)
+                    } else {
+                        default_bhad
+                    };
+                    record_min(&mut seen, key_id, aura_level_value(aura, 1));
                 }
             }
         }
@@ -2582,11 +2701,29 @@ impl EpisodeState {
             };
             let cpos = self.army_unit_pos(carrier);
             for aura in rows {
-                let level = self.army_ability_level(carrier, &aura.ability);
-                let radius = aura_level_radius(aura, level);
-                if radius > 0.0 && (engaged || dist(p, cpos) <= radius) {
-                    record_min(&mut seen, &aura.ability, aura_level_value(aura, level));
+                if !aura_allows(aura) {
+                    continue;
                 }
+                let level = self.army_ability_level(carrier, &aura.ability);
+                let radius = aura_effective_radius(aura, level);
+                if radius > 0.0 && (engaged || dist(p, cpos) <= radius) {
+                    let key_id = if aura.buff != 0 {
+                        i64::from(aura.buff)
+                    } else {
+                        default_bhad
+                    };
+                    record_min(&mut seen, key_id, aura_level_value(aura, level));
+                }
+            }
+        }
+        for (&dummy_id, aura) in &self.spell_auras {
+            if aura.armor != 0.0 && aura.covers(p.0, p.1, now) {
+                let key_id = if aura.buff != 0 {
+                    i64::from(aura.buff)
+                } else {
+                    -1 - (dummy_id as i64)
+                };
+                record_min(&mut seen, key_id, aura.armor);
             }
         }
         for (_, val) in seen {
@@ -2847,8 +2984,9 @@ impl EpisodeState {
             return (0.0, 0.0);
         };
         let raw = stage.unit;
-        let techs = player5_techs(self.config.difficulty);
-        let (hp_mult, armor_add) = self.map.tech_mods(raw, &techs);
+        let autonomous = self.config.profile == "autonomous";
+        let techs = player5_techs_for(self.config.difficulty, autonomous);
+        let (hp_mult, armor_add) = self.map.tech_mods_with(raw, &techs, autonomous);
         (
             self.map.real_or(raw, "uhpm", 0.0) * hp_mult,
             self.map.real_or(raw, "udef", 0.0) + armor_add,

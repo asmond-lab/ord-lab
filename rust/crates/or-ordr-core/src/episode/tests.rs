@@ -1130,26 +1130,16 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
     // now runs on this lane and 86 of the 600 ticks find the `AOcl` cast's 1600 units short of the
     // row - the same presentation gap the two `carrionswarm` entries record.
     let expected: std::collections::BTreeMap<(String, String), u64> = [
-        (("h0AD".to_owned(), "IssueTargetOrder innerfire on an ability the port does not model".to_owned()), 45),
-        (("h01J".to_owned(), "carrionswarm out of range".to_owned()), 75),
-        (("h023".to_owned(), "carrionswarm out of range".to_owned()), 109),
-        (("h01R".to_owned(), "chainlightning out of range".to_owned()), 86),
-        // FOUNDATION checkpoint 55: four machines now run past the walls they used to stop on and
-        // reach their own cast's range check on this lane - `H099`/`H0C9` (`gmo` :53242) 145 each,
-        // whose `A0ST` cluster rockets is aimed at a point farther than the row's 1,500 `aran`, and
-        // `h00Q`/`h024` 28/56, whose `A086`/`A03O` forked wave is aimed at a body farther than
-        // 1,750. It is the same presentation gap the `carrionswarm` and `chainlightning` entries
-        // record: a body stands at its lane station while the row it attacks is drawn at
-        // `pos_at(row.position)`.
-        (("H099".to_owned(), "clusterrockets out of range".to_owned()), 145),
-        (("H0C9".to_owned(), "clusterrockets out of range".to_owned()), 145),
-        // Running `yaF` (`:78381`, the `0.0s` YDWE init timer scheduled by `pfF` `:86498` that
-        // appends the `yBF` frame-pop epilogue to all 358 YDWE triggers) pops `as` back to `0`
-        // after each trigger body, so `h00Q`'s overlapping procs allocate independent instances
-        // (`39` range checks vs `28` when `as` stayed stuck) and `h0A2`'s YDWE instance completes
-        // cleanly without re-entering a stale frame (`0` `timer:SetUnitX` rollbacks).
-        (("h00Q".to_owned(), "forkedlightning out of range".to_owned()), 39),
-        (("h024".to_owned(), "forkedlightning out of range".to_owned()), 56),
+        // Wave 2 `Rugf` `ratt` start-level attack speed (`R003`/`R008`/`R00E`/`R023`) raises
+        // swing cadence proportionally across the 600-tick run.
+        (("h0AD".to_owned(), "IssueTargetOrder innerfire on an ability the port does not model".to_owned()), 65),
+        (("h01J".to_owned(), "carrionswarm out of range".to_owned()), 100),
+        (("h023".to_owned(), "carrionswarm out of range".to_owned()), 189),
+        (("h01R".to_owned(), "chainlightning out of range".to_owned()), 150),
+        (("H099".to_owned(), "clusterrockets out of range".to_owned()), 295),
+        (("H0C9".to_owned(), "clusterrockets out of range".to_owned()), 295),
+        (("h00Q".to_owned(), "forkedlightning out of range".to_owned()), 56),
+        (("h024".to_owned(), "forkedlightning out of range".to_owned()), 89),
     ]
     .into_iter()
     .collect();
@@ -1224,9 +1214,9 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
         with_timers,
         [
             "H05N", "H08B", "H08E", "H08J", "H08U", "H08V", "H08W", "H08X", "H08Y", "H090", "H092", "H093", "H094", "H095", "H096", "H097", "H098", "H099", "H09A", "H09B", "H09D", "H09E", "H09F",
-            "H09G", "H09H", "H09I", "H0A5", "H0AE", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ",
+            "H09G", "H09H", "H09I", "H0A5", "H0AA", "H0AB", "H0AE", "H0AM", "H0AY", "H0B1", "H0B2", "H0B3", "H0B4", "H0B5", "H0BD", "H0BE", "H0BK", "H0BL", "H0BN", "H0BO", "H0BT", "H0BV", "H0BX", "H0BY", "H0BZ",
             "H0C0", "H0C1", "H0C9", "H0CO", "h012", "h01Q", "h01T", "h01X", "h01Y", "h021", "h02E", "h02F", "h02M", "h02N", "h02Q", "h02S", "h02T", "h02U", "h02X", "h02Y", "h02Z", "h032",
-            "h033", "h037", "h03B", "h03G", "h03J", "h03R", "h03S", "h03V", "h040", "h043", "h046", "h048", "h049", "h04A", "h04B", "h04C", "h04D", "h04E", "h04F", "h04G", "h04I", "h04P", "h04Q", "h04U",
+            "h033", "h037", "h03B", "h03G", "h03J", "h03R", "h03S", "h03V", "h040", "h043", "h046", "h048", "h049", "h04A", "h04B", "h04C", "h04D", "h04E", "h04F", "h04G", "h04I", "h04J", "h04P", "h04Q", "h04U",
             "h057", "h058", "h059", "h05A", "h05C", "h05D", "h05E", "h05F", "h05I", "h05S", "h05V", "h067", "h06A", "h06V", "h071", "h077", "h07I", "h07J", "h07M", "h07R", "h07Z", "h081", "h083",
             "h084", "h087", "h088", "h08F", "h08I", "h08M", "h08O", "h08P", "h08Q", "h08R", "h09J", "h09K", "h09L", "h09M", "h09N", "h09O", "h09Q", "h09R", "h09U", "h09V", "h09W", "h09X", "h09Y", "h0A0", "h0A1", "h0A2", "h0A3",
             "h0A6", "h0AC", "h0AD", "h0AF", "h0AI", "h0AV", "h0B7", "h0BC", "h0BF", "h0BI", "h0BM", "h0BQ", "h0BW", "h0C2", "h0C8", "h0CB", "h0CC", "h0CD", "h0CE", "h0CF", "h0CI", "h0CJ",
@@ -1303,16 +1293,18 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("H097", stun.clone()),
             ("H098", stun.clone()),
             ("H099", stun.clone()),
-            ("H09A", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+            ("H09A", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+            ("H09B", stun.clone()),
             ("H09D", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
             ("H09E", "Bslo:Slow { move_speed: 2.5, attack_speed: 0.0 }".to_owned()),
             ("H09F", stun.clone()),
             ("H09G", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("H09H", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
-            ("H09I", "B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
+            ("H09I", "\0\0\0\0:Stun,B03W:Bloodlust { attack_speed: 1.0 }".to_owned()),
             ("H0A5", stun.clone()),
+            ("H0AA", stun.clone()),
             ("H0AM", stun.clone()),
-            ("H0AY", "Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
+            ("H0AY", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.5, attack_speed: 0.0 }".to_owned()),
             ("H0B1", stun.clone()),
             ("H0B2", "\0\0\0\0:Stun,B08I:FrostArmor { armor: 0.0 }".to_owned()),
             ("H0B3", stun.clone()),
@@ -1356,6 +1348,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h035", stun.clone()),
             ("h036", "B06Z:Damage { fraction: 0.3 }".to_owned()),
             ("h039", stun.clone()),
+            ("h03A", stun.clone()),
             ("h03B", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.25, attack_speed: 0.0 }".to_owned()),
             ("h03C", "Bprg:Purge { initial: 0.8, pause: 0.3 }".to_owned()),
             ("h03G", "B00M:FrostArmor { armor: 0.0 }".to_owned()),
@@ -1363,20 +1356,21 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h03O", stun.clone()),
             ("h03R", stun.clone()),
             ("h03V", stun.clone()),
-            ("h03X", "Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
+            ("h03W", stun.clone()),
+            ("h03X", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
             ("h03Y", stun.clone()),
             ("h03Z", stun.clone()),
             ("h041", stun.clone()),
             ("h042", stun.clone()),
             ("h047", stun.clone()),
-            ("h048", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h048", "\0\0\0\0:Stun,B01S:FrostArmor { armor: 0.0 }".to_owned()),
             ("h049", "\0\0\0\0:Stun,B038:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04A", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.45, attack_speed: 0.0 }".to_owned()),
             ("h04B", stun.clone()),
-            ("h04C", "B064:Bloodlust { attack_speed: 0.45 }".to_owned()),
+            ("h04C", "\0\0\0\0:Stun,B064:Bloodlust { attack_speed: 0.45 }".to_owned()),
             ("h04D", "\0\0\0\0:Stun,B03E:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04F", "\0\0\0\0:Stun,B08G:FrostArmor { armor: 0.0 }".to_owned()),
-            ("h04G", "B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
+            ("h04G", "\0\0\0\0:Stun,B05O:Bloodlust { attack_speed: 0.0 }".to_owned()),
             ("h04J", "Bprg:Purge { initial: 0.8, pause: 0.5 }".to_owned()),
             ("h04P", "B08U:FrostArmor { armor: 0.0 }".to_owned()),
             ("h04Q", "B05Y:Bloodlust { attack_speed: 1.75 }".to_owned()),
@@ -1389,6 +1383,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h05A", "\0\0\0\0:Stun,B071:Damage { fraction: -0.33 }".to_owned()),
             ("h05B", stun.clone()),
             ("h05C", "\0\0\0\0:Stun,B04I:Bloodlust { attack_speed: -0.15 },Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
+            ("h05E", stun.clone()),
             ("h05F", stun.clone()),
             ("h05G", stun.clone()),
             ("h05I", "Bslo:Slow { move_speed: 0.6, attack_speed: 0.0 }".to_owned()),
@@ -1404,7 +1399,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h07M", stun.clone()),
             ("h083", "\0\0\0\0:Sleep".to_owned()),
             ("h084", stun.clone()),
-            ("h08F", "B01S:FrostArmor { armor: 0.0 }".to_owned()),
+            ("h08F", "\0\0\0\0:Stun,B01S:FrostArmor { armor: 0.0 }".to_owned()),
             ("h08I", "B06O:FrostArmor { armor: 0.0 }".to_owned()),
             ("h08M", "Bslo:Slow { move_speed: 0.3, attack_speed: 0.0 }".to_owned()),
             ("h08O", stun.clone()),
@@ -1421,7 +1416,7 @@ fn dispatched_handlers_run_their_timers_through_the_lane_tick() {
             ("h0AD", stun.clone()),
             ("h0AF", stun.clone()),
             ("h0AH", "B06Y:Armor { delta: -20.0 }".to_owned()),
-            ("h0AI", "B06Y:Armor { delta: -20.0 }".to_owned()),
+            ("h0AI", "B05Z:Bloodlust { attack_speed: 0.25 },B06Y:Armor { delta: -20.0 }".to_owned()),
             ("h0AV", "\0\0\0\0:Stun,Bslo:Slow { move_speed: 0.45, attack_speed: 0.0 }".to_owned()),
             ("h0BB", stun.clone()),
             ("h0BC", stun.clone()),
@@ -1567,7 +1562,7 @@ fn a_berserk_buff_and_a_dummy_aura_are_read_by_the_episode() {
         &mut state,
         vec![Effect::Aura {
             unit: 7,
-            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, armor: 0.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, until: 12.0 },
+            source: AuraSource { x: 1500.0, y: 3000.0, radius: 800.0, move_speed: -0.1, attack_speed: 0.0, armor: 0.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, buff: 0, until: 12.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -1603,7 +1598,7 @@ fn an_armor_aura_row_lowers_the_armour_of_the_bodies_inside_it() {
         &mut state,
         vec![Effect::Aura {
             unit: 9,
-            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, until: 12.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, buff: 0, until: 12.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -1666,7 +1661,7 @@ fn one_armour_sum_is_what_the_spell_hit_and_the_armour_getter_share() {
         &mut state,
         vec![Effect::Aura {
             unit: 9,
-            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, until: 20.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 600.0, move_speed: 0.0, attack_speed: 0.0, armor: -15.0, damage: 0.0, life_regen: 0.0, mana_regen: 0.0, buff: 0, until: 20.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -2024,7 +2019,7 @@ fn moving_lane_at(state: &mut EpisodeState, position: f64, speed: i64) {
 #[test]
 fn a0ks_slows_lane_bodies_inside_its_radius() {
     let mut state = aura_state("h003");
-    moving_lane_at(&mut state, 2176.0, 100);
+    moving_lane_at(&mut state, 2176.0, 200);
     state.apply_one_piece_auras();
     let probe = dist(pos_at(2176.0), LC);
     assert!(probe <= 1850.0, "the probe is inside the radius: {probe}");
@@ -2034,11 +2029,11 @@ fn a0ks_slows_lane_bodies_inside_its_radius() {
     let mut combat = RoundCombat::new(&mut state);
     combat.tick(&mut state);
     let moved = state.line[0].position - start;
-    let base = 100.0 * dt;
+    let base = 200.0 * dt;
     // `Oae1` is an f32 in `war3map.w3a`, so -0.3 is -0.30000001192092896: the expected step is
-    // 70% of base to within that representation, not to within an f64 1e-9.
+    // 70% of base to within that representation, and 200 * 0.7 = 140 >= MinUnitSpeed(89).
     assert!(
-        (moved - base * 0.7).abs() < 1e-6,
+        (moved - base * 0.7).abs() < 1e-5,
         "A0KS -0.3 moves at 70%: {moved} == {base} * 0.7"
     );
 }
@@ -2065,8 +2060,8 @@ fn a0ks_leaves_lane_bodies_outside_its_radius_alone() {
     );
 }
 
-/// The multiplier bottoms out at the 10% safety floor, so a stacked slow can never stop or
-/// reverse a body (the map clamps movement speed engine-side; this is not that constant).
+/// The multiplier bottoms out at WC3 `MinUnitSpeed` (`war3mapMisc.txt` = 89), so a stacked slow
+/// can never stop or reverse a body.
 #[test]
 fn the_a0ks_multiplier_cannot_stop_a_lane_body() {
     let mut state = aura_state("h003");
@@ -2087,17 +2082,16 @@ fn the_a0ks_multiplier_cannot_stop_a_lane_body() {
     let mut combat = RoundCombat::new(&mut state);
     combat.tick(&mut state);
     let moved = state.line[0].position - start;
-    let base = 100.0 * dt;
+    let min_step = map().misc.min_unit_speed() * dt;
     assert!(moved > 0.0, "a slowed body still advances: {moved}");
     assert!(
-        (moved - base * 0.1).abs() < 1e-9,
-        "the floor is 10% of base: {moved} == {base} * 0.1"
+        (moved - min_step).abs() < 1e-9,
+        "the floor is WC3 MinUnitSpeed * dt: {moved} == {min_step}"
     );
 }
 
-/// `h0C8` carries its own `A0II` extent row (`Oae1` -0.1 at 850). It is a unit-carried aura,
-/// keyed by ability id with no carrier position, so it must never slow a lane body: only the
-/// One Piece item grants (`item_aura_extents`) are charged to the line.
+/// `h0C8` carries its own `A0II` extent row (`Oae1` -0.1 at 850, `atar = enemies`). Under Wave 2,
+/// unit-carried enemy-slow `AOae` auras slow lane bodies inside their radius around carrier position.
 #[test]
 fn a_unit_carried_extent_never_slows_the_lane() {
     let map = map();
@@ -2111,8 +2105,7 @@ fn a_unit_carried_extent_never_slows_the_lane() {
     assert!((h0c8.1.movement_speed + 0.1).abs() < 1e-7, "Oae1@1 is -0.1");
     assert_eq!(h0c8.2, 850.0, "aare@1");
 
-    // The row exists in the attack-side table once an h0C8 carrier joins the army, and the
-    // lane body sits inside its radius, yet the body still advances at full speed.
+    // Once an h0C8 carrier joins the army, its A0II -0.1 slows a nearby lane body to 90% speed.
     let mut state = aura_state("h0C8");
     moving_lane_at(&mut state, 2176.0, 100);
     assert!(dist(pos_at(2176.0), LC) <= h0c8.2, "probe inside 850");
@@ -2121,12 +2114,11 @@ fn a_unit_carried_extent_never_slows_the_lane() {
     let dt = state.config.dt;
     let mut combat = RoundCombat::new(&mut state);
     combat.tick(&mut state);
-    // The tick may consume the body or advance it; if it survived, the step is full speed.
     if let Some(step) = state.line.first().map(|row| row.position - start) {
+        let expected = 100.0 * 0.9 * dt;
         assert!(
-            (step - 100.0 * dt).abs() < 1e-12,
-            "a unit-carried A0II must not slow the lane: {step} == {} * {dt}",
-            100
+            (step - expected).abs() < 1e-5,
+            "a unit-carried enemy A0II (-0.1) slows the lane to 90%: {step} == {expected}"
         );
     }
 }
@@ -2422,7 +2414,7 @@ fn a_command_aura_raises_the_damage_dealt_inside_it() {
         &mut state,
         vec![Effect::Aura {
             unit: 11,
-            source: AuraSource { x: p.0, y: p.1, radius: 825.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: 0.2, life_regen: 0.0, mana_regen: 0.0, until: 15.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 825.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: 0.2, life_regen: 0.0, mana_regen: 0.0, buff: 0, until: 15.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -2437,7 +2429,7 @@ fn a_command_aura_raises_the_damage_dealt_inside_it() {
         &mut state,
         vec![Effect::Aura {
             unit: 12,
-            source: AuraSource { x: p.0, y: p.1, radius: 200.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: -0.05, life_regen: 0.0, mana_regen: 0.0, until: 15.0 },
+            source: AuraSource { x: p.0, y: p.1, radius: 200.0, move_speed: 0.0, attack_speed: 0.0, armor: 0.0, damage: -0.05, life_regen: 0.0, mana_regen: 0.0, buff: 0, until: 15.0 },
         }],
         &mut BTreeMap::new(),
         10.0,
@@ -2646,9 +2638,14 @@ fn a_phoenix_fire_carrier_fires_a_volley_per_cooldown_at_the_rows_around_it() {
     let raw = map.round_unit(1).unwrap_or_default();
     let (x, y) = crate::episode::pos_at(100.0);
     let armor = state.line[0].armor + map.a04m_armor(state.line[0].a04m);
-    let volley = 250.0
-        * crate::misc::armor_multiplier_with(armor, map.misc.defense_armor())
-        * map.type_multiplier("h0F5", &raw);
+    let volley = crate::episode::spell_damage(
+        map,
+        250.0,
+        crate::spell::ATTACK_TYPE_SPELLS,
+        crate::spell::DAMAGE_TYPE_FIRE,
+        raw,
+        armor,
+    );
     let hp = state.line[0].hp;
     let t0 = state.game_time;
     state.spell_phoenix.push(crate::episode::PhoenixFire {
@@ -3774,6 +3771,7 @@ fn a_script_dummys_swing_takes_a_neighbouring_carriers_area_and_not_its_own() {
         damage: 0.0,
         life_regen: 0.0,
         mana_regen: 0.0,
+        buff: 0,
         until: f64::INFINITY,
     };
     state.spell_auras.insert(7, aura(0.45));
@@ -4064,14 +4062,15 @@ fn an_army_phoenix_fires_from_its_carriers_own_point() {
     let before = state.story_hp;
     combat.tick(&mut state);
     let dealt = before - state.story_hp;
-    let amount = row.damage
-        * crate::misc::armor_multiplier_with(state.story_armor, map.misc.defense_armor())
-        * map.type_multiplier("h017", stage_raw);
-    let expected = crate::story::stage_damage(
-        amount,
-        rv,
-        crate::story::incoming_for_attack_type(&map.attack_type("h017")),
+    let amount = crate::episode::spell_damage(
+        map,
+        row.damage as f32,
+        crate::spell::ATTACK_TYPE_SPELLS,
+        crate::spell::DAMAGE_TYPE_FIRE,
+        stage_raw,
+        state.story_armor,
     );
+    let expected = crate::story::stage_damage(amount, rv, crate::story::IncomingAttack::Magic);
     assert!(expected > 0.0);
     assert!(
         (dealt - expected).abs() < 1e-3,

@@ -846,6 +846,8 @@ pub struct AuraSource {
     /// FOUNDATION checkpoint 54: the `Hab1` mana per second of a [`MANA_REGEN_AURA_BASE`] row, added
     /// to the covered body's own `umpr` rate. 0 for every other base.
     pub mana_regen: f64,
+    /// `abuf` buff rawcode id (`0` for synthetic test sources).
+    pub buff: i32,
     pub until: f64,
 }
 

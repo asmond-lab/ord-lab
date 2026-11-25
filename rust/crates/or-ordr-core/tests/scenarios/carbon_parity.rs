@@ -177,19 +177,20 @@ fn finding_1_flat_acac_adds_flat_bonus_not_multiplier() {
 /// modifiers until Nika `ET02` (`nv == 2`).
 #[test]
 fn finding_2_story_hp_r50_m0o_and_gorosei_modifiers() {
-    // Wano `n00B` (stage 12, uhpm = 190,000,000) & Egghead `n009` (stage 13, uhpm = 288,800,000).
+    // Wano `n00B` (uhpm=190M, udef=275, udup=-28) & Egghead `n009` (uhpm=288.8M, udef=300, udup=-32)
+    // carry `R02I` (-0.25) and `R02Y` (`udup`), plus `b9o` `R01H/R01I/R01F/R02N`.
     let expected_mult = [
-        (Difficulty::Easy, 0.45),
-        (Difficulty::Normal, 0.55),
-        (Difficulty::Hard, 0.75),
-        (Difficulty::Hell, 1.08),
-        (Difficulty::God, 1.18),
-        (Difficulty::Nightmare, 1.18),
+        (Difficulty::Easy, 0.20),
+        (Difficulty::Normal, 0.30),
+        (Difficulty::Hard, 0.53),
+        (Difficulty::Hell, 0.91),
+        (Difficulty::God, 1.07),
+        (Difficulty::Nightmare, 1.08),
     ];
     for (diff, mult) in expected_mult {
         let state = autonomous_state(diff, 710);
-        let (wano_hp, _) = state.story_stats(12);
-        let (egg_hp, _) = state.story_stats(13);
+        let (wano_hp, wano_armor) = state.story_stats(12);
+        let (egg_hp, egg_armor) = state.story_stats(13);
         assert!(
             (wano_hp - 190_000_000.0 * mult).abs() < 1.0,
             "{diff:?} Wano HP expected {}, got {wano_hp}",
@@ -200,6 +201,8 @@ fn finding_2_story_hp_r50_m0o_and_gorosei_modifiers() {
             "{diff:?} Egghead HP expected {}, got {egg_hp}",
             288_800_000.0 * mult
         );
+        assert_eq!(wano_armor, 247.0, "{diff:?} Wano armor = 275 - 28");
+        assert_eq!(egg_armor, 268.0, "{diff:?} Egghead armor = 300 - 32");
     }
 
     // R50 M0o: retires H0AO..H0AU and grants held_e015 += 2/2/1/0 on Hard/Hell/God/Nightmare.
@@ -701,15 +704,15 @@ fn finding_11_aeme_normal_alternate_and_hidden_hp_difficulty_scaling() {
     let easy = autonomous_state(Difficulty::Easy, 795);
     let god = autonomous_state(Difficulty::God, 795);
     let compat = EpisodeState::new(EpisodeConfig::golden(795));
-    // Dressrosa (`n00C`, uhpm = 140,000,000): 0.45x on Easy (63M), 1.18x on God (165.2M).
+    // Dressrosa (`n00C`, uhpm = 140,000,000): 0.45x on Easy (63M), 1.32x on God with R01F +0.14 (184.8M).
     assert!(
         (easy.hidden_hp["dressrosa"] - 140_000_000.0 * 0.45).abs() < 1.0,
         "Easy dressrosa hidden_hp expected 63M, got {}",
         easy.hidden_hp["dressrosa"]
     );
     assert!(
-        (god.hidden_hp["dressrosa"] - 140_000_000.0 * 1.18).abs() < 1.0,
-        "God dressrosa hidden_hp expected 165.2M, got {}",
+        (god.hidden_hp["dressrosa"] - 140_000_000.0 * 1.32).abs() < 1.0,
+        "God dressrosa hidden_hp expected 184.8M, got {}",
         god.hidden_hp["dressrosa"]
     );
     assert_eq!(
@@ -851,3 +854,254 @@ fn finding_13_story_stage_armor_shred_friendly_auras_and_walk_filter() {
         "Story Stage swing with H091 shred/ACac + item_dmg must deal >2.5x plain swing: plain={dealt_plain}, buffed={dealt_buffed}"
     );
 }
+
+#[test]
+fn wave2_ratt_gglb_rarm_and_wc3_stat_caps() {
+    let map = MapData::global().expect("map");
+    assert!((map.upgrades.ratt["R003"].base - 2.15).abs() < 1e-6);
+    assert!((map.upgrades.ratt["R00E"].base - 0.25).abs() < 1e-6);
+    assert!(!map.upgrades.ratt.contains_key("R00F"));
+
+    assert_eq!(map.upgrades.next_cost_for("R002", 0, true).unwrap(), (100, 0));
+    assert_eq!(map.upgrades.next_cost_for("R002", 0, false).unwrap(), (0, 0));
+    assert_eq!(map.upgrades.next_cost_for("R003", 0, true).unwrap(), (100, 0));
+    assert_eq!(map.upgrades.next_cost_for("R003", 0, false).unwrap(), (0, 0));
+
+    let k = map.misc.defense_armor();
+    assert!(
+        (or_ordr_core::misc::armor_multiplier_with(-20.0, k)
+            - or_ordr_core::misc::armor_multiplier_with(-50.0, k))
+            .abs()
+            < 1e-9,
+        "negative armor must cap at -20.0"
+    );
+
+    // Attack speed cap [-80%, +400%] -> min rate 0.2x (5x cd), max rate 5.0x (0.2x cd).
+    let mut fast = autonomous_state(Difficulty::Easy, 901);
+    fast.army.units.clear();
+    let mut u_fast = fast.make_unit("h05C"); // ua1c = 0.74
+    u_fast.abilities.insert("A0VI".to_owned()); // +5.0 AS
+    fast.item_as = 1.0;
+    fast.army.add(u_fast).expect("fast unit");
+    seed_dummy_lane(&mut fast, 2176.0, 0.0, 0);
+    let mut cf = RoundCombat::new(&mut fast);
+    step_one_tick(&mut cf, &mut fast);
+    let ready_fast = fast.army.units[0].ready;
+    assert!(
+        (ready_fast - 0.74 / 5.0).abs() < 1e-5,
+        "attack speed bonus must clamp at +400% (cd/5): {ready_fast}"
+    );
+
+    let mut slow = autonomous_state(Difficulty::Easy, 902);
+    slow.army.units.clear();
+    let u_slow = slow.make_unit("h05C");
+    slow.item_as = -0.95;
+    slow.army.add(u_slow).expect("slow unit");
+    seed_dummy_lane(&mut slow, 2176.0, 0.0, 0);
+    let mut cs = RoundCombat::new(&mut slow);
+    step_one_tick(&mut cs, &mut slow);
+    let ready_slow = slow.army.units[0].ready;
+    assert!(
+        (ready_slow - 0.74 / 0.2).abs() < 1e-5,
+        "attack speed penalty must clamp at -80% (cd/0.2): {ready_slow}"
+    );
+
+    // Movement speed clamp [MinUnitSpeed=89, MaxUnitSpeed=490].
+    let mut mv = autonomous_state(Difficulty::Easy, 903);
+    mv.army.units.clear();
+    seed_dummy_lane(&mut mv, 2176.0, 0.0, 600);
+    let p0 = mv.line[0].position;
+    let mut cmv = RoundCombat::new(&mut mv);
+    let dt = mv.config.dt;
+    step_one_tick(&mut cmv, &mut mv);
+    let moved_max = mv.line[0].position - p0;
+    assert!(
+        (moved_max - 490.0 * dt).abs() < 1e-6,
+        "movement speed must clamp at MaxUnitSpeed=490: {moved_max}"
+    );
+}
+
+#[test]
+fn wave2_aura_abuf_dedup_atar_filter_and_ahad_default_radius() {
+    let map = MapData::global().expect("map");
+    let default_900_count = map
+        .auras
+        .values()
+        .flatten()
+        .filter(|a| a.radius == 0.0)
+        .count();
+    assert!(
+        default_900_count >= 12,
+        "expected >= 12 AHad rows omitting aare (defaulting to 900.0 radius), got {default_900_count}"
+    );
+    // Verify a 0-aare `item_auras` entry uses 900.0 radius in `lane_armor` (applies at 850, not at 950).
+    let mut rad_state = autonomous_state(Difficulty::Easy, 914);
+    rad_state.army.units.clear();
+    rad_state.item_auras.push(or_ordr_core::episode::DataAura {
+        ability: "TSTD".to_owned(),
+        armor: -6.0,
+        radius: 0.0,
+        armor_levels: Vec::new(),
+        radius_levels: Vec::new(),
+        buff: type_id("BHad"),
+        effective_radius_levels: Vec::new(),
+        requires_sapper: false,
+        excludes_sapper: false,
+        excludes_ancient: false,
+    });
+    seed_dummy_lane(&mut rad_state, 2176.0 - 850.0, 20.0, 0);
+    seed_dummy_lane(&mut rad_state, 2176.0 - 950.0, 20.0, 0);
+    assert!(
+        (rad_state.lane_armor(map, 0, rad_state.game_time) - 14.0).abs() < 1e-6,
+        "omitted aare AHad must apply at ~850 from LC (within 900.0 default)"
+    );
+    assert!(
+        (rad_state.lane_armor(map, 1, rad_state.game_time) - 20.0).abs() < 1e-6,
+        "omitted aare AHad must not apply past 900.0 default"
+    );
+
+    // Shared `abuf` (`BHad`) deduplication + `requires_sapper`.
+    let mut state = autonomous_state(Difficulty::Easy, 904);
+    state.army.units.clear();
+    let bhad = type_id("BHad");
+    state.item_auras.push(or_ordr_core::episode::DataAura {
+        ability: "TST1".to_owned(),
+        armor: -5.0,
+        radius: 900.0,
+        armor_levels: Vec::new(),
+        radius_levels: Vec::new(),
+        buff: bhad,
+        effective_radius_levels: Vec::new(),
+        requires_sapper: false,
+        excludes_sapper: false,
+        excludes_ancient: false,
+    });
+    state.item_auras.push(or_ordr_core::episode::DataAura {
+        ability: "TST2".to_owned(),
+        armor: -12.0,
+        radius: 900.0,
+        armor_levels: Vec::new(),
+        radius_levels: Vec::new(),
+        buff: bhad,
+        effective_radius_levels: Vec::new(),
+        requires_sapper: false,
+        excludes_sapper: false,
+        excludes_ancient: false,
+    });
+    // Also check sapper filtering: -7 armor only for sapper/enraged rows.
+    state.item_auras.push(or_ordr_core::episode::DataAura {
+        ability: "TSTS".to_owned(),
+        armor: -7.0,
+        radius: 900.0,
+        armor_levels: Vec::new(),
+        radius_levels: Vec::new(),
+        buff: type_id("B099"),
+        effective_radius_levels: Vec::new(),
+        requires_sapper: true,
+        excludes_sapper: false,
+        excludes_ancient: false,
+    });
+    seed_dummy_lane(&mut state, 2176.0, 20.0, 0);
+    seed_dummy_lane(&mut state, 2176.0, 20.0, 0);
+    state.line[1].is_enraged = true;
+    let normal_armor = state.lane_armor(map, 0, state.game_time);
+    let enraged_armor = state.lane_armor(map, 1, state.game_time);
+    assert!(
+        (normal_armor - 8.0).abs() < 1e-6,
+        "shared BHad dedup takes max shred (-12, not -17): {normal_armor}"
+    );
+    assert!(
+        (enraged_armor - 1.0).abs() < 1e-6,
+        "requires_sapper applies -7 only to enraged/sapper unit: {enraged_armor}"
+    );
+}
+
+#[test]
+fn wave2_additive_white_pct_vs_green_flat_a11p_a08r_and_apxf_single_target() {
+    let map = MapData::global().expect("map");
+    // 1) White % scales only white base (10k * 2 = 20k), green flat (+25k) stays unscaled -> 45k * tm.
+    let mut state = autonomous_state(Difficulty::Easy, 905);
+    state.army.units.clear();
+    let mut u = state.make_unit("h001");
+    u.dmg = 10_000;
+    u.dice = 0;
+    u.sides = 1;
+    u.abilities.insert("A0VQ".to_owned()); // +25,000 green flat
+    state.item_dmg = 1.0; // +100% white damage
+    state.army.add(u).expect("add h001");
+    seed_dummy_lane(&mut state, 2176.0, 0.0, 0);
+    state.line[0].boss_raw = Some("o02D".to_owned());
+    let hp_before = state.line[0].hp;
+    let tm = map.type_multiplier("h001", "o02D");
+    let mut combat = RoundCombat::new(&mut state);
+    step_one_tick(&mut combat, &mut state);
+    let dealt = hp_before - state.line[0].hp;
+    let expected = 45_000.0 * tm;
+    assert!(
+        (dealt - expected).abs() < 1e-3,
+        "additive white % + green flat must deal {expected}, got {dealt}"
+    );
+
+    // 2) A11P level 2 gives -25 armor.
+    let key0 = or_ordr_core::spell::lane_key(0, state.line[0].sid);
+    state
+        .spell_ability_levels
+        .entry(key0)
+        .or_default()
+        .insert(or_ordr_core::spell::A11P, 2);
+    assert!((state.lane_armor(map, 0, state.game_time) + 25.0).abs() < 1e-6);
+
+    // 3) Enraged creep on R51+ carries B013 (+50% damage taken).
+    let mut r51 = autonomous_state(Difficulty::Hard, 906);
+    r51.army.units.clear();
+    r51.round = 51;
+    let mut c51 = RoundCombat::new(&mut r51);
+    while c51.t < 8.5 && !c51.loop_done {
+        step_one_tick(&mut c51, &mut r51);
+    }
+    let (enr_idx, enr_row) = r51
+        .line
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.is_enraged)
+        .expect("R51 must spawn enraged creep at spawn 15");
+    let inc = r51.spell_damage_increase(
+        or_ordr_core::spell::lane_key(enr_idx, enr_row.sid),
+        c51.round_game_t0 + c51.t,
+    );
+    assert!(
+        (inc - 0.5).abs() < 1e-6,
+        "enraged creep must carry A08R/B013 +50% damage taken, got {inc}"
+    );
+
+    // 4) Apxf hits strictly 1 nearest valid target inside radius.
+    let mut px = autonomous_state(Difficulty::Easy, 907);
+    px.army.units.clear();
+    seed_dummy_lane(&mut px, 100.0, 0.0, 0);
+    seed_dummy_lane(&mut px, 150.0, 0.0, 0);
+    let hp0 = px.line[0].hp;
+    let hp1 = px.line[1].hp;
+    let (x, y) = or_ordr_core::episode::pos_at(100.0);
+    let t0 = px.game_time;
+    px.spell_phoenix.push(or_ordr_core::episode::PhoenixFire {
+        unit: 0,
+        type_id: type_id("h0F5"),
+        x,
+        y,
+        radius: 800.0,
+        next: t0 + 0.2,
+        until: t0 + 0.2,
+        interval: 0.2,
+        amount: 1_000.0,
+    });
+    let mut cpx = RoundCombat::new(&mut px);
+    for _ in 0..6 {
+        step_one_tick(&mut cpx, &mut px);
+    }
+    assert!(px.line[0].hp < hp0, "nearest target must take Apxf hit");
+    assert_eq!(
+        px.line[1].hp, hp1,
+        "second target inside radius must not take single-target Apxf volley"
+    );
+}
+

@@ -709,6 +709,7 @@ impl WorldHost<'_> {
                         damage: f64::from(spec.damage),
                         life_regen: f64::from(spec.life_regen),
                         mana_regen: f64::from(spec.mana_regen),
+                        buff: spec.buff,
                         until,
                     },
                 });
@@ -2322,7 +2323,7 @@ impl Host for WorldHost<'_> {
                 // engine effect - A04P's armour ladder and A11S's damage-taken scale are terms of the
                 // episode's abstract lane model, which still reads only the `A04M` ladder and the round
                 // stamp (checkpoint 29 residuals); A04R's `isr2` magic-damage ladder has no term at all.
-                let body_level = (host && self.caps.body_ability_write && matches!(ability, A04P | A04R | A11S))
+                let body_level = (host && self.caps.body_ability_write && matches!(ability, A04P | A04R | A11S | A11P))
                     || (host && self.caps.lane_stacks && matches!(ability, A04N | A04O | A04Q))
                     || (host && self.caps.ability_rows && matches!(ability, A0V2 | A0V3 | A0V8 | A0V9 | A0A1));
                 // FOUNDATION checkpoint 31: an `AOae` aura row on a **script dummy** - the marker the

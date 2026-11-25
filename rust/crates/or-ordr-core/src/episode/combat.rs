@@ -234,7 +234,6 @@ pub fn run_round(state: &mut EpisodeState) {
 /// then, so an event-mode observation between decisions sees exactly the oracle's values.
 #[derive(Debug, Clone)]
 pub(crate) struct ActiveAuraExtent {
-    pub ability: String,
     pub extent: DataAuraExtent,
     pub radius: f64,
     /// `None` = player item aura (`y[0]` at `LC`);
@@ -272,6 +271,7 @@ pub struct RoundCombat {
     pub(crate) aura_extents: Vec<ActiveAuraExtent>,
     pub(crate) aura_dirty: bool,
     pub(crate) ub: BTreeMap<String, f64>,
+    pub(crate) ub_as: BTreeMap<String, f64>,
     pub(crate) bpos: BTreeMap<UnitId, (f64, f64)>,
     pub(crate) max_count: i64,
     pub(crate) deaths: i64,
@@ -327,7 +327,7 @@ impl RoundCombat {
         let difficulty = state.config.difficulty;
         let dt = state.config.dt;
         let length = f64::from(state.config.round_seconds(r));
-        let spawns = match map.round_spawn_units(r, difficulty) {
+        let spawns = match map.round_spawn_units_for(r, difficulty, state.config.profile == "autonomous") {
             Ok(spawns) => spawns,
             Err(error) => panic!("round {r} spawns: {error}"),
         };
@@ -400,6 +400,7 @@ impl RoundCombat {
             aura_extents: Vec::new(),
             aura_dirty: true,
             ub: BTreeMap::new(),
+            ub_as: BTreeMap::new(),
             bpos: BTreeMap::new(),
             max_count: state.max_count,
             deaths: state.deaths,
@@ -465,12 +466,37 @@ impl RoundCombat {
     /// Friendly `AOae`/`ACac` bonuses `(flat_damage, damage_pct, attack_speed)` covering attacker
     /// `(army_index, attacker_pos)` from `self.aura_extents`, honoring `targets_enemies`,
     /// `self_only`, `not_self`, carrier live position, and deduplicating by ability id (WC3
-    /// non-stacking rule).
-    fn friendly_aura_bonuses(&self, army_index: usize, attacker_pos: (f64, f64)) -> (f64, f64, f64) {
-        if self.aura_extents.is_empty() {
+    /// non-stacking rule, deduplicated by WC3 `abuf` across army/item auras and `spell_auras`).
+    fn friendly_aura_bonuses(
+        &self,
+        state: &EpisodeState,
+        now: f64,
+        army_index: usize,
+        attacker_pos: (f64, f64),
+    ) -> (f64, f64, f64) {
+        if self.aura_extents.is_empty() && state.spell_auras.is_empty() {
             return (0.0, 0.0, 0.0);
         }
-        let mut seen: Vec<(&str, DataAuraExtent)> = Vec::new();
+        #[derive(Clone, Copy)]
+        struct FriendlyAuraVal {
+            flat_damage: f64,
+            damage_taken: f64,
+            attack_speed: f64,
+        }
+        let mut seen: Vec<(i64, FriendlyAuraVal)> = Vec::new();
+        let mut record_max = |buff_key: i64, val: FriendlyAuraVal| {
+            let mag = val.flat_damage.abs() + val.damage_taken.abs() + val.attack_speed.abs();
+            if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == buff_key) {
+                let prev = slot.1.flat_damage.abs()
+                    + slot.1.damage_taken.abs()
+                    + slot.1.attack_speed.abs();
+                if mag > prev {
+                    slot.1 = val;
+                }
+            } else {
+                seen.push((buff_key, val));
+            }
+        };
         for entry in &self.aura_extents {
             let ext = entry.extent;
             if ext.targets_enemies {
@@ -498,25 +524,46 @@ impl RoundCombat {
                     continue;
                 }
             }
-            let mag = ext.flat_damage.abs() + ext.damage_taken.abs() + ext.attack_speed.abs();
-            if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == entry.ability.as_str()) {
-                let prev = slot.1.flat_damage.abs()
-                    + slot.1.damage_taken.abs()
-                    + slot.1.attack_speed.abs();
-                if mag > prev {
-                    slot.1 = ext;
-                }
+            let buff_key = if ext.buff != 0 {
+                i64::from(ext.buff)
             } else {
-                seen.push((entry.ability.as_str(), ext));
+                0
+            };
+            record_max(
+                buff_key,
+                FriendlyAuraVal {
+                    flat_damage: ext.flat_damage,
+                    damage_taken: ext.damage_taken,
+                    attack_speed: ext.attack_speed,
+                },
+            );
+        }
+        for (&dummy_id, aura) in &state.spell_auras {
+            if (aura.damage > 0.0 || aura.attack_speed > 0.0)
+                && aura.covers(attacker_pos.0, attacker_pos.1, now)
+            {
+                let buff_key = if aura.buff != 0 {
+                    i64::from(aura.buff)
+                } else {
+                    -1 - (dummy_id as i64)
+                };
+                record_max(
+                    buff_key,
+                    FriendlyAuraVal {
+                        flat_damage: 0.0,
+                        damage_taken: aura.damage,
+                        attack_speed: aura.attack_speed,
+                    },
+                );
             }
         }
         let mut flat = 0.0;
         let mut dmg = 0.0;
         let mut aspd = 0.0;
-        for (_, ext) in seen {
-            flat += ext.flat_damage;
-            dmg += ext.damage_taken;
-            aspd += ext.attack_speed;
+        for (_, val) in seen {
+            flat += val.flat_damage;
+            dmg += val.damage_taken;
+            aspd += val.attack_speed;
         }
         (flat, dmg, aspd)
     }
@@ -931,8 +978,8 @@ impl RoundCombat {
                     map,
                     k,
                     now,
-                    None,
-                    crate::episode::SPELL_DAMAGE_TYPE_NORMAL,
+                    Some(crate::misc::AttackKind::Spells),
+                    crate::spell::DAMAGE_TYPE_FIRE,
                 )
             })
             .collect();
@@ -945,16 +992,15 @@ impl RoundCombat {
                     map,
                     s_key,
                     now,
-                    None,
-                    crate::episode::SPELL_DAMAGE_TYPE_NORMAL,
+                    Some(crate::misc::AttackKind::Spells),
+                    crate::spell::DAMAGE_TYPE_FIRE,
                 );
-                let s_am =
-                    crate::misc::armor_multiplier_with(state.stage_armor(map, now), def_armor);
+                let s_armor = state.stage_armor(map, now);
                 (
                     (f64::from(layer.stage_xy.0), f64::from(layer.stage_xy.1)),
                     s_raw,
                     s_key,
-                    s_am,
+                    s_armor,
                     s_eth,
                 )
             })
@@ -965,7 +1011,6 @@ impl RoundCombat {
             && state.story_pending < 0
             && stage_info.is_none();
 
-        let mut type_cache: BTreeMap<i32, (Vec<(f64, f64)>, f64, f64)> = BTreeMap::new();
         let mut lane_hits = vec![0.0f64; line_len];
         let mut lane_touched = vec![false; line_len];
         let mut row_woken = vec![false; line_len];
@@ -978,63 +1023,69 @@ impl RoundCombat {
                 live.push(channel);
                 continue;
             }
-            let (row_tm_tk, stage_tm, stage_a04r) =
-                type_cache.entry(channel.type_id).or_insert_with(|| {
-                    let dummy_raw = crate::spell::rawcode(channel.type_id);
-                    let incoming =
-                        crate::story::incoming_for_attack_type(&map.attack_type(&dummy_raw));
-                    let rows: Vec<(f64, f64)> = (0..line_len)
-                        .map(|i| {
-                            let target_raw =
-                                state.line[i].boss_raw.as_deref().unwrap_or(lane_raw);
-                            (
-                                map.type_multiplier(&dummy_raw, target_raw),
-                                state.lane_taken_scale(map, i, incoming),
-                            )
-                        })
-                        .collect();
-                    let (s_tm, s_a04r) = if let Some((_, s_raw, _, _, _)) = stage_info {
-                        (
-                            map.type_multiplier(&dummy_raw, s_raw),
-                            state.stage_a04r_scale(map, incoming),
-                        )
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    (rows, s_tm, s_a04r)
-                });
-            let (s_tm, s_a04r) = (*stage_tm, *stage_a04r);
-            let amt = f64::from(channel.amount);
             let cpos = (channel.x, channel.y);
             let rad = channel.radius;
+            let mut best_dist = f64::INFINITY;
+            let mut best_lane: Option<usize> = None;
+            for (index, &pt) in row_pts.iter().enumerate() {
+                let d = dist(cpos, pt);
+                if d <= rad && d < best_dist {
+                    best_dist = d;
+                    best_lane = Some(index);
+                }
+            }
+            let mut hit_stage = false;
+            if !stage_missing_layer {
+                if let Some((spos, ..)) = stage_info {
+                    let d = dist(cpos, spos);
+                    if d <= rad && d < best_dist {
+                        best_lane = None;
+                        hit_stage = true;
+                    }
+                }
+            }
             loop {
                 if channel.next > now + 1e-9 || channel.next > channel.until + 1e-9 {
                     break;
                 }
-                for index in 0..line_len {
-                    if dist(cpos, row_pts[index]) > rad {
-                        continue;
-                    }
-                    let (tm, tk) = row_tm_tk[index];
-                    let amount = amt * armor_mults[index] * tm * ethereals[index] * tk;
-                    lane_hits[index] += amount;
+                if let Some(index) = best_lane {
+                    let target_raw = state.line[index].boss_raw.as_deref().unwrap_or(lane_raw);
+                    let base = crate::episode::spell_damage(
+                        map,
+                        channel.amount,
+                        crate::spell::ATTACK_TYPE_SPELLS,
+                        crate::spell::DAMAGE_TYPE_FIRE,
+                        target_raw,
+                        self.lane_armors_cache[index],
+                    );
+                    let tk = state.lane_taken_scale(map, index, crate::story::IncomingAttack::Magic);
+                    let inc = 1.0 + state.spell_damage_increase(row_keys[index], now);
+                    lane_hits[index] += base * ethereals[index] * tk * inc;
                     lane_touched[index] = true;
                     if !row_woken[index] {
                         row_woken[index] = true;
                         state.note_hit(row_keys[index]);
                     }
-                }
-                if stage_missing_layer {
-                    break;
-                }
-                if let Some((spos, _, s_key, s_am, s_eth)) = stage_info {
-                    if dist(cpos, spos) <= rad {
-                        stage += amt * s_am * s_tm * s_eth * s_a04r;
+                } else if hit_stage {
+                    if let Some((_, s_raw, s_key, s_armor, s_eth)) = stage_info {
+                        let base = crate::episode::spell_damage(
+                            map,
+                            channel.amount,
+                            crate::spell::ATTACK_TYPE_SPELLS,
+                            crate::spell::DAMAGE_TYPE_FIRE,
+                            s_raw,
+                            s_armor,
+                        );
+                        let s_tk = state.stage_a04r_scale(map, crate::story::IncomingAttack::Magic);
+                        let s_inc = 1.0 + state.spell_damage_increase(s_key, now);
+                        stage += base * s_eth * s_tk * s_inc;
                         if !stage_woken {
                             stage_woken = true;
                             state.note_hit(s_key);
                         }
                     }
+                } else if stage_missing_layer {
+                    break;
                 }
                 channel.next += channel.interval;
             }
@@ -1043,6 +1094,8 @@ impl RoundCombat {
             }
         }
         state.spell_phoenix = live;
+        let _ = def_armor;
+        let _ = armor_mults;
         let mut dead: Vec<usize> = Vec::new();
         for index in (0..line_len).rev() {
             if !lane_touched[index] {
@@ -1068,7 +1121,7 @@ impl RoundCombat {
             self.lane_row_died(state, &row, t);
         }
         if stage > 0.0 {
-            state.damage_story_at(stage, crate::story::IncomingAttack::Other, now);
+            state.damage_story_at(stage, crate::story::IncomingAttack::Magic, now);
         }
     }
 
@@ -1405,6 +1458,11 @@ impl RoundCombat {
             // `A11S = 1`, plus God `A08T`/`A08S` or Nightmare `A0RT`/`A128`) spawns alongside the
             // 15th creep.
             if armed_spawn && r > 50 && !r.is_multiple_of(5) && self.spawn_i == 14 {
+                let enraged_sid = {
+                    state.lane_sid += 1;
+                    state.lane_sid
+                };
+                let enraged_idx = state.line.len();
                 state.line.push(LaneRow {
                     hp,
                     armor,
@@ -1417,15 +1475,23 @@ impl RoundCombat {
                     a11y: Default::default(),
                     max_hp: hp,
                     regen: own_regen,
-                    sid: {
-                        state.lane_sid += 1;
-                        state.lane_sid
-                    },
+                    sid: enraged_sid,
                     is_mission: false,
                     is_enraged: true,
                     a04q: state.iv[0],
                     has_boss_auras: false,
                 });
+                let key = crate::spell::lane_key(enraged_idx, enraged_sid);
+                let now_enr = self.round_game_t0 + t;
+                state.spell_buffs.entry(key).or_default().insert(
+                    crate::spell::type_id("B013"),
+                    crate::spell::Buff {
+                        kind: crate::spell::BuffKind::Berserk { damage_taken: 0.5 },
+                        level: 1,
+                        from: now_enr,
+                        until: now_enr + 300.0,
+                    },
+                );
             }
             self.spawn_i += 1;
             self.next_spawn += SPAWN_TICK;
@@ -1524,49 +1590,162 @@ impl RoundCombat {
             let now_tick = self.round_game_t0 + t;
             state.spell_auras.retain(|_, a| a.active(now_tick));
         }
+        if self.aura_dirty && (!state.line.is_empty() || state.story_enabled()) {
+            let map = self.map;
+            self.auras.clear();
+            self.aura_extents.clear();
+            // Item auras (dig / story grants) precede the army auras in Python.
+            for aura in &state.item_auras {
+                if let Some(slot) = self
+                    .auras
+                    .iter_mut()
+                    .find(|(name, _)| name == &aura.ability)
+                {
+                    slot.1 = aura.clone();
+                } else {
+                    self.auras.push((aura.ability.clone(), aura.clone()));
+                }
+            }
+            for (_, extent, radius) in &state.item_aura_extents {
+                self.aura_extents.push(ActiveAuraExtent {
+                    extent: *extent,
+                    radius: *radius,
+                    carrier: None,
+                });
+            }
+            for (carrier_idx, attacker) in state.army.units.iter().enumerate() {
+                if let Some(rows) = map.auras.get(&attacker.raw) {
+                    for aura in rows {
+                        // Python: self.auras[au.ability] = au - a repeated id overwrites
+                        // the value and keeps the first insertion position.
+                        if let Some(slot) = self
+                            .auras
+                            .iter_mut()
+                            .find(|(name, _)| name == &aura.ability)
+                        {
+                            slot.1 = aura.clone();
+                        } else {
+                            self.auras.push((aura.ability.clone(), aura.clone()));
+                        }
+                    }
+                }
+                if let Some(rows) = map.aura_extents.get(&attacker.raw) {
+                    for (ability, base_extent, base_radius) in rows {
+                        let level = state.army_ability_level(attacker, ability);
+                        let (extent, radius) = map
+                            .aura_ext_at(ability, level)
+                            .unwrap_or((*base_extent, *base_radius));
+                        self.aura_extents.push(ActiveAuraExtent {
+                            extent,
+                            radius,
+                            carrier: Some((
+                                carrier_idx,
+                                attacker.uid,
+                                state.army_unit_pos(attacker),
+                            )),
+                        });
+                    }
+                }
+                // Also capture any dynamically granted `AOae`/`ACac` ability in `ability_levels`
+                // not already present in the unit's static `uabi` list.
+                for (ability, &lv) in &attacker.ability_levels {
+                    if map
+                        .aura_extents
+                        .get(&attacker.raw)
+                        .is_some_and(|rows| rows.iter().any(|(ab, _, _)| ab == ability))
+                    {
+                        continue;
+                    }
+                    if let Some((extent, radius)) = map.aura_ext_at(ability, lv) {
+                        self.aura_extents.push(ActiveAuraExtent {
+                            extent,
+                            radius,
+                            carrier: Some((
+                                carrier_idx,
+                                attacker.uid,
+                                state.army_unit_pos(attacker),
+                            )),
+                        });
+                    }
+                }
+            }
+            self.aura_dirty = false;
+        }
         let gf_speed = state.gf_enemy_speed();
-        if state.config.profile == "autonomous"
+        let armed_move = state.config.profile == "autonomous";
+        let (min_spd, max_spd) = (self.map.misc.min_unit_speed(), self.map.misc.max_unit_speed());
+        if armed_move
             && (!state.item_aura_extents.is_empty()
+                || !self.aura_extents.is_empty()
                 || !state.spell_auras.is_empty()
                 || gf_speed != 0.0)
         {
+            let map = self.map;
+            let now = self.round_game_t0 + t;
             self.scales.clear();
             for (index, row) in state.line.iter().enumerate() {
                 let p = pos_at(row.position);
-                let d = dist(p, LC);
-                let mut delta = gf_speed;
-                for (_, extent, radius) in &state.item_aura_extents {
-                    if d <= *radius {
-                        delta += extent.movement_speed;
+                let target_raw = row.boss_raw.as_deref().unwrap_or(self.lane_raw);
+                let classes = map.spell_classes(target_raw);
+                let is_sapper = row.is_enraged || classes.contains("sapper");
+                let is_ancient = classes.contains("ancient");
+                let mut slow_seen: Vec<(i64, f64)> = Vec::new();
+                let mut record_min = |buff_key: i64, val: f64| {
+                    if let Some(slot) = slow_seen.iter_mut().find(|(id, _)| *id == buff_key) {
+                        if val < slot.1 {
+                            slot.1 = val;
+                        }
+                    } else {
+                        slow_seen.push((buff_key, val));
+                    }
+                };
+                for entry in &self.aura_extents {
+                    let ext = entry.extent;
+                    if !ext.targets_enemies || ext.movement_speed >= 0.0 {
+                        continue;
+                    }
+                    if (ext.requires_sapper && !is_sapper)
+                        || (ext.excludes_sapper && is_sapper)
+                        || (ext.excludes_ancient && is_ancient)
+                    {
+                        continue;
+                    }
+                    let cpos = entry.carrier.map_or(LC, |(_, cuid, home)| {
+                        if cuid != 0 {
+                            self.bpos.get(&cuid).copied().unwrap_or(home)
+                        } else {
+                            home
+                        }
+                    });
+                    if dist(p, cpos) <= entry.radius {
+                        let buff_key = if ext.buff != 0 { i64::from(ext.buff) } else { 0 };
+                        record_min(buff_key, ext.movement_speed);
                     }
                 }
-                // FOUNDATION checkpoint 31: a script dummy's `AOae` aura, at the dummy's own
-                // point rather than at `LC` - the carrier the map places is what the engine
-                // measures from.
-                delta += state.spell_aura_move(p.0, p.1, self.round_game_t0 + t);
-                // Safety floor, not a map constant: the engine clamps a unit's movespeed at a
-                // positive minimum, and nothing else advances `row.position`, so a zero-speed
-                // body would deadlock the line. A stacked slow therefore bottoms out at 10% of
-                // base instead of stopping or reversing the body.
+                for (&dummy_id, aura) in &state.spell_auras {
+                    if aura.move_speed < 0.0 && aura.covers(p.0, p.1, now) {
+                        let buff_key = if aura.buff != 0 {
+                            i64::from(aura.buff)
+                        } else {
+                            -1 - (dummy_id as i64)
+                        };
+                        record_min(buff_key, aura.move_speed);
+                    }
+                }
+                let delta = gf_speed + slow_seen.iter().map(|(_, v)| *v).sum::<f64>();
                 let key = crate::spell::lane_key(index, row.sid);
-                let now = self.round_game_t0 + t;
-                // FOUNDATION checkpoint 55: an `ANsi` speed fraction (`Nsi3`, signed) composes
-                // with the slows - a positive one is a speedup, so it multiplies the base speed
-                // instead of cancelling a reduction.
                 let speed = state.spell_speed_delta(key, now);
                 self.scales.push((
-                    ((1.0 + delta - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1),
+                    (1.0 + delta - state.spell_move_slow(key, now)) * (1.0 + speed),
                     state.spell_stunned(key, now),
                 ));
             }
-            let now = self.round_game_t0 + t;
             for (row, &(scale, spell_stun)) in state.line.iter_mut().zip(self.scales.iter()) {
-                // FOUNDATION checkpoint 14-D: a `firebolt`-stunned body does not walk (the A11Y
-                // `A0VF` stun, or a dummy cast's since checkpoint 17).
-                if row.a11y.stunned(now) || spell_stun {
+                if row.a11y.stunned(now) || spell_stun || row.speed <= 0 {
                     continue;
                 }
-                row.position += row.speed as f64 * scale * dt;
+                let moved_spd = (row.speed as f64 * scale).clamp(min_spd, max_spd);
+                row.position += moved_spd * dt;
             }
         } else {
             let now = self.round_game_t0 + t;
@@ -1582,18 +1761,30 @@ impl RoundCombat {
                     // FOUNDATION checkpoint 55: the same `ANsi` fraction in the branch that
                     // carries no auras.
                     let speed = state.spell_speed_delta(key, now);
-                    (
-                        ((1.0 - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1),
-                        state.spell_stunned(key, now),
-                    )
+                    if armed_move {
+                        (
+                            (1.0 - state.spell_move_slow(key, now)) * (1.0 + speed),
+                            state.spell_stunned(key, now),
+                        )
+                    } else {
+                        (
+                            ((1.0 - state.spell_move_slow(key, now)) * (1.0 + speed)).max(0.1),
+                            state.spell_stunned(key, now),
+                        )
+                    }
                 };
                 self.scales.push((scale, spell_stun));
             }
             for (row, &(scale, spell_stun)) in state.line.iter_mut().zip(self.scales.iter()) {
-                if row.a11y.stunned(now) || spell_stun {
+                if row.a11y.stunned(now) || spell_stun || row.speed <= 0 {
                     continue;
                 }
-                row.position += row.speed as f64 * scale * dt;
+                let moved_spd = if armed_move {
+                    (row.speed as f64 * scale).clamp(min_spd, max_spd)
+                } else {
+                    row.speed as f64 * scale
+                };
+                row.position += moved_spd * dt;
             }
         }
         state.advance_army_order(dt);
@@ -1631,90 +1822,6 @@ impl RoundCombat {
         if had_channels {
             self.story_world_valid = false;
             self.lane_armors_valid = false;
-        }
-        if self.aura_dirty && (!state.line.is_empty() || state.story_enabled()) {
-            let map = self.map;
-            self.auras.clear();
-            self.aura_extents.clear();
-            // Item auras (dig / story grants) precede the army auras in Python.
-            for aura in &state.item_auras {
-                if let Some(slot) = self
-                    .auras
-                    .iter_mut()
-                    .find(|(name, _)| name == &aura.ability)
-                {
-                    slot.1 = aura.clone();
-                } else {
-                    self.auras.push((aura.ability.clone(), aura.clone()));
-                }
-            }
-            for (ability, extent, radius) in &state.item_aura_extents {
-                self.aura_extents.push(ActiveAuraExtent {
-                    ability: ability.clone(),
-                    extent: *extent,
-                    radius: *radius,
-                    carrier: None,
-                });
-            }
-            for (carrier_idx, attacker) in state.army.units.iter().enumerate() {
-                if let Some(rows) = map.auras.get(&attacker.raw) {
-                    for aura in rows {
-                        // Python: self.auras[au.ability] = au - a repeated id overwrites
-                        // the value and keeps the first insertion position.
-                        if let Some(slot) = self
-                            .auras
-                            .iter_mut()
-                            .find(|(name, _)| name == &aura.ability)
-                        {
-                            slot.1 = aura.clone();
-                        } else {
-                            self.auras.push((aura.ability.clone(), aura.clone()));
-                        }
-                    }
-                }
-                if let Some(rows) = map.aura_extents.get(&attacker.raw) {
-                    for (ability, base_extent, base_radius) in rows {
-                        let level = state.army_ability_level(attacker, ability);
-                        let (extent, radius) = map
-                            .aura_ext_at(ability, level)
-                            .unwrap_or((*base_extent, *base_radius));
-                        self.aura_extents.push(ActiveAuraExtent {
-                            ability: ability.clone(),
-                            extent,
-                            radius,
-                            carrier: Some((
-                                carrier_idx,
-                                attacker.uid,
-                                state.army_unit_pos(attacker),
-                            )),
-                        });
-                    }
-                }
-                // Also capture any dynamically granted `AOae`/`ACac` ability in `ability_levels`
-                // not already present in the unit's static `uabi` list.
-                for (ability, &lv) in &attacker.ability_levels {
-                    if map
-                        .aura_extents
-                        .get(&attacker.raw)
-                        .is_some_and(|rows| rows.iter().any(|(ab, _, _)| ab == ability))
-                    {
-                        continue;
-                    }
-                    if let Some((extent, radius)) = map.aura_ext_at(ability, lv) {
-                        self.aura_extents.push(ActiveAuraExtent {
-                            ability: ability.clone(),
-                            extent,
-                            radius,
-                            carrier: Some((
-                                carrier_idx,
-                                attacker.uid,
-                                state.army_unit_pos(attacker),
-                            )),
-                        });
-                    }
-                }
-            }
-            self.aura_dirty = false;
         }
         if !state.line.is_empty() {
             self.story_world_caching = true;
@@ -1862,69 +1969,36 @@ impl RoundCombat {
                     .ub
                     .entry(raw.clone())
                     .or_insert_with(|| map.upgrades.bonus(&raw, &state.levels));
-                let dice = state.army.units[army_index].dice;
-                let sides = state.army.units[army_index].sides;
-                let mut base = state.army.units[army_index].dmg as f64 + bonus;
-                // `war3map.w3a` A0VQ `Iatt@1 = 25000`: the royal bonus attack the ability carries. The
-                // combat model reads `unit.dmg` (the w3u `ua1b`), so the bonus has to be added here.
-                if state.config.profile == "autonomous"
-                    && state.army.units[army_index].has_ability("A0VQ")
-                {
-                    base += 25_000.0;
-                }
-                // FOUNDATION checkpoint 11: a hero's primary attribute times `StrAttackBonus` (800).
-                base += hero_damage(
-                    &state.army.units[army_index],
-                    map,
-                    state.config.profile == "autonomous",
-                );
-                for _ in 0..dice {
-                    base += state.rng.randint(1, sides) as f64;
-                }
                 let armed = state.config.profile == "autonomous";
-                let attacker_pos = state.army_unit_pos(&state.army.units[army_index]);
-                let (aura_flat, aura_dmg_pct, aura_as_ext) = if armed {
-                    self.friendly_aura_bonuses(army_index, attacker_pos)
-                } else {
-                    (0.0, 0.0, 0.0)
-                };
-                // FOUNDATION checkpoint 55: an `ANbr` **flat** attack-damage increase (`Nbr1`),
-                // `AIfb` orb flat bonus, and `ACac` flat (`Ear4 != 0`) command aura bonus join
-                // `base` before `map.hits` and multipliers. Only autonomous reads them, so compat
-                // goldens stay bit-identical.
-                if armed {
-                    base += state.spell_flat_damage(
-                        crate::spell::body_key(crate::spell::Body::Army(uid)),
-                        self.round_game_t0 + t,
-                    );
-                    base += crate::episode::army_orb_bonus(map, &raw);
-                    base += aura_flat;
-                }
-                if let Some(hits) = map.hits.get(&raw) {
-                    for hit in hits {
-                        if state.rng.random() < hit.chance {
-                            base = base * hit.mult + hit.bonus;
-                        }
-                    }
-                }
-                let damage_taken = if armed {
-                    aura_dmg_pct + state.gorosei_player_damage()
+                let ub_as = if armed {
+                    *self
+                        .ub_as
+                        .entry(raw.clone())
+                        .or_insert_with(|| map.upgrades.attack_speed_bonus(&raw, &state.levels))
                 } else {
                     0.0
                 };
-                // FOUNDATION 2026-11-17: the armour constant every proc/ rider reduces with. The
-                // map's `DefenseArmor` (0.02) for a policy run, the stock 0.06 for compat.
+                let dice = state.army.units[army_index].dice;
+                let sides = state.army.units[army_index].sides;
+                let mut white = state.army.units[army_index].dmg as f64 + bonus;
+                white += hero_damage(&state.army.units[army_index], map, armed);
+                for _ in 0..dice {
+                    white += state.rng.randint(1, sides) as f64;
+                }
+                let now_hit = self.round_game_t0 + t;
+                let attacker_pos = state.army_unit_pos(&state.army.units[army_index]);
+                let (aura_flat, aura_dmg_pct, aura_as_ext) = if armed {
+                    self.friendly_aura_bonuses(state, now_hit, army_index, attacker_pos)
+                } else {
+                    (0.0, 0.0, 0.0)
+                };
                 let proc_k = if armed {
                     map.misc.defense_armor()
                 } else {
                     crate::misc::STOCK_DEFENSE_ARMOR
                 };
-                // FOUNDATION checkpoint 11 + 48 + Finding #8: under autonomous, `state.lane_armor`
-                // already folds army + item `AHad` shred (at carrier level & live position),
-                // `A04M..A04P` ladders, dummy auras, and enemy armor auras; compat keeps the
-                // oracle's `self.auras` + stock 0.06 verbatim.
                 let (armor_factor, type_factor) = if armed {
-                    self.ensure_lane_armors(state, self.round_game_t0 + t);
+                    self.ensure_lane_armors(state, now_hit);
                     let target_raw = state.line[target].boss_raw.as_deref().unwrap_or(lane_raw);
                     let armor = self.lane_armors_cache[target];
                     (
@@ -1948,57 +2022,83 @@ impl RoundCombat {
                 };
                 let dealt = state.spell_damage_dealt(
                     crate::spell::body_key(crate::spell::Body::Army(uid)),
-                    self.round_game_t0 + t,
+                    now_hit,
                 );
-                let aura_dealt = if armed {
-                    state.spell_aura_damage(attacker_pos.0, attacker_pos.1, self.round_game_t0 + t)
+                let hit = if armed {
+                    let mut green = if state.army.units[army_index].has_ability("A0VQ") {
+                        25_000.0
+                    } else {
+                        0.0
+                    };
+                    green += state.spell_flat_damage(
+                        crate::spell::body_key(crate::spell::Body::Army(uid)),
+                        now_hit,
+                    );
+                    green += crate::episode::army_orb_bonus(map, &raw);
+                    green += aura_flat;
+                    let pct_white =
+                        state.item_dmg + aura_dmg_pct + state.gorosei_player_damage() + dealt;
+                    let mut total_atk = white * (1.0 + pct_white).max(0.0) + green;
+                    let mut bash_bonus = 0.0;
+                    if let Some(hits) = map.hits.get(&raw) {
+                        for h in hits {
+                            if state.rng.random() < h.chance {
+                                if h.mult > 1.0 {
+                                    total_atk *= h.mult;
+                                }
+                                bash_bonus += h.bonus;
+                            }
+                        }
+                    }
+                    (total_atk + bash_bonus) * armor_factor * type_factor
                 } else {
-                    0.0
+                    let mut base = white;
+                    if let Some(hits) = map.hits.get(&raw) {
+                        for h in hits {
+                            if state.rng.random() < h.chance {
+                                base = base * h.mult + h.bonus;
+                            }
+                        }
+                    }
+                    let a11s_factor = damage_scale(effective_a11s_level(state.line[target].a11s));
+                    base * armor_factor
+                        * type_factor
+                        * (1.0 + state.item_dmg)
+                        * (1.0 + dealt)
+                        * a11s_factor
                 };
-                // Finding #9: `A11S` (`lp`) has zero WC3 engine effect on basic auto-attacks;
-                // explosive JASS handlers read `A11S` from `spell_world`. Keep `damage_scale` on
-                // basic swings for `compat` golden-replay parity only.
-                let a11s_factor = if armed {
-                    1.0
-                } else {
-                    damage_scale(effective_a11s_level(state.line[target].a11s))
-                };
-                let hit = base
-                    * armor_factor
-                    * type_factor
-                    * (1.0 + state.item_dmg)
-                    * (1.0 + damage_taken).max(0.0)
-                    * (1.0 + dealt)
-                    * (1.0 + aura_dealt)
-                    * a11s_factor;
                 let cd = state.army.units[army_index].cd;
                 // FOUNDATION checkpoint 11: AGI times `AgiAttackSpeedBonus` (0.01) joins the sum.
                 let mut aura_as = hero_attack_speed(&state.army.units[army_index], map, armed);
                 if armed {
-                    aura_as += aura_as_ext + state.gorosei_player_as();
-                    aura_as += state.spell_aura_attack_speed(
-                        attacker_pos.0,
-                        attacker_pos.1,
-                        self.round_game_t0 + t,
-                    );
+                    aura_as += ub_as + aura_as_ext + state.gorosei_player_as();
                 }
-                let spell_as = state.spell_attack_speed(state.army.units[army_index].uid, self.round_game_t0 + t);
+                let spell_as = state.spell_attack_speed(state.army.units[army_index].uid, now_hit);
                 let ready = attack_interval(
                     &state.army.units[army_index],
                     cd,
                     state.item_as,
                     aura_as,
                     spell_as,
-                    state.config.profile == "autonomous",
+                    armed,
                 );
                 state.army.units[army_index].ready = t + ready;
 
                 let mut hits: BTreeMap<usize, f64> = BTreeMap::new();
-                hits.insert(target, hit);
                 // The auto-attack share per target, kept apart from `hits` so the boss-damage split
                 // below can tell a carried hit from a proc on the same row. Diagnostic only.
                 let mut auto_hits: BTreeMap<usize, f64> = BTreeMap::new();
-                auto_hits.insert(target, hit);
+                let target_hit = if armed {
+                    hit * (1.0
+                        + state.spell_damage_increase(
+                            crate::spell::lane_key(target, state.line[target].sid),
+                            now_hit,
+                        ))
+                } else {
+                    hit
+                };
+                hits.insert(target, target_hit);
+                auto_hits.insert(target, target_hit);
                 let (multi_targets, multi_radius) =
                     self.multi_cache.get(&raw).copied().unwrap_or((0, 0.0));
                 if multi_targets > 0 && multi_radius > 0.0 {
@@ -2012,8 +2112,17 @@ impl RoundCombat {
                             continue;
                         }
                         if dist(pos_at(row.position), source) <= multi_radius {
-                            *hits.entry(index).or_insert(0.0) += hit;
-                            *auto_hits.entry(index).or_insert(0.0) += hit;
+                            let h = if armed {
+                                hit * (1.0
+                                    + state.spell_damage_increase(
+                                        crate::spell::lane_key(index, row.sid),
+                                        now_hit,
+                                    ))
+                            } else {
+                                hit
+                            };
+                            *hits.entry(index).or_insert(0.0) += h;
+                            *auto_hits.entry(index).or_insert(0.0) += h;
                             extra += 1;
                         }
                     }
@@ -2062,7 +2171,12 @@ impl RoundCombat {
                         self.round_game_t0 + t,
                         self.r,
                     ) {
-                        *hits.entry(index).or_insert(0.0) += amount;
+                        let inc = 1.0
+                            + state.spell_damage_increase(
+                                crate::spell::lane_key(index, state.line[index].sid),
+                                self.round_game_t0 + t,
+                            );
+                        *hits.entry(index).or_insert(0.0) += amount * inc;
                     }
                 }
 
@@ -2164,13 +2278,18 @@ impl RoundCombat {
                                     Some(crate::misc::AttackKind::Chaos),
                                     raw,
                                 );
+                                let inc = 1.0
+                                    + state.spell_damage_increase(
+                                        crate::spell::lane_key(index, row.sid),
+                                        self.round_game_t0 + t,
+                                    );
                                 *hits.entry(index).or_insert(0.0) += proc_amount_typed(
                                     damage,
                                     row.armor,
                                     Some("DAMAGE_TYPE_UNIVERSAL"),
                                     proc_k,
                                     typed,
-                                );
+                                ) * inc;
                             }
                         }
                     }
@@ -2242,7 +2361,7 @@ impl RoundCombat {
                                 // (`:76935`, ATTACK_TYPE_NORMAL) beside the 850,000 CHAOS hit, so
                                 // it takes its own factor. `compat` keeps the oracle's single sum,
                                 // which is the same number when every factor is 1.0.
-                                let amount = if armed && skill.flat != 0.0 {
+                                let amt = if armed && skill.flat != 0.0 {
                                     proc_amount_typed(
                                         skill.damage * factor,
                                         armor,
@@ -2265,7 +2384,15 @@ impl RoundCombat {
                                         primaries[*index],
                                     )
                                 };
-                                *hits.entry(*index).or_insert(0.0) += amount;
+                                let inc = if armed {
+                                    1.0 + state.spell_damage_increase(
+                                        crate::spell::lane_key(*index, state.line[*index].sid),
+                                        now_proc,
+                                    )
+                                } else {
+                                    1.0
+                                };
+                                *hits.entry(*index).or_insert(0.0) += amt * inc;
                             }
                         } else if skill.radius != 0.0 {
                             let point = pos_at(state.line[target].position);
@@ -2274,6 +2401,14 @@ impl RoundCombat {
                                     continue;
                                 }
                                 let armor = row_armors[index];
+                                let inc = if armed {
+                                    1.0 + state.spell_damage_increase(
+                                        crate::spell::lane_key(index, row.sid),
+                                        now_proc,
+                                    )
+                                } else {
+                                    1.0
+                                };
                                 if skill.secondary == 0.0 {
                                     *hits.entry(index).or_insert(0.0) += proc_combat_damage_typed(
                                         &skill,
@@ -2281,9 +2416,9 @@ impl RoundCombat {
                                         &mut state.shared,
                                         proc_k,
                                         primaries[index],
-                                    );
+                                    ) * inc;
                                 } else if index == target {
-                                    *hits.entry(index).or_insert(0.0) += proc_combat_damage_typed(
+                                    *hits.entry(index).or_insert(0.0) += (proc_combat_damage_typed(
                                         &skill,
                                         armor,
                                         &mut state.shared,
@@ -2295,7 +2430,7 @@ impl RoundCombat {
                                         skill.secondary_type.as_deref(),
                                         proc_k,
                                         secondaries[index],
-                                    );
+                                    )) * inc;
                                 } else {
                                     *hits.entry(index).or_insert(0.0) += proc_amount_typed(
                                         skill.secondary,
@@ -2303,17 +2438,25 @@ impl RoundCombat {
                                         skill.secondary_type.as_deref(),
                                         proc_k,
                                         secondaries[index],
-                                    );
+                                    ) * inc;
                                 }
                             }
                         } else {
+                            let inc = if armed {
+                                1.0 + state.spell_damage_increase(
+                                    crate::spell::lane_key(target, state.line[target].sid),
+                                    now_proc,
+                                )
+                            } else {
+                                1.0
+                            };
                             *hits.entry(target).or_insert(0.0) += proc_combat_damage_typed(
                                 &skill,
                                 row_armors[target],
                                 &mut state.shared,
                                 proc_k,
                                 primaries[target],
-                            );
+                            ) * inc;
                         }
                         // `Vqt` `:31655` pays `UNIT_STATE_LIFE * .01 * 2.5` when the target carries
                         // `A902` (round boss), `A911` (mission boss), or `A903` (enraged creep).
@@ -2330,8 +2473,16 @@ impl RoundCombat {
                             if let Some(boss) = pct_target {
                                 let current = state.line[boss].hp;
                                 if current > 0.0 {
+                                    let inc = if armed {
+                                        1.0 + state.spell_damage_increase(
+                                            crate::spell::lane_key(boss, state.line[boss].sid),
+                                            now_proc,
+                                        )
+                                    } else {
+                                        1.0
+                                    };
                                     *hits.entry(boss).or_insert(0.0) +=
-                                        current * skill.boss_pct * flats[boss];
+                                        current * skill.boss_pct * flats[boss] * inc;
                                 }
                             }
                         }
@@ -2458,62 +2609,90 @@ impl RoundCombat {
                         .ub
                         .entry(raw.clone())
                         .or_insert_with(|| map.upgrades.bonus(&raw, &state.levels));
+                    let armed = state.config.profile == "autonomous";
+                    let ub_as = if armed {
+                        *self
+                            .ub_as
+                            .entry(raw.clone())
+                            .or_insert_with(|| map.upgrades.attack_speed_bonus(&raw, &state.levels))
+                    } else {
+                        0.0
+                    };
                     let dice = state.army.units[army_index].dice;
                     let sides = state.army.units[army_index].sides;
-                    let armed = state.config.profile == "autonomous";
                     let attacker_pos = state.army_unit_pos(&state.army.units[army_index]);
                     let (aura_flat, aura_dmg_pct, aura_as_ext) = if armed {
-                        self.friendly_aura_bonuses(army_index, attacker_pos)
+                        self.friendly_aura_bonuses(state, now, army_index, attacker_pos)
                     } else {
                         (0.0, 0.0, 0.0)
                     };
-                    let mut base = state.army.units[army_index].dmg as f64 + bonus;
-                    if armed && state.army.units[army_index].has_ability("A0VQ") {
-                        base += 25_000.0;
-                    }
-                    base += hero_damage(&state.army.units[army_index], map, armed);
+                    let mut white = state.army.units[army_index].dmg as f64 + bonus;
+                    white += hero_damage(&state.army.units[army_index], map, armed);
                     for _ in 0..dice {
-                        base += state.rng.randint(1, sides) as f64;
+                        white += state.rng.randint(1, sides) as f64;
                     }
-                    if armed {
-                        base += state.spell_flat_damage(
+                    let dealt = state.spell_damage_dealt(
+                        crate::spell::body_key(crate::spell::Body::Army(uid)),
+                        now,
+                    );
+                    let (base, hit) = if armed && (0..14).contains(&state.story_stage) {
+                        let stage_raw = STAGES[state.story_stage as usize].unit;
+                        let mut green = if state.army.units[army_index].has_ability("A0VQ") {
+                            25_000.0
+                        } else {
+                            0.0
+                        };
+                        green += state.spell_flat_damage(
                             crate::spell::body_key(crate::spell::Body::Army(uid)),
                             now,
                         );
-                        base += crate::episode::army_orb_bonus(map, &raw);
-                        base += aura_flat;
-                    }
-                    // `ordr/episode.py:2338-2341`: the same w3a Bash/Crit rolls the lane path uses
-                    // (`DATA_SKILLS`), one engine draw per row in table order.
-                    if let Some(hits) = map.hits.get(&raw) {
-                        for hit in hits {
-                            if state.rng.random() < hit.chance {
-                                base = base * hit.mult + hit.bonus;
+                        green += crate::episode::army_orb_bonus(map, &raw);
+                        green += aura_flat;
+                        let pct_white =
+                            state.item_dmg + aura_dmg_pct + state.gorosei_player_damage() + dealt;
+                        let mut total_atk = white * (1.0 + pct_white).max(0.0) + green;
+                        let mut bash_bonus = 0.0;
+                        if let Some(hits) = map.hits.get(&raw) {
+                            for h in hits {
+                                if state.rng.random() < h.chance {
+                                    if h.mult > 1.0 {
+                                        total_atk *= h.mult;
+                                    }
+                                    bash_bonus += h.bonus;
+                                }
                             }
                         }
-                    }
-                    // Under `autonomous`, the stage body takes effective `stage_armor` (including
-                    // `AHad` shred and `A04M..A04P` ladders) and attacker-side buffs (`item_dmg`,
-                    // `ACac` command aura, `Roar`/`BattleRoar` `spell_damage_dealt`, dummy `ACac`
-                    // `spell_aura_damage`, and Gorosei modifier); `compat` keeps the oracle's raw
-                    // `story_armor` formula untouched.
-                    let hit = if armed && (0..14).contains(&state.story_stage) {
-                        let stage_raw = STAGES[state.story_stage as usize].unit;
-                        let dealt = state.spell_damage_dealt(
-                            crate::spell::body_key(crate::spell::Body::Army(uid)),
-                            now,
-                        );
-                        let aura_dealt = state.spell_aura_damage(attacker_pos.0, attacker_pos.1, now);
-                        base * crate::misc::armor_multiplier_with(
-                            state.stage_armor(map, now),
-                            map.misc.defense_armor(),
-                        ) * map.type_multiplier(&raw, stage_raw)
-                            * (1.0 + state.item_dmg)
-                            * (1.0 + aura_dmg_pct + state.gorosei_player_damage()).max(0.0)
-                            * (1.0 + dealt)
-                            * (1.0 + aura_dealt)
+                        let raw_swing = total_atk + bash_bonus;
+                        let s_key = crate::spell::stage_body_key(state.story_stage as usize);
+                        let hit_dmg = raw_swing
+                            * crate::misc::armor_multiplier_with(
+                                state.stage_armor(map, now),
+                                map.misc.defense_armor(),
+                            )
+                            * map.type_multiplier(&raw, stage_raw)
+                            * (1.0 + state.spell_damage_increase(s_key, now));
+                        (raw_swing, hit_dmg)
                     } else {
-                        base * armor_multiplier(state.story_armor)
+                        let mut b = white;
+                        if armed && state.army.units[army_index].has_ability("A0VQ") {
+                            b += 25_000.0;
+                        }
+                        if armed {
+                            b += state.spell_flat_damage(
+                                crate::spell::body_key(crate::spell::Body::Army(uid)),
+                                now,
+                            );
+                            b += crate::episode::army_orb_bonus(map, &raw);
+                            b += aura_flat;
+                        }
+                        if let Some(hits) = map.hits.get(&raw) {
+                            for h in hits {
+                                if state.rng.random() < h.chance {
+                                    b = b * h.mult + h.bonus;
+                                }
+                            }
+                        }
+                        (b, b * armor_multiplier(state.story_armor))
                     };
                     // `ua1t` override, else the parent's base `atkType1` (FOUNDATION 2026-11-15).
                     // FOUNDATION checkpoint 13: `Aegr`'s `Def5` is the Magic/spell multiplier (base
@@ -2554,9 +2733,7 @@ impl RoundCombat {
                         armed,
                     );
                     if armed {
-                        story_aura_as += aura_as_ext + state.gorosei_player_as();
-                        story_aura_as +=
-                            state.spell_aura_attack_speed(attacker_pos.0, attacker_pos.1, now);
+                        story_aura_as += ub_as + aura_as_ext + state.gorosei_player_as();
                     }
                     let ready = attack_interval(
                         &state.army.units[army_index],

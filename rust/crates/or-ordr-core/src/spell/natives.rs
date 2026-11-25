@@ -149,6 +149,10 @@ pub const A04R: i32 = 0x4130_3452;
 /// See [`A04P`]: `A11S`, the lane row's damage-taken ability `qEt` (`:13056`) stacks.
 pub const A11S: i32 = 0x4131_3153;
 
+/// `A11P` (`0x41313150`), `AId1` `alev=2`: level 1 `Idef=0`, raised to level 2 (`Idef=-25`) by
+/// `JOo :17039` / `ojo :63250` once `A04M` reaches level >= 11 (`>= 10` stacks).
+pub const A11P: i32 = 0x4131_3150;
+
 /// FOUNDATION checkpoint 37: `A04N` `0x4130344e`, the second armour ladder - `lEt` (`:9947-:9953`)
 /// adds it at level 1 and then stacks it `+DEt`, exactly the shape [`A04M`]'s `LEt` has and the shape
 /// `OUt` (`:8512-:8518`) has for [`A04Q`].
