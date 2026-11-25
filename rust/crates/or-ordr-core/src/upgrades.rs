@@ -334,11 +334,22 @@ pub struct Ratx {
     pub increment: f64,
     pub max: i64,
     pub gold: i64,
+    /// WC3 `Rugf` base gold cost (`100` when `gglb` is omitted in `war3map.w3q`).
+    #[serde(skip)]
+    pub inherited_gold: i64,
     pub gold_inc: i64,
     pub wood: i64,
     pub time: i64,
     /// `greq@13` resolved through the wts table; `None` when absent or empty.
     pub req13: Option<String>,
+}
+
+/// One attack-speed (`ratt`) upgrade effect from `war3map.w3q` (or inherited `Rugf` base).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ratt {
+    pub base: f64,
+    #[serde(rename = "mod")]
+    pub increment: f64,
 }
 
 /// Current research levels, keyed by upgrade rawcode.
@@ -358,6 +369,8 @@ pub struct UpgradeTable {
     pub w3q: W3qTable,
     /// Attack-damage upgrades only (40 entries).
     pub ratx: BTreeMap<String, Ratx>,
+    /// Attack-speed (`ratt` / inherited `Rugf`) upgrades.
+    pub ratt: BTreeMap<String, Ratt>,
     /// Unit rawcode -> upgrade ids from its `upgr` field.
     pub applies: BTreeMap<String, Vec<String>>,
     /// Upgrade id -> unit rawcodes from their `ures` fields.
@@ -384,6 +397,7 @@ impl UpgradeTable {
         let strings = parse_wts(wts_text);
         let table = W3qTable::parse(w3q)?;
         let ratx = ratx_table(&table, &strings)?;
+        let ratt = ratt_table(&table, &strings)?;
         Ok(Self {
             applies: applies(units),
             researchers: researchers(units),
@@ -391,6 +405,7 @@ impl UpgradeTable {
             start_levels: start_levels(script)?,
             w3q: table,
             ratx,
+            ratt,
             strings,
         })
     }
@@ -409,11 +424,26 @@ impl UpgradeTable {
 
     /// Cost of the next level of `id`, given the current level: `(gold + gold_inc * lv, wood)`.
     pub fn next_cost(&self, id: &str, level: i64) -> Result<(i64, i64), UpgradeError> {
+        self.next_cost_for(id, level, false)
+    }
+
+    /// Cost of the next level of `id`, accounting for `Rugf` inherited `gglb=100` under `autonomous`.
+    pub fn next_cost_for(
+        &self,
+        id: &str,
+        level: i64,
+        autonomous: bool,
+    ) -> Result<(i64, i64), UpgradeError> {
         let ratx = self
             .ratx
             .get(id)
             .ok_or_else(|| UpgradeError::UnknownUpgrade(id.to_owned()))?;
-        Ok((ratx.gold + ratx.gold_inc * level, ratx.wood))
+        let base_gold = if autonomous {
+            ratx.inherited_gold
+        } else {
+            ratx.gold
+        };
+        Ok((base_gold + ratx.gold_inc * level, ratx.wood))
     }
 
     /// `lv >= max` blocks; the 13th level also requires `r00h` when the row carries `greq@13`.
@@ -453,6 +483,20 @@ impl UpgradeTable {
             if level > 0 {
                 if let Some(ratx) = self.ratx.get(id) {
                     total += ratx.base + ratx.increment * (level - 1) as f64;
+                }
+            }
+        }
+        total
+    }
+
+    /// Sum `ratt` (or inherited `Rugf` `base + mod * (L - 1)`) attack-speed bonus for `unit`.
+    pub fn attack_speed_bonus(&self, unit: &str, state: &LevelState) -> f64 {
+        let mut total = 0.0f64;
+        for id in self.applies.get(unit).map(Vec::as_slice).unwrap_or(&[]) {
+            let level = state.get(id);
+            if level > 0 {
+                if let Some(ratt) = self.ratt.get(id) {
+                    total += ratt.base + ratt.increment * (level - 1) as f64;
                 }
             }
         }
@@ -509,19 +553,84 @@ pub fn ratx_table(
                 }
             }
         };
+        let explicit_gold = entry.fields.contains_key(&("gglb".to_owned(), 0));
+        let gold = integer("gglb".to_owned(), W3qValue::Int(0))?;
+        let inherited_gold = if !explicit_gold && entry.original == "Rugf" {
+            100
+        } else {
+            gold
+        };
         out.insert(
             uid.clone(),
             Ratx {
                 base: number(format!("gba{index}"), W3qValue::Int(0))?,
                 increment: number(format!("gmo{index}"), W3qValue::Int(0))?,
                 max: integer("glvl".to_owned(), W3qValue::Int(1))?,
-                gold: integer("gglb".to_owned(), W3qValue::Int(0))?,
+                gold,
+                inherited_gold,
                 gold_inc: integer("gglm".to_owned(), W3qValue::Int(0))?,
                 wood: integer("glmb".to_owned(), W3qValue::Int(0))?,
                 time: integer("gtib".to_owned(), W3qValue::Int(0))?,
                 req13,
             },
         );
+    }
+    Ok(out)
+}
+
+/// Extract `ratt` (and inherited `Rugf` base) attack-speed rows from `war3map.w3q`.
+pub fn ratt_table(
+    table: &W3qTable,
+    strings: &BTreeMap<u32, String>,
+) -> Result<BTreeMap<String, Ratt>, UpgradeError> {
+    let mut out = BTreeMap::new();
+    for (uid, entry) in &table.entries {
+        let mut explicit_effect = None;
+        for index in 1..=4 {
+            let field = format!("gef{index}");
+            if entry.fields.contains_key(&(field.clone(), 0))
+                && resolved_field(entry, &field, W3qValue::Str(String::new()), strings)?
+                    .to_py_str()
+                    == "ratt"
+            {
+                explicit_effect = Some(index);
+                break;
+            }
+        }
+        let (base, increment) = if let Some(index) = explicit_effect {
+            let b = resolved_field(
+                entry,
+                &format!("gba{index}"),
+                W3qValue::Real(0.0),
+                strings,
+            )?
+            .to_f64(uid, &format!("gba{index}"))?;
+            let m = resolved_field(
+                entry,
+                &format!("gmo{index}"),
+                W3qValue::Real(0.0),
+                strings,
+            )?
+            .to_f64(uid, &format!("gmo{index}"))?;
+            (b, m)
+        } else if entry.original == "Rugf" && !entry.fields.contains_key(&("gef1".to_owned(), 0)) {
+            let b = resolved_field(entry, "gba1", W3qValue::Real(0.25), strings)?
+                .to_f64(uid, "gba1")?;
+            let m = resolved_field(entry, "gmo1", W3qValue::Real(0.0), strings)?
+                .to_f64(uid, "gmo1")?;
+            (b, m)
+        } else {
+            continue;
+        };
+        if base != 0.0 || increment != 0.0 {
+            out.insert(
+                uid.clone(),
+                Ratt {
+                    base,
+                    increment,
+                },
+            );
+        }
     }
     Ok(out)
 }
@@ -845,6 +954,7 @@ endfunction
                 increment: 725.0,
                 max: 21,
                 gold: 70,
+                inherited_gold: 70,
                 gold_inc: 50,
                 wood: 3,
                 time: 0,
@@ -873,6 +983,7 @@ endfunction
                     increment,
                     max: 21,
                     gold: 0,
+                    inherited_gold: 0,
                     gold_inc: 50,
                     wood: 0,
                     time: 0,

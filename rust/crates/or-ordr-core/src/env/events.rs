@@ -653,6 +653,11 @@ pub(crate) fn open_treasure_box(state: &mut EpisodeState, player: usize) -> Opti
                 radius: 1850.0,
                 armor_levels: vec![-30.0],
                 radius_levels: vec![1850.0],
+                buff: crate::spell::type_id("B03J"),
+                effective_radius_levels: vec![1850.0],
+                requires_sapper: false,
+                excludes_sapper: false,
+                excludes_ancient: false,
             });
             // `:62569-:62572`: A0KU stays on the `DataAura` armour path above; A0KT (attack speed
             // +0.3), A0KR (damage taken +0.3) and A0KS (enemy movement slow -0.3) go through the
@@ -714,6 +719,11 @@ pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
                 radius: 1850.0,
                 armor_levels: vec![-6.0],
                 radius_levels: vec![1850.0],
+                buff: crate::spell::type_id("B04R"),
+                effective_radius_levels: vec![1850.0],
+                requires_sapper: false,
+                excludes_sapper: false,
+                excludes_ancient: false,
             });
         }
         // `Gvo` `:15188-15191`: `AI05` grants `A0O2` (`AHab` +0.5/s mana regen), `AI06` grants

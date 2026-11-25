@@ -92,10 +92,8 @@ pub(crate) fn attack_interval(unit: &Attacker, cd: f64, item_as: f64, aura_as: f
     if unit.has_ability("A0VI") {
         ability_as += 5.0;
     }
-    let mut bonus = item_as + ability_as + aura_as;
-    if spell_as != 0.0 {
-        bonus = (bonus + spell_as).clamp(-0.9, 4.0);
-    }
+    // WC3 CUnitAttack.java / MiscGame: total attack-speed bonus is clamped to [-80%, +400%].
+    let bonus = (item_as + ability_as + aura_as + spell_as).clamp(-0.8, 4.0);
     cd / (1.0 + bonus)
 }
 
@@ -179,7 +177,10 @@ pub fn buy_upgrades(state: &mut EpisodeState) -> i64 {
             {
                 continue;
             }
-            let Ok((gold, wood)) = map.upgrades.next_cost(id, level) else {
+            let Ok((gold, wood)) =
+                map.upgrades
+                    .next_cost_for(id, level, state.config.profile == "autonomous")
+            else {
                 continue;
             };
             if i64::from(state.gold) < gold || i64::from(state.lumber) < wood {

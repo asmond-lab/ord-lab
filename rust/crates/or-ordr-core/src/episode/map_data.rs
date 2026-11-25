@@ -251,6 +251,7 @@ impl MapData {
             crate::spell::A04N,
             crate::spell::A04O,
             crate::spell::A04P,
+            crate::spell::A11P,
         ]
         .into_iter()
         .map(|id| (id, ladder(&crate::spell::rawcode(id), "Idef")))
@@ -277,6 +278,7 @@ impl MapData {
             ("A04N", crate::spell::A04N),
             ("A04O", crate::spell::A04O),
             ("A04P", crate::spell::A04P),
+            ("A11P", crate::spell::A11P),
             ("A04R", crate::spell::A04R),
             ("A11S", crate::spell::A11S),
             ("A04Q", crate::spell::A04Q),
@@ -1343,6 +1345,16 @@ impl MapData {
         round: u32,
         difficulty: Difficulty,
     ) -> Result<Vec<(String, f64, f64, i64)>, EpisodeError> {
+        self.round_spawn_units_for(round, difficulty, false)
+    }
+
+    /// [`Self::round_spawn_units`] with `autonomous` control over `rarm = level * udup`.
+    pub fn round_spawn_units_for(
+        &self,
+        round: u32,
+        difficulty: Difficulty,
+        autonomous: bool,
+    ) -> Result<Vec<(String, f64, f64, i64)>, EpisodeError> {
         let mut raws: Vec<String> = if round <= 50 && round.is_multiple_of(10) {
             vec![self.boss_id(round)?]
         } else {
@@ -1355,7 +1367,7 @@ impl MapData {
         };
         let mut out = Vec::new();
         for raw in raws.drain(..) {
-            out.push(self.spawn_row(&raw, difficulty)?);
+            out.push(self.spawn_row_for(&raw, difficulty, autonomous)?);
         }
         Ok(out)
     }
@@ -1370,6 +1382,16 @@ impl MapData {
         raw: &str,
         difficulty: Difficulty,
     ) -> Result<(String, f64, f64, i64), EpisodeError> {
+        self.spawn_row_for(raw, difficulty, false)
+    }
+
+    /// [`Self::spawn_row`] with `autonomous` applying WC3 `rarm = level * udup`.
+    pub fn spawn_row_for(
+        &self,
+        raw: &str,
+        difficulty: Difficulty,
+        autonomous: bool,
+    ) -> Result<(String, f64, f64, i64), EpisodeError> {
         let techs = line_techs(difficulty);
         let hp = self.real_or(raw, "uhpm", 0.0);
         if !self
@@ -1379,7 +1401,7 @@ impl MapData {
         {
             return Err(EpisodeError::UnknownUnit(raw.to_owned()));
         }
-        let (hp_mult, armor_add) = self.tech_mods(raw, techs);
+        let (hp_mult, armor_add) = self.tech_mods_with(raw, techs, autonomous);
         let armor = self.real_or(raw, "udef", 0.0) + armor_add;
         let speed = self.real_or(raw, "umvs", 300.0) + self.tech_speed(raw, techs);
         Ok((raw.to_owned(), hp * hp_mult, armor, speed as i64))
@@ -1446,8 +1468,23 @@ impl MapData {
         }
     }
 
-    /// `_tech_mods`: `(hp multiplier, armor add)` from the difficulty's `rhpo`/`rarm` techs.
-    pub(crate) fn tech_mods(&self, raw: &str, techs: &[(&str, f64)]) -> (f64, f64) {
+    /// Signed WC3 `udup` (Defense Upgrade Bonus): restores negative `i32` values stored as `u32`
+    /// by `objects::read_unit_fields_python_compat`, defaulting omitted `udup` to WC3's `2.0`.
+    pub fn signed_udup(&self, raw: &str) -> f64 {
+        match self.field(raw, "udup") {
+            Some(FieldValue::Int(value)) => f64::from(*value as i32),
+            Some(FieldValue::Float(value)) => f64::from(*value),
+            _ => 2.0,
+        }
+    }
+
+    /// `_tech_mods` with optional WC3 `rarm` formula (`level * signed_udup(raw)` vs `gba1`).
+    pub(crate) fn tech_mods_with(
+        &self,
+        raw: &str,
+        techs: &[(&str, f64)],
+        rarm_uses_udup: bool,
+    ) -> (f64, f64) {
         let upgrades = self.text(raw, "upgr");
         let ups: Vec<&str> = upgrades.split(',').collect();
         let (mut hp, mut armor) = (1.0f64, 0.0f64);
@@ -1458,6 +1495,10 @@ impl MapData {
             for index in 1..=4 {
                 let effect = self.w3q_str(id, &format!("gef{index}"));
                 if effect != "rhpo" && effect != "rarm" {
+                    continue;
+                }
+                if effect == "rarm" && rarm_uses_udup {
+                    armor += *level * self.signed_udup(raw);
                     continue;
                 }
                 let base = self.w3q_num(id, &format!("gba{index}"));

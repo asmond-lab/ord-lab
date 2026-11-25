@@ -1217,6 +1217,50 @@ pub(crate) fn aura_level_radius(aura: &DataAura, level: u32) -> f64 {
     aura.radius_levels[index]
 }
 
+/// WC3 effective radius of an `AHad` aura: `aare` when specified, else WC3 base `900.0`.
+pub(crate) fn aura_effective_radius(aura: &DataAura, level: u32) -> f64 {
+    if !aura.effective_radius_levels.is_empty() {
+        let index = (level as usize)
+            .saturating_sub(1)
+            .min(aura.effective_radius_levels.len() - 1);
+        return aura.effective_radius_levels[index];
+    }
+    let compat = aura_level_radius(aura, level);
+    if compat > 0.0 {
+        compat
+    } else {
+        900.0
+    }
+}
+
+fn first_buff_id(text: &str, default_raw: &str) -> i32 {
+    let raw = text
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if raw.len() == 4 {
+        crate::spell::type_id(raw)
+    } else {
+        crate::spell::type_id(default_raw)
+    }
+}
+
+fn parse_atar_classes(target: &str) -> (bool, bool, bool) {
+    let mut requires_sapper = false;
+    let mut excludes_sapper = false;
+    let mut excludes_ancient = false;
+    for raw_word in target.split(',') {
+        match raw_word.trim() {
+            "sapper" => requires_sapper = true,
+            "nonsapper" => excludes_sapper = true,
+            "nonancient" => excludes_ancient = true,
+            _ => {}
+        }
+    }
+    (requires_sapper, excludes_sapper, excludes_ancient)
+}
+
 pub(crate) fn data_aura(abilities: &AbilTable, ability: &str) -> Option<DataAura> {
     let (original, rows) = abilities.get(ability)?;
     if original != "AHad" {
@@ -1224,29 +1268,51 @@ pub(crate) fn data_aura(abilities: &AbilTable, ability: &str) -> Option<DataAura
     }
     let mut armor_levels: Vec<f64> = Vec::new();
     let mut radius_levels: Vec<f64> = Vec::new();
+    let mut effective_radius_levels: Vec<f64> = Vec::new();
+    let mut fallback_aare = rows
+        .get(&("aare".to_owned(), 1))
+        .and_then(AbilValue::as_f64);
     for level in 1..=MAX_ABILITY_LEVEL {
         let Some(value) = rows.get(&("Had1".to_owned(), level)) else {
             continue;
         };
         let Some(armor) = value.as_f64() else { continue };
         armor_levels.push(armor);
-        radius_levels.push(
-            rows.get(&("aare".to_owned(), level))
-                .and_then(AbilValue::as_f64)
-                .unwrap_or(0.0),
-        );
+        let raw_aare = rows
+            .get(&("aare".to_owned(), level))
+            .and_then(AbilValue::as_f64);
+        if raw_aare.is_some() {
+            fallback_aare = raw_aare;
+        }
+        radius_levels.push(raw_aare.unwrap_or(0.0));
+        effective_radius_levels.push(raw_aare.or(fallback_aare).unwrap_or(900.0));
     }
     let armor = *armor_levels.first()?;
     if !armor_levels.iter().any(|&v| v < 0.0) || !data_aura_targets_enemies(abilities, ability) {
         return None;
     }
     let radius = *radius_levels.first().unwrap_or(&0.0);
+    let buff = rows
+        .get(&("abuf".to_owned(), 1))
+        .map(AbilValue::as_str)
+        .map(|s| first_buff_id(&s, "BHad"))
+        .unwrap_or_else(|| crate::spell::type_id("BHad"));
+    let target_str = rows
+        .get(&("atar".to_owned(), 1))
+        .map(AbilValue::as_str)
+        .unwrap_or_default();
+    let (requires_sapper, excludes_sapper, excludes_ancient) = parse_atar_classes(&target_str);
     Some(DataAura {
         ability: ability.to_owned(),
         armor,
         radius,
         armor_levels,
         radius_levels,
+        buff,
+        effective_radius_levels,
+        requires_sapper,
+        excludes_sapper,
+        excludes_ancient,
     })
 }
 
@@ -1325,6 +1391,12 @@ pub(crate) fn data_aura_ext_at_level(
     }
     let target = level_val("atar").map(AbilValue::as_str).unwrap_or_default();
     let (targets_enemies, self_only, not_self) = parse_atar_flags(&target);
+    let (requires_sapper, excludes_sapper, excludes_ancient) = parse_atar_classes(&target);
+    let default_buff = if original == "ACac" { "BCac" } else { "BOae" };
+    let buff = level_val("abuf")
+        .map(AbilValue::as_str)
+        .map(|s| first_buff_id(&s, default_buff))
+        .unwrap_or_else(|| crate::spell::type_id(default_buff));
     let radius = level_val("aare")
         .and_then(AbilValue::as_f64)
         .unwrap_or(900.0);
@@ -1337,6 +1409,10 @@ pub(crate) fn data_aura_ext_at_level(
             targets_enemies,
             self_only,
             not_self,
+            buff,
+            requires_sapper,
+            excludes_sapper,
+            excludes_ancient,
         },
         radius,
     ))
@@ -1374,6 +1450,13 @@ pub(crate) fn data_aura_ext_levels(
                 .map(AbilValue::as_str)
                 .unwrap_or_default();
             let (targets_enemies, self_only, not_self) = parse_atar_flags(&target);
+            let (requires_sapper, excludes_sapper, excludes_ancient) = parse_atar_classes(&target);
+            let default_buff = if original == "ACac" { "BCac" } else { "BOae" };
+            let buff = abil_value(abilities, ability, "abuf", lvl)
+                .or_else(|| abil_value(abilities, ability, "abuf", 1))
+                .map(AbilValue::as_str)
+                .map(|s| first_buff_id(&s, default_buff))
+                .unwrap_or_else(|| crate::spell::type_id(default_buff));
             let radius = abil_value(abilities, ability, "aare", lvl)
                 .or_else(|| abil_value(abilities, ability, "aare", 1))
                 .and_then(AbilValue::as_f64)
@@ -1383,6 +1466,10 @@ pub(crate) fn data_aura_ext_levels(
                     targets_enemies,
                     self_only,
                     not_self,
+                    buff,
+                    requires_sapper,
+                    excludes_sapper,
+                    excludes_ancient,
                     ..DataAuraExtent::default()
                 },
                 radius,

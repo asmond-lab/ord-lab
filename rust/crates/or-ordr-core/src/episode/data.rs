@@ -54,6 +54,21 @@ pub struct DataAura {
     pub armor_levels: Vec<f64>,
     #[serde(default)]
     pub radius_levels: Vec<f64>,
+    /// WC3 `abuf` buff rawcode id (default `BHad` when omitted).
+    #[serde(skip, default)]
+    pub buff: i32,
+    /// Per-level aura radius with WC3 `AHad` base default `900.0` when `aare` is omitted.
+    #[serde(skip, default)]
+    pub effective_radius_levels: Vec<f64>,
+    /// `atar` contains `sapper` (targets enraged/sapper units only).
+    #[serde(skip, default)]
+    pub requires_sapper: bool,
+    /// `atar` contains `nonsapper`.
+    #[serde(skip, default)]
+    pub excludes_sapper: bool,
+    /// `atar` contains `nonancient`.
+    #[serde(skip, default)]
+    pub excludes_ancient: bool,
 }
 
 /// The non-armour deltas an `AOae` / `ACac` aura row carries.
@@ -93,6 +108,18 @@ pub struct DataAuraExtent {
     /// `atar` contains `notself`: applies to allies other than the carrier.
     #[serde(default)]
     pub not_self: bool,
+    /// WC3 `abuf` buff rawcode id (`BOae` for `AOae`, `BCac` for `ACac` by default).
+    #[serde(skip, default)]
+    pub buff: i32,
+    /// `atar` contains `sapper`.
+    #[serde(skip, default)]
+    pub requires_sapper: bool,
+    /// `atar` contains `nonsapper`.
+    #[serde(skip, default)]
+    pub excludes_sapper: bool,
+    /// `atar` contains `nonancient`.
+    #[serde(skip, default)]
+    pub excludes_ancient: bool,
 }
 
 /// Friendly `AHab` (Brilliance Aura, mana/s) or `AUau` (Unholy Aura, flat HP/s when `Uau3 == 0`)

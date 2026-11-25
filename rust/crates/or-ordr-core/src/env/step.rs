@@ -4,9 +4,27 @@ use super::*;
 
 pub(crate) fn research(state: &mut EpisodeState, uid: &str) {
     let level = state.levels.get(uid);
-    let Ok((gold, wood)) = state.map.upgrades.next_cost(uid, level) else {
+    let autonomous = state.config.profile == "autonomous";
+    if autonomous {
+        let have_r00h = state
+            .rc
+            .as_ref()
+            .map_or(state.have_r00h, |rc| rc.have_r00h());
+        if !state
+            .map
+            .upgrades
+            .can_research(uid, level, have_r00h)
+            .unwrap_or(false)
+        {
+            return;
+        }
+    }
+    let Ok((gold, wood)) = state.map.upgrades.next_cost_for(uid, level, autonomous) else {
         return;
     };
+    if autonomous && (i64::from(state.gold) < gold || i64::from(state.lumber) < wood) {
+        return;
+    }
     state.gold -= gold as i32;
     state.lumber -= wood as i32;
     state.map.upgrades.research(uid, &mut state.levels).ok();

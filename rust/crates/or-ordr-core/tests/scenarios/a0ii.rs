@@ -305,7 +305,7 @@ fn a0vi_grants_its_500_percent_attack_speed_under_autonomous() {
     let fast = measure(Some("A0VI"));
     assert!(bare > 0.7 && bare < 0.75, "h05C ua1c is 0.74: {bare}");
     assert!(
-        (fast * 6.0 - bare).abs() < 1.0e-6,
-        "A0VI carries Isx1@1 = 5.0, so it divides the interval by 6: {fast} vs {bare}"
+        (fast * 5.0 - bare).abs() < 1.0e-6,
+        "A0VI carries Isx1@1 = 5.0, clamped by WC3 +400% AS cap so it divides interval by 5: {fast} vs {bare}"
     );
 }
