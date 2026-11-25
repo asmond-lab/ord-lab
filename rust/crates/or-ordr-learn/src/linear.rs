@@ -39,10 +39,10 @@ use crate::sha256;
 use crate::LearnError;
 
 /// Number of feature values: the oracle's 1,016 slots plus the Rust interaction block (19) plus
-/// the strictly-appended tail block (83 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
+/// the strictly-appended tail block (107 = 14 historical + 24 v4 zero-blindspot + 6 v5 recursive
 /// combination-tree + 35 v6 exhaustive map-native unit-card & skill specs + 4 v7 Rule 9-4
-/// endgame-clock & final-stretch line pressure, total 1,118).
-pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 83;
+/// endgame-clock & final-stretch line pressure + 24 v8 Wave-4 state & action features, total 1,142).
+pub const FEATURE_WIDTH: usize = 1016 + INTERACTION_TERMS.len() + 107;
 
 /// State x action terms the oracle has no slot for. Each entry is `(resource, scale, action)`;
 /// an action ending in `*` matches by prefix. Without these, every observation scalar reaches
@@ -106,7 +106,7 @@ const _: () = assert!(
     "FEATURE_SCHEMA_V29 keeps the oracle block"
 );
 const _: () = assert!(
-    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 83,
+    FEATURE_WIDTH == 1016 + INTERACTION_TERMS.len() + 107,
     "feature_vector returns [f64; FEATURE_WIDTH]"
 );
 /// `linear_policy.SCHEMA_VERSION`.
@@ -2638,6 +2638,31 @@ impl FeatureSchema {
             "state:end_proximity_flag",
             "state:end_line_pressure",
             "state:end_final_line",
+            // 1118..1142: v8 Wave-4 state & action features (strictly appended after 1117).
+            "state:dig_stack",
+            "state:active_items_count",
+            "state:kc_mana",
+            "state:hero_aj",
+            "state:lab_upgrades_frac",
+            "state:wave4_item_flags_frac",
+            "state:lucky_token_count",
+            "action:kind:combine_token",
+            "action:kind:lumber_gamble",
+            "action:kind:convert_dig",
+            "action:kind:bundle_gold",
+            "action:kind:use_item",
+            "use_item:item_kind",
+            "research:lab_ra",
+            "research:lab_fc",
+            "research:lab_gb",
+            "research:lab_pt",
+            "trait:vegapunk_a14q",
+            "trait:vegapunk_a14r",
+            "trait:vegapunk_a14u",
+            "trait:clone_a0fo",
+            "trait:clone_a114",
+            "kc_cast:mana_cost_norm",
+            "kc_cast:mana_affordable",
         ] {
             names.push(name.to_owned());
         }
@@ -2852,6 +2877,39 @@ pub fn army_top(army: &[String]) -> f64 {
         .fold(0.0, f64::max)
 }
 
+fn parse_trait_spell(action: &str) -> Option<&str> {
+    let rest = action.strip_prefix("trait:")?;
+    if let Some((spell, _uid)) = rest.split_once('@') {
+        Some(spell)
+    } else if let Some((_uid, spell)) = rest.split_once(':') {
+        Some(spell)
+    } else {
+        None
+    }
+}
+
+fn kc_cast_ability_and_cost(action: &str) -> Option<(&str, f64)> {
+    let rest = action.strip_prefix("kc_cast:")?;
+    let ability = rest.split(':').next()?;
+    let cost = match ability {
+        "A0BZ" => 500.0,
+        "A0BY" => 700.0,
+        "A07X" => 620.0,
+        "A07T" => 320.0,
+        "A07U" => 200.0,
+        "A095" => 300.0,
+        "A0UY" => 0.0,
+        "A0J2" => 100.0,
+        "A07W" => 100.0,
+        "A082" => 80.0,
+        "A07Z" => 150.0,
+        "A07V" => 25.0,
+        "A081" => 90.0,
+        _ => return None,
+    };
+    Some((ability, cost))
+}
+
 pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
     let tables = tables();
     let cost = |name: &str| tables.costs.get(name).copied().unwrap_or(0.0);
@@ -2892,13 +2950,19 @@ pub fn action_cost(action: &str, observation: &Observation) -> (f64, f64) {
                 }
                 (gold, wood + extra)
             } else if let Some(uid) = action.strip_prefix("research:") {
-                let level = upgrade_level(observation, uid);
-                let row = tables
-                    .research_cost
-                    .get(uid)
-                    .copied()
-                    .unwrap_or([0.0, 0.0, 0.0]);
-                (row[0] + row[1] * level, row[2])
+                if let Some(lab) = or_ordr_core::upgrades::lab_research(uid) {
+                    (lab.gold as f64, lab.wood as f64)
+                } else {
+                    let level = upgrade_level(observation, uid);
+                    let row = tables
+                        .research_cost
+                        .get(uid)
+                        .copied()
+                        .unwrap_or([0.0, 0.0, 0.0]);
+                    (row[0] + row[1] * level, row[2])
+                }
+            } else if matches!(parse_trait_spell(action), Some("A14Q" | "A14R")) {
+                (0.0, 7.0 * observation.hero_aj.max(1.0))
             } else {
                 (0.0, 0.0)
             }
@@ -3347,14 +3411,39 @@ fn probe_actions() -> Vec<String> {
         "berry_shop:title:39",
         "kc_cast:A0BZ:0.0:0.0",
         "kc_cast:A0UY",
+        "kc_cast:A095:0.0:0.0",
+        "kc_cast:A07X:0.0:0.0",
+        "kc_cast:A07W:0.0:0.0",
+        "kc_cast:A07T:0.0:0.0",
+        "kc_cast:A07U:0.0:0.0",
+        "kc_cast:A081:0.0:0.0",
+        "kc_cast:A082",
         "alchemy:1",
         "open_chest",
         "open_bundle:A14A",
         "unique_dig",
         "parse_glyph",
+        "combine_token",
+        "lumber_gamble",
+        "convert_dig",
+        "bundle_gold",
+        "use_item:AI11",
+        "use_item:AI12",
+        "use_item:AI16",
+        "use_item:AI17",
+        "use_item:AI21",
+        "research:Rhra",
+        "research:Rhfc",
+        "research:Rhgb",
+        "research:Rhpt",
         "quest:Q003",
         "trait:A11Y@1",
         "trait:1:A11Y",
+        "trait:A14Q@1",
+        "trait:A14R@1",
+        "trait:A14U@1",
+        "trait:A0FO@1",
+        "trait:A114@1",
     ] {
         actions.push(token.to_owned());
     }
@@ -6220,6 +6309,101 @@ fn fill<const ACTION_PASS: bool>(
     state!(end_line_pressure);
     state!(end_final_line);
 
+    // 1118..1142: v8 Wave-4 state & action features (strictly appended after 1117).
+    const LAB_RESEARCH_IDS: [&str; 4] = ["Rhra", "Rhfc", "Rhgb", "Rhpt"];
+    const WAVE4_ITEM_FLAG_IDS: [&str; 18] = [
+        "AI04", "AI05", "AI06", "AI07", "AI08", "AI09", "AI10", "AI11", "AI12", "AI13", "AI14",
+        "AI15", "AI16", "AI17", "AI18", "AI19", "AI20", "AI21",
+    ];
+    state!((observation.dig_stack / 10.0).clamp(0.0, 1.0));
+    state!((observation.active_items_count / 5.0).clamp(0.0, 1.0));
+    state!((observation.kc_mana / 10_000.0).clamp(0.0, 1.0));
+    state!((observation.hero_aj / 4.0).clamp(0.0, 2.0));
+    state!(if ACTION_PASS {
+        0.0
+    } else {
+        let done = LAB_RESEARCH_IDS
+            .iter()
+            .filter(|id| observation.upgrades.get(**id).copied().unwrap_or(0) > 0)
+            .count();
+        done as f64 / LAB_RESEARCH_IDS.len() as f64
+    });
+    state!(if ACTION_PASS {
+        0.0
+    } else {
+        let held = WAVE4_ITEM_FLAG_IDS
+            .iter()
+            .filter(|id| observation.item_flags.iter().any(|flag| flag == *id))
+            .count();
+        held as f64 / WAVE4_ITEM_FLAG_IDS.len() as f64
+    });
+    state!(if ACTION_PASS {
+        0.0
+    } else {
+        clamp_top(f64::from(counts.get("h06G").copied().unwrap_or(0)) / 6.0, 2.0)
+    });
+
+    act!(if action == "combine_token" { 1.0 } else { 0.0 });
+    act!(if action == "lumber_gamble" { 1.0 } else { 0.0 });
+    act!(if action == "convert_dig" { 1.0 } else { 0.0 });
+    act!(if action == "bundle_gold" { 1.0 } else { 0.0 });
+    let use_item_id = if ACTION_PASS {
+        action.strip_prefix("use_item:")
+    } else {
+        None
+    };
+    act!(if use_item_id.is_some() { 1.0 } else { 0.0 });
+    act!(match use_item_id {
+        Some("AI11") => 0.2,
+        Some("AI12") => 0.4,
+        Some("AI16") => 0.6,
+        Some("AI17") => 0.8,
+        Some("AI21") => 1.0,
+        _ => 0.0,
+    });
+    let lab_id = if ACTION_PASS {
+        action.strip_prefix("research:")
+    } else {
+        None
+    };
+    act!(if lab_id == Some("Rhra") { 1.0 } else { 0.0 });
+    act!(if lab_id == Some("Rhfc") { 1.0 } else { 0.0 });
+    act!(if lab_id == Some("Rhgb") { 1.0 } else { 0.0 });
+    act!(if lab_id == Some("Rhpt") { 1.0 } else { 0.0 });
+    let wave4_trait = if ACTION_PASS {
+        parse_trait_spell(action)
+    } else {
+        None
+    };
+    act!(if wave4_trait == Some("A14Q") { 1.0 } else { 0.0 });
+    act!(if wave4_trait == Some("A14R") { 1.0 } else { 0.0 });
+    act!(if wave4_trait == Some("A14U") { 1.0 } else { 0.0 });
+    act!(if wave4_trait == Some("A0FO") { 1.0 } else { 0.0 });
+    act!(if wave4_trait == Some("A114") { 1.0 } else { 0.0 });
+    let (kc_cost_norm, kc_affordable) = if ACTION_PASS {
+        if let Some((ability, cost)) = kc_cast_ability_and_cost(action) {
+            let norm = (cost / 700.0).clamp(0.0, 1.0);
+            let aff = if cost <= 0.0 {
+                if ability == "A0UY" {
+                    1.0
+                } else {
+                    0.0
+                }
+            } else {
+                (observation.kc_mana / cost).clamp(0.0, 1.0)
+            };
+            (norm, aff)
+        } else if action.starts_with("alchemy:") {
+            (0.0, (observation.kc_mana / 100.0).clamp(0.0, 1.0))
+        } else {
+            (0.0, 0.0)
+        }
+    } else {
+        (0.0, 0.0)
+    };
+    act!(kc_cost_norm);
+    act!(kc_affordable);
+
     // The recipe-nearness signal was tried and removed. Forcing the map's own `choose_common` ranking
     // on the held policy measured 18/100 -> 8/100 over seeds 600-699 (4 gained, 14 lost, 1,121
     // overrides), so the pick is not what separates wins from losses and the slot stays out.
@@ -6739,7 +6923,7 @@ mod tests {
             let vector = fv(&case.obs, &case.action);
             assert_eq!(
                 vector.len(),
-                case.features.len() + INTERACTION_TERMS.len() + 83,
+                case.features.len() + INTERACTION_TERMS.len() + 107,
                 "width for {}",
                 case.action
             );
@@ -6779,8 +6963,8 @@ mod tests {
 
     #[test]
     fn the_schema_is_the_frozen_v28_schema() {
-        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 83);
-        assert_eq!(FEATURE_WIDTH, 1118);
+        assert_eq!(FEATURE_WIDTH, 1016 + INTERACTION_TERMS.len() + 107);
+        assert_eq!(FEATURE_WIDTH, 1142);
         assert_eq!(schema_names().len(), 1016);
         assert_eq!(FeatureSchema::v28().len(), FEATURE_WIDTH);
         assert_eq!(
@@ -8632,7 +8816,7 @@ mod tests {
         }
 
         // 5) Strict-prefix checkpoint upgrade: a v5 (1079-wide) checkpoint loads cleanly with
-        //    0.0 padding on slots 1079..=1117.
+        //    0.0 padding on slots 1079..=1141.
         let mut v5_ckpt = LinearSoftmaxPolicy::new().checkpoint();
         v5_ckpt.feature_schema.truncate(1079);
         v5_ckpt.weights = vec![0.25; 1079];
@@ -8641,10 +8825,10 @@ mod tests {
         let upgraded = LinearSoftmaxPolicy::from_json(
             &serde_json::to_string(&v5_ckpt).expect("serialize v5 ckpt"),
         )
-        .expect("v5 (1079) checkpoint must upgrade cleanly to 1118");
-        assert_eq!(upgraded.weights.len(), 1118);
+        .expect("v5 (1079) checkpoint must upgrade cleanly to 1142");
+        assert_eq!(upgraded.weights.len(), 1142);
         assert_eq!(&upgraded.weights[0..1079], &[0.25; 1079]);
-        assert_eq!(&upgraded.weights[1079..1118], &[0.0; 39]);
+        assert_eq!(&upgraded.weights[1079..1142], &[0.0; 63]);
     }
 
     #[test]
@@ -8719,7 +8903,7 @@ mod tests {
             );
         }
 
-        // Strict-prefix upgrade: a v6 (1114-wide) checkpoint upgrades cleanly to 1118.
+        // Strict-prefix upgrade: a v6 (1114-wide) checkpoint upgrades cleanly to 1142.
         let mut v6_ckpt = LinearSoftmaxPolicy::new().checkpoint();
         v6_ckpt.feature_schema.truncate(1114);
         v6_ckpt.weights = vec![0.125; 1114];
@@ -8728,9 +8912,195 @@ mod tests {
         let upgraded = LinearSoftmaxPolicy::from_json(
             &serde_json::to_string(&v6_ckpt).expect("serialize v6 ckpt"),
         )
-        .expect("v6 (1114) checkpoint must upgrade cleanly to 1118");
-        assert_eq!(upgraded.weights.len(), 1118);
+        .expect("v6 (1114) checkpoint must upgrade cleanly to 1142");
+        assert_eq!(upgraded.weights.len(), 1142);
         assert_eq!(&upgraded.weights[0..1114], &[0.125; 1114]);
-        assert_eq!(&upgraded.weights[1114..1118], &[0.0; 4]);
+        assert_eq!(&upgraded.weights[1114..1142], &[0.0; 28]);
+    }
+
+    #[test]
+    fn v8_wave4_features_separate_all_new_actions_and_do_not_leak() {
+        let schema = FeatureSchema::v28();
+        let expected_names = [
+            (1118, "state:dig_stack"),
+            (1119, "state:active_items_count"),
+            (1120, "state:kc_mana"),
+            (1121, "state:hero_aj"),
+            (1122, "state:lab_upgrades_frac"),
+            (1123, "state:wave4_item_flags_frac"),
+            (1124, "state:lucky_token_count"),
+            (1125, "action:kind:combine_token"),
+            (1126, "action:kind:lumber_gamble"),
+            (1127, "action:kind:convert_dig"),
+            (1128, "action:kind:bundle_gold"),
+            (1129, "action:kind:use_item"),
+            (1130, "use_item:item_kind"),
+            (1131, "research:lab_ra"),
+            (1132, "research:lab_fc"),
+            (1133, "research:lab_gb"),
+            (1134, "research:lab_pt"),
+            (1135, "trait:vegapunk_a14q"),
+            (1136, "trait:vegapunk_a14r"),
+            (1137, "trait:vegapunk_a14u"),
+            (1138, "trait:clone_a0fo"),
+            (1139, "trait:clone_a114"),
+            (1140, "kc_cast:mana_cost_norm"),
+            (1141, "kc_cast:mana_affordable"),
+        ];
+        assert_eq!(expected_names.len(), 24);
+        for (idx, name) in expected_names {
+            assert_eq!(schema.names[idx], name, "slot {idx} schema name");
+        }
+
+        // Strict-prefix upgrade from v7 (1118-wide) checkpoint.
+        let mut v7_ckpt = LinearSoftmaxPolicy::new().checkpoint();
+        v7_ckpt.feature_schema.truncate(1118);
+        v7_ckpt.weights = vec![0.375; 1118];
+        v7_ckpt.dim = 1118;
+        v7_ckpt.schema_sha256 = FeatureSchema::new(v7_ckpt.feature_schema.clone()).fingerprint();
+        let upgraded = LinearSoftmaxPolicy::from_json(
+            &serde_json::to_string(&v7_ckpt).expect("serialize v7 ckpt"),
+        )
+        .expect("v7 (1118) checkpoint must upgrade cleanly to 1142");
+        assert_eq!(upgraded.weights.len(), 1142);
+        assert_eq!(&upgraded.weights[0..1118], &[0.375; 1118]);
+        assert_eq!(&upgraded.weights[1118..1142], &[0.0; 24]);
+
+        let obs = Observation {
+            dig_stack: 5.0,
+            active_items_count: 3.0,
+            kc_mana: 450.0,
+            hero_aj: 2.0,
+            upgrades: [("Rhra".to_owned(), 1), ("Rhpt".to_owned(), 1)]
+                .into_iter()
+                .collect(),
+            item_flags: vec!["AI05".to_owned(), "AI09".to_owned(), "AI16".to_owned()],
+            army: vec!["h06G".to_owned(); 3],
+            ..rich_observation()
+        };
+
+        // State slots 1118..1125 reflect Wave-4 state and stay invariant across actions.
+        let state = compute_state_features(&obs);
+        let tmpl = state.template();
+        assert!((tmpl[1118] - 0.5).abs() < 1e-12);
+        assert!((tmpl[1119] - 0.6).abs() < 1e-12);
+        assert!((tmpl[1120] - 0.045).abs() < 1e-12);
+        assert!((tmpl[1121] - 0.5).abs() < 1e-12);
+        assert!((tmpl[1122] - 0.5).abs() < 1e-12);
+        assert!((tmpl[1123] - 3.0 / 18.0).abs() < 1e-12);
+        assert!((tmpl[1124] - 0.5).abs() < 1e-12);
+        for slot in 1125..1142 {
+            assert_eq!(tmpl[slot], 0.0, "action slot {slot} must be 0 in state template");
+        }
+
+        // Action costs for Lab research and Vegapunk traits.
+        assert_eq!(action_cost("research:Rhra", &obs), (15_000.0, 1.0));
+        assert_eq!(action_cost("research:Rhfc", &obs), (15_000.0, 2.0));
+        assert_eq!(action_cost("research:Rhgb", &obs), (25_000.0, 2.0));
+        assert_eq!(action_cost("research:Rhpt", &obs), (25_000.0, 3.0));
+        assert_eq!(action_cost("trait:A14Q@1", &obs), (0.0, 14.0));
+        assert_eq!(action_cost("trait:A14R@1", &obs), (0.0, 14.0));
+
+        // Pairwise separation across ALL Wave-4 actions and `fill_action` consistency.
+        let wave4_actions = [
+            "combine_token",
+            "lumber_gamble",
+            "convert_dig",
+            "bundle_gold",
+            "use_item:AI11",
+            "use_item:AI12",
+            "use_item:AI16",
+            "use_item:AI17",
+            "use_item:AI21",
+            "research:Rhra",
+            "research:Rhfc",
+            "research:Rhgb",
+            "research:Rhpt",
+            "trait:A14Q@1",
+            "trait:A14R@1",
+            "trait:A14U@1",
+            "trait:A0FO@1",
+            "trait:A114@1",
+            "kc_cast:A0UY",
+            "kc_cast:A082",
+            "kc_cast:A081:0.0:0.0",
+            "kc_cast:A07W:0.0:0.0",
+            "kc_cast:A07U:0.0:0.0",
+            "kc_cast:A095:0.0:0.0",
+            "kc_cast:A07T:0.0:0.0",
+            "kc_cast:A0BZ:0.0:0.0",
+            "kc_cast:A07X:0.0:0.0",
+            "alchemy:1",
+        ];
+        let mut rows = Vec::with_capacity(wave4_actions.len());
+        let mut reused = *state.template();
+        for &action in &wave4_actions {
+            let row = state.vector(&obs, action);
+            assert_eq!(&row[1118..1125], &tmpl[1118..1125], "state slots changed for {action}");
+            state.fill_action(&obs, action, &mut reused);
+            assert_eq!(reused, row, "fill_action mismatch for {action}");
+            rows.push(row);
+        }
+        for i in 0..wave4_actions.len() {
+            for j in (i + 1)..wave4_actions.len() {
+                assert_ne!(
+                    rows[i], rows[j],
+                    "Wave-4 actions `{}` and `{}` collapsed to identical feature vectors",
+                    wave4_actions[i], wave4_actions[j]
+                );
+            }
+        }
+
+        // Prefix 0..1118 invariance when Wave-4-only scalars (`dig_stack`, `active_items_count`,
+        // `kc_mana`) vary.
+        let mut obs_w4_scalars = rich_observation();
+        obs_w4_scalars.dig_stack = 9.0;
+        obs_w4_scalars.active_items_count = 4.0;
+        obs_w4_scalars.kc_mana = 1234.0;
+        let base_rich = rich_observation();
+        for action in [
+            "advance",
+            "combine_token",
+            "research:Rhra",
+            "trait:A14Q@1",
+            "kc_cast:A095:0.0:0.0",
+        ] {
+            let v_a = fv(&base_rich, action);
+            let v_b = fv(&obs_w4_scalars, action);
+            assert_eq!(
+                &v_a[..1118],
+                &v_b[..1118],
+                "slots 0..1118 must be bit-identical for {action} when Wave-4 non-cost scalars change"
+            );
+        }
+        // Varying `hero_aj` preserves `0..1118` for all actions except `trait:A14Q`/`A14R`'s own
+        // `action:wood_cost` slot (96), which scales as `7 * hero_aj.max(1) / 20`.
+        let mut obs_aj = base_rich.clone();
+        obs_aj.hero_aj = 3.0;
+        for action in ["advance", "combine_token", "research:Rhra", "kc_cast:A095:0.0:0.0"] {
+            assert_eq!(&fv(&base_rich, action)[..1118], &fv(&obs_aj, action)[..1118]);
+        }
+        let v_a14q_base = fv(&base_rich, "trait:A14Q@1");
+        let v_a14q_aj = fv(&obs_aj, "trait:A14Q@1");
+        assert!((v_a14q_base[96] - 0.35).abs() < 1e-12);
+        assert!((v_a14q_aj[96] - 1.05).abs() < 1e-12);
+        for slot in (0..1118).filter(|&s| s != 96) {
+            assert_eq!(v_a14q_base[slot], v_a14q_aj[slot], "slot {slot} changed on hero_aj");
+        }
+
+        // Zero leakage: flipping boss_timeout / boss_hp_left / boss_auto_damage / boss_proc_damage
+        // must not change any of the 1,142 slots.
+        let mut leaked = obs.clone();
+        leaked.boss_timeout = !obs.boss_timeout;
+        leaked.boss_hp_left = Some(999_999.0);
+        leaked.boss_auto_damage = 12_345.0;
+        leaked.boss_proc_damage = 67_890.0;
+        for &action in &wave4_actions {
+            assert_eq!(
+                fv(&obs, action),
+                fv(&leaked, action),
+                "hidden diagnostic leaked into {action}"
+            );
+        }
     }
 }

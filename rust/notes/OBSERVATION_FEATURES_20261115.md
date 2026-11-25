@@ -3,16 +3,17 @@
 Source: `FeatureSchema::v28()` in `crates/or-ordr-learn/src/linear.rs` (frozen v28 oracle names from
 `data/learner_v28.json` + Rust interaction terms + the appended `fuse_output:*` / `select_wisp:*` / `research:*` / `fuse:*` / `action:kind:*` / `alchemy:*` / `state:*` / `tree:*` tail).
 
-- Count: **1118** (`FEATURE_WIDTH`)
-- Fingerprint: `97df071c851c50fc39d09549f6643b53f319a1c8c851c0575223071260c8a995` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
+- Count: **1142** (`FEATURE_WIDTH`)
+- Fingerprint: `51eb2d9aff05a67ea9c0f71eb509512ca1ab7556cb9b193c80453d89c50dd986` (`FeatureSchema::fingerprint()`, sha256 of the python `json.dumps(list(names))` form)
 - Pinned by `crates/or-ordr-learn/tests/learning_contract.rs::the_observation_feature_list_is_pinned`.
 - Regenerate: `cargo test -p or-ordr-learn --test learning_contract -- --ignored --nocapture dump_observation_feature_list`
 
 Any change to this list is a learning-contract change: update this file, the pin and the width together,
 and re-audit every new name for observation leaks (hidden state the player cannot see in-game).
 
-Families by prefix: action 647, state 348, obs 31, fuse 24, interaction 19, select_wisp 12, fuse_output 7, trait 5,
-reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 2, research 2, navi_ppo 1, recycle 1, wildcard 1.
+Families by prefix: action 652, state 355, obs 31, fuse 24, interaction 19, select_wisp 12, trait 10,
+fuse_output 7, research 6, reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2,
+gamble_h06D 2, kc_cast 2, navi_ppo 1, recycle 1, use_item 1, wildcard 1.
 
 ## Open audit items (not changed in FOUNDATION; for the DeepSeek/OmO handoff)
 
@@ -1145,6 +1146,39 @@ reroll 4, tree 4, quest_swap 3, spatial 3, alchemy 2, deprecated 2, gamble_h06D 
 | 1115 | `state:end_proximity_flag` |
 | 1116 | `state:end_line_pressure` |
 | 1117 | `state:end_final_line` |
+| 1118 | `state:dig_stack` |
+| 1119 | `state:active_items_count` |
+| 1120 | `state:kc_mana` |
+| 1121 | `state:hero_aj` |
+| 1122 | `state:lab_upgrades_frac` |
+| 1123 | `state:wave4_item_flags_frac` |
+| 1124 | `state:lucky_token_count` |
+| 1125 | `action:kind:combine_token` |
+| 1126 | `action:kind:lumber_gamble` |
+| 1127 | `action:kind:convert_dig` |
+| 1128 | `action:kind:bundle_gold` |
+| 1129 | `action:kind:use_item` |
+| 1130 | `use_item:item_kind` |
+| 1131 | `research:lab_ra` |
+| 1132 | `research:lab_fc` |
+| 1133 | `research:lab_gb` |
+| 1134 | `research:lab_pt` |
+| 1135 | `trait:vegapunk_a14q` |
+| 1136 | `trait:vegapunk_a14r` |
+| 1137 | `trait:vegapunk_a14u` |
+| 1138 | `trait:clone_a0fo` |
+| 1139 | `trait:clone_a114` |
+| 1140 | `kc_cast:mana_cost_norm` |
+| 1141 | `kc_cast:mana_affordable` |
+
+
+## Leak Audit — Wave-4 State & Action Coverage (2026-11-25, 1118 -> 1142)
+
+- Strictly appended 24 map-visible, deterministic v8 Wave-4 features (`1118..=1141`) after `state:end_final_line` (`1117`), preserving `0..1118` as an exact prefix so `LinearSoftmaxPolicy::from_json` and `or_ordr_mlp::Checkpoint::upgrade_prefix` zero-pad 1,114-wide and 1,118-wide checkpoints seamlessly with bit-identical logits and values:
+  - State slots (`1118..=1124`): `state:dig_stack`, `state:active_items_count`, `state:kc_mana`, `state:hero_aj`, `state:lab_upgrades_frac` (`Rhra`/`Rhfc`/`Rhgb`/`Rhpt`), `state:wave4_item_flags_frac` (`AI04`..`AI21`), and `state:lucky_token_count` (`h06G` count). In `backend.rs`, `rare_left` is now populated from `state.rare_stock as f64`, alongside `dig_stack`, `active_items_count`, `kc_mana`, and `hero_aj`.
+  - Action slots (`1125..=1141`): `action:kind:combine_token`, `action:kind:lumber_gamble`, `action:kind:convert_dig`, `action:kind:bundle_gold`, `action:kind:use_item`, `use_item:item_kind` (`AI11`/`AI12`/`AI16`/`AI17`/`AI21`), `research:lab_ra`/`lab_fc`/`lab_gb`/`lab_pt`, `trait:vegapunk_a14q`/`a14r`/`a14u`, `trait:clone_a0fo`/`a114`, `kc_cast:mana_cost_norm`, and `kc_cast:mana_affordable` (`kc_cast:*` and `alchemy:*`).
+- **No hidden-state leak:** none of the 24 features reads RNG state, future spawns, hidden enemy internals, `boss_timeout`, `boss_hp_left`, `boss_auto_damage`, or `boss_proc_damage`, verified by `v8_wave4_features_separate_all_new_actions_and_do_not_leak`.
+- Updated `FEATURE_WIDTH = 1142`, `PINNED_FEATURE_COUNT = 1142`, and `PINNED_FEATURE_FINGERPRINT = 51eb2d9aff05a67ea9c0f71eb509512ca1ab7556cb9b193c80453d89c50dd986`.
 
 
 ## Leak Audit — Rule 9-4 Endgame-Clock & Final-Stretch Line Pressure (2026-11-24, 1114 -> 1118)
