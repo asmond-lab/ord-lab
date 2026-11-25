@@ -176,13 +176,14 @@ pub(crate) fn parse_glyph(state: &mut EpisodeState) {
     if !parse_glyph_admitted(state) {
         return;
     }
-    let units: Vec<(String, Vec<String>)> = state
+    state.ensure_ids();
+    let units: Vec<(UnitId, String, Vec<String>)> = state
         .army
         .units
         .iter()
-        .map(|unit| (unit.raw.clone(), state.map.unit_abilities(&unit.raw)))
+        .map(|unit| (unit.uid, unit.raw.clone(), state.map.unit_abilities(&unit.raw)))
         .collect();
-    for (raw, abilities) in units {
+    for (uid, raw, abilities) in units {
         let borrowed: Vec<&str> = abilities.iter().map(String::as_str).collect();
         let locust = abilities
             .iter()
@@ -198,9 +199,10 @@ pub(crate) fn parse_glyph(state: &mut EpisodeState) {
             continue;
         }
         // `:77140` `call PauseUnit(Iao,true)` then the timer: the decoder is held for the whole
-        // channel. The port has no per-unit pause, so the raid stall is recorded on the state.
+        // channel. Under `autonomous`, `ponegryph_decoder_uid` suspends that unit in combat.
         state.ponegryph_in_progress = true;
         state.ponegryph_decoder = Some(raw);
+        state.ponegryph_decoder_uid = Some(uid);
         state.ponegryph_seconds_left =
             crate::berry::ponegryph_duration(state.ponegryph_decoder_present);
         return;
@@ -214,10 +216,14 @@ pub(crate) fn parse_glyph(state: &mut EpisodeState) {
 pub(crate) fn finish_glyph_channel(state: &mut EpisodeState) {
     state.ponegryph_in_progress = false;
     state.ponegryph_seconds_left = 0.0;
+    let decoder_uid = state.ponegryph_decoder_uid.take();
     let Some(decoder) = state.ponegryph_decoder.take() else {
         return;
     };
-    let alive = state.army.units.iter().any(|unit| unit.raw == decoder);
+    let alive = decoder_uid.map_or_else(
+        || state.army.units.iter().any(|unit| unit.raw == decoder),
+        |uid| state.army.units.iter().any(|unit| unit.uid == uid),
+    );
     // `Aao` :6071-:6077: one berry per connected player. The port runs player 0 only; the `Pp`
     // gate is :6069.
     let payout = crate::berry::ponegryph_payout(alive, state.lost, [true, false, false, false]);
@@ -289,15 +295,7 @@ pub fn ascend(state: &mut EpisodeState) -> bool {
 /// `UnitDamagePointLoc(caster, 0., radius, loc, damage, ...)`: lane rows whose 2-D position is within
 /// `radius` of `point` take `damage`. `position: f64` is a distance along the four-segment loop, so
 /// `episode::pos_at` turns it into the world coordinate `UnitDamagePointLoc` measures from.
-pub(crate) fn damage_point(state: &mut EpisodeState, point: (f64, f64), radius: f64, damage: f64) {
-    let state_now = state.game_time;
-    for row in &mut state.line {
-        let at = crate::episode::pos_at(row.position);
-        if (at.0 - point.0).hypot(at.1 - point.1) <= radius {
-            // FOUNDATION checkpoint 14-D: `B07S` (berserk) raises every damage taken.
-            row.hp -= damage * row.a11y.damage_taken(state_now);
-        }
-    }
+fn finish_kc_damage_deaths(state: &mut EpisodeState, state_now: f64) {
     let mut dead_rows = Vec::new();
     let mut survivors = Vec::with_capacity(state.line.len());
     for row in std::mem::take(&mut state.line) {
@@ -313,6 +311,18 @@ pub(crate) fn damage_point(state: &mut EpisodeState, point: (f64, f64), radius: 
             state.have_r00h = true;
         }
     }
+}
+
+pub(crate) fn damage_point(state: &mut EpisodeState, point: (f64, f64), radius: f64, damage: f64) {
+    let state_now = state.game_time;
+    for row in &mut state.line {
+        let at = crate::episode::pos_at(row.position);
+        if (at.0 - point.0).hypot(at.1 - point.1) <= radius {
+            // FOUNDATION checkpoint 14-D: `B07S` (berserk) raises every damage taken.
+            row.hp -= damage * row.a11y.damage_taken(state_now);
+        }
+    }
+    finish_kc_damage_deaths(state, state_now);
 }
 
 /// `Uyo` `:30898-:30931`: spend one `Jv` stack and swap-remove one entry from the unique pool. The
@@ -499,26 +509,136 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             }
             cast_fired = true;
         }
-        // `gvF` `:53405-:53418`: at level 2, 2200000 DAMAGE_TYPE_UNIVERSAL plus a max-life rider on the
-        // target. The target's tag is a single-unit property, so this is a point cast of that damage
-        // rather than an area one; the rider is resolved for the nearest row.
+        // `SHt` `:27407-:27445`: 마더플레임. Deduct 300, capture remaining mana, zero mana,
+        // deal `10 * (300_000 + 1_000 * rem)` (`ATTACK_TYPE_CHAOS`, `DAMAGE_TYPE_UNIVERSAL`) in 800 radius.
+        "A095" => {
+            let Some(point) = point else { return };
+            state.kc.mana -= cost;
+            let rem = state.kc.mana;
+            state.kc.mana = 0.0;
+            let state_now = state.game_time;
+            let lane_raw = state.map.round_unit(state.round).unwrap_or_default();
+            let base_dmg = 10.0 * (300_000.0 + 1_000.0 * rem);
+            for row in &mut state.line {
+                let at = crate::episode::pos_at(row.position);
+                if (at.0 - point.0).hypot(at.1 - point.1) <= 800.0 {
+                    let target_raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
+                    let mult = state
+                        .map
+                        .type_multiplier_kind(Some(crate::misc::AttackKind::Chaos), target_raw);
+                    row.hp -= base_dmg * mult * row.a11y.damage_taken(state_now);
+                }
+            }
+            finish_kc_damage_deaths(state, state_now);
+            cast_fired = true;
+        }
+        // `w3a A07X` + `UTo :85102-85103`: 독약 (ANab), 500 radius.
+        // Lv1: 400_000 magic + -20 armor (5.0s); Lv2: 600_000 magic + -25 armor (10.0s).
+        "A07X" => {
+            let Some(point) = point else { return };
+            state.kc.mana -= cost;
+            let state_now = state.game_time;
+            let (base_dmg, delta, dur) = if level >= 2 {
+                (600_000.0, -25.0f32, 10.0)
+            } else {
+                (400_000.0, -20.0f32, 5.0)
+            };
+            let lane_raw = state.map.round_unit(state.round).unwrap_or_default();
+            for idx in 0..state.line.len() {
+                let at = crate::episode::pos_at(state.line[idx].position);
+                if (at.0 - point.0).hypot(at.1 - point.1) <= 500.0 {
+                    let target_raw = state.line[idx].boss_raw.as_deref().unwrap_or(lane_raw);
+                    let mult = state
+                        .map
+                        .type_multiplier_kind(Some(crate::misc::AttackKind::Spells), target_raw);
+                    let taken = state.lane_taken_scale(
+                        state.map,
+                        idx,
+                        crate::story::IncomingAttack::Magic,
+                    );
+                    let d_taken = state.line[idx].a11y.damage_taken(state_now);
+                    state.line[idx].hp -= base_dmg * mult * taken * d_taken;
+                }
+            }
+            finish_kc_damage_deaths(state, state_now);
+            let buff_id = crate::spell::type_id("B06Y");
+            for (idx, row) in state.line.iter().enumerate() {
+                let at = crate::episode::pos_at(row.position);
+                if (at.0 - point.0).hypot(at.1 - point.1) <= 500.0 {
+                    let key = crate::spell::lane_key(idx, row.sid);
+                    state.spell_buffs.entry(key).or_default().insert(
+                        buff_id,
+                        crate::spell::Buff {
+                            kind: crate::spell::BuffKind::Armor { delta },
+                            level: level as i32,
+                            from: state_now,
+                            until: state_now + dur,
+                        },
+                    );
+                }
+            }
+            cast_fired = true;
+        }
+        // `gvF` `:53405-:53418`: at level 2, 2_200_000 plus max-life CHAOS/UNIVERSAL rider on nearest lane row.
         "A07W" => {
             let Some(point) = point else { return };
             state.kc.mana -= cost;
             if level >= 2 {
-                damage_point(state, point, 0.0, 2_200_000.0);
+                if state.config.profile == "autonomous" {
+                    let state_now = state.game_time;
+                    if let Some((idx, _)) = state.line.iter().enumerate().min_by(|(_, a), (_, b)| {
+                        let pa = crate::episode::pos_at(a.position);
+                        let pb = crate::episode::pos_at(b.position);
+                        let da = (pa.0 - point.0).hypot(pa.1 - point.1);
+                        let db = (pb.0 - point.0).hypot(pb.1 - point.1);
+                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                    }) {
+                        let lane_raw = state.map.round_unit(state.round).unwrap_or_default();
+                        let row = &mut state.line[idx];
+                        let target_raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
+                        let max_hp = if row.max_hp > 0.0 { row.max_hp } else { row.hp };
+                        let chaos_mult = state
+                            .map
+                            .type_multiplier_kind(Some(crate::misc::AttackKind::Chaos), target_raw);
+                        let rider = if row.is_enraged {
+                            0.20 * max_hp * chaos_mult
+                        } else if row.boss_raw.is_some() {
+                            0.05 * max_hp * chaos_mult
+                        } else {
+                            0.0
+                        };
+                        row.hp -= (2_200_000.0 + rider) * row.a11y.damage_taken(state_now);
+                        finish_kc_damage_deaths(state, state_now);
+                    }
+                } else {
+                    damage_point(state, point, 0.0, 2_200_000.0);
+                }
             }
             cast_fired = true;
         }
-        // `dwt` `:49752-:49765`: one FOOD_USED (a trait point) buys one 선택위습 `XEt` (`:49763`).
+        // `dwt` `:49752-:49767`: one FOOD_USED (trait point) buys one 선택위습 `XEt` (`:49764`), gated on R009/search & !disabled.
         "A082" => {
-            if state.population == 0 {
-                return;
+            if state.config.profile == "autonomous" {
+                if state.traits <= 0
+                    || !(state.mission_techs.contains("R009") || state.search_unlocked)
+                    || state.player_disabled_abilities.contains("A082")
+                {
+                    return;
+                }
+                state.kc.mana -= cost;
+                state.traits -= 1;
+                state.select_wisps += 1;
+                state.wisp_grants += 1;
+                cast_fired = true;
+            } else {
+                if state.population == 0 {
+                    return;
+                }
+                state.kc.mana -= cost;
+                state.population -= 1;
+                state.wisp_grants += 1;
+                cast_fired = true;
             }
-            state.kc.mana -= cost;
-            state.population -= 1;
-            state.wisp_grants += 1;
-            cast_fired = true;
         }
         // `OSt` `:22888-:22901`: instant-kill the target unless it carries the tag set at `:22890`.
         // The map issues `stop` and refuses in that case, so the cast has no effect there.
@@ -526,15 +646,24 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             state.kc.mana -= cost;
             cast_fired = true;
         }
-        // `JHt` `:16879-:16886` calls `hft(EHt,625.,UHt,Condition(kb),nb)` `:16882`, which is
-        // `GroupEnumUnitsInRangeOfLoc(cO[Cft],Eft,Sft,Uft)` `:6135`, and the per-unit body is `JIF`
-        // `:16887-:16892`: 2250000 NORMAL/UNIVERSAL plus, when the target has no `$41393034`
-        // (`A904`), `GetUnitState(...MAX_LIFE)*1.75*.01`. Only the flat part is modelled: `LaneRow`
-        // carries no maximum-life field and no `A904` tag, so the max-life rider has no input here.
+        // `JHt` `:16879-:16886` / `JIF` `:16887-:16892`: 625 radius, 2_250_000 + 0.0175 * max_hp.
         "A07T" => {
             let Some(point) = point else { return };
             state.kc.mana -= cost;
-            damage_point(state, point, 625.0, 2_250_000.0);
+            if state.config.profile == "autonomous" {
+                let state_now = state.game_time;
+                for row in &mut state.line {
+                    let at = crate::episode::pos_at(row.position);
+                    if (at.0 - point.0).hypot(at.1 - point.1) <= 625.0 {
+                        let max_hp = if row.max_hp > 0.0 { row.max_hp } else { row.hp };
+                        let dmg = 2_250_000.0 + 0.0175 * max_hp;
+                        row.hp -= dmg * row.a11y.damage_taken(state_now);
+                    }
+                }
+                finish_kc_damage_deaths(state, state_now);
+            } else {
+                damage_point(state, point, 625.0, 2_250_000.0);
+            }
             cast_fired = true;
         }
         // `Uxt` = `RNF` (`:80595`, registered for A07U by `Kdt(12,$41303755,Uxt)` `:83289`): the

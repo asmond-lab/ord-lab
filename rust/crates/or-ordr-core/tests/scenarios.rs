@@ -81,6 +81,8 @@ mod upgrades;
 mod wave4_economy;
 #[path = "scenarios/wave4_fusion_lab.rs"]
 mod wave4_fusion_lab;
+#[path = "scenarios/wave4_kc_traits.rs"]
+mod wave4_kc_traits;
 #[path = "scenarios/wildcard.rs"]
 mod wildcard;
 #[path = "scenarios/wiring.rs"]

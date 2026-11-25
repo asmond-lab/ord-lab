@@ -59,10 +59,10 @@ fn the_mana_pool_is_the_units_umpm_and_accumulates_past_one_grant() {
 #[test]
 fn the_cast_becomes_affordable_from_round_gains_without_hand_setting_mana() {
     let mut env = env(500);
-    assert_eq!(env.state.kc.mana, 0.0, "the pool starts empty");
+    assert_eq!(env.state.kc.mana, 15.0, "h08A umpi=15 starting mana");
     assert!(
         cast_key(&mut env).is_none(),
-        "with 0 mana the mask offers no aim point"
+        "with 15 mana the mask offers no aim point"
     );
 
     let mut round = 0;

@@ -1086,6 +1086,9 @@ impl EpisodeState {
         self.wildcards = 0;
         self.fusion_counters.clear();
         self.kc = KcState::default();
+        if self.config.profile == "autonomous" {
+            self.kc.mana = 15.0;
+        }
         self.techs.clear();
         // The 미션 shop's runtime state: a fresh episode owns no ticket, no live boss and none of
         // the researches the shop gates on.
@@ -2129,15 +2132,31 @@ impl EpisodeState {
     }
 
     /// Add `unit` to the player's army, applying `fNo` (`:51647-51660`) `lp += 10` on `h041`/`h048`
-    /// entry under `autonomous` (so non-fused `e015`/`e019`/`h06D` draws match WC3).
+    /// entry under `autonomous` (so non-fused `e015`/`e019`/`h06D` draws match WC3), plus
+    /// Ponegryph decoder (`JO`), Vegapunk `AJ`, and `h02P` `Tp[p]` tracking.
     pub fn grant_army_unit(
         &mut self,
         unit: Attacker,
     ) -> Result<UnitId, crate::unit::ArmyError> {
         let is_lp_unit = matches!(unit.raw.as_str(), "h041" | "h048");
+        let is_decoder = matches!(unit.raw.as_str(), "H098" | "H0AA" | "h08R");
+        let is_vegapunk = unit.raw == "H0AA";
+        let is_nami = unit.raw == "h02P";
         let uid = self.army.add(unit)?;
-        if self.config.profile == "autonomous" && is_lp_unit {
-            self.a11s_level += 10;
+        if self.config.profile == "autonomous" {
+            if is_lp_unit {
+                self.a11s_level += 10;
+            }
+            if is_decoder {
+                self.ponegryph_decoder_present = true;
+            }
+            if is_vegapunk {
+                self.hero_aj = self.hero_aj.max(1);
+            }
+            if is_nami && !self.nami_tp_applied {
+                self.nami_tp_applied = true;
+                self.line_gold_mult += 0.6;
+            }
         }
         Ok(uid)
     }
@@ -2433,6 +2452,10 @@ impl EpisodeState {
             return false;
         }
         unit.has_ability("A0TJ")
+            || (self.ponegryph_in_progress
+                && self
+                    .ponegryph_decoder_uid
+                    .is_some_and(|d| d != 0 && d == unit.uid))
             || self.hidden_air_raid.contains(&unit.uid)
             || (unit.uid != 0
                 && (self
@@ -3504,6 +3527,11 @@ impl EpisodeState {
         }
         if killed == 11 {
             self.mission_techs.insert("R01S".to_owned());
+            if self.config.profile == "autonomous"
+                && crate::story::pays_stage_table(&self.config.story_track)
+            {
+                self.traits += 1;
+            }
         }
         // `ctx.story_travel = 0.0` at every completion (`ordr/episode.py:2362`, `:2449`): the next
         // stage body is a fresh walk from the lane waypoint.

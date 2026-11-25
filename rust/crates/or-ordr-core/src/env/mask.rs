@@ -487,13 +487,14 @@ fn build_mask_into<S: MaskSink>(
                 }
             }
             for (tid, _) in crate::berry::BERRY_TITLE_COSTS {
-                let allowed = crate::berry::claim_title(
-                    tid,
-                    state.config.clear_count.max(0),
-                    state.berries,
-                    0,
-                )
-                .is_some_and(|claim| claim.allowed);
+                let allowed = (!autonomous || !state.berry_titles.contains(&tid))
+                    && crate::berry::claim_title(
+                        tid,
+                        state.config.clear_count.max(0),
+                        state.berries,
+                        0,
+                    )
+                    .is_some_and(|claim| claim.allowed);
                 sink.insert_if(allowed, || format!("berry_shop:title:{tid}"));
             }
         }
@@ -524,7 +525,7 @@ fn build_mask_into<S: MaskSink>(
         if state.kc.levels.contains_key("A0UY") && !state.kc.removed.contains("A0UY") {
             sink.insert("kc_cast:A0UY", status(!terminated));
         }
-        for ability in ["A07W", "A081", "A07T"] {
+        for ability in ["A07W", "A081", "A07T", "A095", "A07X"] {
             let held = state.kc.levels.contains_key(ability) && !state.kc.removed.contains(ability);
             if !held {
                 continue;
@@ -556,7 +557,12 @@ fn build_mask_into<S: MaskSink>(
             let level = state.kc.levels.get("A082").copied().unwrap_or(1);
             sink.insert(
                 "kc_cast:A082",
-                status(kc_ready("A082", level) && state.population > 0),
+                status(
+                    kc_ready("A082", level)
+                        && state.traits > 0
+                        && has_r009
+                        && !state.player_disabled_abilities.contains("A082"),
+                ),
             );
         }
     }
@@ -719,7 +725,8 @@ fn build_mask_into<S: MaskSink>(
             !terminated
                 && state.navigation.as_deref() == Some("특성공학")
                 && state.held_wisps >= 2
-                && wood >= 1,
+                && wood >= 1
+                && (!autonomous || state.game_time + 1e-9 >= state.trait_eng_ready_at),
         ),
     );
     // `EZt` :10343-:10355: four trait points and an unspent `A0VO`. The map spends the ability
@@ -774,6 +781,8 @@ fn build_mask_into<S: MaskSink>(
         // mask keeps exactly the oracle's three keys, so the golden layers stay bit-identical.
         if state.config.profile == "autonomous" {
             let points = state.traits;
+            let aj = state.hero_aj.max(1);
+            let has_a912 = state.army.units.iter().any(|u| u.has_ability("A912"));
             for unit in &state.army.units {
                 for spell in state.map.traits.spells() {
                     // A186 is both a `Kdt(12)` row and an Nv setter; the Nv block below owns it
@@ -787,6 +796,39 @@ fn build_mask_into<S: MaskSink>(
                     {
                         sink.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
                     }
+                }
+                if unit.uid > 0 && unit.raw == "H0AA" {
+                    for spell in ["A14Q", "A14R"] {
+                        if !state.player_disabled_abilities.contains(spell)
+                            && points >= 2 * aj
+                            && wood >= 7 * aj
+                        {
+                            sink.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
+                        }
+                    }
+                    if unit.has_ability("A14U")
+                        && !state.player_disabled_abilities.contains("A14U")
+                        && points >= 4
+                    {
+                        sink.insert(format!("trait:A14U@{}", unit.uid), "allowed");
+                    }
+                }
+                if unit.uid > 0
+                    && unit.has_ability("A0FO")
+                    && !unit.removed.contains("A0FO")
+                    && !state.player_disabled_abilities.contains("A0FO")
+                    && points >= 1
+                {
+                    sink.insert(format!("trait:A0FO@{}", unit.uid), "allowed");
+                }
+                if unit.uid > 0
+                    && unit.has_ability("A114")
+                    && !unit.removed.contains("A114")
+                    && !state.player_disabled_abilities.contains("A114")
+                    && points >= 1
+                    && has_a912
+                {
+                    sink.insert(format!("trait:A114@{}", unit.uid), "allowed");
                 }
                 for nv in crate::item_flags::NV_TRAITS.iter() {
                     if crate::item_flags::nv_trait_usable(
