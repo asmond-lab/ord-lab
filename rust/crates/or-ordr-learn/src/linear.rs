@@ -2966,8 +2966,14 @@ pub fn action_supported(action: &str) -> bool {
         // a code it holds, so a non-empty code is the shape check here.
         return !code.is_empty();
     }
-    if matches!(action, "open_chest" | "unique_dig" | "parse_glyph") {
+    if matches!(
+        action,
+        "open_chest" | "unique_dig" | "parse_glyph" | "combine_token" | "lumber_gamble" | "convert_dig" | "bundle_gold"
+    ) {
         return true;
+    }
+    if let Some(item) = action.strip_prefix("use_item:") {
+        return matches!(item, "AI11" | "AI12" | "AI16" | "AI17" | "AI21");
     }
     if let Some(raw) = action.strip_prefix("select_wisp:") {
         return tables.select_raws.iter().any(|candidate| candidate == raw);

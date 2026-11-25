@@ -92,6 +92,16 @@ pub enum ActionKind {
     /// ability from an order (`engine-external:order-only-ability`) and the map's own script never
     /// orders a player's body, so this token is the action the agent - the player - presses.
     Cast,
+    /// `dvF :49677-:49751`: `A0K9` Lucky Token combine (3x `h06G` -> 80% `e016` / 20% `e019`).
+    CombineToken,
+    /// `lcF :58903-:58929`: lumber-gamble pad (1 `e0IX` -> `EJ += 1`, 67% +1 lumber / 33% `75*round` gold).
+    LumberGamble,
+    /// `Mpo :20893-:20925`: `A0KP` convert 4 normal dig stacks into 1 unique dig stack.
+    ConvertDig,
+    /// `Nbo :21630-:21642`: `A0KA` open bundle box for random gold (`15000..=30000`) + lumber (`14..=20`).
+    BundleGold,
+    /// `Wvo`/`cvo`/`Qvo`/`Jvo`/`Bpo`: activate held one-shot dig item (`AI11`/`AI12`/`AI16`/`AI17`/`AI21`).
+    UseItem,
 }
 
 /// One decoded agent action. The token is the oracle string, the kind is the dispatch family.
@@ -255,6 +265,16 @@ impl Action {
             ActionKind::QuestSwap
         } else if token.starts_with("hidden:") {
             ActionKind::Hidden
+        } else if token == "combine_token" {
+            ActionKind::CombineToken
+        } else if token == "lumber_gamble" {
+            ActionKind::LumberGamble
+        } else if token == "convert_dig" {
+            ActionKind::ConvertDig
+        } else if token == "bundle_gold" {
+            ActionKind::BundleGold
+        } else if token.starts_with("use_item:") {
+            ActionKind::UseItem
         } else {
             return Err(ActionError::Unknown(token.to_owned()));
         };
@@ -299,7 +319,8 @@ impl Action {
             | ActionKind::Sell
             | ActionKind::Trait
             | ActionKind::Research
-            | ActionKind::SelectWisp => {
+            | ActionKind::SelectWisp
+            | ActionKind::UseItem => {
                 if token.ends_with(':') {
                     return Err(ActionError::MissingArgument {
                         action: match kind {
@@ -309,6 +330,7 @@ impl Action {
                             ActionKind::Sell => "sell",
                             ActionKind::Trait => "trait",
                             ActionKind::Research => "research",
+                            ActionKind::UseItem => "use_item",
                             _ => "select_wisp",
                         },
                     });

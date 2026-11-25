@@ -509,6 +509,24 @@ pub struct EpisodeState {
     /// creates. Not serialised, so the golden round snapshot's shape cannot move.
     #[serde(skip, default)]
     pub spawns: crate::entity::Spawns,
+    /// Wave 4: one-shot active dig items currently held (`AI11`/`AI12`/`AI16`/`AI17`/`AI21`).
+    #[serde(skip, default)]
+    pub active_items: BTreeSet<String>,
+    /// Wave 4: next-ready `game_time` for `A0VD` (`trait_engineering`, 10.0s cooldown).
+    #[serde(skip, default)]
+    pub trait_eng_ready_at: f64,
+    /// Wave 4: `Np[p]` one-time `+0.6` kill-gold multiplier latch for `h02P`.
+    #[serde(skip, default)]
+    pub nami_tp_applied: bool,
+    /// Wave 4: `qN[p]` clone stacks from `A0FO` (`TSo :28583`).
+    #[serde(skip, default)]
+    pub clone_stacks: i64,
+    /// Wave 4: uid of the decoder unit currently paused on `parse_glyph`.
+    #[serde(skip, default)]
+    pub ponegryph_decoder_uid: Option<UnitId>,
+    /// Wave 4: 1-per-player fusion latch for `IM05`, `ET04`, `A10V`.
+    #[serde(skip, default)]
+    pub fused_once: BTreeSet<String>,
     /// `dwt` `:49752-:49765`: one FOOD_USED (a trait point) buys one 선택위습 `XEt` (`:49764`). One trait point
     /// (FOOD_USED, `:49760-:49762`) buys one.
     #[serde(default)]
@@ -891,6 +909,12 @@ impl EpisodeState {
             bounty_pity: BTreeMap::new(),
             bounties: 0,
             spawns: crate::entity::Spawns::default(),
+            active_items: BTreeSet::new(),
+            trait_eng_ready_at: 0.0,
+            nami_tp_applied: false,
+            clone_stacks: 0,
+            ponegryph_decoder_uid: None,
+            fused_once: BTreeSet::new(),
             wisp_grants: 0,
             berries: 0,
             berry_unlocks: BTreeSet::new(),
@@ -1116,6 +1140,12 @@ impl EpisodeState {
         self.bounty_pity.clear();
         self.bounties = 0;
         self.spawns = crate::entity::Spawns::default();
+        self.active_items.clear();
+        self.trait_eng_ready_at = 0.0;
+        self.nami_tp_applied = false;
+        self.clone_stacks = 0;
+        self.ponegryph_decoder_uid = None;
+        self.fused_once.clear();
         self.wisp_grants = 0;
         self.lumber_gathered = 0;
         self.treasure_searches = 0;

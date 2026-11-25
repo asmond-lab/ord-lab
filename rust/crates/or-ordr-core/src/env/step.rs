@@ -641,6 +641,11 @@ pub fn apply_action_with(
                 return rejected(state, token);
             }
         }
+        ActionKind::CombineToken
+        | ActionKind::LumberGamble
+        | ActionKind::ConvertDig
+        | ActionKind::BundleGold
+        | ActionKind::UseItem => {}
         ActionKind::Wait => {
             return rejected(state, token);
         }
