@@ -709,3 +709,98 @@ fn no_unit_attacks_the_stage_with_a_magic_attack_type() {
         assert_eq!(pierce, other, "Def1 must be 1.0 at A04Q level {level}");
     }
 }
+
+#[test]
+fn mid_tick_n00a_kill_spawning_h05y_does_not_panic() {
+    use or_ordr_core::episode::SpellDot;
+    use or_ordr_core::spell::{stage_body_key, Body, ATTACK_TYPE_SPELLS, DAMAGE_TYPE_UNIVERSAL};
+    use or_ordr_core::story::IncomingAttack;
+
+    // 1) Mid-tick kill before the lane attack loop (combat.rs:2172) and Story travel
+    //    (combat.rs:2934), with lane creeps present in `state.line`.
+    let mut state = story_state("cited-route", Difficulty::Easy);
+    for stage in 0..8 {
+        assert!(
+            state.damage_story_at(1e18, IncomingAttack::Other, 0.0),
+            "clear stage {stage} to reach n00A"
+        );
+    }
+    assert_eq!(state.story_stage, 8, "stage 8 is n00A");
+    let army_before = state.army.units.len();
+    let t0 = state.game_time;
+    state.spell_dots.push(SpellDot {
+        target: Body::Stage,
+        key: stage_body_key(8),
+        next: t0 + 1.0,
+        until: t0 + 2.0,
+        interval: 1.0,
+        amount: 1e18,
+        attack: ATTACK_TYPE_SPELLS,
+        damage: DAMAGE_TYPE_UNIVERSAL,
+    });
+    let mut combat = RoundCombat::new(&mut state);
+    combat.advance_to(&mut state, 2.0);
+    assert!(
+        !state.line.is_empty(),
+        "lane creeps spawned before t=1.0 so the lane attack loop ran after the mid-tick kill"
+    );
+    combat.advance_to(&mut state, f64::INFINITY);
+    combat.finish(&mut state);
+    assert_eq!(state.story_stage, 9, "n00A killed mid-tick");
+    assert_eq!(
+        state.army.units.len(),
+        army_before + 1,
+        "killing n00A granted h05Y mid-tick"
+    );
+    assert_eq!(state.army.units.last().unwrap().raw, "h05Y");
+
+    // 2) Mid-tick kill when `state.line` is empty, jumping straight into Story travel
+    //    (combat.rs:2934).
+    let mut empty_line_state = story_state("cited-route", Difficulty::Easy);
+    for _ in 0..8 {
+        assert!(empty_line_state.damage_story_at(1e18, IncomingAttack::Other, 0.0));
+    }
+    assert_eq!(empty_line_state.story_stage, 8);
+    let empty_army_before = empty_line_state.army.units.len();
+    let t1 = empty_line_state.game_time;
+    empty_line_state.spell_dots.push(SpellDot {
+        target: Body::Stage,
+        key: stage_body_key(8),
+        next: t1 + 0.2,
+        until: t1 + 0.5,
+        interval: 0.2,
+        amount: 1e18,
+        attack: ATTACK_TYPE_SPELLS,
+        damage: DAMAGE_TYPE_UNIVERSAL,
+    });
+    let mut empty_combat = RoundCombat::new(&mut empty_line_state);
+    empty_combat.advance_to(&mut empty_line_state, 0.5);
+    assert!(empty_line_state.line.is_empty());
+    empty_combat.advance_to(&mut empty_line_state, f64::INFINITY);
+    empty_combat.finish(&mut empty_line_state);
+    assert_eq!(empty_line_state.story_stage, 9);
+    assert_eq!(empty_line_state.army.units.len(), empty_army_before + 1);
+    assert_eq!(empty_line_state.army.units.last().unwrap().raw, "h05Y");
+
+    // 3) Story-attack-loop n00A kill with multiple attackers at Oc.
+    let mut story_loop_state = story_state("cited-route", Difficulty::Easy);
+    story_loop_state.army.units.clear();
+    for _ in 0..2 {
+        story_loop_state
+            .army
+            .add(stage_killer(&story_loop_state, "h05C", 1_000_000_000_000_000, 0.001))
+            .expect("story attacker");
+    }
+    let mut rounds = 0;
+    while story_loop_state.story_stage <= 8 && rounds < 10 {
+        rounds += 1;
+        let mut round_combat = RoundCombat::new(&mut story_loop_state);
+        round_combat.advance_to(&mut story_loop_state, f64::INFINITY);
+        round_combat.finish(&mut story_loop_state);
+    }
+    assert!(story_loop_state.story_stage > 8, "n00A cleared in Story combat");
+    assert!(
+        story_loop_state.army.units.iter().any(|u| u.raw == "h05Y"),
+        "h05Y granted and survived Story combat with zero panic"
+    );
+}

@@ -1025,6 +1025,7 @@ impl RoundCombat {
         if stage > 0.0 {
             let incoming = crate::story::incoming_for_attack_type(&map.attack_type(&crate::spell::rawcode(stage_type)));
             state.damage_story_at(stage, incoming, now);
+            self.sync_army_tracking(state.army.units.len());
         }
     }
 
@@ -1219,6 +1220,7 @@ impl RoundCombat {
         }
         if stage > 0.0 {
             state.damage_story_at(stage, crate::story::IncomingAttack::Magic, now);
+            self.sync_army_tracking(state.army.units.len());
         }
     }
 
@@ -1294,6 +1296,7 @@ impl RoundCombat {
                         state.note_hit(dot.key);
                         let dealt = crate::episode::spell_damage(map, dot.amount, dot.attack, dot.damage, raw, state.stage_armor(map, now)) * ethereal * a04r;
                         state.damage_story_at(dealt, incoming, now);
+                        self.sync_army_tracking(state.army.units.len());
                     }
                     // FOUNDATION checkpoint 58: a tick channel on an **army** body. Checkpoint 56
                     // gave a non-hero army body its `uhpm` pool and this checkpoint the hero half, so
@@ -1484,6 +1487,27 @@ impl RoundCombat {
         state.a11y_casters = casters;
     }
 
+    /// Keeps the five army-indexed tracking vectors (`unit_story_travel`, `unit_story_return`,
+    /// `unit_hidden_return`, `unit_at_oc`, `lane_acted`) aligned with `state.army.units.len()`.
+    /// Mid-tick Story kills (such as `n00A` granting `h05Y`) or other army spawns can grow
+    /// `state.army.units` after tick start; when lengths already match this is a no-op.
+    pub(crate) fn sync_army_tracking(&mut self, units_len: usize) {
+        if self.unit_story_travel.len() != units_len
+            || self.unit_story_return.len() != units_len
+            || self.unit_hidden_return.len() != units_len
+            || self.unit_at_oc.len() != units_len
+            || self.lane_acted.len() != units_len
+        {
+            self.unit_story_travel.resize(units_len, 0.0);
+            self.unit_story_return.resize(units_len, 0.0);
+            self.unit_hidden_return.resize(units_len, 0.0);
+            self.unit_at_oc.resize(units_len, false);
+            self.lane_acted.resize(units_len, false);
+            self.aura_dirty = true;
+            self.lane_armors_valid = false;
+        }
+    }
+
     /// One former loop iteration. Returns true on the in-loop loss break.
     pub(crate) fn tick(&mut self, state: &mut EpisodeState) -> bool {
         let map = self.map;
@@ -1513,16 +1537,7 @@ impl RoundCombat {
         // FOUNDATION checkpoint 49: the army bodies a dispatch killed leave the army here, before
         // this tick's attack loop takes its positions.
         state.reap_army_dead();
-        if armed_tick && self.unit_story_travel.len() != state.army.units.len() {
-            let target_len = state.army.units.len();
-            self.unit_story_travel.resize(target_len, 0.0);
-            self.unit_story_return.resize(target_len, 0.0);
-            self.unit_hidden_return.resize(target_len, 0.0);
-            self.unit_at_oc.resize(target_len, false);
-            self.lane_acted.resize(target_len, false);
-            self.aura_dirty = true;
-            self.lane_armors_valid = false;
-        }
+        self.sync_army_tracking(state.army.units.len());
         self.lane_acted.fill(false);
         let boss_blocks_story = armed_tick
             && (state
@@ -2149,6 +2164,7 @@ impl RoundCombat {
             } else {
                 None
             };
+            self.sync_army_tracking(state.army.units.len());
             let army_len = state.army.units.len();
             for army_index in 0..army_len {
                 if state.line.is_empty() {
@@ -2524,6 +2540,7 @@ impl RoundCombat {
                     &mut hits,
                     self.round_game_t0 + t,
                 );
+                self.sync_army_tracking(state.army.units.len());
                 if armed && raw == "h07I" {
                     sync_a0rl_bloodlust(state, uid, self.round_game_t0 + t, spelled);
                 }
@@ -2918,6 +2935,7 @@ impl RoundCombat {
             }
             // `ordr/episode.py:2181-2189`: the gate is computed once per tick, before the attack
             // loops. Under `autonomous`, track per-unit `Oc` walk & isolate `LC` vs `Oc`.
+            self.sync_army_tracking(state.army.units.len());
             if armed_tick {
                 let mut any_newly_at_oc = false;
                 let mut max_travel = 0.0f64;
@@ -2977,6 +2995,7 @@ impl RoundCombat {
             }
             if story_contact {
                 let tick_stage = state.story_stage;
+                self.sync_army_tracking(state.army.units.len());
                 let army_len = state.army.units.len();
                 self.story_world_caching = true;
                 self.story_world_valid = false;
@@ -3119,6 +3138,7 @@ impl RoundCombat {
                     // this port's armour and type multipliers.
                     self.spell_stage_damaged(state, Some(army_index), base, now);
                     let mut killed = state.damage_story_at(hit, attack, now);
+                    self.sync_army_tracking(state.army.units.len());
                     // FOUNDATION checkpoint 51: the body's own engine damage abilities are armed
                     // with the swing it just landed, on the body that swing struck. Their damage is
                     // ability damage (`ATTACK_TYPE_NORMAL`, the base's own damage type,
@@ -3188,6 +3208,7 @@ impl RoundCombat {
                             if state.damage_story_at(stage_dmg, IncomingAttack::Other, now) {
                                 killed = true;
                             }
+                            self.sync_army_tracking(state.army.units.len());
                         }
                     }
                     // `attacker_skill(a, skills(), config.trait_effect_track)`: the trait track is
@@ -3202,6 +3223,7 @@ impl RoundCombat {
                         &mut lane_side,
                         now,
                     );
+                    self.sync_army_tracking(state.army.units.len());
                     if armed && raw == "h07I" {
                         sync_a0rl_bloodlust(state, uid, now, spelled);
                     }
@@ -3267,6 +3289,7 @@ impl RoundCombat {
                                 self.spell_stage_damaged(state, Some(army_index), proc, now);
                                 state.damage_story_at(proc, IncomingAttack::Magic, now);
                             }
+                            self.sync_army_tracking(state.army.units.len());
                         }
                     }
                     // `ordr/episode.py:2348-2352`, `:2374`: a completion ends the tick's story
@@ -3294,6 +3317,7 @@ impl RoundCombat {
         // phoenix-fire volleys and the tornado's building-only pulse. `autonomous` only, so the
         // compat golden replay never reads it.
         self.run_army_kit(state, t, story_contact);
+        self.sync_army_tracking(state.army.units.len());
 
         // In-combat shops.
         if !self.graduated {
@@ -3348,6 +3372,7 @@ impl RoundCombat {
         // The map's 0.02 s activation timer runs on game time, so it is advanced at every simulated
         // tick (not only at the round boundary); the replacement joins the army at the next tick.
         state.advance_evolution_to(self.round_game_t0 + self.t);
+        self.sync_army_tracking(state.army.units.len());
         false
     }
 
