@@ -3,8 +3,91 @@
 use super::*;
 
 pub(crate) fn research(state: &mut EpisodeState, uid: &str) {
-    let level = state.levels.get(uid);
     let autonomous = state.config.profile == "autonomous";
+    if autonomous {
+        if let Some(lab) = crate::upgrades::lab_research(uid) {
+            if state.techs.contains(lab.id)
+                || i64::from(state.gold) < lab.gold
+                || i64::from(state.lumber) < lab.wood
+            {
+                return;
+            }
+            state.gold -= lab.gold as i32;
+            state.lumber -= lab.wood as i32;
+            state.techs.insert(lab.id.to_owned());
+            state.levels.0.insert(lab.id.to_owned(), 1);
+            if lab.is_regen {
+                let aura = state
+                    .map
+                    .regen_aura_rows
+                    .get(lab.aura_ability)
+                    .copied()
+                    .unwrap_or_else(|| match lab.aura_ability {
+                        "A0PA" => crate::episode::DataRegenAura {
+                            mana_regen: 0.0,
+                            life_regen: 0.45,
+                            radius: 99_999.0,
+                            self_only: false,
+                            not_self: false,
+                        },
+                        _ => crate::episode::DataRegenAura {
+                            mana_regen: 0.80,
+                            life_regen: 0.0,
+                            radius: 99_999.0,
+                            self_only: false,
+                            not_self: false,
+                        },
+                    });
+                if !state
+                    .item_regen_auras
+                    .iter()
+                    .any(|(id, _)| id == lab.aura_ability)
+                {
+                    state
+                        .item_regen_auras
+                        .push((lab.aura_ability.to_owned(), aura));
+                }
+            } else {
+                let row = state
+                    .map
+                    .aura_ext_rows
+                    .get(lab.aura_ability)
+                    .copied()
+                    .unwrap_or_else(|| match lab.aura_ability {
+                        "A0P8" => (
+                            crate::episode::DataAuraExtent {
+                                damage_taken: 0.12,
+                                ..crate::episode::DataAuraExtent::default()
+                            },
+                            99_999.0,
+                        ),
+                        _ => (
+                            crate::episode::DataAuraExtent {
+                                movement_speed: -0.10,
+                                targets_enemies: true,
+                                ..crate::episode::DataAuraExtent::default()
+                            },
+                            1850.0,
+                        ),
+                    });
+                if !state
+                    .item_aura_extents
+                    .iter()
+                    .any(|(id, _, _)| id == lab.aura_ability)
+                {
+                    state
+                        .item_aura_extents
+                        .push((lab.aura_ability.to_owned(), row.0, row.1));
+                }
+            }
+            state.researched += 1;
+            if let Some(rc) = state.rc.as_mut() {
+                rc.researched += 1;
+            }
+            return;
+        }
+    }
+    let level = state.levels.get(uid);
     if autonomous {
         let have_r00h = state
             .rc

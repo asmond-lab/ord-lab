@@ -3081,7 +3081,8 @@ pub fn action_supported(action: &str) -> bool {
         return tables.fuse_index.contains_key(ability);
     }
     if let Some(uid) = action.strip_prefix("research:") {
-        return tables.research_index.contains_key(uid);
+        return matches!(uid, "Rhra" | "Rhfc" | "Rhgb" | "Rhpt")
+            || tables.research_index.contains_key(uid);
     }
     false
 }

@@ -352,6 +352,53 @@ pub struct Ratt {
     pub increment: f64,
 }
 
+/// One `h06S` (연구소) global aura research (`MSF :20467-20475`, `war3map.w3q`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LabResearch {
+    pub id: &'static str,
+    pub gold: i64,
+    pub wood: i64,
+    pub aura_ability: &'static str,
+    pub is_regen: bool,
+}
+
+/// The four `h06S` global aura researches (`MSF :20467-20475`, `war3map.w3q`).
+pub const LAB_RESEARCHES: [LabResearch; 4] = [
+    LabResearch {
+        id: "Rhra",
+        gold: 15_000,
+        wood: 1,
+        aura_ability: "A0P8",
+        is_regen: false,
+    },
+    LabResearch {
+        id: "Rhfc",
+        gold: 15_000,
+        wood: 2,
+        aura_ability: "A0P9",
+        is_regen: false,
+    },
+    LabResearch {
+        id: "Rhgb",
+        gold: 25_000,
+        wood: 2,
+        aura_ability: "A0PA",
+        is_regen: true,
+    },
+    LabResearch {
+        id: "Rhpt",
+        gold: 25_000,
+        wood: 3,
+        aura_ability: "A0PB",
+        is_regen: true,
+    },
+];
+
+/// Look up one of the four `h06S` Lab researches by upgrade id.
+pub fn lab_research(id: &str) -> Option<&'static LabResearch> {
+    LAB_RESEARCHES.iter().find(|r| r.id == id)
+}
+
 /// Current research levels, keyed by upgrade rawcode.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LevelState(pub BTreeMap<String, i64>);
