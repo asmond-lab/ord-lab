@@ -79,6 +79,8 @@ mod units;
 mod upgrades;
 #[path = "scenarios/wave4_economy.rs"]
 mod wave4_economy;
+#[path = "scenarios/wave4_fusion_lab.rs"]
+mod wave4_fusion_lab;
 #[path = "scenarios/wildcard.rs"]
 mod wildcard;
 #[path = "scenarios/wiring.rs"]

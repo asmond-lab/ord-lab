@@ -857,6 +857,7 @@ pub fn executable_with(state: &mut EpisodeState, token: &str, dealt: Option<&Que
         // The mask cannot know a cast target, so the PICK condition is enforced here instead.
         return recipe_of(state, ability).is_some_and(|recipe| {
             crate::fusion::cast_checks_ok(recipe, pick_target_available(state))
+                && pick_remaining_a800_ok(state, recipe)
         });
     }
     if let Some(uid) = token.strip_prefix("research:") {
@@ -965,6 +966,7 @@ pub fn available_fuses(state: &EpisodeState) -> Vec<String> {
             || wood_cost(state, ability, wood) > i64::from(state.lumber)
             || state.chct < state.map.recipe_charges.get(ability).copied().unwrap_or(0)
             || king_blocked_recipe(state, recipe)
+            || autonomous_recipe_blocked(state, ability, recipe)
         {
             continue;
         }
@@ -1012,6 +1014,16 @@ pub fn available_research(state: &EpisodeState) -> Vec<String> {
             continue;
         }
         found.push(id.clone());
+    }
+    if state.config.profile == "autonomous" {
+        for lab in &crate::upgrades::LAB_RESEARCHES {
+            if !state.techs.contains(lab.id)
+                && i64::from(state.gold) >= lab.gold
+                && i64::from(state.lumber) >= lab.wood
+            {
+                found.push(lab.id.to_owned());
+            }
+        }
     }
     found
 }

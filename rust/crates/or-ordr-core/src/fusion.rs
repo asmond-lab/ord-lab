@@ -64,6 +64,10 @@ pub const PASS_CHECKS: &[&str] = &["KING", "UBAN"];
 pub const CONDITIONAL_CHECKS: &[&str] = &["PICK"];
 /// Ability a `PICK` target must carry (`Zxo` :34942 `if GetUnitAbilityLevel(gxo,Xxo)==0 then`).
 pub const PICK_TARGET_ABILITY: &str = "A800";
+/// Fusions capped at 1 per player under `autonomous` (`iGt :54883`, `q8o :65311`, `R7o :25803`).
+pub const FUSED_ONCE_ABILITIES: [&str; 3] = ["IM05", "ET04", "A10V"];
+/// `CHCT` recipes whose carrier ability requires `areq = R00G` (R15+) (`war3map.w3a`).
+pub const CHCT_R00G_ABILITIES: [&str; 4] = ["A0K2", "A0K3", "A0K4", "A0K6"];
 /// Player-state kinds reachable only through a round/trait-aware gate.
 pub const GATED: &[&str] = &["SKPT", "RMAX", "ITEM"];
 /// Kinds that only feed the recipe board and have no handler at all.
@@ -171,6 +175,33 @@ pub fn requires_pick(recipe: &Recipe) -> bool {
     recipe.req.iter().any(|row| row.kind == "PICK")
 }
 
+/// `true` when `ability` is capped at one fusion per player (`iGt :54883`, `q8o :65311`, `R7o :25803`).
+pub fn is_fused_once_capped(ability: &str) -> bool {
+    FUSED_ONCE_ABILITIES.contains(&ability)
+}
+
+/// `true` when `ability` is a `CHCT` fusion whose carrier ability has `areq = R00G` (R15+).
+pub fn requires_r00g_gate(ability: &str) -> bool {
+    CHCT_R00G_ABILITIES.contains(&ability)
+}
+
+/// Effective count of `raw` for `ability`, accounting for `ET02` (`KNo :18314-18318`) where
+/// `H099` and `H0B2` alias `H08T` under `autonomous`.
+pub fn et02_have_count(
+    ability: &str,
+    raw: &str,
+    have: &BTreeMap<String, i64>,
+    autonomous: bool,
+) -> i64 {
+    if autonomous && ability == "ET02" && raw == "H08T" {
+        have.get("H08T").copied().unwrap_or(0)
+            + have.get("H099").copied().unwrap_or(0)
+            + have.get("H0B2").copied().unwrap_or(0)
+    } else {
+        have.get(raw).copied().unwrap_or(0)
+    }
+}
+
 /// The checks a cast must pass that this module can decide.
 ///
 /// `KING`/`UBAN` remain the env's mode-state checks ([`PASS_CHECKS`]); `PICK` is false unless the
@@ -238,7 +269,7 @@ pub fn gated_castable<'a>(
     }
     if needed
         .iter()
-        .any(|(raw, count)| have.get(raw).copied().unwrap_or(0) < *count)
+        .any(|(raw, count)| et02_have_count(ability, raw, have, state.autonomous) < *count)
     {
         return None;
     }
