@@ -1122,3 +1122,52 @@ fn apply_leaky_win_reward_updates_only_leaky_wins_and_non_forced_samples() {
     assert_eq!(runs[3].terminal_reward, 0.0);
     assert_eq!(runs[3].samples[0].episode_return, 0.0);
 }
+
+#[test]
+fn train_ppo_with_sample_temp_end_and_overlap_runs_cleanly_on_policy() {
+    use or_ordr_learn::BanditSim;
+    let spec = MlpTrainSpec {
+        difficulty: Difficulty::Easy,
+        mode: "off".to_owned(),
+        seeds: vec![2000, 2001, 2002, 2003],
+        episodes_per_update: 4,
+        updates: 4,
+        max_steps: 4,
+        diagnostic_only: false,
+        selection: Some(SelectionSpec {
+            seed_start: 4000,
+            episodes: 4,
+            every: 2,
+        }),
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("pool");
+    let cfg = PpoConfig {
+        learning_rate: 3e-3,
+        overlap_rollouts: true,
+        sample_temp: 0.8,
+        sample_temp_end: Some(0.3),
+        minibatch: 4,
+        epochs: 2,
+        sil_top_k: 4,
+        sil_steps: 1,
+        ..PpoConfig::default()
+    };
+    let outcome = train_ppo(
+        &spec,
+        &cfg,
+        &pool,
+        &ResolvedDevice::Cpu,
+        None,
+        &mut TrainHooks::default(),
+        |_seed| BanditSim::new(),
+    )
+    .expect("annealed overlapped ppo");
+    assert_eq!(outcome.report.updates.len(), 4);
+    for u in &outcome.report.updates {
+        assert!(u.policy_loss.is_finite() && u.value_loss.is_finite());
+        assert!(u.mean_kl.is_finite());
+    }
+}

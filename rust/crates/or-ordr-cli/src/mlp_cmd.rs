@@ -52,6 +52,7 @@ pub(crate) struct MlpTrainArgs<'a> {
     pub(crate) bc_lr: f64,
     pub(crate) gae_lambda: f64,
     pub(crate) sample_temp: f32,
+    pub(crate) sample_temp_end: f32,
     pub(crate) sil_top_k: usize,
     pub(crate) sil_steps: usize,
     pub(crate) grpo_group: usize,
@@ -129,6 +130,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         bc_lr,
         gae_lambda,
         sample_temp,
+        sample_temp_end,
         sil_top_k,
         sil_steps,
         grpo_group,
@@ -175,6 +177,16 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
     }
     let target_kl = if target_kl > 0.0 {
         Some(target_kl)
+    } else {
+        None
+    };
+    if !(sample_temp_end.is_finite() && sample_temp_end >= 0.0) {
+        return Err(
+            "--sample-temp-end must be a finite number >= 0 (0 disables annealing)".into(),
+        );
+    }
+    let sample_temp_end = if sample_temp_end > 0.0 {
+        Some(sample_temp_end)
     } else {
         None
     };
@@ -614,6 +626,7 @@ pub(crate) fn run_train_mlp(args: MlpTrainArgs<'_>) -> Result<(), Box<dyn Error>
         gae_lambda,
         grade_truncated: !no_grade_truncated,
         sample_temp,
+        sample_temp_end,
         sil_top_k,
         sil_steps,
         grpo_group,

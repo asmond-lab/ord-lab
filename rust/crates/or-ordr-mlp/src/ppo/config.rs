@@ -101,6 +101,12 @@ pub struct PpoConfig {
     /// `old_log_prob` is still recorded from the unscaled `T = 1.0` policy so PPO ratios start at
     /// `1.0`.
     pub sample_temp: f32,
+    /// Optional final softmax temperature for linear annealing across updates (`None` keeps
+    /// `sample_temp` constant). When `Some(end)` and `updates > 1`, update `u` uses
+    /// `sample_temp + (u / (updates - 1)) * (end - sample_temp)` for both rollout sampling and
+    /// PPO/SIL log-probability scoring so on-policy ratios stay exact. Selection scoring keeps the
+    /// fixed `sample_temp` across updates for apples-to-apples comparisons.
+    pub sample_temp_end: Option<f32>,
     /// Maximum number of elite completed episodes kept for Self-Imitation Learning (SIL). `0`
     /// disables SIL.
     pub sil_top_k: usize,
@@ -167,6 +173,7 @@ impl Default for PpoConfig {
             gae_lambda: 0.95,
             grade_truncated: true,
             sample_temp: 1.0,
+            sample_temp_end: None,
             sil_top_k: 8,
             sil_steps: 2,
             sil_lr_scale: 0.5,
@@ -191,6 +198,19 @@ impl PpoConfig {
     /// Effective Adam step size applied to the value head.
     pub fn effective_value_lr(&self) -> f64 {
         self.value_lr.unwrap_or(self.learning_rate)
+    }
+
+    /// Effective rollout/PPO/SIL softmax temperature for 0-based `update` out of `total_updates`.
+    pub fn sample_temp_at(&self, update: usize, total_updates: usize) -> f32 {
+        let Some(end) = self.sample_temp_end else {
+            return self.sample_temp;
+        };
+        if total_updates <= 1 {
+            return self.sample_temp;
+        }
+        let frac = (update.min(total_updates - 1) as f64) / ((total_updates - 1) as f64);
+        (f64::from(self.sample_temp) + frac * (f64::from(end) - f64::from(self.sample_temp)))
+            as f32
     }
 
     pub fn validate(&self) -> Result<(), MlpError> {
@@ -245,6 +265,14 @@ impl PpoConfig {
             return Err(MlpError::Config(
                 "--sample-temp must be a positive finite number".to_owned(),
             ));
+        }
+        if let Some(end_temp) = self.sample_temp_end {
+            if !(end_temp.is_finite() && end_temp > 0.0) {
+                return Err(MlpError::Config(
+                    "--sample-temp-end must be a positive finite number (0 disables annealing)"
+                        .to_owned(),
+                ));
+            }
         }
         if !(self.sil_lr_scale.is_finite() && self.sil_lr_scale >= 0.0) {
             return Err(MlpError::Config(
@@ -370,5 +398,38 @@ mod tests {
                 "leaky_win_reward {good} should be accepted"
             );
         }
+    }
+
+    #[test]
+    fn sample_temp_annealing_validates_and_interpolates_linearly() {
+        for bad in [0.0f32, -0.5, f32::NAN, f32::INFINITY] {
+            let cfg = PpoConfig {
+                sample_temp_end: Some(bad),
+                ..PpoConfig::default()
+            };
+            assert!(
+                cfg.validate().is_err(),
+                "sample_temp_end {bad} must be refused"
+            );
+        }
+        let constant = PpoConfig {
+            sample_temp: 0.6,
+            sample_temp_end: None,
+            ..PpoConfig::default()
+        };
+        assert!(constant.validate().is_ok());
+        assert_eq!(constant.sample_temp_at(0, 5), 0.6);
+        assert_eq!(constant.sample_temp_at(4, 5), 0.6);
+
+        let anneal = PpoConfig {
+            sample_temp: 0.5,
+            sample_temp_end: Some(0.3),
+            ..PpoConfig::default()
+        };
+        assert!(anneal.validate().is_ok());
+        assert!((anneal.sample_temp_at(0, 1) - 0.5).abs() < 1e-6);
+        assert!((anneal.sample_temp_at(0, 5) - 0.5).abs() < 1e-6);
+        assert!((anneal.sample_temp_at(2, 5) - 0.4).abs() < 1e-6);
+        assert!((anneal.sample_temp_at(4, 5) - 0.3).abs() < 1e-6);
     }
 }

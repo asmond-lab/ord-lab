@@ -498,6 +498,10 @@ pub(crate) enum Command {
         /// Softmax temperature for sampled training rollouts (`PpoConfig::sample_temp`).
         #[arg(long, default_value_t = 1.0)]
         sample_temp: f32,
+        /// Optional final softmax temperature for linear annealing across updates (`0` disables;
+        /// `PpoConfig::sample_temp_end`).
+        #[arg(long, default_value_t = 0.0)]
+        sample_temp_end: f32,
         /// Self-Imitation Learning elite buffer capacity (`PpoConfig::sil_top_k`; `0` disables).
         #[arg(long, default_value_t = 8)]
         sil_top_k: usize,
