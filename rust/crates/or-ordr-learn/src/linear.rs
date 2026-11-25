@@ -8989,8 +8989,9 @@ mod tests {
         assert!((tmpl[1122] - 0.5).abs() < 1e-12);
         assert!((tmpl[1123] - 3.0 / 18.0).abs() < 1e-12);
         assert!((tmpl[1124] - 0.5).abs() < 1e-12);
-        for slot in 1125..1142 {
-            assert_eq!(tmpl[slot], 0.0, "action slot {slot} must be 0 in state template");
+        for (offset, &val) in tmpl[1125..1142].iter().enumerate() {
+            let slot = 1125 + offset;
+            assert_eq!(val, 0.0, "action slot {slot} must be 0 in state template");
         }
 
         // Action costs for Lab research and Vegapunk traits.
