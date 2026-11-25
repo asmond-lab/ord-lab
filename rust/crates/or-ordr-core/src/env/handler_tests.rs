@@ -2798,6 +2798,7 @@ fn wave1_episode_reset_clears_all_leaked_fields() {
     env.state.population = 10;
     env.state.rare_stock = 0;
     env.state.search_ready_at = 500.0;
+    env.state.h089_a0bz_ready_at.insert(1, 500.0);
     env.state.fortune_ready_at.insert(1, 500.0);
     env.state.kc.cooldowns.insert("A0BZ".to_owned(), 500.0);
     env.state.bounty_pity.insert(0, 4);
@@ -2815,6 +2816,7 @@ fn wave1_episode_reset_clears_all_leaked_fields() {
     assert_eq!(env.state.population, 0);
     assert_eq!(env.state.rare_stock, 1);
     assert_eq!(env.state.search_ready_at, 0.0);
+    assert!(env.state.h089_a0bz_ready_at.is_empty());
     assert!(env.state.fortune_ready_at.is_empty());
     assert!(env.state.kc.cooldowns.is_empty());
     assert!(env.state.bounty_pity.is_empty());

@@ -539,7 +539,7 @@ pub(crate) fn use_trait(state: &mut EpisodeState, token: &str) {
                     .army
                     .units
                     .iter()
-                    .find(|u| u.has_ability("A912"))
+                    .find(|u| u.uid != uid && u.raw != "h08S" && u.has_ability("A912"))
                     .map(|u| u.raw.clone())
                 else {
                     return;

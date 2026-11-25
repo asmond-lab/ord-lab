@@ -322,31 +322,145 @@ fn trait_a12m_a1aq_a0rl_a04e_and_five_non_4pt_traits() {
     assert_eq!(env5.state.traits, 1);
     assert_eq!(env5.state.clone_stacks, 1);
 
-    // A114 on h08S: 1 trait -> clones first A912 unit with A115 and removes h08S.
-    let h08s = push_unit(&mut env5, "h08S");
-    let before_count = env5.state.army.units.len();
-    let expected_clone_raw = env5
-        .state
-        .army
-        .units
-        .iter()
-        .find(|u| u.has_ability("A912"))
-        .unwrap()
-        .raw
-        .clone();
-    assert!(env5.mask().contains(&format!("trait:A114@{h08s}")));
-    assert!(env5.sim_step(&format!("trait:A114@{h08s}")).expect("A114").2);
-    assert_eq!(env5.state.traits, 0);
-    assert!(env5.state.army.get(h08s).is_none(), "h08S removed");
-    assert_eq!(env5.state.army.units.len(), before_count);
-    let cloned = env5
+    // A114 on h08S: 1 trait -> clones first non-h08S A912 unit with A115 and removes h08S.
+    let mut env_a114 = autonomous_env(924);
+    env_a114.state.army.units.clear();
+    env_a114.state.traits = 2;
+    let h08s = push_unit(&mut env_a114, "h08S");
+    assert!(
+        !env_a114.mask().contains(&format!("trait:A114@{h08s}")),
+        "h08S must not clone itself even though it carries A912"
+    );
+    assert!(!env_a114.sim_step(&format!("trait:A114@{h08s}")).expect("A114 self").2);
+    let _legendary = push_unit(&mut env_a114, "h02O");
+    assert!(env_a114.mask().contains(&format!("trait:A114@{h08s}")));
+    assert!(env_a114.sim_step(&format!("trait:A114@{h08s}")).expect("A114").2);
+    assert_eq!(env_a114.state.traits, 1);
+    assert!(env_a114.state.army.get(h08s).is_none(), "h08S removed");
+    let cloned = env_a114
         .state
         .army
         .units
         .iter()
         .find(|u| u.has_ability("A115"))
         .expect("clone carries A115");
-    assert_eq!(cloned.raw, expected_clone_raw);
+    assert_eq!(cloned.raw, "h02O");
+}
+
+#[test]
+fn tr11_and_a0fo_sync_clone_stacks_into_jass_vm() {
+    use std::collections::BTreeMap;
+
+    // 1. Fuse TR11 -> state.clone_stacks initialized to 3 (`:65668`).
+    let mut env = autonomous_env(950);
+    env.state.army.units.clear();
+    let recipe = env
+        .state
+        .map
+        .recipes
+        .iter()
+        .chain(env.state.map.gated_recipes.iter())
+        .find(|(id, _)| id == "TR11")
+        .map(|(_, r)| r.clone())
+        .expect("TR11 fusion recipe");
+    let (needed, gold, wood) = or_ordr_core::fusion::needs(&recipe, 0);
+    for (req_raw, qty) in &needed {
+        for _ in 0..*qty {
+            push_unit(&mut env, req_raw);
+        }
+    }
+    env.state.gold += gold as i32 + 10_000;
+    env.state.lumber += wood as i32 + 100;
+    assert_eq!(env.state.clone_stacks, 0);
+    assert!(env.sim_step("fuse:TR11").expect("fuse TR11").2);
+    assert_eq!(env.state.clone_stacks, 3, "TR11 initializes qN[0] = 3");
+    assert!(env.state.army.units.iter().any(|u| u.raw == "H0B5"));
+
+    // 2. Real JASS VM dispatch reads qN[0] (`H08J` :33634 + `aSo`/`bSo`): higher clone_stacks deals more damage.
+    let run_h08j = |clone_stacks: i64| -> (f64, BTreeMap<String, u64>) {
+        let mut e = autonomous_env(951);
+        e.state.army.units.clear();
+        push_unit(&mut e, "H08J");
+        e.state.clone_stacks = clone_stacks;
+        e.state.line.push(LaneRow {
+            hp: 500_000_000.0,
+            max_hp: 500_000_000.0,
+            position: 2176.0,
+            sid: 801,
+            ..Default::default()
+        });
+        let mut combat = RoundCombat::new(&mut e.state);
+        combat.advance_to(&mut e.state, 20.0);
+        let dmg = 500_000_000.0 - e.state.line[0].hp;
+        (dmg, e.state.spell_rollbacks.clone())
+    };
+    let (dmg0, roll0) = run_h08j(0);
+    let (dmg6, roll6) = run_h08j(6);
+    assert!(roll0.is_empty(), "H08J at qN=0 rollbacks: {roll0:?}");
+    assert!(roll6.is_empty(), "H08J at qN=6 rollbacks: {roll6:?}");
+    assert!(
+        dmg6 > dmg0,
+        "H08J must deal strictly more damage with qN=6 ({dmg6}) than qN=0 ({dmg0})"
+    );
+}
+
+#[test]
+fn ai21_h089_casts_a0bz_lv3_independently_of_kc() {
+    // Case A: CPo:3 removes A0BZ from state.kc and kc.mana=0 -> h089 (AI21) still casts lv3 for 7M at 0 mana on 150s CD.
+    let mut env = autonomous_env(960);
+    env.state.round = 20;
+    assert!(env.sim_step("navi:CPo:3").expect("CPo:3").2);
+    env.state.kc.mana = 0.0;
+    env.state.active_items.insert("AI21".to_owned());
+    assert!(env.sim_step("use_item:AI21").expect("use AI21").2);
+    assert!(env.state.army.units.iter().any(|u| u.raw == "h089"));
+
+    let aim = pos_at(0.0);
+    let cast_tok = format!("kc_cast:A0BZ:{:.1}:{:.1}", aim.0, aim.1);
+    assert!(env.mask().contains(&cast_tok), "h089 exposes kc_cast:A0BZ");
+
+    env.state.line.push(LaneRow {
+        hp: 8_000_000.0,
+        max_hp: 8_000_000.0,
+        position: 0.0,
+        sid: 901,
+        ..Default::default()
+    });
+    assert!(env.sim_step(&cast_tok).expect("h089 A0BZ").2);
+    assert!(
+        (env.state.line[0].hp - 1_000_000.0).abs() < 1e-6,
+        "DMt :9239 lv3 deals 7M (not 10M), remaining hp={}",
+        env.state.line[0].hp
+    );
+    assert_eq!(env.state.kc.mana, 0.0, "h089 A0BZ lv3 costs 0 KC mana");
+    assert!(!env.mask().contains(&cast_tok), "150s CD active");
+    assert!(!env.sim_step(&cast_tok).expect("CD blocks").2);
+
+    env.state.game_time += 150.0;
+    assert!(env.mask().contains(&cast_tok), "ready again after 150s");
+
+    // Case B: both h089 and state.kc (CPo:1 lv2) ready -> independent charges (7M free, then 10M for 333 mana).
+    let mut env_both = autonomous_env(961);
+    env_both.state.round = 20;
+    assert!(env_both.sim_step("navi:CPo:1").expect("CPo:1").2);
+    env_both.state.kc.mana = 500.0;
+    env_both.state.active_items.insert("AI21".to_owned());
+    assert!(env_both.sim_step("use_item:AI21").expect("use AI21").2);
+    env_both.state.line.push(LaneRow {
+        hp: 20_000_000.0,
+        max_hp: 20_000_000.0,
+        position: 0.0,
+        sid: 902,
+        ..Default::default()
+    });
+    assert!(env_both.sim_step(&cast_tok).expect("first cast h089").2);
+    assert!((env_both.state.line[0].hp - 13_000_000.0).abs() < 1e-6);
+    assert_eq!(env_both.state.kc.mana, 500.0);
+
+    assert!(env_both.mask().contains(&cast_tok), "state.kc lv2 still ready");
+    assert!(env_both.sim_step(&cast_tok).expect("second cast kc lv2").2);
+    assert!((env_both.state.line[0].hp - 3_000_000.0).abs() < 1e-6);
+    assert!((env_both.state.kc.mana - 167.0).abs() < 1e-6);
 }
 
 #[test]

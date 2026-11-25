@@ -455,6 +455,24 @@ pub(crate) fn kc_cooldown(ability: &str, level: u32) -> f64 {
     }
 }
 
+/// First owned `h089` (`AI21` 버스터콜 지령서) whose lv3 `A0BZ` is off its 150s cooldown.
+pub(crate) fn ready_h089_a0bz(state: &EpisodeState) -> Option<crate::unit::UnitId> {
+    state.army.units.iter().find_map(|u| {
+        let ready = state
+            .h089_a0bz_ready_at
+            .get(&u.uid)
+            .copied()
+            .unwrap_or(0.0)
+            <= state.game_time + 1e-9;
+        (u.uid > 0
+            && u.raw == "h089"
+            && u.ability_level("A0BZ") >= 3
+            && !u.removed.contains("A0BZ")
+            && ready)
+            .then_some(u.uid)
+    })
+}
+
 /// `Kdt(12,...)` `:83279-:83289`: the 도움소 casts. Each handler is quoted at its arm; `amcs`
 /// and `acdn` are engine-side, so mana spend and cooldowns are modelled here.
 pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
@@ -470,6 +488,24 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
         },
         _ => None,
     };
+    if ability == "A0BZ" {
+        let Some(point) = point else { return };
+        if state
+            .army
+            .units
+            .iter()
+            .any(|u| u.raw == "h089" && u.uid == 0)
+        {
+            state.ensure_ids();
+        }
+        if let Some(h089_uid) = ready_h089_a0bz(state) {
+            damage_point(state, point, 450.0, 7_000_000.0);
+            state
+                .h089_a0bz_ready_at
+                .insert(h089_uid, state.game_time + kc_cooldown("A0BZ", 3));
+            return;
+        }
+    }
     if !state.kc.levels.contains_key(ability) || state.kc.removed.contains(ability) {
         return;
     }
@@ -477,6 +513,9 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
         return;
     }
     let level = state.kc.levels.get(ability).copied().unwrap_or(1);
+    if ability == "A0BZ" && level > 2 {
+        return;
+    }
     let Some(cost) = kc_mana_cost(ability, level) else {
         return;
     };
@@ -489,7 +528,7 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
         "A0BZ" => {
             let Some(point) = point else { return };
             state.kc.mana -= cost;
-            let damage = if level >= 2 {
+            let damage = if level == 2 {
                 10_000_000.0
             } else {
                 7_000_000.0

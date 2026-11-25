@@ -232,6 +232,8 @@ pub(crate) fn on_fusion(state: &mut EpisodeState, ability: &str) {
             "ET05" => state.line_gold_mult += 0.3,
             // Robin (`:10654`) / Oden (`:73772`): `set JO=true`
             "TR02" | "ET10" => state.ponegryph_decoder_present = true,
+            // Kizaru (`:65668`): `set qN[VSo]=3`
+            "TR11" => state.clone_stacks = 3,
             // Vegapunk (`:30298-30299`): `set AJ[nhF]=1`, `set JO=true`
             "TR30" => {
                 state.hero_aj = state.hero_aj.max(1);

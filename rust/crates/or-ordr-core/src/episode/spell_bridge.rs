@@ -1003,6 +1003,15 @@ impl RoundCombat {
     /// unmodelled native is rolled back (`spell_rollbacks`) and the caller leaves the swing as the
     /// plain weapon hit it was - the fail-closed rule the army dispatch has always used, so a
     /// handler's payload is never half-applied.
+    fn sync_clone_stacks(
+        vm: &mut crate::jass_vm::VmState,
+        layer: &crate::spell::SpellLayer,
+        clone_stacks: i64,
+    ) {
+        let qn = clone_stacks.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        vm.set_global_elem(&layer.prog, "qN", 0, crate::jass_vm::Value::Int(qn));
+    }
+
     pub(crate) fn spell_script_on_attack(
         &mut self,
         state: &mut EpisodeState,
@@ -1067,6 +1076,7 @@ impl RoundCombat {
             }
             self.techs_synced = true;
         }
+        Self::sync_clone_stacks(vm, layer, state.clone_stacks);
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.on_attack(vm, units, target, max_level, &mut oi, now, &mut draw);
@@ -1174,6 +1184,7 @@ impl RoundCombat {
             }
             self.techs_synced = true;
         }
+        Self::sync_clone_stacks(vm, layer, state.clone_stacks);
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.on_attack(vm, units, target, max_level, &mut oi, now, &mut draw);
@@ -1245,6 +1256,7 @@ impl RoundCombat {
             }
             self.techs_synced = true;
         }
+        Self::sync_clone_stacks(vm, layer, state.clone_stacks);
         let rng = &mut state.rng;
         let mut draw = || rng.random();
         let dispatch = layer.run_timers(vm, &self.story_world_cache, now, max_level, &mut oi, &mut draw);
@@ -1417,6 +1429,7 @@ impl RoundCombat {
             return;
         };
         let vm = std::sync::Arc::make_mut(arc);
+        Self::sync_clone_stacks(vm, layer, state.clone_stacks);
         let stage_key = crate::spell::stage_body_key(index);
         let attacker_key = attacker.map(|uid| crate::spell::body_key(crate::spell::Body::Army(uid)));
         let need_pre_intern = !vm.host_units.contains_key(&stage_key)
