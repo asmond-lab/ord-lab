@@ -1846,6 +1846,8 @@ pub const EXTENDED_ABILITY_ORDERS: &[(&str, &str)] = &[
     ("A07W", "kc_cast:A07W:*:*"),
     ("A07T", "kc_cast:A07T:*:*"),
     ("A07U", "kc_cast:A07U:*:*"),
+    ("A095", "kc_cast:A095:*:*"),
+    ("A07X", "kc_cast:A07X:*:*"),
     ("A0BZ", "kc_cast:A0BZ:*:*"),
     ("A0UY", "kc_cast:A0UY"),
     // Warehouse store / take (`mask.rs:410-420`, `subsystems.rs:30-61`).
@@ -1873,10 +1875,19 @@ pub const EXTENDED_ABILITY_ORDERS: &[(&str, &str)] = &[
     ("A14H", "open_bundle:A14H"),
     ("A14I", "open_bundle:A14I"),
     ("A14J", "open_bundle:A14J"),
-    // Ascend (`EZt` :10338), Fortune (`Vso` :31721), TraitEngineering (`Pqt` :24731).
+    // Ascend (`EZt` :10338), Fortune (`Vso` :31721 `A0PE`), TraitEngineering (`Pqt` :24731).
     ("A0VO", "ascend"),
-    ("A0P5", "fortune"),
+    ("A0PE", "fortune"),
     ("A0VD", "trait_engineering"),
+    // Wave 4 economy / active dig item casts (`dvF` :49677, `Mpo` :20893, `Nbo` :21630, `Kdt(12)` :83295-:83299).
+    ("A0K9", "combine_token"),
+    ("A0KP", "convert_dig"),
+    ("A0KA", "bundle_gold"),
+    ("AI11", "use_item:AI11"),
+    ("AI12", "use_item:AI12"),
+    ("AI16", "use_item:AI16"),
+    ("AI17", "use_item:AI17"),
+    ("AI21", "use_item:AI21"),
     // Normal dig stack buttons 2..10 (`jyo` :56151, `:83302-:83310`; `AG01` is in `ABILITY_ORDERS`,
     // `AG00` is the zero-stack failure sentinel).
     ("AG02", "dig"),
@@ -2136,6 +2147,18 @@ pub fn token_matches(mapped: &str, action: &str) -> bool {
     }
 }
 
+/// True when `id` is a modelled research rawcode: either a numbered research (`R` + digit + two
+/// alphanumerics, e.g. `R000`, `R00H`) or one of the four `h06S` Lab researches (`Rhra`, `Rhfc`,
+/// `Rhgb`, `Rhpt`).
+fn is_research_rawcode(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    (bytes.len() == 4
+        && bytes[0] == b'R'
+        && bytes[1].is_ascii_digit()
+        && bytes[2..].iter().all(|byte| byte.is_ascii_alphanumeric()))
+        || matches!(id, "Rhra" | "Rhfc" | "Rhgb" | "Rhpt")
+}
+
 impl Default for OrderMap {
     fn default() -> Self {
         Self::simulator()
@@ -2270,7 +2293,7 @@ impl OrderMap {
     }
 
     /// True when some replay order could name this action token: an explicit entry produces it, or
-    /// it has the `research:<id>` shape [`Self::lookup`] builds for any research rawcode.
+    /// it has the `research:<id>` shape [`Self::lookup`] builds for any modelled research rawcode.
     pub fn action_is_reachable(&self, action: &str) -> bool {
         if self
             .entries
@@ -2282,11 +2305,7 @@ impl OrderMap {
         let Some(id) = action.strip_prefix("research:") else {
             return false;
         };
-        let bytes = id.as_bytes();
-        bytes.len() == 4
-            && bytes[0] == b'R'
-            && bytes[1].is_ascii_digit()
-            && bytes[2..].iter().all(|byte| byte.is_ascii_alphanumeric())
+        is_research_rawcode(id)
     }
 
     /// True when `order`'s action names the legal token `action` — an exact token, or a family the
@@ -2296,10 +2315,10 @@ impl OrderMap {
             .is_some_and(|mapped| token_matches(&mapped, action))
     }
 
-    /// The action for one rawcode: an exact entry, then a case-insensitive one, then the research
-    /// shape (`R` + a digit + two alphanumerics -> `research:<id>`, which is how every research token
-    /// is spelled: the map's ids are `R000`, `R00H`, `R004` and so on). A hero-ability order such as
-    /// `Rhfc` is not a research id, so the second byte has to be a digit.
+    /// The action for one rawcode: an exact entry, then a case-insensitive one, then a modelled
+    /// research rawcode (`R` + digit + two alphanumerics such as `R000`/`R00H`, or the four `h06S`
+    /// Lab researches `Rhra`/`Rhfc`/`Rhgb`/`Rhpt` -> `research:<id>`). Other `R`+letter orders stay
+    /// unmapped.
     pub fn lookup(&self, order: &str) -> Option<String> {
         if let Some((action, _tier)) = self.entries.get(order) {
             return Some(action.clone());
@@ -2311,12 +2330,7 @@ impl OrderMap {
         {
             return Some(action.clone());
         }
-        let bytes = order.as_bytes();
-        if bytes.len() == 4
-            && bytes[0] == b'R'
-            && bytes[1].is_ascii_digit()
-            && bytes[2..].iter().all(|byte| byte.is_ascii_alphanumeric())
-        {
+        if is_research_rawcode(order) {
             return Some(format!("research:{order}"));
         }
         None
@@ -3369,13 +3383,18 @@ mod tests {
         // Measured on the committed corpus (`replay-timeline`): 198 h0AK and 55 H0B0 orders.
         assert_eq!(map.lookup("h0AK").as_deref(), Some("buy_wood"));
         assert_eq!(map.lookup("H0B0").as_deref(), Some("buy_rare"));
-        // Research tokens are `research:<id>` for every `R` + digit + two alphanumerics id.
+        // Research tokens are `research:<id>` for numbered `R` + digit + two alphanumerics and
+        // the four `h06S` Lab researches (`Rhra`, `Rhfc`, `Rhgb`, `Rhpt`).
         assert_eq!(map.lookup("R000").as_deref(), Some("research:R000"));
         assert_eq!(map.lookup("R00H").as_deref(), Some("research:R00H"));
+        assert_eq!(map.lookup("Rhra").as_deref(), Some("research:Rhra"));
+        assert_eq!(map.lookup("Rhfc").as_deref(), Some("research:Rhfc"));
+        assert_eq!(map.lookup("Rhgb").as_deref(), Some("research:Rhgb"));
+        assert_eq!(map.lookup("Rhpt").as_deref(), Some("research:Rhpt"));
         assert_eq!(
-            map.lookup("Rhfc"),
+            map.lookup("Rhxx"),
             None,
-            "a hero-ability order is not a research id"
+            "non-Lab R+letter fourccs stay unmapped"
         );
         assert_eq!(map.lookup("A0IW"), None);
         assert_eq!(map.lookup("h06FF"), None);
@@ -4170,7 +4189,11 @@ mod tests {
         assert!(map.action_is_reachable("buy_rare"));
         assert!(map.action_is_reachable("research:R000"));
         assert!(map.action_is_reachable("research:R00H"));
-        assert!(!map.action_is_reachable("research:Rhfc"));
+        assert!(map.action_is_reachable("research:Rhra"));
+        assert!(map.action_is_reachable("research:Rhfc"));
+        assert!(map.action_is_reachable("research:Rhgb"));
+        assert!(map.action_is_reachable("research:Rhpt"));
+        assert!(!map.action_is_reachable("research:Rhxx"));
         assert!(!map.action_is_reachable("advance"));
         assert!(!map.action_is_reachable("noop"));
         assert!(!map.action_is_reachable("select_wisp:h06A"));
@@ -4471,6 +4494,25 @@ mod tests {
         assert!(map.order_matches("A14A", "open_bundle:A14A"));
         assert!(map.order_matches("AG21", "unique_dig"));
         assert!(map.order_matches("A0DB", "exchange:A0DB"));
+        assert!(map.order_matches("A0PE", "fortune"));
+        assert_eq!(map.lookup("A0P5"), None);
+        assert!(map.order_matches("A095", "kc_cast:A095:-4960.0:5632.0"));
+        assert!(map.order_matches("A07X", "kc_cast:A07X:-4960.0:5632.0"));
+        assert!(map.order_matches("A0K9", "combine_token"));
+        assert!(map.order_matches("A0KP", "convert_dig"));
+        assert!(map.order_matches("A0KA", "bundle_gold"));
+        for item in ["AI11", "AI12", "AI16", "AI17", "AI21"] {
+            let token = format!("use_item:{item}");
+            assert!(map.order_matches(item, &token));
+            assert!(map.action_is_reachable(&token));
+        }
+        for lab in ["Rhra", "Rhfc", "Rhgb", "Rhpt"] {
+            let token = format!("research:{lab}");
+            assert_eq!(map.lookup(lab).as_deref(), Some(token.as_str()));
+            assert!(map.order_matches(lab, &token));
+            assert!(map.action_is_reachable(&token));
+            assert!(crate::action_supported(&token));
+        }
     }
 
     #[test]

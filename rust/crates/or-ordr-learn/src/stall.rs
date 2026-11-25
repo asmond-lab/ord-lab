@@ -112,6 +112,7 @@ pub struct DecisionKey {
     trait_points: i64,
     high_stock: i64,
     dig_stack: i64,
+    normal_dig_stack: u32,
     upgrades_total: u32,
     held_e017: i64,
     held_e019: i64,
@@ -135,6 +136,7 @@ impl DecisionKey {
             trait_points: observation.trait_points as i64,
             high_stock: observation.high_stock as i64,
             dig_stack: observation.unique_dig_stack as i64,
+            normal_dig_stack: observation.dig_stack.round().max(0.0) as u32,
             upgrades_total: observation.upgrades.values().copied().sum::<u32>(),
             held_e017: observation.held_e017 as i64,
             held_e019: observation.held_e019 as i64,
@@ -185,7 +187,7 @@ pub const MAX_STORES: u32 = 2;
 /// Only a unit's final position/stop before `advance` affects combat, and changing `gold` or
 /// `army_size` via a shop purchase or fusion must not reset positioning allowances across a 20-unit
 /// army.
-pub const MAX_ROUND_POSITION_ORDERS: u32 = 8;
+pub const MAX_ROUND_POSITION_ORDERS: u32 = 16;
 
 /// Maximum times one `hidden:<target>` raid may be launched in one episode.
 ///
@@ -194,10 +196,9 @@ pub const MAX_ROUND_POSITION_ORDERS: u32 = 8;
 /// raid against a high-HP target (`hidden:door` at 300,000,000 HP) that does not kill the target
 /// otherwise repeats at step 1 of every subsequent round (`R11..R35`), skipping `open_wisp` and
 /// `fuse:*` for the rest of the episode while `LoopWatch::begin` clears the round table on each
-/// forced round advance. Allowing `2` raids per target supports 2-round kills of `hidden:seaking`
-/// (36M HP -> pays an `h0aw` ticket) and `hidden:admiral` (33.7M HP) on Hell/God/Nightmare while
-/// still blocking indefinite multi-round `hidden:door` loops.
-pub const MAX_HIDDEN_RAIDS_PER_TARGET: u32 = 2;
+/// forced round advance. Allowing `4` raids per target supports multi-round kills on Hell/God/
+/// Nightmare while still blocking indefinite multi-round `hidden:door` loops.
+pub const MAX_HIDDEN_RAIDS_PER_TARGET: u32 = 4;
 
 /// How a token may be taken from one key inside a round: `warehouse:ao_toggle` returns the flag to
 /// where it was on the second flip, so one is all a key gets. Every other token keeps [`MAX_TAKES`].
@@ -488,6 +489,7 @@ mod tests {
             trait_points: 0,
             high_stock: 0,
             dig_stack: 0,
+            normal_dig_stack: 0,
             upgrades_total: 0,
             held_e017: 0,
             held_e019: 0,
@@ -777,7 +779,7 @@ mod tests {
             );
             watch.record(&fresh_key, &token);
         }
-        // Now `position_orders == MAX_ROUND_POSITION_ORDERS` (8): any further positioning order
+        // Now `position_orders == MAX_ROUND_POSITION_ORDERS` (16): any further positioning order
         // (`stop:*`, `move:*`, `attack:*`, `patrol:*`, `smart:*`) is blocked even on a brand-new
         // unit and brand-new key.
         let k_after = key(5, 10, 20);
@@ -824,21 +826,50 @@ mod tests {
         let no_wisps = key(11, 500, 14);
         assert_eq!(watch.verdict(&no_wisps, "hidden:door"), Verdict::Open);
         watch.record(&no_wisps, "hidden:door");
-        // A second raid on the next round is allowed (supporting 2-round kills of
-        // `hidden:seaking` / `hidden:admiral`), after which `hidden:door` stays capped at
-        // `MAX_HIDDEN_RAIDS_PER_TARGET` (2) for the rest of the episode while other targets
+        // Subsequent raids up to `MAX_HIDDEN_RAIDS_PER_TARGET` (4) are allowed on later rounds,
+        // after which `hidden:door` stays capped for the rest of the episode while other targets
         // remain open once wisps are opened.
-        watch.begin(12);
-        let r12_no_wisps = key(12, 500, 14);
-        assert_eq!(watch.verdict(&r12_no_wisps, "hidden:door"), Verdict::Open);
-        watch.record(&r12_no_wisps, "hidden:door");
-        watch.begin(13);
-        let r13_no_wisps = key(13, 500, 14);
-        assert_eq!(
-            watch.verdict(&r13_no_wisps, "hidden:door"),
-            Verdict::Repeated
-        );
-        assert_eq!(watch.verdict(&r13_no_wisps, "hidden:ghosts"), Verdict::Open);
+        for offset in 1..MAX_HIDDEN_RAIDS_PER_TARGET {
+            let round = 11 + offset;
+            watch.begin(round);
+            let k_no_wisps = key(round, 500, 14);
+            assert_eq!(watch.verdict(&k_no_wisps, "hidden:door"), Verdict::Open);
+            watch.record(&k_no_wisps, "hidden:door");
+        }
+        let capped_round = 11 + MAX_HIDDEN_RAIDS_PER_TARGET;
+        watch.begin(capped_round);
+        let r_capped = key(capped_round, 500, 14);
+        assert_eq!(watch.verdict(&r_capped, "hidden:door"), Verdict::Repeated);
+        assert_eq!(watch.verdict(&r_capped, "hidden:ghosts"), Verdict::Open);
+    }
+
+    #[test]
+    fn normal_dig_stack_advances_decision_key_and_prevents_false_stall() {
+        assert_eq!(MAX_ROUND_POSITION_ORDERS, 16);
+        assert_eq!(MAX_HIDDEN_RAIDS_PER_TARGET, 4);
+
+        let mut watch = LoopWatch::default();
+        watch.begin(6);
+        let mut obs = Observation {
+            round: 6.0,
+            gold: 100.0,
+            army_size: 8.0,
+            dig_stack: 5.0,
+            ..Observation::default()
+        };
+        let initial = DecisionKey::of(&obs);
+        for expected_stack in (1..=5).rev() {
+            let k = DecisionKey::of(&obs);
+            assert_eq!(
+                watch.verdict(&k, "dig"),
+                Verdict::Open,
+                "dig at normal_dig_stack={expected_stack} must stay open"
+            );
+            watch.record(&k, "dig");
+            obs.dig_stack = f64::from(expected_stack - 1);
+            assert_ne!(DecisionKey::of(&obs), k);
+        }
+        assert_ne!(DecisionKey::of(&obs), initial);
     }
 
     #[test]
