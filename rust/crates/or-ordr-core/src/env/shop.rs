@@ -221,3 +221,21 @@ pub(crate) fn buy_h0aw(state: &mut EpisodeState) {
     let unit = state.make_unit(&raw);
     state.grant_army_unit(unit).expect("h0aw unit");
 }
+
+/// `lcF` `:58903-:58929`: consume 1 held `e0IX`, increment `lumber_gathered` (`EJ[p]`, feeds `Q002`),
+/// then `mto(1, 100) > 33` -> `+1` lumber, else `+75 * round` gold.
+pub(crate) fn lumber_gamble(state: &mut EpisodeState) {
+    if state.config.profile != "autonomous"
+        || state.config.wisp_track != "held"
+        || state.held_wisps < 1
+    {
+        return;
+    }
+    state.held_wisps -= 1;
+    state.lumber_gathered += 1;
+    if mto(state, 1, 100) > 33 {
+        state.lumber += 1;
+    } else {
+        state.gold += 75 * state.round as i32;
+    }
+}

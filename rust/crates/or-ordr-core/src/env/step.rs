@@ -3,8 +3,92 @@
 use super::*;
 
 pub(crate) fn research(state: &mut EpisodeState, uid: &str) {
-    let level = state.levels.get(uid);
     let autonomous = state.config.profile == "autonomous";
+    if autonomous {
+        if let Some(lab) = crate::upgrades::lab_research(uid) {
+            if state.techs.contains(lab.id)
+                || i64::from(state.gold) < lab.gold
+                || i64::from(state.lumber) < lab.wood
+            {
+                return;
+            }
+            state.gold -= lab.gold as i32;
+            state.lumber -= lab.wood as i32;
+            state.techs.insert(lab.id.to_owned());
+            state.levels.0.insert(lab.id.to_owned(), 1);
+            if lab.is_regen {
+                let fallback = match lab.aura_ability {
+                    "A0PA" => crate::episode::DataRegenAura {
+                        mana_regen: 0.0,
+                        life_regen: 0.45,
+                        radius: 99_999.0,
+                        self_only: false,
+                        not_self: false,
+                    },
+                    _ => crate::episode::DataRegenAura {
+                        mana_regen: 0.80,
+                        life_regen: 0.0,
+                        radius: 99_999.0,
+                        self_only: false,
+                        not_self: false,
+                    },
+                };
+                let aura = state
+                    .map
+                    .regen_aura_rows
+                    .get(lab.aura_ability)
+                    .copied()
+                    .unwrap_or(fallback);
+                if !state
+                    .item_regen_auras
+                    .iter()
+                    .any(|(id, _)| id == lab.aura_ability)
+                {
+                    state
+                        .item_regen_auras
+                        .push((lab.aura_ability.to_owned(), aura));
+                }
+            } else {
+                let row = state
+                    .map
+                    .aura_ext_rows
+                    .get(lab.aura_ability)
+                    .copied()
+                    .unwrap_or_else(|| match lab.aura_ability {
+                        "A0P8" => (
+                            crate::episode::DataAuraExtent {
+                                damage_taken: 0.12,
+                                ..crate::episode::DataAuraExtent::default()
+                            },
+                            99_999.0,
+                        ),
+                        _ => (
+                            crate::episode::DataAuraExtent {
+                                movement_speed: -0.10,
+                                targets_enemies: true,
+                                ..crate::episode::DataAuraExtent::default()
+                            },
+                            1850.0,
+                        ),
+                    });
+                if !state
+                    .item_aura_extents
+                    .iter()
+                    .any(|(id, _, _)| id == lab.aura_ability)
+                {
+                    state
+                        .item_aura_extents
+                        .push((lab.aura_ability.to_owned(), row.0, row.1));
+                }
+            }
+            state.researched += 1;
+            if let Some(rc) = state.rc.as_mut() {
+                rc.researched += 1;
+            }
+            return;
+        }
+    }
+    let level = state.levels.get(uid);
     if autonomous {
         let have_r00h = state
             .rc
@@ -334,7 +418,10 @@ pub fn apply_action_with(
                     } else {
                         "h010"
                     };
-                    let unit = state.make_unit(raw);
+                    let mut unit = state.make_unit(raw);
+                    if state.config.profile == "autonomous" && raw == "h00H" {
+                        unit.abilities.insert("A09G".to_owned());
+                    }
                     state.army.add(unit).expect("h069 unit");
                 }
                 _ => {}
@@ -430,7 +517,7 @@ pub fn apply_action_with(
         }
         ActionKind::Trait => {
             // The oracle refuses an unknown track by raising inside `spells_for_track`; the port
-            // reports no keys instead. Nv and map-table spells are the autonomous additions.
+            // reports no keys instead. Nv, map-table spells, and non-4pt traits are the autonomous additions.
             let known = token
                 .strip_prefix("trait:")
                 .and_then(|rest| rest.split_once('@'))
@@ -438,18 +525,30 @@ pub fn apply_action_with(
                 .is_some_and(|spell| {
                     crate::item_flags::nv_trait(spell).is_some()
                         || (state.config.profile == "autonomous"
-                            && state.map.traits.handler(spell).is_some())
+                            && (state.map.traits.handler(spell).is_some()
+                                || matches!(
+                                    spell,
+                                    "A14Q" | "A14R" | "A14U" | "A0FO" | "A114"
+                                )))
                 });
             if trait_track(state).is_none() && !known {
                 return rejected(state, token);
             }
             use_trait(state, token);
         }
-        // Pqt :24731 / :80596 (A0VD): two e0IX and 1 lumber -> 1 trait point.
+        // Pqt :24731 / :80596 (A0VD): two e0IX and 1 lumber -> 1 trait point (10s CD).
         ActionKind::TraitEngineering => {
+            if state.config.profile == "autonomous"
+                && state.game_time + 1e-9 < state.trait_eng_ready_at
+            {
+                return rejected(state, token);
+            }
             state.held_wisps -= 2;
             state.lumber -= 1;
             state.traits += 1;
+            if state.config.profile == "autonomous" {
+                state.trait_eng_ready_at = state.game_time + 10.0;
+            }
         }
         ActionKind::Ascend => {
             if !ascend(state) {
@@ -639,6 +738,15 @@ pub fn apply_action_with(
             };
             if !state.order_army_cast(uid, ability) {
                 return rejected(state, token);
+            }
+        }
+        ActionKind::CombineToken => combine_token(state),
+        ActionKind::LumberGamble => lumber_gamble(state),
+        ActionKind::ConvertDig => convert_dig(state),
+        ActionKind::BundleGold => bundle_gold(state),
+        ActionKind::UseItem => {
+            if let Some(id) = token.strip_prefix("use_item:") {
+                use_dig_item(state, id);
             }
         }
         ActionKind::Wait => {

@@ -2,6 +2,60 @@
 
 use super::*;
 
+/// Under `autonomous`, a `PICK` recipe (`axo :36121-36124`) requires at least one `A800`-carrying
+/// unit remaining in `state.army.units` after consuming the recipe's `UNIT` rows.
+pub(crate) fn pick_remaining_a800_ok(
+    state: &EpisodeState,
+    recipe: &crate::fusion::Recipe,
+) -> bool {
+    if state.config.profile != "autonomous" || !crate::fusion::requires_pick(recipe) {
+        return true;
+    }
+    let total_a800 = state
+        .army
+        .units
+        .iter()
+        .filter(|unit| unit.has_ability(crate::fusion::PICK_TARGET_ABILITY))
+        .count() as i64;
+    let (needed, _, _) = crate::fusion::needs(recipe, 0);
+    let mut consumed_a800 = 0i64;
+    for (raw, count) in &needed {
+        if *count <= 0 {
+            continue;
+        }
+        consumed_a800 += state
+            .army
+            .units
+            .iter()
+            .filter(|unit| &unit.raw == raw)
+            .take(*count as usize)
+            .filter(|unit| unit.has_ability(crate::fusion::PICK_TARGET_ABILITY))
+            .count() as i64;
+    }
+    total_a800 - consumed_a800 >= 1
+}
+
+/// Autonomous-only recipe gates: 1-per-player fusion caps, `CHCT` `R00G` (R15+) gate, and `PICK`
+/// second `A800` unit remainder check.
+pub(crate) fn autonomous_recipe_blocked(
+    state: &EpisodeState,
+    ability: &str,
+    recipe: &crate::fusion::Recipe,
+) -> bool {
+    if state.config.profile != "autonomous" {
+        return false;
+    }
+    if crate::fusion::is_fused_once_capped(ability) && state.fused_once.contains(ability) {
+        return true;
+    }
+    if crate::fusion::requires_r00g_gate(ability)
+        && !(state.mission_techs.contains("R00G") || state.round >= 15)
+    {
+        return true;
+    }
+    !pick_remaining_a800_ok(state, recipe)
+}
+
 /// `env._can_fuse`.
 pub fn can_fuse(state: &EpisodeState) -> bool {
     let plan_levels = crate::episode::prospective_levels(state.map, &state.levels, state.have_r00h);
@@ -17,6 +71,7 @@ pub fn can_fuse(state: &EpisodeState) -> bool {
             || wood_cost > i64::from(state.lumber)
             || state.chct < state.map.recipe_charges.get(ability).copied().unwrap_or(0)
             || king_blocked_recipe(state, recipe)
+            || autonomous_recipe_blocked(state, ability, recipe)
         {
             continue;
         }
@@ -49,6 +104,7 @@ pub(crate) fn wood_cost(state: &EpisodeState, ability: &str, base: i64) -> i64 {
 
 /// `env._fuse`: greedy 조합 at prospective upgrade levels.
 pub fn greedy_fuse(state: &mut EpisodeState) -> i64 {
+    let autonomous = state.config.profile == "autonomous";
     let mut done = 0;
     loop {
         let plan_levels =
@@ -59,6 +115,12 @@ pub fn greedy_fuse(state: &mut EpisodeState) -> i64 {
         }
         let mut best: Option<(f64, String)> = None;
         for (ability, recipe) in &state.map.recipes {
+            if autonomous
+                && (king_blocked_recipe(state, recipe)
+                    || autonomous_recipe_blocked(state, ability, recipe))
+            {
+                continue;
+            }
             let (needed, gold, wood) = crate::fusion::needs(recipe, 0);
             let wood_cost = wood_cost(state, ability, wood);
             if gold > i64::from(state.gold)
@@ -86,6 +148,9 @@ pub fn greedy_fuse(state: &mut EpisodeState) -> i64 {
         };
         if fuse_one(state, &ability) == 0 {
             return done;
+        }
+        if autonomous {
+            on_fusion(state, &ability);
         }
         done += 1;
     }
@@ -158,8 +223,22 @@ pub(crate) fn on_fusion(state: &mut EpisodeState, ability: &str) {
     // `Teo`'s restore half (`:28832-:28835`): the fusion result `Zeo` takes the captured snapshot's
     // XP and attributes (`SetHeroXP`, `ModifyHeroStat ... SET`). The capture itself ran before the
     // recipe ([`fuse_recipe`]).
-    if ability == "ET02" && state.config.profile == "autonomous" {
-        state.teo_restore_into(first_raw.as_str());
+    if state.config.profile == "autonomous" {
+        if ability == "ET02" {
+            state.teo_restore_into(first_raw.as_str());
+        }
+        match ability {
+            // Buggy (`:34022`): `set Tp[Xut]=Tp[Xut]+.3`
+            "ET05" => state.line_gold_mult += 0.3,
+            // Robin (`:10654`) / Oden (`:73772`): `set JO=true`
+            "TR02" | "ET10" => state.ponegryph_decoder_present = true,
+            // Vegapunk (`:30298-30299`): `set AJ[nhF]=1`, `set JO=true`
+            "TR30" => {
+                state.hero_aj = state.hero_aj.max(1);
+                state.ponegryph_decoder_present = true;
+            }
+            _ => {}
+        }
     }
 }
 
@@ -214,6 +293,10 @@ pub fn fuse_one(state: &mut EpisodeState, ability: &str) -> i64 {
     let Some((recipe, gated)) = recipe else {
         return 0;
     };
+    if autonomous_recipe_blocked(state, ability, &recipe) {
+        return 0;
+    }
+    let autonomous = state.config.profile == "autonomous";
     // A gated recipe is only reachable through `env._gated_ok`; enforce the same gate here so a
     // direct `fuse:<ability>` cannot bypass it.
     if gated
@@ -233,9 +316,9 @@ pub fn fuse_one(state: &mut EpisodeState, ability: &str) -> i64 {
     if gold > i64::from(state.gold)
         || wood_cost > i64::from(state.lumber)
         || state.chct < charge
-        || needed
-            .iter()
-            .any(|(raw, count)| have.get(raw).copied().unwrap_or(0) < *count)
+        || needed.iter().any(|(raw, count)| {
+            crate::fusion::et02_have_count(ability, raw, &have, autonomous) < *count
+        })
     {
         return 0;
     }
@@ -248,9 +331,31 @@ pub fn fuse_one(state: &mut EpisodeState, ability: &str) -> i64 {
     }
     for (raw, count) in &needed {
         for _ in 0..*count {
-            if let Some(index) = state.army.units.iter().position(|unit| &unit.raw == raw) {
+            let index = if autonomous && ability == "ET02" && raw == "H08T" {
+                state
+                    .army
+                    .units
+                    .iter()
+                    .position(|unit| unit.raw == "H08T")
+                    .or_else(|| state.army.units.iter().position(|unit| unit.raw == "H099"))
+                    .or_else(|| state.army.units.iter().position(|unit| unit.raw == "H0B2"))
+            } else {
+                state.army.units.iter().position(|unit| &unit.raw == raw)
+            };
+            if let Some(index) = index {
                 state.army.units.remove(index);
             }
+        }
+    }
+    // `jNo :55768`: sacrifice one remaining `A800`-carrying `PICK` target unit.
+    if autonomous && crate::fusion::requires_pick(&recipe) {
+        if let Some(index) = state
+            .army
+            .units
+            .iter()
+            .position(|unit| unit.has_ability(crate::fusion::PICK_TARGET_ABILITY))
+        {
+            state.army.units.remove(index);
         }
     }
     for (raw, count) in &recipe.results {
@@ -258,6 +363,9 @@ pub fn fuse_one(state: &mut EpisodeState, ability: &str) -> i64 {
             let unit = state.make_unit(raw);
             state.grant_army_unit(unit).expect("fusion output");
         }
+    }
+    if autonomous && crate::fusion::is_fused_once_capped(ability) {
+        state.fused_once.insert(ability.to_owned());
     }
     let mut delta = match ability {
         "IM04" => 20,

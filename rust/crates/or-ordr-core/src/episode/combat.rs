@@ -409,7 +409,12 @@ impl RoundCombat {
             let stage_open =
                 state.story_enabled() && state.story_stage < 14 && state.story_pending < 0;
             for (i, u) in state.army.units.iter().enumerate() {
+                let paused = state.ponegryph_in_progress
+                    && state
+                        .ponegryph_decoder_uid
+                        .is_some_and(|d| d != 0 && d == u.uid);
                 let eligible = !u.has_ability("A0TJ")
+                    && !paused
                     && !state.hidden_air_raid.contains(&u.uid)
                     && map.unit_is_armed(&u.raw)
                     && map.umvs_or(&u.raw, 0.0) > 0.0;
@@ -708,6 +713,12 @@ pub(crate) fn on_lane_row_died(
                     }
                 }
             }
+        }
+    }
+    if state.config.profile == "autonomous" && dead.boss_raw.is_none() {
+        if let Some(lane_raw) = state.map.round_ids.get(&round).map(String::as_str) {
+            let ubba = state.map.int_or(lane_raw, "ubba", 0) as i32;
+            state.gold += ubba;
         }
     }
     if state.rng.randint(1, 4) == 3 {
@@ -1825,6 +1836,24 @@ impl RoundCombat {
             let now_tick = self.round_game_t0 + t;
             state.spell_auras.retain(|_, a| a.active(now_tick));
         }
+        if state.config.profile == "autonomous" && !state.spell_buffs.is_empty() {
+            let now_tick = self.round_game_t0 + t;
+            let b06y = crate::spell::type_id("B06Y");
+            let mut expired_b06y = false;
+            state.spell_buffs.retain(|_, buffs| {
+                if let Some(b) = buffs.get(&b06y) {
+                    if b.until <= now_tick {
+                        buffs.remove(&b06y);
+                        expired_b06y = true;
+                    }
+                }
+                !buffs.is_empty()
+            });
+            if expired_b06y {
+                self.lane_armors_valid = false;
+                self.story_world_valid = false;
+            }
+        }
         if self.aura_dirty && (!state.line.is_empty() || state.story_enabled()) {
             let map = self.map;
             self.auras.clear();
@@ -1853,6 +1882,10 @@ impl RoundCombat {
             for (carrier_idx, attacker) in state.army.units.iter().enumerate() {
                 if armed_aura
                     && (attacker.has_ability("A0TJ")
+                        || (state.ponegryph_in_progress
+                            && state
+                                .ponegryph_decoder_uid
+                                .is_some_and(|d| d != 0 && d == attacker.uid))
                         || state.hidden_air_raid.contains(&attacker.uid)
                         || self.unit_hidden_return.get(carrier_idx).copied().unwrap_or(0.0) > 1e-9
                         || self.unit_story_return.get(carrier_idx).copied().unwrap_or(0.0) > 1e-9)
@@ -2123,7 +2156,13 @@ impl RoundCombat {
                 }
                 let raw = state.army.units[army_index].raw.clone();
                 let uid = state.army.units[army_index].uid;
-                if state.army.units[army_index].has_ability("A0TJ") {
+                if state.army.units[army_index].has_ability("A0TJ")
+                    || (armed_tick
+                        && state.ponegryph_in_progress
+                        && state
+                            .ponegryph_decoder_uid
+                            .is_some_and(|d| d != 0 && d == uid))
+                {
                     continue;
                 }
                 if state.hidden_air_raid.contains(&uid) {
@@ -2485,6 +2524,9 @@ impl RoundCombat {
                     &mut hits,
                     self.round_game_t0 + t,
                 );
+                if armed && raw == "h07I" {
+                    sync_a0rl_bloodlust(state, uid, self.round_game_t0 + t, spelled);
+                }
                 let skill = if spelled {
                     None
                 } else {
@@ -2536,12 +2578,13 @@ impl RoundCombat {
                                     crate::spell::lane_key(index, row.sid),
                                     now_rider,
                                 );
-                            *hits.entry(index).or_insert(0.0) += proc_amount_typed(
+                            *hits.entry(index).or_insert(0.0) += proc_amount_typed_for(
                                 damage,
                                 row.armor,
                                 Some("DAMAGE_TYPE_UNIVERSAL"),
                                 proc_k,
                                 typed,
+                                true,
                             ) * inc;
                             if is_lv2_finisher {
                                 stunned_indices.push(index);
@@ -2580,12 +2623,13 @@ impl RoundCombat {
                                         crate::spell::lane_key(index, row.sid),
                                         self.round_game_t0 + t,
                                     );
-                                *hits.entry(index).or_insert(0.0) += proc_amount_typed(
+                                *hits.entry(index).or_insert(0.0) += proc_amount_typed_for(
                                     damage,
                                     row.armor,
                                     Some("DAMAGE_TYPE_UNIVERSAL"),
                                     proc_k,
                                     typed,
+                                    true,
                                 ) * inc;
                             }
                         }
@@ -2659,26 +2703,29 @@ impl RoundCombat {
                                 // it takes its own factor. `compat` keeps the oracle's single sum,
                                 // which is the same number when every factor is 1.0.
                                 let amt = if armed && skill.flat != 0.0 {
-                                    proc_amount_typed(
+                                    proc_amount_typed_for(
                                         skill.damage * factor,
                                         armor,
                                         skill.damage_type.as_deref(),
                                         proc_k,
                                         primaries[*index],
-                                    ) + proc_amount_typed(
+                                        armed,
+                                    ) + proc_amount_typed_for(
                                         skill.flat,
                                         armor,
                                         skill.damage_type.as_deref(),
                                         proc_k,
                                         flats[*index],
+                                        armed,
                                     )
                                 } else {
-                                    proc_amount_typed(
+                                    proc_amount_typed_for(
                                         skill.damage * factor + skill.flat,
                                         armor,
                                         skill.damage_type.as_deref(),
                                         proc_k,
                                         primaries[*index],
+                                        armed,
                                     )
                                 };
                                 let inc = if armed {
@@ -2707,34 +2754,38 @@ impl RoundCombat {
                                     1.0
                                 };
                                 if skill.secondary == 0.0 {
-                                    *hits.entry(index).or_insert(0.0) += proc_combat_damage_typed(
+                                    *hits.entry(index).or_insert(0.0) += proc_combat_damage_typed_for(
                                         &skill,
                                         armor,
                                         &mut state.shared,
                                         proc_k,
                                         primaries[index],
+                                        armed,
                                     ) * inc;
                                 } else if index == target {
-                                    *hits.entry(index).or_insert(0.0) += (proc_combat_damage_typed(
+                                    *hits.entry(index).or_insert(0.0) += (proc_combat_damage_typed_for(
                                         &skill,
                                         armor,
                                         &mut state.shared,
                                         proc_k,
                                         primaries[index],
-                                    ) + proc_amount_typed(
+                                        armed,
+                                    ) + proc_amount_typed_for(
                                         skill.secondary,
                                         armor,
                                         skill.secondary_type.as_deref(),
                                         proc_k,
                                         secondaries[index],
+                                        armed,
                                     )) * inc;
                                 } else {
-                                    *hits.entry(index).or_insert(0.0) += proc_amount_typed(
+                                    *hits.entry(index).or_insert(0.0) += proc_amount_typed_for(
                                         skill.secondary,
                                         armor,
                                         skill.secondary_type.as_deref(),
                                         proc_k,
                                         secondaries[index],
+                                        armed,
                                     ) * inc;
                                 }
                             }
@@ -2747,12 +2798,13 @@ impl RoundCombat {
                             } else {
                                 1.0
                             };
-                            *hits.entry(target).or_insert(0.0) += proc_combat_damage_typed(
+                            *hits.entry(target).or_insert(0.0) += proc_combat_damage_typed_for(
                                 &skill,
                                 row_armors[target],
                                 &mut state.shared,
                                 proc_k,
                                 primaries[target],
+                                armed,
                             ) * inc;
                         }
                         // `Vqt` `:31655` pays `UNIT_STATE_LIFE * .01 * 2.5` when the target carries
@@ -2872,7 +2924,12 @@ impl RoundCombat {
                 if state.story_stage < 14 && state.story_pending < 0 {
                     if let Some(need) = self.story_need {
                         for (i, u) in state.army.units.iter().enumerate() {
+                            let paused = state.ponegryph_in_progress
+                                && state
+                                    .ponegryph_decoder_uid
+                                    .is_some_and(|d| d != 0 && d == u.uid);
                             let eligible = !u.has_ability("A0TJ")
+                                && !paused
                                 && !state.hidden_air_raid.contains(&u.uid)
                                 && self.unit_hidden_return[i] <= 1e-9
                                 && self.unit_story_return[i] <= 1e-9
@@ -2943,6 +3000,10 @@ impl RoundCombat {
                     }
                     if armed_tick
                         && (state.army.units[army_index].has_ability("A0TJ")
+                            || (state.ponegryph_in_progress
+                                && state
+                                    .ponegryph_decoder_uid
+                                    .is_some_and(|d| d != 0 && d == uid))
                             || !map.unit_is_armed(&state.army.units[army_index].raw))
                     {
                         continue;
@@ -3141,6 +3202,9 @@ impl RoundCombat {
                         &mut lane_side,
                         now,
                     );
+                    if armed && raw == "h07I" {
+                        sync_a0rl_bloodlust(state, uid, now, spelled);
+                    }
                     if !lane_side.is_empty() {
                         state
                             .spell_errors
@@ -3180,12 +3244,13 @@ impl RoundCombat {
                                 let type_factor = map.type_multiplier_kind(ak, stage_raw);
                                 let a04r = state.stage_a04r_scale(map, incoming);
                                 let inc = 1.0 + state.spell_damage_increase(s_key, now);
-                                let proc = proc_combat_damage_typed(
+                                let proc = proc_combat_damage_typed_for(
                                     &skill,
                                     state.stage_armor(map, now),
                                     &mut state.shared,
                                     proc_k,
                                     type_factor,
+                                    true,
                                 ) * a04r
                                     * inc;
                                 self.spell_stage_damaged(state, Some(army_index), proc, now);
@@ -3426,6 +3491,64 @@ pub(crate) fn proc_amount_with(
 /// [`MapData::type_multiplier_kind`] answers that factor for a call site's literal attack type and
 /// the target body's own rawcode, and 1.0 when either side does not resolve. A proc row whose
 /// call site is not identified keeps 1.0 - the run does not guess a type the map does not state.
+/// `A0RL` (`B05S` +4.0 AS) sync/fallback for `h07I` + `h04V` (`Vko :31583-31591`, `Mko :20766-20774`).
+/// When `spell_on_attack` ran `Vko` and a non-warehoused `h04V` carries `A0RL` >= lv2, extend the
+/// freshly applied `B05S` duration to 1.5s; when `spell_on_attack` rolled back or could not run,
+/// apply the 15% `A0RL` Bloodlust proc directly.
+fn sync_a0rl_bloodlust(state: &mut EpisodeState, uid: UnitId, now: f64, spelled: bool) {
+    let h04v_level = state
+        .army
+        .units
+        .iter()
+        .filter(|u| u.raw == "h04V" && !u.has_ability("A0TJ") && u.has_ability("A0RL"))
+        .map(|u| u.ability_level("A0RL"))
+        .max()
+        .unwrap_or(0);
+    let dur = if h04v_level >= 2 { 1.5 } else { 1.25 };
+    let key = crate::spell::body_key(crate::spell::Body::Army(uid));
+    let b05s = crate::spell::type_id("B05S");
+    if spelled {
+        if h04v_level >= 2 {
+            if let Some(buff) = state
+                .spell_buffs
+                .get_mut(&key)
+                .and_then(|m| m.get_mut(&b05s))
+            {
+                if (buff.from - now).abs() <= 1e-9 {
+                    buff.level = h04v_level as i32;
+                    buff.until = now + dur;
+                }
+            }
+        }
+        return;
+    }
+    let already_buffed = state
+        .spell_buffs
+        .get(&key)
+        .and_then(|m| m.get(&b05s))
+        .is_some_and(|b| b.active(now));
+    if already_buffed {
+        return;
+    }
+    let proc_hit = if state.shared.state() != 0 {
+        state.shared.mto(1, 100) <= 15
+    } else {
+        state.rng.randint(1, 100) <= 15
+    };
+    if proc_hit {
+        state.spell_buffs.entry(key).or_default().insert(
+            b05s,
+            crate::spell::Buff {
+                kind: crate::spell::BuffKind::Bloodlust { attack_speed: 4.0 },
+                level: h04v_level.max(1) as i32,
+                from: now,
+                until: now + dur,
+            },
+        );
+    }
+}
+
+#[allow(dead_code)]
 pub(crate) fn proc_amount_typed(
     amount: f64,
     armor: f64,
@@ -3433,9 +3556,26 @@ pub(crate) fn proc_amount_typed(
     k: f64,
     type_factor: f64,
 ) -> f64 {
-    let reduces = damage_type.is_none()
-        || damage_type == Some("DAMAGE_TYPE_NORMAL")
-        || damage_type == Some("DAMAGE_TYPE_ENHANCED");
+    proc_amount_typed_for(amount, armor, damage_type, k, type_factor, false)
+}
+
+/// [`proc_amount_typed`] with `autonomous` armor-bypass semantics (`DAMAGE_TYPE_ENHANCED` bypasses
+/// armor under `autonomous`, reducing only `DAMAGE_TYPE_NORMAL`).
+pub(crate) fn proc_amount_typed_for(
+    amount: f64,
+    armor: f64,
+    damage_type: Option<&str>,
+    k: f64,
+    type_factor: f64,
+    autonomous: bool,
+) -> f64 {
+    let reduces = if autonomous {
+        damage_type == Some("DAMAGE_TYPE_NORMAL")
+    } else {
+        damage_type.is_none()
+            || damage_type == Some("DAMAGE_TYPE_NORMAL")
+            || damage_type == Some("DAMAGE_TYPE_ENHANCED")
+    };
     amount
         * type_factor
         * if reduces {
@@ -3460,6 +3600,7 @@ pub(crate) fn proc_combat_damage(
 /// engine multiplies by that attack type's row against the target's defence type before deciding
 /// whether armour reduces. The factor belongs to the **body** the hit lands on, so the lane's AoE
 /// procs read it per row; `1.0` is the compat reading (no type, no table).
+#[allow(dead_code)]
 pub(crate) fn proc_combat_damage_typed(
     skill: &ProcSkill,
     armor: f64,
@@ -3467,13 +3608,25 @@ pub(crate) fn proc_combat_damage_typed(
     k: f64,
     type_factor: f64,
 ) -> f64 {
+    proc_combat_damage_typed_for(skill, armor, shared, k, type_factor, false)
+}
+
+pub(crate) fn proc_combat_damage_typed_for(
+    skill: &ProcSkill,
+    armor: f64,
+    shared: &mut SharedOi,
+    k: f64,
+    type_factor: f64,
+    autonomous: bool,
+) -> f64 {
     let factor = rolled_factor(skill.lo, skill.hi, shared);
-    proc_amount_typed(
+    proc_amount_typed_for(
         skill.damage * factor,
         armor,
         skill.damage_type.as_deref(),
         k,
         type_factor,
+        autonomous,
     )
 }
 
@@ -3630,10 +3783,13 @@ pub fn advance_end(state: &mut EpisodeState) {
     if let Some(gain) = crate::nav::kc_mana_gain("e0ix", Some(state.round)) {
         state.kc.mana = (state.kc.mana + gain).min(crate::episode::H08A_MANA_POOL);
     }
-    // `AI15` (`R035` +0.2/s) and `AI18` (`R03A` +0.5/s) passive 도움소 (`h08A`) mana regeneration
-    // over the round just played (`:15211-15216`), autonomous only so compat goldens are untouched.
+    // `h08A` passive mana regeneration (`umpr=0.30` * `1.70` when `R037`), plus `AI15` (`R035` +0.2/s)
+    // and `AI18` (`R03A` +0.5/s) over the round just played, autonomous only so compat goldens are untouched.
     if state.config.profile == "autonomous" {
-        let mut kc_rate = 0.0;
+        let mut kc_rate = 0.30;
+        if state.techs.contains("R037") {
+            kc_rate *= 1.70;
+        }
         if state.techs.contains("R035") {
             kc_rate += 0.2;
         }
@@ -3675,5 +3831,20 @@ pub fn advance_end(state: &mut EpisodeState) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod wave4_combat_tests {
+    use super::*;
+
+    #[test]
+    fn proc_amount_typed_for_enhanced_bypasses_armor_only_in_autonomous() {
+        let compat = proc_amount_typed_for(1000.0, 50.0, Some("DAMAGE_TYPE_ENHANCED"), 0.02, 1.0, false);
+        let auto = proc_amount_typed_for(1000.0, 50.0, Some("DAMAGE_TYPE_ENHANCED"), 0.02, 1.0, true);
+        let normal_auto = proc_amount_typed_for(1000.0, 50.0, Some("DAMAGE_TYPE_NORMAL"), 0.02, 1.0, true);
+        assert!((compat - 500.0).abs() < 1e-9, "compat reduces ENHANCED by armor");
+        assert!((auto - 1000.0).abs() < 1e-9, "autonomous ENHANCED bypasses armor");
+        assert!((normal_auto - 500.0).abs() < 1e-9, "autonomous NORMAL still reduces by armor");
     }
 }

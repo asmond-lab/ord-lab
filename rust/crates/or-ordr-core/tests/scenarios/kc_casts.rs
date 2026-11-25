@@ -94,17 +94,17 @@ fn the_cpo3_branch_removes_the_expensive_casts() {
 #[test]
 fn the_potion_costs_nothing_and_funds_the_nuke() {
     let mut env = env_with_cpo("navi:CPo:1");
-    assert_eq!(env.state.kc.mana, 0.0);
+    assert_eq!(env.state.kc.mana, 15.0);
     let potion = keys(&mut env, "kc_cast:A0UY");
     assert_eq!(
         potion.len(),
         1,
-        "the 0-cost potion is offerable even from an empty pool"
+        "the 0-cost potion is offerable even from the starting pool"
     );
 
     let outcome = env.sim_step("kc_cast:A0UY").expect("token");
     assert!(outcome.2, "the potion must be accepted: {outcome:?}");
-    assert_eq!(env.state.kc.mana, 300.0, ":25510 pays 300");
+    assert_eq!(env.state.kc.mana, 315.0, "15 umpi + :25510 pays 300");
 }
 
 #[test]
@@ -139,7 +139,10 @@ fn three_potions_fund_the_nuke_which_then_needs_income_again() {
         assert!(outcome.2, "each potion use must be accepted");
     }
     let before = env.state.kc.mana;
-    assert_eq!(before, 900.0, "three potions pay 300 each (:25510)");
+    assert_eq!(
+        before, 915.0,
+        "15 starting mana + three potions pay 300 each (:25510)"
+    );
 
     let nuke = keys(&mut env, "kc_cast:A0BZ:");
     assert_eq!(nuke.len(), 8, "eight aim points are offered");
@@ -168,20 +171,27 @@ fn the_nuke_is_refused_when_the_pool_cannot_cover_it() {
 fn the_trait_point_wisp_needs_a_trait_point_and_80_mana() {
     let mut env = env_with_cpo("navi:CPo:1");
     env.state.kc.mana = 80.0;
-    env.state.population = 0;
+    env.state.mission_techs.insert("R009".to_owned());
+    env.state.traits = 0;
     assert!(
         keys(&mut env, "kc_cast:A082").is_empty(),
         "dwt refuses on zero FOOD_USED (:49755-:49759)"
     );
 
-    env.state.population = 1;
+    env.state.traits = 1;
     assert_eq!(keys(&mut env, "kc_cast:A082").len(), 1);
 
     let before = env.state.wisp_grants;
+    let before_selects = env.state.select_wisps;
     let outcome = env.sim_step("kc_cast:A082").expect("token");
     assert!(outcome.2);
     assert_eq!(env.state.wisp_grants, before + 1, "XEt pays one wisp");
-    assert_eq!(env.state.population, 0, "one trait point is spent");
+    assert_eq!(
+        env.state.select_wisps,
+        before_selects + 1,
+        "XEt grants one select wisp"
+    );
+    assert_eq!(env.state.traits, 0, "one trait point is spent");
     assert_eq!(env.state.kc.mana, 0.0, "80 mana is spent");
 }
 

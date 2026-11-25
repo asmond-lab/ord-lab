@@ -509,6 +509,24 @@ pub struct EpisodeState {
     /// creates. Not serialised, so the golden round snapshot's shape cannot move.
     #[serde(skip, default)]
     pub spawns: crate::entity::Spawns,
+    /// Wave 4: one-shot active dig items currently held (`AI11`/`AI12`/`AI16`/`AI17`/`AI21`).
+    #[serde(skip, default)]
+    pub active_items: BTreeSet<String>,
+    /// Wave 4: next-ready `game_time` for `A0VD` (`trait_engineering`, 10.0s cooldown).
+    #[serde(skip, default)]
+    pub trait_eng_ready_at: f64,
+    /// Wave 4: `Np[p]` one-time `+0.6` kill-gold multiplier latch for `h02P`.
+    #[serde(skip, default)]
+    pub nami_tp_applied: bool,
+    /// Wave 4: `qN[p]` clone stacks from `A0FO` (`TSo :28583`).
+    #[serde(skip, default)]
+    pub clone_stacks: i64,
+    /// Wave 4: uid of the decoder unit currently paused on `parse_glyph`.
+    #[serde(skip, default)]
+    pub ponegryph_decoder_uid: Option<UnitId>,
+    /// Wave 4: 1-per-player fusion latch for `IM05`, `ET04`, `A10V`.
+    #[serde(skip, default)]
+    pub fused_once: BTreeSet<String>,
     /// `dwt` `:49752-:49765`: one FOOD_USED (a trait point) buys one 선택위습 `XEt` (`:49764`). One trait point
     /// (FOOD_USED, `:49760-:49762`) buys one.
     #[serde(default)]
@@ -891,6 +909,12 @@ impl EpisodeState {
             bounty_pity: BTreeMap::new(),
             bounties: 0,
             spawns: crate::entity::Spawns::default(),
+            active_items: BTreeSet::new(),
+            trait_eng_ready_at: 0.0,
+            nami_tp_applied: false,
+            clone_stacks: 0,
+            ponegryph_decoder_uid: None,
+            fused_once: BTreeSet::new(),
             wisp_grants: 0,
             berries: 0,
             berry_unlocks: BTreeSet::new(),
@@ -1062,6 +1086,9 @@ impl EpisodeState {
         self.wildcards = 0;
         self.fusion_counters.clear();
         self.kc = KcState::default();
+        if self.config.profile == "autonomous" {
+            self.kc.mana = 15.0;
+        }
         self.techs.clear();
         // The 미션 shop's runtime state: a fresh episode owns no ticket, no live boss and none of
         // the researches the shop gates on.
@@ -1116,6 +1143,12 @@ impl EpisodeState {
         self.bounty_pity.clear();
         self.bounties = 0;
         self.spawns = crate::entity::Spawns::default();
+        self.active_items.clear();
+        self.trait_eng_ready_at = 0.0;
+        self.nami_tp_applied = false;
+        self.clone_stacks = 0;
+        self.ponegryph_decoder_uid = None;
+        self.fused_once.clear();
         self.wisp_grants = 0;
         self.lumber_gathered = 0;
         self.treasure_searches = 0;
@@ -2099,15 +2132,31 @@ impl EpisodeState {
     }
 
     /// Add `unit` to the player's army, applying `fNo` (`:51647-51660`) `lp += 10` on `h041`/`h048`
-    /// entry under `autonomous` (so non-fused `e015`/`e019`/`h06D` draws match WC3).
+    /// entry under `autonomous` (so non-fused `e015`/`e019`/`h06D` draws match WC3), plus
+    /// Ponegryph decoder (`JO`), Vegapunk `AJ`, and `h02P` `Tp[p]` tracking.
     pub fn grant_army_unit(
         &mut self,
         unit: Attacker,
     ) -> Result<UnitId, crate::unit::ArmyError> {
         let is_lp_unit = matches!(unit.raw.as_str(), "h041" | "h048");
+        let is_decoder = matches!(unit.raw.as_str(), "H098" | "H0AA" | "h08R");
+        let is_vegapunk = unit.raw == "H0AA";
+        let is_nami = unit.raw == "h02P";
         let uid = self.army.add(unit)?;
-        if self.config.profile == "autonomous" && is_lp_unit {
-            self.a11s_level += 10;
+        if self.config.profile == "autonomous" {
+            if is_lp_unit {
+                self.a11s_level += 10;
+            }
+            if is_decoder {
+                self.ponegryph_decoder_present = true;
+            }
+            if is_vegapunk {
+                self.hero_aj = self.hero_aj.max(1);
+            }
+            if is_nami && !self.nami_tp_applied {
+                self.nami_tp_applied = true;
+                self.line_gold_mult += 0.6;
+            }
         }
         Ok(uid)
     }
@@ -2403,6 +2452,10 @@ impl EpisodeState {
             return false;
         }
         unit.has_ability("A0TJ")
+            || (self.ponegryph_in_progress
+                && self
+                    .ponegryph_decoder_uid
+                    .is_some_and(|d| d != 0 && d == unit.uid))
             || self.hidden_air_raid.contains(&unit.uid)
             || (unit.uid != 0
                 && (self
@@ -3474,6 +3527,11 @@ impl EpisodeState {
         }
         if killed == 11 {
             self.mission_techs.insert("R01S".to_owned());
+            if self.config.profile == "autonomous"
+                && crate::story::pays_stage_table(&self.config.story_track)
+            {
+                self.traits += 1;
+            }
         }
         // `ctx.story_travel = 0.0` at every completion (`ordr/episode.py:2362`, `:2449`): the next
         // stage body is a fresh walk from the lane waypoint.

@@ -176,13 +176,14 @@ pub(crate) fn parse_glyph(state: &mut EpisodeState) {
     if !parse_glyph_admitted(state) {
         return;
     }
-    let units: Vec<(String, Vec<String>)> = state
+    state.ensure_ids();
+    let units: Vec<(UnitId, String, Vec<String>)> = state
         .army
         .units
         .iter()
-        .map(|unit| (unit.raw.clone(), state.map.unit_abilities(&unit.raw)))
+        .map(|unit| (unit.uid, unit.raw.clone(), state.map.unit_abilities(&unit.raw)))
         .collect();
-    for (raw, abilities) in units {
+    for (uid, raw, abilities) in units {
         let borrowed: Vec<&str> = abilities.iter().map(String::as_str).collect();
         let locust = abilities
             .iter()
@@ -198,9 +199,10 @@ pub(crate) fn parse_glyph(state: &mut EpisodeState) {
             continue;
         }
         // `:77140` `call PauseUnit(Iao,true)` then the timer: the decoder is held for the whole
-        // channel. The port has no per-unit pause, so the raid stall is recorded on the state.
+        // channel. Under `autonomous`, `ponegryph_decoder_uid` suspends that unit in combat.
         state.ponegryph_in_progress = true;
         state.ponegryph_decoder = Some(raw);
+        state.ponegryph_decoder_uid = Some(uid);
         state.ponegryph_seconds_left =
             crate::berry::ponegryph_duration(state.ponegryph_decoder_present);
         return;
@@ -214,10 +216,14 @@ pub(crate) fn parse_glyph(state: &mut EpisodeState) {
 pub(crate) fn finish_glyph_channel(state: &mut EpisodeState) {
     state.ponegryph_in_progress = false;
     state.ponegryph_seconds_left = 0.0;
+    let decoder_uid = state.ponegryph_decoder_uid.take();
     let Some(decoder) = state.ponegryph_decoder.take() else {
         return;
     };
-    let alive = state.army.units.iter().any(|unit| unit.raw == decoder);
+    let alive = decoder_uid.map_or_else(
+        || state.army.units.iter().any(|unit| unit.raw == decoder),
+        |uid| state.army.units.iter().any(|unit| unit.uid == uid),
+    );
     // `Aao` :6071-:6077: one berry per connected player. The port runs player 0 only; the `Pp`
     // gate is :6069.
     let payout = crate::berry::ponegryph_payout(alive, state.lost, [true, false, false, false]);
@@ -289,15 +295,7 @@ pub fn ascend(state: &mut EpisodeState) -> bool {
 /// `UnitDamagePointLoc(caster, 0., radius, loc, damage, ...)`: lane rows whose 2-D position is within
 /// `radius` of `point` take `damage`. `position: f64` is a distance along the four-segment loop, so
 /// `episode::pos_at` turns it into the world coordinate `UnitDamagePointLoc` measures from.
-pub(crate) fn damage_point(state: &mut EpisodeState, point: (f64, f64), radius: f64, damage: f64) {
-    let state_now = state.game_time;
-    for row in &mut state.line {
-        let at = crate::episode::pos_at(row.position);
-        if (at.0 - point.0).hypot(at.1 - point.1) <= radius {
-            // FOUNDATION checkpoint 14-D: `B07S` (berserk) raises every damage taken.
-            row.hp -= damage * row.a11y.damage_taken(state_now);
-        }
-    }
+fn finish_kc_damage_deaths(state: &mut EpisodeState, state_now: f64) {
     let mut dead_rows = Vec::new();
     let mut survivors = Vec::with_capacity(state.line.len());
     for row in std::mem::take(&mut state.line) {
@@ -313,6 +311,18 @@ pub(crate) fn damage_point(state: &mut EpisodeState, point: (f64, f64), radius: 
             state.have_r00h = true;
         }
     }
+}
+
+pub(crate) fn damage_point(state: &mut EpisodeState, point: (f64, f64), radius: f64, damage: f64) {
+    let state_now = state.game_time;
+    for row in &mut state.line {
+        let at = crate::episode::pos_at(row.position);
+        if (at.0 - point.0).hypot(at.1 - point.1) <= radius {
+            // FOUNDATION checkpoint 14-D: `B07S` (berserk) raises every damage taken.
+            row.hp -= damage * row.a11y.damage_taken(state_now);
+        }
+    }
+    finish_kc_damage_deaths(state, state_now);
 }
 
 /// `Uyo` `:30898-:30931`: spend one `Jv` stack and swap-remove one entry from the unique pool. The
@@ -499,26 +509,136 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             }
             cast_fired = true;
         }
-        // `gvF` `:53405-:53418`: at level 2, 2200000 DAMAGE_TYPE_UNIVERSAL plus a max-life rider on the
-        // target. The target's tag is a single-unit property, so this is a point cast of that damage
-        // rather than an area one; the rider is resolved for the nearest row.
+        // `SHt` `:27407-:27445`: 마더플레임. Deduct 300, capture remaining mana, zero mana,
+        // deal `10 * (300_000 + 1_000 * rem)` (`ATTACK_TYPE_CHAOS`, `DAMAGE_TYPE_UNIVERSAL`) in 800 radius.
+        "A095" => {
+            let Some(point) = point else { return };
+            state.kc.mana -= cost;
+            let rem = state.kc.mana;
+            state.kc.mana = 0.0;
+            let state_now = state.game_time;
+            let lane_raw = state.map.round_unit(state.round).unwrap_or_default();
+            let base_dmg = 10.0 * (300_000.0 + 1_000.0 * rem);
+            for row in &mut state.line {
+                let at = crate::episode::pos_at(row.position);
+                if (at.0 - point.0).hypot(at.1 - point.1) <= 800.0 {
+                    let target_raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
+                    let mult = state
+                        .map
+                        .type_multiplier_kind(Some(crate::misc::AttackKind::Chaos), target_raw);
+                    row.hp -= base_dmg * mult * row.a11y.damage_taken(state_now);
+                }
+            }
+            finish_kc_damage_deaths(state, state_now);
+            cast_fired = true;
+        }
+        // `w3a A07X` + `UTo :85102-85103`: 독약 (ANab), 500 radius.
+        // Lv1: 400_000 magic + -20 armor (5.0s); Lv2: 600_000 magic + -25 armor (10.0s).
+        "A07X" => {
+            let Some(point) = point else { return };
+            state.kc.mana -= cost;
+            let state_now = state.game_time;
+            let (base_dmg, delta, dur) = if level >= 2 {
+                (600_000.0, -25.0f32, 10.0)
+            } else {
+                (400_000.0, -20.0f32, 5.0)
+            };
+            let lane_raw = state.map.round_unit(state.round).unwrap_or_default();
+            for idx in 0..state.line.len() {
+                let at = crate::episode::pos_at(state.line[idx].position);
+                if (at.0 - point.0).hypot(at.1 - point.1) <= 500.0 {
+                    let target_raw = state.line[idx].boss_raw.as_deref().unwrap_or(lane_raw);
+                    let mult = state
+                        .map
+                        .type_multiplier_kind(Some(crate::misc::AttackKind::Spells), target_raw);
+                    let taken = state.lane_taken_scale(
+                        state.map,
+                        idx,
+                        crate::story::IncomingAttack::Magic,
+                    );
+                    let d_taken = state.line[idx].a11y.damage_taken(state_now);
+                    state.line[idx].hp -= base_dmg * mult * taken * d_taken;
+                }
+            }
+            finish_kc_damage_deaths(state, state_now);
+            let buff_id = crate::spell::type_id("B06Y");
+            for (idx, row) in state.line.iter().enumerate() {
+                let at = crate::episode::pos_at(row.position);
+                if (at.0 - point.0).hypot(at.1 - point.1) <= 500.0 {
+                    let key = crate::spell::lane_key(idx, row.sid);
+                    state.spell_buffs.entry(key).or_default().insert(
+                        buff_id,
+                        crate::spell::Buff {
+                            kind: crate::spell::BuffKind::Armor { delta },
+                            level: level as i32,
+                            from: state_now,
+                            until: state_now + dur,
+                        },
+                    );
+                }
+            }
+            cast_fired = true;
+        }
+        // `gvF` `:53405-:53418`: at level 2, 2_200_000 plus max-life CHAOS/UNIVERSAL rider on nearest lane row.
         "A07W" => {
             let Some(point) = point else { return };
             state.kc.mana -= cost;
             if level >= 2 {
-                damage_point(state, point, 0.0, 2_200_000.0);
+                if state.config.profile == "autonomous" {
+                    let state_now = state.game_time;
+                    if let Some((idx, _)) = state.line.iter().enumerate().min_by(|(_, a), (_, b)| {
+                        let pa = crate::episode::pos_at(a.position);
+                        let pb = crate::episode::pos_at(b.position);
+                        let da = (pa.0 - point.0).hypot(pa.1 - point.1);
+                        let db = (pb.0 - point.0).hypot(pb.1 - point.1);
+                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                    }) {
+                        let lane_raw = state.map.round_unit(state.round).unwrap_or_default();
+                        let row = &mut state.line[idx];
+                        let target_raw = row.boss_raw.as_deref().unwrap_or(lane_raw);
+                        let max_hp = if row.max_hp > 0.0 { row.max_hp } else { row.hp };
+                        let chaos_mult = state
+                            .map
+                            .type_multiplier_kind(Some(crate::misc::AttackKind::Chaos), target_raw);
+                        let rider = if row.is_enraged {
+                            0.20 * max_hp * chaos_mult
+                        } else if row.boss_raw.is_some() {
+                            0.05 * max_hp * chaos_mult
+                        } else {
+                            0.0
+                        };
+                        row.hp -= (2_200_000.0 + rider) * row.a11y.damage_taken(state_now);
+                        finish_kc_damage_deaths(state, state_now);
+                    }
+                } else {
+                    damage_point(state, point, 0.0, 2_200_000.0);
+                }
             }
             cast_fired = true;
         }
-        // `dwt` `:49752-:49765`: one FOOD_USED (a trait point) buys one 선택위습 `XEt` (`:49763`).
+        // `dwt` `:49752-:49767`: one FOOD_USED (trait point) buys one 선택위습 `XEt` (`:49764`), gated on R009/search & !disabled.
         "A082" => {
-            if state.population == 0 {
-                return;
+            if state.config.profile == "autonomous" {
+                if state.traits <= 0
+                    || !(state.mission_techs.contains("R009") || state.search_unlocked)
+                    || state.player_disabled_abilities.contains("A082")
+                {
+                    return;
+                }
+                state.kc.mana -= cost;
+                state.traits -= 1;
+                state.select_wisps += 1;
+                state.wisp_grants += 1;
+                cast_fired = true;
+            } else {
+                if state.population == 0 {
+                    return;
+                }
+                state.kc.mana -= cost;
+                state.population -= 1;
+                state.wisp_grants += 1;
+                cast_fired = true;
             }
-            state.kc.mana -= cost;
-            state.population -= 1;
-            state.wisp_grants += 1;
-            cast_fired = true;
         }
         // `OSt` `:22888-:22901`: instant-kill the target unless it carries the tag set at `:22890`.
         // The map issues `stop` and refuses in that case, so the cast has no effect there.
@@ -526,15 +646,24 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             state.kc.mana -= cost;
             cast_fired = true;
         }
-        // `JHt` `:16879-:16886` calls `hft(EHt,625.,UHt,Condition(kb),nb)` `:16882`, which is
-        // `GroupEnumUnitsInRangeOfLoc(cO[Cft],Eft,Sft,Uft)` `:6135`, and the per-unit body is `JIF`
-        // `:16887-:16892`: 2250000 NORMAL/UNIVERSAL plus, when the target has no `$41393034`
-        // (`A904`), `GetUnitState(...MAX_LIFE)*1.75*.01`. Only the flat part is modelled: `LaneRow`
-        // carries no maximum-life field and no `A904` tag, so the max-life rider has no input here.
+        // `JHt` `:16879-:16886` / `JIF` `:16887-:16892`: 625 radius, 2_250_000 + 0.0175 * max_hp.
         "A07T" => {
             let Some(point) = point else { return };
             state.kc.mana -= cost;
-            damage_point(state, point, 625.0, 2_250_000.0);
+            if state.config.profile == "autonomous" {
+                let state_now = state.game_time;
+                for row in &mut state.line {
+                    let at = crate::episode::pos_at(row.position);
+                    if (at.0 - point.0).hypot(at.1 - point.1) <= 625.0 {
+                        let max_hp = if row.max_hp > 0.0 { row.max_hp } else { row.hp };
+                        let dmg = 2_250_000.0 + 0.0175 * max_hp;
+                        row.hp -= dmg * row.a11y.damage_taken(state_now);
+                    }
+                }
+                finish_kc_damage_deaths(state, state_now);
+            } else {
+                damage_point(state, point, 625.0, 2_250_000.0);
+            }
             cast_fired = true;
         }
         // `Uxt` = `RNF` (`:80595`, registered for A07U by `Kdt(12,$41303755,Uxt)` `:83289`): the
@@ -574,20 +703,40 @@ pub(crate) fn dig(state: &mut EpisodeState) {
     if state.dig_stack <= 0 {
         return;
     }
+    let autonomous = state.config.profile == "autonomous";
     state.dig_stack -= 1;
-    let roll = state.rng.randint(1, 100);
+    let roll = if autonomous {
+        mto(state, 1, 100)
+    } else {
+        state.rng.randint(1, 100)
+    };
     let use_normal =
         (roll <= 90 && !state.item_pool_normal.is_empty()) || state.item_pool_unique.is_empty();
-    let pool = if use_normal {
-        &mut state.item_pool_normal
+    let pool_len = if use_normal {
+        state.item_pool_normal.len()
     } else {
-        &mut state.item_pool_unique
+        state.item_pool_unique.len()
     };
-    if pool.is_empty() {
+    if pool_len == 0 {
         return;
     }
-    let index = state.rng.randint(0, pool.len() as i64 - 1) as usize;
-    let item = pool.remove(index);
+    let index = if autonomous {
+        mto(state, 0, pool_len as i64 - 1) as usize
+    } else {
+        state.rng.randint(0, pool_len as i64 - 1) as usize
+    };
+    let item = {
+        let pool = if use_normal {
+            &mut state.item_pool_normal
+        } else {
+            &mut state.item_pool_unique
+        };
+        if autonomous {
+            crate::nav::unique_pool_take(pool, index).expect("non-empty pool")
+        } else {
+            pool.remove(index)
+        }
+    };
     if !use_normal {
         // `:56185` `set hv[pyo]=hv[pyo]+1`; the normal branch writes the separate `jv` (`:56176`).
         // The port is single-player, so the grant is attributed to player 0.
@@ -598,6 +747,18 @@ pub(crate) fn dig(state: &mut EpisodeState) {
     if !use_normal {
         pay_archaeologist(state, 0);
     }
+}
+
+/// `Mpo` `:20893-:20925`: `A0KP` converts 4 normal dig stacks (`Ov`) into 1 unique dig stack (`Jv`).
+pub(crate) fn convert_dig(state: &mut EpisodeState) {
+    if state.config.profile != "autonomous"
+        || state.dig_stack < 4
+        || state.unique_dig_stack >= crate::nav::UNIQUE_DIG_STACK_MAX
+    {
+        return;
+    }
+    state.dig_stack -= 4;
+    state.unique_dig_stack += 1;
 }
 
 /// `o9F` :62547-:62595, the `A0KQ` treasure-box open. `ShowUnit(unit,false)` + `KillUnit` always
@@ -706,12 +867,35 @@ pub(crate) fn claim_myo(state: &mut EpisodeState, item: &str) -> bool {
 /// Shared with the story reward rolls (`story.rs::pay_story_roll`), which call the same `Gvo`
 /// branches as the dig path.
 pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
+    let autonomous = state.config.profile == "autonomous";
     match item {
         "AI00" => state.item_as += 0.10,
         // `Gvo` :15180-:15181: `elseif Lvo==$41493031 then call UnitAddAbility(y[mvo],$41304e58)`
         // (`war3map.w3a` `A0NX`, base `ACac`, `Cac1@1 = 0.14`, `aare@1 = 99999`).
-        "AI01" if state.config.profile == "autonomous" => state.item_dmg += 0.14,
-        "AI02" => state.item_dmg += 0.14,
+        "AI01" if autonomous => state.item_dmg += 0.14,
+        // `Gvo` `:15182-:15183`: `AI02` grants `A0NZ` (`AUau` +0.5/s flat HP regen, radius 99999);
+        // `compat` keeps the legacy `+0.14 item_dmg`.
+        "AI02" => {
+            if autonomous {
+                if !state.item_regen_auras.iter().any(|(id, _)| id == "A0NZ") {
+                    let aura = state
+                        .map
+                        .regen_aura_rows
+                        .get("A0NZ")
+                        .copied()
+                        .unwrap_or(crate::episode::DataRegenAura {
+                            mana_regen: 0.0,
+                            life_regen: 0.5,
+                            radius: 99_999.0,
+                            self_only: false,
+                            not_self: false,
+                        });
+                    state.item_regen_auras.push(("A0NZ".to_owned(), aura));
+                }
+            } else {
+                state.item_dmg += 0.14;
+            }
+        }
         "AI03" => {
             state.item_auras.push(DataAura {
                 ability: "A0O0".to_owned(),
@@ -726,19 +910,51 @@ pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
                 excludes_ancient: false,
             });
         }
+        // `Gvo` `:15186-:15197`: `AI04`->`A0O1`, `AI07`->`A0O4`, `AI08`->`A0O5`, `AI09`->`A0O6`.
+        "AI04" | "AI07" | "AI08" | "AI09" if autonomous => {
+            let ab = match item {
+                "AI04" => "A0O1",
+                "AI07" => "A0O4",
+                "AI08" => "A0O5",
+                _ => "A0O6",
+            };
+            if let Some(&(ext, rad)) = state.map.aura_ext_rows.get(ab) {
+                if !state.item_aura_extents.iter().any(|(id, _, _)| id == ab) {
+                    state.item_aura_extents.push((ab.to_owned(), ext, rad));
+                }
+            }
+        }
         // `Gvo` `:15188-15191`: `AI05` grants `A0O2` (`AHab` +0.5/s mana regen), `AI06` grants
         // `A0O3` (`AUau` +0.3/s flat HP regen), both 99,999 radius on `y[mvo]`.
-        "AI05" if state.config.profile == "autonomous" => {
+        "AI05" if autonomous => {
             if let Some(&aura) = state.map.regen_aura_rows.get("A0O2") {
                 state.item_regen_auras.push(("A0O2".to_owned(), aura));
             }
         }
-        "AI06" if state.config.profile == "autonomous" => {
+        "AI06" if autonomous => {
             if let Some(&aura) = state.map.regen_aura_rows.get("A0O3") {
                 state.item_regen_auras.push(("A0O3".to_owned(), aura));
             }
         }
         "AI10" => state.search_cooldown = Some(80.0),
+        "AI11" | "AI12" | "AI16" | "AI17" | "AI21" if autonomous => {
+            state.active_items.insert(item.to_owned());
+        }
+        // `Gvo` `:15209-15210`: `AI14` grants `A0O7` (`AHad`, -3.0 armor, radius 1850, buff `B04S`).
+        "AI14" if autonomous => {
+            state.item_auras.push(DataAura {
+                ability: "A0O7".to_owned(),
+                armor: -3.0,
+                radius: 1850.0,
+                armor_levels: vec![-3.0],
+                radius_levels: vec![1850.0],
+                buff: crate::spell::type_id("B04S"),
+                effective_radius_levels: vec![1850.0],
+                requires_sapper: false,
+                excludes_sapper: false,
+                excludes_ancient: false,
+            });
+        }
         // `Gvo` `:15211-15216`: `AI15` researches `R035` (+0.2/s 도움소 mana regen) and `AI18`
         // researches `R03A` (+0.5/s 도움소 mana regen).
         "AI15" => {
@@ -753,6 +969,60 @@ pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
         "AI13" => {
             state.line_gold_mult += 1.0;
             state.wood_stock += 2;
+        }
+        _ => {}
+    }
+}
+
+/// Activate one held one-shot dig item (`AI11`/`AI12`/`AI16`/`AI17`/`AI21`) under `autonomous`.
+pub(crate) fn use_dig_item(state: &mut EpisodeState, id: &str) {
+    if state.config.profile != "autonomous" || !state.active_items.remove(id) {
+        return;
+    }
+    match id {
+        // `Wvo` `:32643-:32665`: 3x `mto(1, 3)` -> 1: e0IX, 2: select_wisps, 3: e017.
+        "AI11" => {
+            for _ in 0..3 {
+                match mto(state, 1, 3) {
+                    1 => grant_e0ix(state, 1),
+                    2 => state.select_wisps += 1,
+                    _ => state.held_e017 += 1,
+                }
+            }
+        }
+        // `cvo` `:38574-:38580`: +`mto(2, 4)` lumber.
+        "AI12" => {
+            state.lumber += mto(state, 2, 4) as i32;
+        }
+        // `Qvo` `:25526-:25542`: spawn `h060` and `h05Y`.
+        "AI16" => {
+            let h060 = state.make_unit("h060");
+            state.grant_army_unit(h060).expect("AI16 h060");
+            let h05y = state.make_unit("h05Y");
+            state.grant_army_unit(h05y).expect("AI16 h05Y");
+        }
+        // `Jvo` `:17634-:17675`: 1 `e016`, then 2x (`pvo=mto(1,3)`, `vvo=mto(1,100)`).
+        "AI17" => {
+            state.held_e016 += 1;
+            for _ in 0..2 {
+                let pvo = mto(state, 1, 3);
+                let vvo = mto(state, 1, 100);
+                if vvo <= 5 {
+                    state.held_e019 += 1;
+                } else if pvo == 1 {
+                    state.held_e016 += 1;
+                } else if pvo == 2 {
+                    state.select_wisps += 1;
+                } else {
+                    state.held_e017 += 1;
+                }
+            }
+        }
+        // `Bpo` `:7294-:7303`: spawn `h089` with `A0BZ` at level 3.
+        "AI21" => {
+            let mut unit = state.make_unit("h089");
+            unit.ability_levels.insert("A0BZ".to_owned(), 3);
+            state.grant_army_unit(unit).expect("AI21 h089");
         }
         _ => {}
     }

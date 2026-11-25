@@ -487,13 +487,14 @@ fn build_mask_into<S: MaskSink>(
                 }
             }
             for (tid, _) in crate::berry::BERRY_TITLE_COSTS {
-                let allowed = crate::berry::claim_title(
-                    tid,
-                    state.config.clear_count.max(0),
-                    state.berries,
-                    0,
-                )
-                .is_some_and(|claim| claim.allowed);
+                let allowed = (!autonomous || !state.berry_titles.contains(&tid))
+                    && crate::berry::claim_title(
+                        tid,
+                        state.config.clear_count.max(0),
+                        state.berries,
+                        0,
+                    )
+                    .is_some_and(|claim| claim.allowed);
                 sink.insert_if(allowed, || format!("berry_shop:title:{tid}"));
             }
         }
@@ -524,7 +525,7 @@ fn build_mask_into<S: MaskSink>(
         if state.kc.levels.contains_key("A0UY") && !state.kc.removed.contains("A0UY") {
             sink.insert("kc_cast:A0UY", status(!terminated));
         }
-        for ability in ["A07W", "A081", "A07T"] {
+        for ability in ["A07W", "A081", "A07T", "A095", "A07X"] {
             let held = state.kc.levels.contains_key(ability) && !state.kc.removed.contains(ability);
             if !held {
                 continue;
@@ -556,7 +557,12 @@ fn build_mask_into<S: MaskSink>(
             let level = state.kc.levels.get("A082").copied().unwrap_or(1);
             sink.insert(
                 "kc_cast:A082",
-                status(kc_ready("A082", level) && state.population > 0),
+                status(
+                    kc_ready("A082", level)
+                        && state.traits > 0
+                        && has_r009
+                        && !state.player_disabled_abilities.contains("A082"),
+                ),
             );
         }
     }
@@ -579,6 +585,25 @@ fn build_mask_into<S: MaskSink>(
                     ),
             ),
         );
+        let token_count = state
+            .army
+            .units
+            .iter()
+            .filter(|unit| unit.raw == "h06G")
+            .count();
+        sink.insert("combine_token", status(!terminated && token_count >= 3));
+        sink.insert(
+            "lumber_gamble",
+            status(!terminated && state.config.wisp_track == "held" && state.held_wisps >= 1),
+        );
+        sink.insert(
+            "convert_dig",
+            status(
+                !terminated
+                    && state.dig_stack >= 4
+                    && state.unique_dig_stack < crate::nav::UNIQUE_DIG_STACK_MAX,
+            ),
+        );
         // `o9F` `:62547`: the A0KQ interaction is legal exactly while a live h075 body exists.
         sink.insert(
             "open_chest",
@@ -589,10 +614,19 @@ fn build_mask_into<S: MaskSink>(
         // (:23273), so one held box pays at most one cast. Every cast is listed, not only the ones
         // whose item the pool still holds, because the map's own refusal (:23228, `-1`) is a
         // reachable outcome the policy must be able to take.
-        if state.army.units.iter().any(|unit| unit.raw == crate::entity::H0BR_RAW) {
+        let has_bundle_box = state
+            .army
+            .units
+            .iter()
+            .any(|unit| unit.raw == crate::entity::H0BR_RAW);
+        if has_bundle_box {
             for (cast, _) in crate::berry::BUNDLE_BOX_SPELLS {
                 sink.insert_if(!terminated, || format!("open_bundle:{cast}"));
             }
+        }
+        sink.insert("bundle_gold", status(!terminated && has_bundle_box));
+        for id in &state.active_items {
+            sink.insert_if(!terminated, || format!("use_item:{id}"));
         }
         // `xao` `:77108-:77160` via `ScF(ei,gNt)` `:83451` with `gNt=function xao` `:80658`:
         // the ritual starts on entering region `ei` (`:81332` `Rect(-8896.,6304.,-8640.,6592.)`)
@@ -691,7 +725,8 @@ fn build_mask_into<S: MaskSink>(
             !terminated
                 && state.navigation.as_deref() == Some("특성공학")
                 && state.held_wisps >= 2
-                && wood >= 1,
+                && wood >= 1
+                && (!autonomous || state.game_time + 1e-9 >= state.trait_eng_ready_at),
         ),
     );
     // `EZt` :10343-:10355: four trait points and an unspent `A0VO`. The map spends the ability
@@ -746,6 +781,8 @@ fn build_mask_into<S: MaskSink>(
         // mask keeps exactly the oracle's three keys, so the golden layers stay bit-identical.
         if state.config.profile == "autonomous" {
             let points = state.traits;
+            let aj = state.hero_aj.max(1);
+            let has_a912 = state.army.units.iter().any(|u| u.has_ability("A912"));
             for unit in &state.army.units {
                 for spell in state.map.traits.spells() {
                     // A186 is both a `Kdt(12)` row and an Nv setter; the Nv block below owns it
@@ -759,6 +796,39 @@ fn build_mask_into<S: MaskSink>(
                     {
                         sink.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
                     }
+                }
+                if unit.uid > 0 && unit.raw == "H0AA" {
+                    for spell in ["A14Q", "A14R"] {
+                        if !state.player_disabled_abilities.contains(spell)
+                            && points >= 2 * aj
+                            && wood >= 7 * aj
+                        {
+                            sink.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
+                        }
+                    }
+                    if unit.has_ability("A14U")
+                        && !state.player_disabled_abilities.contains("A14U")
+                        && points >= 4
+                    {
+                        sink.insert(format!("trait:A14U@{}", unit.uid), "allowed");
+                    }
+                }
+                if unit.uid > 0
+                    && unit.has_ability("A0FO")
+                    && !unit.removed.contains("A0FO")
+                    && !state.player_disabled_abilities.contains("A0FO")
+                    && points >= 1
+                {
+                    sink.insert(format!("trait:A0FO@{}", unit.uid), "allowed");
+                }
+                if unit.uid > 0
+                    && unit.has_ability("A114")
+                    && !unit.removed.contains("A114")
+                    && !state.player_disabled_abilities.contains("A114")
+                    && points >= 1
+                    && has_a912
+                {
+                    sink.insert(format!("trait:A114@{}", unit.uid), "allowed");
                 }
                 for nv in crate::item_flags::NV_TRAITS.iter() {
                     if crate::item_flags::nv_trait_usable(
@@ -829,6 +899,7 @@ pub fn executable_with(state: &mut EpisodeState, token: &str, dealt: Option<&Que
         // The mask cannot know a cast target, so the PICK condition is enforced here instead.
         return recipe_of(state, ability).is_some_and(|recipe| {
             crate::fusion::cast_checks_ok(recipe, pick_target_available(state))
+                && pick_remaining_a800_ok(state, recipe)
         });
     }
     if let Some(uid) = token.strip_prefix("research:") {
@@ -937,6 +1008,7 @@ pub fn available_fuses(state: &EpisodeState) -> Vec<String> {
             || wood_cost(state, ability, wood) > i64::from(state.lumber)
             || state.chct < state.map.recipe_charges.get(ability).copied().unwrap_or(0)
             || king_blocked_recipe(state, recipe)
+            || autonomous_recipe_blocked(state, ability, recipe)
         {
             continue;
         }
@@ -984,6 +1056,16 @@ pub fn available_research(state: &EpisodeState) -> Vec<String> {
             continue;
         }
         found.push(id.clone());
+    }
+    if state.config.profile == "autonomous" {
+        for lab in &crate::upgrades::LAB_RESEARCHES {
+            if !state.techs.contains(lab.id)
+                && i64::from(state.gold) >= lab.gold
+                && i64::from(state.lumber) >= lab.wood
+            {
+                found.push(lab.id.to_owned());
+            }
+        }
     }
     found
 }

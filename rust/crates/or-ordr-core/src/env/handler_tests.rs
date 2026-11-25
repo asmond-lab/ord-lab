@@ -1273,6 +1273,11 @@ fn every_kind_is_either_effective_or_refused() {
         (ActionKind::Hidden, "hidden:creep1"),
         (ActionKind::IsekaiGamble, "isekai_gamble"),
         (ActionKind::TraitEngineering, "trait_engineering"),
+        (ActionKind::CombineToken, "combine_token"),
+        (ActionKind::LumberGamble, "lumber_gamble"),
+        (ActionKind::ConvertDig, "convert_dig"),
+        (ActionKind::BundleGold, "bundle_gold"),
+        (ActionKind::UseItem, "use_item:AI12"),
     ];
 
     let refused: Vec<ActionKind> = Vec::new();
@@ -1291,7 +1296,12 @@ fn every_kind_is_either_effective_or_refused() {
             | ActionKind::OpenChest
             | ActionKind::AttackOrder
             | ActionKind::PatrolOrder
-            | ActionKind::SmartOrder => "autonomous",
+            | ActionKind::SmartOrder
+            | ActionKind::CombineToken
+            | ActionKind::LumberGamble
+            | ActionKind::ConvertDig
+            | ActionKind::BundleGold
+            | ActionKind::UseItem => "autonomous",
             _ => "compat",
         };
         let graduated = matches!(

@@ -67,6 +67,9 @@ pub(crate) fn navigate(state: &mut EpisodeState, token: &str) {
                 .ww_ability_levels
                 .insert("A0K8".to_owned(), state.chct + 1);
             state.traits += 1;
+            if state.config.profile == "autonomous" {
+                state.player_disabled_abilities.insert("A082".to_owned());
+            }
         }
         "navi:PPo:1" => {
             state.navigation = Some("카지노".to_owned());
@@ -180,6 +183,17 @@ pub(crate) fn navigate(state: &mut EpisodeState, token: &str) {
                 }
             };
             navigate(state, &roll.action);
+            if state.config.profile == "autonomous" {
+                match mto(state, 1, 3) {
+                    1 => grant_e0ix(state, 1),
+                    2 => state.lumber += 1,
+                    3 => {
+                        let unit = state.make_unit("h010");
+                        state.grant_army_unit(unit).expect("navi:random h010");
+                    }
+                    _ => {}
+                }
+            }
         }
         _ => {}
     }
