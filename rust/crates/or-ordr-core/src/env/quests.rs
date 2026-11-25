@@ -379,6 +379,183 @@ pub(crate) fn use_trait(state: &mut EpisodeState, token: &str) {
     }
 
     let map = state.map;
+    if state.config.profile == "autonomous" {
+        match spell {
+            // `DhF` `:9651-:9679`: `A12M` increments `A0LE` and branches on its new level `whf`.
+            "A12M" => {
+                if state.traits < i64::from(traits::TRAIT_COST_POINTS)
+                    || state.player_disabled_abilities.contains("A12M")
+                {
+                    return;
+                }
+                let Some(unit) = state.army.get_mut(uid) else {
+                    return;
+                };
+                if unit.uid == 0
+                    || !unit.has_ability("A12M")
+                    || unit.removed.contains("A12M")
+                {
+                    return;
+                }
+                let whf = {
+                    let level = unit.ability_levels.entry("A0LE".to_owned()).or_insert(1);
+                    *level += 1;
+                    *level
+                };
+                let mut disable_a0ld = false;
+                match whf {
+                    3 => {
+                        let level = unit.ability_levels.entry("A0L9".to_owned()).or_insert(1);
+                        *level += 1;
+                    }
+                    5 => {
+                        unit.abilities.insert("A0LF".to_owned());
+                        unit.ability_levels.entry("A0LF".to_owned()).or_insert(1);
+                    }
+                    7 => {
+                        let level = unit.ability_levels.entry("A0LC".to_owned()).or_insert(1);
+                        *level += 1;
+                    }
+                    10 => {
+                        unit.ability_levels.insert("A0LF".to_owned(), 2);
+                        disable_a0ld = true;
+                    }
+                    _ => {}
+                }
+                unit.removed.insert("A12M".to_owned());
+                if disable_a0ld {
+                    state.player_disabled_abilities.insert("A0LD".to_owned());
+                }
+                state.traits -= i64::from(traits::TRAIT_COST_POINTS);
+                return;
+            }
+            // `Mko` `:20748-:20781`: `A1AQ` increments `A0RM`/`A0RO` on `h07I` and creates/levels `h04V` (`A0RL`).
+            "A1AQ" => {
+                if state.traits < i64::from(traits::TRAIT_COST_POINTS)
+                    || state.player_disabled_abilities.contains("A1AQ")
+                {
+                    return;
+                }
+                let Some(unit) = state.army.get_mut(uid) else {
+                    return;
+                };
+                if unit.uid == 0
+                    || !unit.has_ability("A1AQ")
+                    || unit.removed.contains("A1AQ")
+                {
+                    return;
+                }
+                *unit.ability_levels.entry("A0RM".to_owned()).or_insert(1) += 1;
+                *unit.ability_levels.entry("A0RO".to_owned()).or_insert(1) += 1;
+                unit.removed.insert("A1AQ".to_owned());
+                if let Some(dummy) = state.army.units.iter_mut().find(|u| u.raw == "h04V") {
+                    dummy.abilities.insert("A0RL".to_owned());
+                    let lv = dummy.ability_levels.entry("A0RL".to_owned()).or_insert(1);
+                    *lv += 1;
+                } else {
+                    let mut dummy = state.make_unit("h04V");
+                    dummy.abilities.insert("A0RL".to_owned());
+                    dummy.ability_levels.insert("A0RL".to_owned(), 2);
+                    state.grant_army_unit(dummy).expect("A1AQ h04V");
+                }
+                state.traits -= i64::from(traits::TRAIT_COST_POINTS);
+                return;
+            }
+            // `QhF` `:25285-:25345`: Vegapunk satellites `A14Q` (`H0AB`) / `A14R` (`H0AE`) on `H0AA`.
+            "A14Q" | "A14R" => {
+                if state.player_disabled_abilities.contains(spell)
+                    || !state
+                        .army
+                        .get(uid)
+                        .is_some_and(|u| u.uid > 0 && u.raw == "H0AA")
+                {
+                    return;
+                }
+                let aj = state.hero_aj.max(1);
+                let trait_cost = 2 * aj;
+                let wood_cost = 7 * aj;
+                if state.traits < trait_cost || i64::from(state.lumber) < wood_cost {
+                    return;
+                }
+                state.traits -= trait_cost;
+                state.lumber -= wood_cost as i32;
+                let summon_raw = if spell == "A14Q" { "H0AB" } else { "H0AE" };
+                let summon = state.make_unit(summon_raw);
+                let idx = state.army.units.len();
+                state.grant_army_unit(summon).expect("vegapunk summon");
+                state.ensure_ids();
+                let summon_uid = state.army.units[idx].uid;
+                state.hero_group.insert(summon_uid);
+                state.player_disabled_abilities.insert(spell.to_owned());
+                state.hero_vegapunk_summon();
+                return;
+            }
+            // `QhF` `:25305-:25338`: Vegapunk York `A14U` (`H0AM`) on `H0AA`.
+            "A14U" => {
+                if state.player_disabled_abilities.contains("A14U")
+                    || !state.army.get(uid).is_some_and(|u| {
+                        u.uid > 0 && u.raw == "H0AA" && u.has_ability("A14U")
+                    })
+                    || state.traits < 4
+                {
+                    return;
+                }
+                state.traits -= 4;
+                let summon = state.make_unit("H0AM");
+                let idx = state.army.units.len();
+                state.grant_army_unit(summon).expect("vegapunk H0AM");
+                state.ensure_ids();
+                let summon_uid = state.army.units[idx].uid;
+                state.hero_group.insert(summon_uid);
+                state.player_disabled_abilities.insert("A14U".to_owned());
+                state.hero_wj += 2;
+                return;
+            }
+            // `TSo` `:28572-:28585`: `H08J` `A0FO` spends 1 trait -> `clone_stacks += 1`.
+            "A0FO" => {
+                if state.traits < 1
+                    || state.player_disabled_abilities.contains("A0FO")
+                    || !state.army.get(uid).is_some_and(|u| {
+                        u.uid > 0 && u.has_ability("A0FO") && !u.removed.contains("A0FO")
+                    })
+                {
+                    return;
+                }
+                state.traits -= 1;
+                state.clone_stacks += 1;
+                return;
+            }
+            // `out` `:63456` / `Fut` `:12915`: `h08S` `A114` spends 1 trait, clones first owned `A912` with `A115`, removes caster.
+            "A114" => {
+                if state.traits < 1
+                    || state.player_disabled_abilities.contains("A114")
+                    || !state.army.get(uid).is_some_and(|u| {
+                        u.uid > 0 && u.has_ability("A114") && !u.removed.contains("A114")
+                    })
+                {
+                    return;
+                }
+                let Some(target_raw) = state
+                    .army
+                    .units
+                    .iter()
+                    .find(|u| u.has_ability("A912"))
+                    .map(|u| u.raw.clone())
+                else {
+                    return;
+                };
+                state.traits -= 1;
+                let mut clone = state.make_unit(&target_raw);
+                clone.abilities.insert("A115".to_owned());
+                state.grant_army_unit(clone).expect("A114 clone");
+                if let Some(pos) = state.army.units.iter().position(|u| u.uid == uid) {
+                    state.army.units.remove(pos);
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
     if state.config.profile == "autonomous" && map.traits.handler(spell).is_some() {
         if state.traits < i64::from(traits::TRAIT_COST_POINTS)
             || state.player_disabled_abilities.contains(spell)

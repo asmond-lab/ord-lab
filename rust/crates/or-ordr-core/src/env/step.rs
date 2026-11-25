@@ -430,7 +430,7 @@ pub fn apply_action_with(
         }
         ActionKind::Trait => {
             // The oracle refuses an unknown track by raising inside `spells_for_track`; the port
-            // reports no keys instead. Nv and map-table spells are the autonomous additions.
+            // reports no keys instead. Nv, map-table spells, and non-4pt traits are the autonomous additions.
             let known = token
                 .strip_prefix("trait:")
                 .and_then(|rest| rest.split_once('@'))
@@ -438,18 +438,30 @@ pub fn apply_action_with(
                 .is_some_and(|spell| {
                     crate::item_flags::nv_trait(spell).is_some()
                         || (state.config.profile == "autonomous"
-                            && state.map.traits.handler(spell).is_some())
+                            && (state.map.traits.handler(spell).is_some()
+                                || matches!(
+                                    spell,
+                                    "A14Q" | "A14R" | "A14U" | "A0FO" | "A114"
+                                )))
                 });
             if trait_track(state).is_none() && !known {
                 return rejected(state, token);
             }
             use_trait(state, token);
         }
-        // Pqt :24731 / :80596 (A0VD): two e0IX and 1 lumber -> 1 trait point.
+        // Pqt :24731 / :80596 (A0VD): two e0IX and 1 lumber -> 1 trait point (10s CD).
         ActionKind::TraitEngineering => {
+            if state.config.profile == "autonomous"
+                && state.game_time + 1e-9 < state.trait_eng_ready_at
+            {
+                return rejected(state, token);
+            }
             state.held_wisps -= 2;
             state.lumber -= 1;
             state.traits += 1;
+            if state.config.profile == "autonomous" {
+                state.trait_eng_ready_at = state.game_time + 10.0;
+            }
         }
         ActionKind::Ascend => {
             if !ascend(state) {

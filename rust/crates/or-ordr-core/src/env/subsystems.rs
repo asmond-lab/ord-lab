@@ -109,6 +109,9 @@ pub(crate) fn berry_shop(state: &mut EpisodeState, token: &str) {
         let Ok(tid) = parts[2].parse::<i64>() else {
             return;
         };
+        if state.config.profile == "autonomous" && state.berry_titles.contains(&tid) {
+            return;
+        }
         let Some(claim) =
             crate::berry::claim_title(tid, state.config.clear_count.max(0), state.berries, 0)
         else {
@@ -253,11 +256,14 @@ pub(crate) fn autonomous_raid_dps(
                     .as_deref()
                     .and_then(crate::misc::AttackKind::from_jass);
                 let tm = map.type_multiplier_kind(ak, target_raw);
-                let reduces = skill.damage_type.is_none()
-                    || skill.damage_type.as_deref() == Some("DAMAGE_TYPE_NORMAL")
-                    || skill.damage_type.as_deref() == Some("DAMAGE_TYPE_ENHANCED");
-                let proc_cut = if reduces { cut } else { 1.0 };
-                let expected_hit = (skill.damage * mean + skill.flat) * tm * proc_cut;
+                let expected_hit = crate::episode::proc_amount_typed_for(
+                    skill.damage * mean + skill.flat,
+                    armor,
+                    skill.damage_type.as_deref(),
+                    map.misc.defense_armor(),
+                    tm,
+                    true,
+                );
                 skill.chance * expected_hit / interval
             } else {
                 0.0
