@@ -571,21 +571,30 @@ pub fn apply_action_with(
             }
         }
         ActionKind::Move | ActionKind::Stop => {
-            // `move:<uid>:<entry|exit|oc|start>` walks THAT unit to the target while the army order
-            // keeps its own polyline; `stop:<uid>` clears the unit's station. Both are map order
-            // families (`:5204` `IssueImmediateOrder(f9F,"stop")`) and both need the per-unit
-            // position `Attacker::position` now carries.
+            // Under `autonomous`, `move:<uid>:<entry|exit|oc|start>` queues a walked polyline on
+            // `war3map.wpm` at the unit's `umvs` instead of teleporting `unit.position` in 0.0s,
+            // and `stop:<uid>` halts that unit's walk; `compat` preserves exact oracle behavior.
             let Some(uid) = action.uid_argument() else {
                 return rejected(state, token);
             };
-            if !state.army.units.iter().any(|unit| unit.uid == uid) {
+            let Some(unit_index) = state.army.units.iter().position(|unit| unit.uid == uid) else {
                 return rejected(state, token);
+            };
+            let autonomous = state.config.profile == "autonomous";
+            if autonomous {
+                let u = &state.army.units[unit_index];
+                if u.has_ability("A0TJ") || state.map.umvs_or(&u.raw, 0.0) <= 0.0 {
+                    return rejected(state, token);
+                }
             }
             let mut parts = token.split(':');
             parts.next();
             parts.next();
             if action.kind == ActionKind::Stop {
-                state.army_order = None;
+                let removed_unit = state.unit_move_orders.remove(&uid).is_some();
+                if !removed_unit || state.army_order.is_some() {
+                    state.army_order = None;
+                }
                 return StepOutcome {
                     reward: 0.0,
                     done: state.terminated(),
@@ -600,7 +609,19 @@ pub fn apply_action_with(
                 return rejected(state, token);
             };
             let destination = ARMY_ORDER_POINTS[index];
-            if let Some(unit) = state.army.units.iter_mut().find(|unit| unit.uid == uid) {
+            if autonomous {
+                let start = state.army.units[unit_index].position;
+                let points = state
+                    .map
+                    .pathing()
+                    .and_then(|grid| grid.walk_route(start, destination))
+                    .map(|route| route.points)
+                    .unwrap_or_else(|| vec![start, destination]);
+                let key = crate::spell::body_key(crate::spell::Body::Army(uid));
+                state.spell_body_orders.remove(&key);
+                state.spell_body_order_goals.remove(&key);
+                state.unit_move_orders.insert(uid, points);
+            } else if let Some(unit) = state.army.units.get_mut(unit_index) {
                 unit.position = destination;
             }
         }

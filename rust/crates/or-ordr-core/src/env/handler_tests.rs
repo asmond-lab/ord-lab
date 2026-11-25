@@ -742,6 +742,7 @@ fn hidden_raids_charge_cited_travel_only_under_autonomous() {
             .keys()
             .filter(|raw| env.state.map.text(raw, "umvt").trim() == "fly")
             .filter(|raw| env.state.map.real_or(raw, "umvs", 0.0) > 0.0)
+            .filter(|raw| env.state.map.unit_is_armed(raw))
             .filter(|raw| {
                 crate::episode::unit_dps_with(env.state.map, raw, &env.state.levels, policy) > 0.0
             })
@@ -816,33 +817,28 @@ fn a_hidden_raid_is_typed_and_reduces_at_the_maps_armor_constant() {
             .find(|row| row.0 == TARGET)
             .expect("hidden target row");
         let target_raw = crate::hidden::target_raw(TARGET).expect("rawcode");
-        let policy = env.state.weapon_policy();
-        let dps: f64 = env
-            .state
-            .army
-            .units
-            .iter()
-            .filter(|unit| is_air_unit(&env.state, &unit.raw))
-            .map(|unit| {
-                let dps = crate::episode::unit_dps_with(
-                    env.state.map,
-                    &unit.raw,
-                    &env.state.levels,
-                    policy,
-                );
-                if autonomous {
-                    dps * env.state.map.type_multiplier(&unit.raw, target_raw)
-                } else {
-                    dps
-                }
-            })
-            .sum();
-        let cut = if autonomous {
-            crate::misc::armor_multiplier_with(*armor, env.state.map.misc.defense_armor())
+        let expected = if autonomous {
+            super::autonomous_raid_dps(&env.state, TARGET, target_raw, *armor) * window
         } else {
-            crate::episode::armor_multiplier(*armor)
+            let policy = env.state.weapon_policy();
+            let dps: f64 = env
+                .state
+                .army
+                .units
+                .iter()
+                .filter(|unit| is_air_unit(&env.state, &unit.raw))
+                .map(|unit| {
+                    crate::episode::unit_dps_with(
+                        env.state.map,
+                        &unit.raw,
+                        &env.state.levels,
+                        policy,
+                    )
+                })
+                .sum();
+            let cut = crate::episode::armor_multiplier(*armor);
+            dps * window * cut
         };
-        let expected = dps * window * cut;
         let before = env.state.hidden_hp[TARGET];
         let outcome = step(&mut env, &format!("hidden:{TARGET}"));
         assert!(outcome.accepted, "{}", outcome.info);
@@ -1422,7 +1418,7 @@ fn cqf_arms_the_aa_tail_and_the_uo_bodies_pay_the_pc_hero() {
     // :8203-:8206: the live seaking takes 2x max life and dies first; `C5o` runs with `AA=3`
     // (so its tail only counts to 4) and pays the group 325 (:7717).
     assert!(env.state.hidden_done.contains("seaking"));
-    assert_eq!(env.state.gold, gold + 3000, "C5o :7714 pays 3000 gold");
+    assert_eq!(env.state.gold, gold + 8000, "C5o :7714 (3000) + o02N ubba (5000) pays 8000 gold");
     assert_eq!(env.state.shared_missions, missions + 1, "C5o is a UO body");
     assert_ne!(env.state.shared.state(), oi, "yto(2.,2.) steps OI once");
     let group = if in_group { 325.0 } else { 0.0 };
@@ -1836,21 +1832,37 @@ fn the_ritual_unlock_is_sticky_past_the_eighth_completion() {
 fn the_fourteenth_search_pays_the_treasure_hunter_lumber() {
     let mut env = autonomous_env(507);
     env.state.search_unlocked = true;
+    // In 1-player solo, `b9o :36570` sets `SS = 4 + 1 = 5`, so `lOF :58667` fires at `2*5+6 = 16`
+    // (NOT at 14).
     env.state.treasure_searches = crate::hidden::TREASURE_HUNTER_SEARCHES - 1;
     env.state.shared_missions = 0;
     let (min, max) = (
         crate::hidden::TREASURE_RECT.0,
         crate::hidden::TREASURE_RECT.1,
     );
-    env.state.treasures.push_rect_centre(min, max);
     env.state.army_xy = ((min.0 + max.0) * 0.5, (min.1 + max.1) * 0.5);
+    let before14 = env.state.lumber;
+    env.state.treasures.push_rect_centre(min, max);
+    super::search(&mut env.state);
+    assert_eq!(
+        env.state.treasure_searches,
+        crate::hidden::TREASURE_HUNTER_SEARCHES
+    );
+    assert_eq!(
+        env.state.lumber, before14,
+        "solo SS=5 must NOT pay lOF at search #14"
+    );
+
+    env.state.treasure_searches = crate::hidden::TREASURE_HUNTER_SOLO_SEARCHES - 1;
+    env.state.search_ready_at = env.state.game_time;
+    env.state.treasures.push_rect_centre(min, max);
     let before = env.state.lumber;
     let missions_before = env.state.shared_missions;
     super::search(&mut env.state);
     assert_eq!(
         env.state.treasure_searches,
-        crate::hidden::TREASURE_HUNTER_SEARCHES,
-        "one find crosses the threshold"
+        crate::hidden::TREASURE_HUNTER_SOLO_SEARCHES,
+        "one find crosses the solo threshold (16)"
     );
     assert_eq!(
         env.state.lumber,
@@ -1871,6 +1883,7 @@ fn the_fourteenth_search_pays_the_treasure_hunter_lumber() {
     env.state.treasures.push_rect_centre(min2, max2);
     let lumber_after_claim = env.state.lumber;
     let missions_after_claim = env.state.shared_missions;
+    env.state.search_ready_at = env.state.game_time;
     super::search(&mut env.state);
     assert_eq!(
         env.state.lumber, lumber_after_claim,
@@ -2571,15 +2584,17 @@ fn q007_q014_q015_q016_complete_on_map_counters_and_pay_cited_rewards() {
 /// :15180-:15181 (`A0NX` `Cac1@1 = 0.14` -> `item_dmg += 0.14`).
 #[test]
 fn bell_hidden_reward_grants_dig_stack_and_rolls_five_percent_myo_ai01_in_autonomous() {
-    // 1. Roll > 5: grants +3000 gold, +1 select wisp, +1 dig_stack, and does not claim AI01.
+    // 1. Roll > 5: grants +3000 gold, +1 pending wisp (`yEt(1)`), +1 dig_stack, and does not claim AI01.
     let mut miss = autonomous_env(500);
     miss.state.shared = oi_state_rolling_at_least(6);
     let gold_before = miss.state.gold;
-    let wisps_before = miss.state.select_wisps;
+    let pending_before = miss.state.pending_wisps;
+    let select_before = miss.state.select_wisps;
     let dig_before = miss.state.dig_stack;
     hidden_reward(&mut miss.state, "bell");
     assert_eq!(miss.state.gold, gold_before + 3000);
-    assert_eq!(miss.state.select_wisps, wisps_before + 1);
+    assert_eq!(miss.state.pending_wisps, pending_before + 1);
+    assert_eq!(miss.state.select_wisps, select_before);
     assert_eq!(miss.state.dig_stack, dig_before + 1, "mmt :68726 DAo(p,1,0)");
     assert!(!miss.state.item_flags.contains("AI01"));
 

@@ -47,6 +47,8 @@ pub struct MapData {
     pub regen_aura_rows: BTreeMap<String, DataRegenAura>,
     /// Friendly `AHab` / `AUau` regeneration auras carried by each unit rawcode (`war3map.w3u` `uabi`).
     pub unit_regen_auras: BTreeMap<String, Vec<(String, DataRegenAura)>>,
+    /// Every Blink ability id (`original == "AEbl"` or `"AEbl"`), used by `hidden:ghosts` (`B008`).
+    pub blink_abilities: BTreeSet<String>,
     pub skills: BTreeMap<String, ProcSkill>,
     /// `traits.handlers()`: the map's 60 `Kdt(12)` trait-use rows (`traits.py` TRAIT_HANDLERS).
     pub traits: TraitBook,
@@ -217,7 +219,12 @@ impl MapData {
         let mut aura_ext_rows = BTreeMap::new();
         let mut aura_ext_levels = BTreeMap::new();
         let mut regen_aura_rows = BTreeMap::new();
+        let mut blink_abilities = BTreeSet::new();
+        blink_abilities.insert("AEbl".to_owned());
         for (ability, (original, _)) in &abilities {
+            if original == "AEbl" || ability == "AEbl" {
+                blink_abilities.insert(ability.clone());
+            }
             if original == "AOae" || original == "ACac" {
                 if let Some(row) = data_aura_ext(&abilities, ability) {
                     aura_ext_rows.insert(ability.clone(), row);
@@ -446,6 +453,7 @@ impl MapData {
             aura_ext_levels,
             regen_aura_rows,
             unit_regen_auras,
+            blink_abilities,
             multis,
             skills,
             traits,
@@ -507,6 +515,22 @@ impl MapData {
     /// The map's own walk grid, when `war3map.wpm` and `war3map.w3e` both parsed.
     pub fn pathing(&self) -> Option<&crate::pathing::PathGrid> {
         self.pathing.as_ref()
+    }
+
+    /// Whether unit rawcode `raw` has an enabled weapon in object data (`uaen != 0`, positive
+    /// weapon range and damage under `ParentChain`), independent of synthetic fixture `unit.rng`
+    /// overrides. Excludes unarmed helpers (`h06G`, `h05P` if unarmed, `h08A`, `h0BR`, etc.).
+    pub fn unit_is_armed(&self, raw: &str) -> bool {
+        let attacks_off = match self.field(raw, "uaen") {
+            Some(FieldValue::Int(0)) => true,
+            Some(FieldValue::Int(_)) => false,
+            _ => self.parent(raw).is_some_and(|p| UNARMED_PARENTS.contains(&p)),
+        };
+        if attacks_off {
+            return false;
+        }
+        self.make_attacker_with(raw, WeaponPolicy::ParentChain)
+            .is_ok_and(|a| a.rng > 0.0 && (a.dmg > 0 || (a.dice > 0 && a.sides > 0)))
     }
 
     /// `episode.make_attacker(raw)` under the frozen oracle's weapon policy.

@@ -196,8 +196,8 @@ impl EpisodeEnv {
                     position: (unit.position.0 as f32, unit.position.1 as f32),
                     ability_levels: unit.ability_levels.clone(),
                     speed: self.state.map.int_or(&unit.raw, "umvs", 0) as i32,
-                    in_story: false,
-                    order_move: false,
+                    in_story: self.state.unit_at_oc(unit),
+                    order_move: self.state.unit_move_orders.contains_key(&unit.uid),
                 })
                 .collect(),
             available: Vec::new(),

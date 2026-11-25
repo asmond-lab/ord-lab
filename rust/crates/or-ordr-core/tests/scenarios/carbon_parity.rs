@@ -1105,3 +1105,383 @@ fn wave2_additive_white_pct_vs_green_flat_a11p_a08r_and_apxf_single_target() {
     );
 }
 
+#[test]
+fn wave3_hidden_raids_blink_unarmed_story_triggers_seq_and_rewards() {
+    use or_ordr_core::env::EpisodeEnv;
+    use or_ordr_core::episode::{Difficulty, EpisodeConfig, MapData};
+
+    let map = MapData::global().expect("map");
+    assert!(
+        map.blink_abilities.len() >= 20 && map.blink_abilities.contains("AEbl"),
+        "MapData must parse AEbl + custom Blink abilities"
+    );
+
+    let make_hidden_env = |seed: u64| {
+        EpisodeEnv::new(EpisodeConfig {
+            difficulty: Difficulty::Easy,
+            seed,
+            profile: "autonomous".to_owned(),
+            control_mode: "policy".to_owned(),
+            hidden_track: "cited-air".to_owned(),
+            story_track: "cited-route".to_owned(),
+            wisp_track: "held".to_owned(),
+            ..EpisodeConfig::default()
+        })
+    };
+
+    // 1) Unarmed units (`h06G`, `h05P`, `h08A`) never qualify for hidden raids.
+    let mut unarmed = make_hidden_env(3001);
+    unarmed.state.army.units.clear();
+    for raw in ["h06G", "h05P", "h08A"] {
+        let u = unarmed.make_unit(raw);
+        unarmed.state.army.add(u).expect("unarmed");
+    }
+    let m_unarmed = unarmed.mask();
+    assert_ne!(m_unarmed.status("hidden:bell"), Some("allowed"));
+    assert_ne!(m_unarmed.status("hidden:ghosts"), Some("allowed"));
+    let hp_bell_before = unarmed.state.hidden_hp["bell"];
+    assert!(!unarmed.step(&or_ordr_core::env::Action::from_token("hidden:bell").unwrap()).accepted);
+    assert_eq!(unarmed.state.hidden_hp["bell"], hp_bell_before);
+
+    // 2) Pure flyer without Blink cannot raid `ghosts`; Blink carrier unlocks `ghosts`.
+    let pure_flyer = map
+        .entries
+        .iter()
+        .map(|e| e.new_id.as_str())
+        .find(|raw| {
+            map.unit_is_armed(raw)
+                && map.umvs_or(raw, 0.0) > 0.0
+                && (map.text(raw, "umvt").trim() == "fly"
+                    || map.unit_abilities(raw).iter().any(|a| a == "A1BE"))
+                && !map
+                    .unit_abilities(raw)
+                    .iter()
+                    .any(|a| map.blink_abilities.contains(a))
+        })
+        .expect("armed pure flyer without Blink");
+    let blink_raider = map
+        .entries
+        .iter()
+        .map(|e| e.new_id.as_str())
+        .find(|raw| {
+            map.unit_is_armed(raw)
+                && map.umvs_or(raw, 0.0) > 0.0
+                && map
+                    .unit_abilities(raw)
+                    .iter()
+                    .any(|a| map.blink_abilities.contains(a))
+        })
+        .expect("armed Blink unit");
+
+    let mut ghost_env = make_hidden_env(3002);
+    ghost_env.state.army.units.clear();
+    let f = ghost_env.make_unit(pure_flyer);
+    ghost_env.state.army.add(f).expect("flyer");
+    assert_ne!(ghost_env.mask().status("hidden:ghosts"), Some("allowed"));
+    assert_eq!(ghost_env.mask().status("hidden:bell"), Some("allowed"));
+
+    let b = ghost_env.make_unit(blink_raider);
+    ghost_env.state.army.add(b).expect("blink");
+    assert_eq!(ghost_env.mask().status("hidden:ghosts"), Some("allowed"));
+
+    // 3) Sequential gates & forbidden standalone `alabasta`/`dressrosa`.
+    let m = ghost_env.mask();
+    assert_ne!(m.status("hidden:alabasta"), Some("allowed"));
+    assert_ne!(m.status("hidden:dressrosa"), Some("allowed"));
+    assert_eq!(m.status("hidden:creep1"), Some("allowed"));
+    assert_ne!(m.status("hidden:creep2"), Some("allowed"));
+    assert_ne!(m.status("hidden:creep3"), Some("allowed"));
+    assert_eq!(m.status("hidden:door"), Some("allowed"));
+    assert_ne!(m.status("hidden:admiral"), Some("allowed"));
+
+    // 4) Alabasta (`n002`, R<9) and Dressrosa (`n00C`, R<30) auto-trigger on Story death.
+    let mut story_trig = make_hidden_env(3003);
+    story_trig.state.story_stage = 1;
+    story_trig.state.story_hp = 1.0;
+    story_trig.state.round = 5;
+    let pw0 = story_trig.state.pending_wisps;
+    let uo0 = story_trig.state.shared_missions;
+    assert!(story_trig.state.damage_story_at(
+        10_000.0,
+        or_ordr_core::story::IncomingAttack::Other,
+        0.0
+    ));
+    assert!(story_trig.state.hidden_done.contains("alabasta"));
+    assert_eq!(
+        story_trig.state.pending_wisps,
+        pw0 + 2 + 1,
+        "Stage 1 STORY_REWARDS[1] (y_et=2) + pqt Alabasta (+1)"
+    );
+    assert_eq!(story_trig.state.shared_missions, uo0 + 1);
+
+    story_trig.state.story_stage = 10;
+    story_trig.state.story_hp = 1.0;
+    story_trig.state.round = 20;
+    let lum0 = story_trig.state.lumber;
+    let dig0 = story_trig.state.dig_stack;
+    assert!(story_trig.state.damage_story_at(
+        10_000.0,
+        or_ordr_core::story::IncomingAttack::Other,
+        1.0
+    ));
+    assert!(story_trig.state.hidden_done.contains("dressrosa"));
+    assert_eq!(
+        story_trig.state.lumber,
+        lum0 + 4 + 2,
+        "Stage 10 STORY_REWARDS[10] (wood=4) + ilt Dressrosa (+2)"
+    );
+    assert_eq!(story_trig.state.dig_stack, dig0 + 1);
+    assert_eq!(story_trig.state.shared_missions, uo0 + 2);
+
+    // 5) Travel cannot be banked across targets or non-raid rounds; partial creep2 regens `uhpr=25000`.
+    let mut bank_env = make_hidden_env(3004);
+    bank_env.state.army.units.clear();
+    let mut fast_air = bank_env.make_unit(pure_flyer);
+    fast_air.dmg = 1_000_000;
+    fast_air.cd = 0.5;
+    bank_env.state.army.add(fast_air).expect("fast_air");
+    bank_env.step(&or_ordr_core::env::Action::from_token("hidden:bell").unwrap());
+    let bell_rem = bank_env.state.hidden_travel.get("bell").copied();
+    // Switching target clears prior `hidden_travel` for `bell`, and next non-raid `advance` clears active target.
+    bank_env.step(&or_ordr_core::env::Action::from_token("hidden:seaking").unwrap());
+    assert!(
+        !bank_env.state.hidden_travel.contains_key("bell"),
+        "switching targets must clear banked travel on prior target (had {bell_rem:?})"
+    );
+    bank_env.step(&or_ordr_core::env::Action::from_token("advance").unwrap());
+    assert!(bank_env.state.hidden_travel.is_empty());
+
+    // Partial creep2 damage regenerates on non-raid `advance` (`n00F` `uhpr = 25000/s`).
+    bank_env.state.hidden_done.insert("creep1".to_owned());
+    let max_c2 = bank_env.state.hidden_max_hp("creep2");
+    bank_env.state.hidden_hp.insert("creep2".to_owned(), max_c2 - 500_000.0);
+    bank_env.step(&or_ordr_core::env::Action::from_token("advance").unwrap());
+    assert!(
+        bank_env.state.hidden_hp["creep2"] > max_c2 - 500_000.0,
+        "damaged living creep2 must regenerate during non-raid rounds"
+    );
+
+    // 6) Corrected rewards: `bell` (`pending_wisps`), `seaking` (`8000g` + `dig_stack`), `admiral` (`A0KX/KW/KY`).
+    let mut rw = make_hidden_env(3005);
+    let mut big_air = rw.make_unit(pure_flyer);
+    big_air.dmg = 1_000_000_000;
+    big_air.cd = 0.1;
+    rw.state.army.units.clear();
+    rw.state.army.add(big_air).expect("big_air");
+    rw.state.hidden_travel.insert("seaking".to_owned(), 0.0);
+    let g0 = rw.state.gold;
+    let d0 = rw.state.dig_stack;
+    rw.step(&or_ordr_core::env::Action::from_token("hidden:seaking").unwrap());
+    assert!(rw.state.hidden_done.contains("seaking"));
+    assert!(rw.state.gold >= g0 + 8000, "seaking must pay 3000 + 5000 ubba");
+    assert_eq!(rw.state.dig_stack, d0 + 1, "seaking must pay +1 dig_stack");
+
+    // Admiral permanently adds one of A0KX / A0KW / A0KY to item_aura_extents.
+    rw.state.hidden_done.insert("door".to_owned());
+    rw.state.hidden_travel.insert("admiral".to_owned(), 0.0);
+    rw.step(&or_ordr_core::env::Action::from_token("hidden:admiral").unwrap());
+    assert!(rw.state.hidden_done.contains("admiral"));
+    assert!(
+        rw.state
+            .item_aura_extents
+            .iter()
+            .any(|(id, _, _)| matches!(id.as_str(), "A0KX" | "A0KW" | "A0KY")),
+        "admiral must push permanent global A0KX/A0KW/A0KY onto item_aura_extents"
+    );
+}
+
+#[test]
+fn wave3_boss_blocks_story_dual_zone_isolation_regen_and_proc_typing() {
+    let map = MapData::global().expect("map");
+
+    // 1) Round boss (`boss_raw.is_some()`) blocks Story travel & recalls `Oc` units (`RiF :26940`).
+    let mut boss_block = autonomous_state(Difficulty::Easy, 3101);
+    boss_block.army.units.clear();
+    let mut fighter = boss_block.make_unit("h05C");
+    fighter.rng = 0.0; // idle wrt lane so only boss gate controls Story travel
+    boss_block.army.add(fighter).expect("fighter");
+    boss_block.army.assign_ids().expect("ids");
+    let need = boss_block.story_walk_seconds().expect("need");
+    boss_block.story_hp = 1.0e12;
+    let hp_before = boss_block.story_hp;
+    seed_dummy_lane(&mut boss_block, 100.0, 0.0, 0);
+    boss_block.line[0].boss_raw = Some("o01V".to_owned());
+    boss_block.story_travel = need; // was at Oc, must recall!
+    let mut cb = RoundCombat::new(&mut boss_block);
+    for _ in 0..5 {
+        step_one_tick(&mut cb, &mut boss_block);
+    }
+    assert!(
+        !boss_block.unit_at_oc(&boss_block.army.units[0]),
+        "live boss must recall unit from Oc"
+    );
+    assert_eq!(
+        boss_block.story_hp, hp_before,
+        "boss must block Story Stage hits after recall"
+    );
+
+    // 2) Dual-zone isolation (8.1): unit at `LC` neither shreds `stage_armor` nor advances `story_travel`;
+    // unit at `Oc` does NOT shred `lane_armor` or slow lane creeps!
+    let mut iso = autonomous_state(Difficulty::Easy, 3102);
+    iso.army.units.clear();
+    let mut lc_unit = iso.make_unit("H091"); // -50 AHad + friendly aura + rng > 0
+    lc_unit.cd = 10.0;
+    let mut oc_unit = iso.make_unit("H091");
+    oc_unit.rng = 0.0;
+    oc_unit.dmg = 0;
+    oc_unit.dice = 0;
+    oc_unit.sides = 1;
+    oc_unit.cd = 10.0;
+    iso.army.add(lc_unit).expect("lc");
+    iso.army.add(oc_unit).expect("oc");
+    iso.army.assign_ids().expect("ids");
+    let uid_lc = iso.army.units[0].uid;
+    let uid_oc = iso.army.units[1].uid;
+    let need_iso = iso.story_walk_seconds().expect("need");
+    // Place `uid_oc` at Oc, keep `uid_lc` at LC.
+    iso.unit_story_travel.insert(uid_oc, need_iso);
+    iso.unit_story_travel.insert(uid_lc, 0.0);
+    seed_dummy_lane(&mut iso, 2176.0, 20.0, 0);
+    // `lc_unit` is at LC -> lane gets -50 shred (`20 - 50 = -30`, not double -50 because BHad deduplicates, and definitely not from `oc_unit` when `lc_unit` is absent).
+    iso.army.units.remove(0); // keep ONLY oc_unit (at Oc)!
+    assert!(iso.unit_at_oc(&iso.army.units[0]));
+    let lane_a = iso.lane_armor(map, 0, iso.game_time);
+    assert!(
+        (lane_a - 20.0).abs() < 1e-6,
+        "unit at Oc must NOT shred lane_armor at LC: {lane_a}"
+    );
+    let stage_a = iso.stage_armor(map, iso.game_time);
+    assert!(
+        stage_a < iso.story_armor,
+        "unit at Oc MUST shred stage_armor at Oc: {stage_a} vs {}",
+        iso.story_armor
+    );
+
+    // 3) Stage 9..=14 (`n00A` at index 8) regenerates `1000 HP/s`.
+    let mut reg = autonomous_state(Difficulty::Easy, 3103);
+    reg.army.units.clear();
+    reg.story_stage = 8; // `n00A`
+    let (max8, _) = reg.story_stats(8);
+    reg.story_hp = max8 - 10_000.0;
+    let hp_r0 = reg.story_hp;
+    let mut cr = RoundCombat::new(&mut reg);
+    step_one_tick(&mut cr, &mut reg);
+    assert!(
+        (reg.story_hp - (hp_r0 + 1_000.0 * reg.config.dt)).abs() < 1e-3,
+        "Stage 9 (n00A) must regenerate 1000 HP/s: {} -> {}",
+        hp_r0,
+        reg.story_hp
+    );
+
+    // 4) Non-spell-layer Story proc uses `skill.attack` (`Chaos`/`Normal` -> `IncomingAttack::Other`,
+    // NOT amplified by `A04R`, whereas `Spells`/`Magic` is).
+    let chaos_unit_raw = map
+        .skills
+        .iter()
+        .find(|(_, s)| s.attack.as_deref() == Some("ATTACK_TYPE_CHAOS") && s.chance > 0.0 && s.damage > 0.0)
+        .map(|(k, _)| k.clone())
+        .expect("a CHAOS proc unit in SKILL_ROWS");
+    let mut st_proc = autonomous_state(Difficulty::Easy, 3104);
+    st_proc.army.units.clear();
+    let mut u = st_proc.make_unit(&chaos_unit_raw);
+    u.dmg = 0;
+    u.dice = 0;
+    u.sides = 1;
+    u.rng = 0.0;
+    st_proc.army.add(u).expect("chaos proc unit");
+    st_proc.army.assign_ids().expect("ids");
+    st_proc.story_hp = 1.0e12;
+    let stage0_key = or_ordr_core::spell::stage_body_key(0);
+    st_proc
+        .spell_ability_levels
+        .entry(stage0_key)
+        .or_default()
+        .insert(or_ordr_core::spell::A04R, 26); // max A04R (-0.25 -> 1.25x Magic ONLY)
+    let scale_other = st_proc.stage_a04r_scale(map, or_ordr_core::story::IncomingAttack::Other);
+    let scale_magic = st_proc.stage_a04r_scale(map, or_ordr_core::story::IncomingAttack::Magic);
+    assert!((scale_other - 1.0).abs() < 1e-9);
+    assert!((scale_magic - 1.25).abs() < 1e-9);
+}
+
+#[test]
+fn wave3_physical_move_stop_and_a0tj_warehouse_exclusion() {
+    use or_ordr_core::env::{Action, EpisodeEnv};
+    use or_ordr_core::episode::{Difficulty, EpisodeConfig, RoundCombat};
+
+    // 1) `move:<uid>:oc` queues walked polyline instead of teleporting in 0.0s; `stop:<uid>` halts it.
+    let mut env = EpisodeEnv::new(EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        seed: 3201,
+        profile: "autonomous".to_owned(),
+        control_mode: "policy".to_owned(),
+        wisp_track: "held".to_owned(),
+        ..EpisodeConfig::default()
+    });
+    env.state.army.units.clear();
+    let walker = env.make_unit("h001"); // mobile (522 umvs)
+    let immobile = env.make_unit("h08A"); // umvs == 0 (hbla parent)
+    env.state.army.add(walker).expect("walker");
+    env.state.army.add(immobile).expect("immobile");
+    env.state.ensure_ids();
+    let w_uid = env.state.army.units[0].uid;
+    let i_uid = env.state.army.units[1].uid;
+
+    // Immobile unit cannot receive `move:` order.
+    let mask = env.mask();
+    assert_ne!(mask.status(&format!("move:{i_uid}:oc")), Some("allowed"));
+    assert_eq!(mask.status(&format!("move:{w_uid}:oc")), Some("allowed"));
+    assert!(!env.step(&Action::from_token(&format!("move:{i_uid}:oc")).unwrap()).accepted);
+
+    let start_pos = env.state.army.units[0].position;
+    let oc_pt = or_ordr_core::env::ARMY_ORDER_POINTS[2];
+    assert!(env.step(&Action::from_token(&format!("move:{w_uid}:oc")).unwrap()).accepted);
+    assert_eq!(
+        env.state.army.units[0].position, start_pos,
+        "move:<uid>:<target> must NOT teleport instantaneously"
+    );
+    assert!(env.observe().units[0].order_move);
+
+    // Advance one combat round partially or a few ticks -> moves gradually along path.
+    let mut combat = RoundCombat::new(&mut env.state);
+    combat.advance_to(&mut env.state, 0.5);
+    let mid_pos = env.state.army.units[0].position;
+    assert_ne!(mid_pos, start_pos, "unit must walk progressively during combat");
+    assert_ne!(mid_pos, oc_pt, "unit must not finish full walk in 0.5s");
+    // Drop round and stop unit: `stop:<uid>` must cancel the active walk without teleporting.
+    assert!(env.step(&Action::from_token(&format!("stop:{w_uid}")).unwrap()).accepted);
+    assert!(!env.observe().units[0].order_move);
+
+    // 2) `A0TJ` warehoused common unit is excluded from `move:`, `cast:`, `lane_armor`, `stage_armor`, and `army_kit`.
+    let mut wh = EpisodeEnv::new(EpisodeConfig {
+        difficulty: Difficulty::Easy,
+        seed: 3202,
+        profile: "autonomous".to_owned(),
+        control_mode: "policy".to_owned(),
+        story_track: "cited-route".to_owned(),
+        wisp_track: "held".to_owned(),
+        order_actions: true,
+        ..EpisodeConfig::default()
+    });
+    wh.state.army.units.clear();
+    let mut aura_common = wh.make_unit("H091"); // -50 AHad
+    aura_common.abilities.insert("A07Y".to_owned());
+    aura_common.abilities.insert("A0TJ".to_owned()); // simulate stored in warehouse
+    wh.state.army.add(aura_common).expect("stored unit");
+    wh.state.ensure_ids();
+    let stored_uid = wh.state.army.units[0].uid;
+    assert!(
+        !wh.state.order_army_cast(stored_uid, None),
+        "A0TJ unit must reject cast orders"
+    );
+    assert!(
+        !wh.step(&Action::from_token(&format!("move:{stored_uid}:oc")).unwrap()).accepted,
+        "A0TJ unit must reject move orders"
+    );
+    seed_dummy_lane(&mut wh.state, 2176.0, 20.0, 0);
+    assert!(
+        (wh.state.lane_armor(wh.state.map, 0, wh.state.game_time) - 20.0).abs() < 1e-6,
+        "A0TJ unit must NOT emit lane_armor shred"
+    );
+}
+
+

@@ -149,6 +149,124 @@ pub(crate) fn berry_shop(state: &mut EpisodeState, token: &str) {
 /// `story_engage_seconds` ports): seconds still owed are deducted from this round's attack window
 /// and any remainder is carried into the next raid. The `compat` profile charges no travel, so
 /// its golden replay stays bit-identical.
+pub(crate) fn hidden_target_allowed(state: &EpisodeState, name: &str) -> bool {
+    if state.config.profile == "autonomous" {
+        match name {
+            // `pqt` :64871 (Stage 1 `n002`) & `ilt` :55296 (Stage 10 `n00C`) fire on Story death,
+            // never as standalone `hidden:*` raids.
+            "alabasta" | "dressrosa" => false,
+            "creep2" => state.hidden_done.contains("creep1"),
+            "creep3" => state.hidden_done.contains("creep2"),
+            "admiral" => state.hidden_done.contains("door"),
+            _ => true,
+        }
+    } else {
+        name != "admiral" || state.hidden_done.contains("door")
+    }
+}
+
+pub(crate) fn is_air_unit_for(state: &EpisodeState, unit: &Attacker) -> bool {
+    if state.config.profile != "autonomous" {
+        return is_air_unit(state, &unit.raw);
+    }
+    !unit.has_ability("A0TJ")
+        && state.map.unit_is_armed(&unit.raw)
+        && state.map.umvs_or(&unit.raw, 0.0) > 0.0
+        && is_air_unit(state, &unit.raw)
+}
+
+pub(crate) fn is_blink_unit(state: &EpisodeState, unit: &Attacker) -> bool {
+    !unit.has_ability("A0TJ")
+        && state.map.unit_is_armed(&unit.raw)
+        && state.map.umvs_or(&unit.raw, 0.0) > 0.0
+        && state
+            .map
+            .blink_abilities
+            .iter()
+            .any(|ab| unit.has_ability(ab))
+}
+
+pub(crate) fn raider_eligible(state: &EpisodeState, name: &str, unit: &Attacker) -> bool {
+    if state.config.profile == "autonomous" && name == "ghosts" {
+        is_blink_unit(state, unit)
+    } else {
+        is_air_unit_for(state, unit)
+    }
+}
+
+pub(crate) fn autonomous_raid_dps(
+    state: &EpisodeState,
+    name: &str,
+    target_raw: &str,
+    armor: f64,
+) -> f64 {
+    let map = state.map;
+    let cut = crate::misc::armor_multiplier_with(armor, map.misc.defense_armor());
+    let trait_track = crate::episode::parse_trait_track(&state.config.trait_effect_track)
+        .unwrap_or(TraitTrack::Verified);
+    let no_procs = matches!(
+        name,
+        "door" | "bell" | "ghosts" | "creep1" | "creep2" | "creep3"
+    );
+    state
+        .army
+        .units
+        .iter()
+        .filter(|unit| raider_eligible(state, name, unit))
+        .map(|unit| {
+            let bonus = map.upgrades.bonus(&unit.raw, &state.levels);
+            let ub_as = map.upgrades.attack_speed_bonus(&unit.raw, &state.levels);
+            let avg_dice = unit.dice as f64 * (unit.sides + 1) as f64 / 2.0;
+            let white = unit.dmg as f64
+                + bonus
+                + crate::episode::hero_damage(unit, map, true)
+                + avg_dice;
+            let green = if unit.has_ability("A0VQ") {
+                25_000.0
+            } else {
+                0.0
+            } + crate::episode::army_orb_bonus(map, &unit.raw);
+            let pct_white = state.item_dmg + state.gorosei_player_damage();
+            let (mult, hit_bonus) = crate::episode::expected_mult(map, &unit.raw);
+            let swing = (white * (1.0 + pct_white).max(0.0) + green) * mult + hit_bonus;
+            let aura_as = crate::episode::hero_attack_speed(unit, map, true)
+                + ub_as
+                + state.gorosei_player_as();
+            let interval = crate::episode::attack_interval(
+                unit,
+                unit.cd,
+                state.item_as,
+                aura_as,
+                0.0,
+                true,
+            )
+            .max(0.01);
+            let phys_dps = (swing / interval) * map.type_multiplier(&unit.raw, target_raw) * cut;
+            let proc_dps = if no_procs {
+                0.0
+            } else if let Some(skill) =
+                crate::traits::attacker_skill(unit, &map.skills, trait_track)
+            {
+                let mean = (skill.lo + skill.hi) / 2.0;
+                let ak = skill
+                    .attack
+                    .as_deref()
+                    .and_then(crate::misc::AttackKind::from_jass);
+                let tm = map.type_multiplier_kind(ak, target_raw);
+                let reduces = skill.damage_type.is_none()
+                    || skill.damage_type.as_deref() == Some("DAMAGE_TYPE_NORMAL")
+                    || skill.damage_type.as_deref() == Some("DAMAGE_TYPE_ENHANCED");
+                let proc_cut = if reduces { cut } else { 1.0 };
+                let expected_hit = (skill.damage * mean + skill.flat) * tm * proc_cut;
+                skill.chance * expected_hit / interval
+            } else {
+                0.0
+            };
+            phys_dps + proc_dps
+        })
+        .sum()
+}
+
 pub(crate) fn hidden(state: &mut EpisodeState, name: &str) {
     if state.config.hidden_track != "cited-air" {
         return;
@@ -159,111 +277,147 @@ pub(crate) fn hidden(state: &mut EpisodeState, name: &str) {
     else {
         return;
     };
+    if !hidden_target_allowed(state, name) {
+        return;
+    }
     if state.hidden_done.contains(name) {
         return;
     }
     if deadline.is_some_and(|round| state.round >= round) {
         return;
     }
-    let any_air = state
+    let raiders: Vec<UnitId> = state
         .army
         .units
         .iter()
-        .any(|unit| is_air_unit(state, &unit.raw));
-    if !any_air {
+        .filter(|unit| raider_eligible(state, name, unit))
+        .map(|unit| unit.uid)
+        .collect();
+    if raiders.is_empty() {
         return;
     }
     let round_time = f64::from(state.config.round_seconds(state.round));
     let autonomous = state.config.profile == "autonomous";
-    let policy = state.weapon_policy();
-    // The raid is the air units' own attack, so it is priced the way every other unit attack is:
-    // each raider's `unit_dps` under the profile's weapon policy, times the map's
-    // attack-type x defence-type row for its `ua1t` against the target's own `udty`
-    // (`war3mapMisc` `DamageBonus*`, `MapData::type_multiplier`). `compat` keeps the frozen
-    // oracle's terms exactly: the sentinel DPS and no typing (`? 1.0`), so the golden replay's
-    // bytes do not move.
-    let target_raw = crate::hidden::target_raw(name).unwrap_or_default();
-    let dps: f64 = state
-        .army
-        .units
-        .iter()
-        .filter(|unit| is_air_unit(state, &unit.raw))
-        .map(|unit| {
-            let dps = crate::episode::unit_dps_with(state.map, &unit.raw, &state.levels, policy);
-            if autonomous {
-                dps * state.map.type_multiplier(&unit.raw, target_raw)
-            } else {
-                dps
-            }
-        })
-        .sum::<f64>();
-    let window = if state.config.profile == "autonomous" {
-        let Some(travel) = air_raid_seconds(state, name) else {
-            return;
-        };
-        let owed = state.hidden_travel.get(name).copied().unwrap_or(travel);
-        let spent = owed.min(round_time);
-        let left = owed - spent;
-        if left > 0.0 {
-            state.hidden_travel.insert(name.to_owned(), left);
-        } else {
-            state.hidden_travel.remove(name);
+    if !autonomous {
+        let policy = state.weapon_policy();
+        let dps: f64 = state
+            .army
+            .units
+            .iter()
+            .filter(|unit| is_air_unit(state, &unit.raw))
+            .map(|unit| crate::episode::unit_dps_with(state.map, &unit.raw, &state.levels, policy))
+            .sum();
+        let cut = crate::episode::armor_multiplier(*armor);
+        if let Some(hp) = state.hidden_hp.get_mut(name) {
+            *hp -= dps * round_time * cut;
         }
-        round_time - spent
-    } else {
-        round_time
-    };
-    let damage = dps * window;
-    // The target's armour reduction at the map's own `DefenseArmor` (0.02, `war3mapMisc.txt`) for a
-    // policy run: the same one constant every other damage site uses. `compat` keeps the engine's
-    // stock 0.06 the frozen oracle read, so its golden replay stays bit-identical.
-    let cut = if autonomous {
-        crate::misc::armor_multiplier_with(*armor, state.map.misc.defense_armor())
-    } else {
-        crate::episode::armor_multiplier(*armor)
-    };
-    if let Some(hp) = state.hidden_hp.get_mut(name) {
-        *hp -= damage * cut;
-    }
-    if state.hidden_hp.get(name).copied().unwrap_or(0.0) <= 0.0 {
-        state.hidden_done.insert(name.to_owned());
-        state.hidden_travel.remove(name);
-        hidden_reward(state, reward);
-        // Seven of the eight `UO` bodies are these hidden-target deaths (`C5o` :7697, `CVt` :8462,
-        // `HUt` :14616, `ilt` :55296, `pqt` :64871, `rmt` :68744, `yxF` :78686); the eighth is
-        // the treasure-hunter body `lOF` (:58663), charged by `search` below.
-        if state.config.profile == "autonomous" {
-            hidden_death_bodies(state, name);
-        } else {
-            // compat keeps the frozen-golden count: every hidden death charges `UO`.
+        if state.hidden_hp.get(name).copied().unwrap_or(0.0) <= 0.0 {
+            state.hidden_done.insert(name.to_owned());
+            state.hidden_travel.remove(name);
+            hidden_reward(state, reward);
             record_shared_mission(state);
         }
+        state.hidden_air_raid = raiders.into_iter().collect();
+        advance(state);
+        state.hidden_air_raid.clear();
+        return;
     }
-    let air: Vec<u32> = state
-        .army
-        .units
+
+    let Some(travel) = air_raid_seconds(state, name) else {
+        return;
+    };
+    if state.hidden_active_target.as_deref() != Some(name) {
+        state.hidden_travel.retain(|k, _| k == name);
+        state.hidden_active_target = Some(name.to_owned());
+    }
+    let extra_return = raiders
         .iter()
-        .filter(|unit| is_air_unit(state, &unit.raw))
-        .map(|unit| unit.uid)
-        .collect();
-    state.hidden_air_raid = air.into_iter().collect();
+        .filter_map(|uid| state.hidden_return_until.remove(uid))
+        .fold(0.0f64, f64::max);
+    let owed = state.hidden_travel.get(name).copied().unwrap_or(travel) + extra_return;
+    let spent = owed.min(round_time);
+    let left = owed - spent;
+    if left > 0.0 {
+        state.hidden_travel.insert(name.to_owned(), left);
+    } else {
+        state.hidden_travel.remove(name);
+    }
+    let window = round_time - spent;
+    let target_raw = crate::hidden::target_raw(name).unwrap_or_default();
+    let target_regen = state
+        .map
+        .spell_life(target_raw)
+        .map(|(_, regen)| regen)
+        .unwrap_or(0.0);
+    let max_hp = state.hidden_max_hp(name);
+    let dps = autonomous_raid_dps(state, name, target_raw, *armor);
+    let mut killed = false;
+    let mut finish_t = round_time;
+    if let Some(hp) = state.hidden_hp.get_mut(name) {
+        if *hp > 0.0 && *hp < max_hp && target_regen > 0.0 {
+            *hp = (*hp + target_regen * spent).min(max_hp);
+        }
+        if window > 0.0 {
+            let net_dps = dps - target_regen;
+            if net_dps > 0.0 {
+                let ttk = *hp / net_dps;
+                if ttk <= window + 1e-9 {
+                    *hp = 0.0;
+                    killed = true;
+                    finish_t = spent + ttk;
+                } else {
+                    *hp -= net_dps * window;
+                }
+            } else if *hp < max_hp {
+                *hp = (*hp - net_dps * window).min(max_hp);
+            }
+        }
+    }
+
+    state.hidden_air_raid = raiders.iter().copied().collect();
     advance(state);
     state.hidden_air_raid.clear();
+
+    if killed {
+        if finish_t + travel > round_time + 1e-9 {
+            let rem = (finish_t + travel) - round_time;
+            for uid in raiders {
+                if uid != 0 {
+                    state.hidden_return_until.insert(uid, rem);
+                }
+            }
+        }
+        state.hidden_travel.remove(name);
+        state.hidden_active_target = None;
+        if !state.lost {
+            state.hidden_done.insert(name.to_owned());
+            hidden_reward(state, reward);
+            hidden_death_bodies(state, name);
+        }
+    }
 }
 
-/// The cited travel time of the air-only raid: the slowest positive `umvs` among the raiding air
-/// units, read the way `EpisodeState::story_walk_seconds` reads the whole army. `None` when no
-/// air unit has a positive movespeed, so an immobile flight never engages.
+/// The cited travel time of the raid: the slowest positive `umvs` among eligible raiders
+/// (`is_blink_unit` for `ghosts`, `is_air_unit_for` otherwise), read the way
+/// `EpisodeState::story_walk_seconds` reads the whole army. Under `autonomous`, `creep1/2/3` all
+/// spawn in Player 0's `YW[0] = bh` rect (`-8448, -7552`).
 pub(crate) fn air_raid_seconds(state: &EpisodeState, name: &str) -> Option<f64> {
     let min_speed = state
         .army
         .units
         .iter()
-        .filter(|unit| is_air_unit(state, &unit.raw))
+        .filter(|unit| raider_eligible(state, name, unit))
         .map(|unit| state.map.real_or(&unit.raw, "umvs", 0.0))
         .filter(|speed| *speed > 0.0)
         .reduce(f64::min)?;
-    crate::hidden::hidden_raid_seconds(name, min_speed)
+    let route_name = if state.config.profile == "autonomous"
+        && matches!(name, "creep1" | "creep2" | "creep3")
+    {
+        "creep1"
+    } else {
+        name
+    };
+    crate::hidden::hidden_raid_seconds(route_name, min_speed)
 }
 
 pub(crate) fn is_air_unit(state: &EpisodeState, raw: &str) -> bool {
@@ -272,6 +426,7 @@ pub(crate) fn is_air_unit(state: &EpisodeState, raw: &str) -> bool {
 }
 
 pub(crate) fn hidden_reward(state: &mut EpisodeState, reward: &str) {
+    let autonomous = state.config.profile == "autonomous";
     match reward {
         "creep1" => {
             state.gold += 1000;
@@ -289,40 +444,68 @@ pub(crate) fn hidden_reward(state: &mut EpisodeState, reward: &str) {
         "creep3" => {
             state.gold += 5000;
             state.lumber += 1;
-            // `fwt` :52191 `call IUt(qwt,1)`.
+            // `fwt` :52191 `call IUt(qwt,1)` and `JDt :16771` `call DAo(Player,1,0)`.
             state.grant_h0aw_tickets(1);
+            if autonomous {
+                state.dig_stack = (state.dig_stack + 1).min(10);
+            }
         }
         "seaking" => {
-            state.gold += 3000;
-            // `C5o` :7718 `call IUt(n5o,1)`.
+            // `C5o` :7714-7718 (`+3000g`, `select_wisps += 1`, `IUt(1)`) + `w3u` `o02N.ubba = 5000`
+            // + `DAo(1)` dig stack.
+            state.gold += if autonomous { 8000 } else { 3000 };
             state.grant_h0aw_tickets(1);
             state.select_wisps += 1;
+            if autonomous {
+                state.dig_stack = (state.dig_stack + 1).min(10);
+            }
         }
         "bell" => {
             state.gold += 3000;
-            state.select_wisps += 1;
-            // `rmt` :68755 -> `mmt` :68726 `call DAo(Player(imt),1,0)` (:5446-:5458 caps `Ov` at 10)
-            // and :68727-:68738 `if Mto(1,$64)<=5 then ... call myo(Player(imt),$41493031) endif`.
-            if state.config.profile == "autonomous" {
+            if autonomous {
+                // `rmt :68755 -> mmt :68724`: `yEt(1)` (random pending wisp), NOT `XEt` select wisp.
+                state.pending_wisps += 1;
                 state.dig_stack = (state.dig_stack + 1).min(10);
                 if mto(state, 1, 100) <= 5 {
                     let _ = claim_myo(state, "AI01");
                 }
+            } else {
+                state.select_wisps += 1;
             }
         }
         "door" => {
             state.gold += 20_000;
             state.select_wisps += 2;
+            if autonomous {
+                state.dig_stack = (state.dig_stack + 1).min(10);
+            }
         }
         "ghosts" => {
             state.gold += 3000;
             state.lumber += 1;
+            if autonomous {
+                state.dig_stack = (state.dig_stack + 1).min(10);
+            }
         }
         "alabasta" => state.select_wisps += 1,
         "dressrosa" => state.lumber += 2,
         "admiral" => {
             state.lumber += 1;
             state.traits += 1;
+            if autonomous {
+                // `CVt :8463-8477` + `HUt :14636-14642`: random 1..=3 admiral dummy grants
+                // permanent global `A0KX` (`+4% AS`), `A0KW` (`+5% dmg`), or `A0KY` (`-7% enemy MS`).
+                let ab = match mto(state, 1, 3) {
+                    1 => "A0KX",
+                    2 => "A0KW",
+                    _ => "A0KY",
+                };
+                if let Some(&(ext, rad)) = state.map.aura_ext_rows.get(ab) {
+                    if !state.item_aura_extents.iter().any(|(id, _, _)| id == ab) {
+                        state.item_aura_extents.push((ab.to_owned(), ext, rad));
+                    }
+                }
+            }
         }
         _ => {}
     }
