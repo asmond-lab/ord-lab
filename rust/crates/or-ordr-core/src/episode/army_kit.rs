@@ -579,6 +579,9 @@ impl EpisodeState {
         let Some(unit) = self.army.get(uid) else {
             return false;
         };
+        if unit.has_ability("A0TJ") {
+            return false;
+        }
         let raw = unit.raw.clone();
         let Some(rows) = self.map.army_actives.get(&raw) else {
             return false;
@@ -642,8 +645,20 @@ impl RoundCombat {
         self.lane_armors_valid = false;
         for index in 0..count {
             let uid = state.army.units[index].uid;
+            if state.army.units[index].has_ability("A0TJ")
+                || state.hidden_air_raid.contains(&uid)
+                || self.unit_hidden_return.get(index).copied().unwrap_or(0.0) > 1e-9
+                || self.unit_story_return.get(index).copied().unwrap_or(0.0) > 1e-9
+            {
+                continue;
+            }
+            let caster_at_oc = self.unit_at_oc.get(index).copied().unwrap_or(false);
             let position = state.army.units[index].position;
-            let stunned = state.army.units[index].stun.is_stunned(t);
+            let spell_stunned = !state.spell_buffs.is_empty() && {
+                let key = crate::spell::body_key(crate::spell::Body::Army(uid));
+                state.spell_stunned(key, now) || state.spell_ethereal(key, now).is_some()
+            };
+            let stunned = state.army.units[index].stun.is_stunned(t) || spell_stunned;
             let has_cast_order = !stunned && state.army_cast_orders.contains_key(&uid);
             let has_phx = map.army_phoenix.contains_key(&state.army.units[index].raw);
             let has_tor = map.army_tornadoes.contains_key(&state.army.units[index].raw);
@@ -664,9 +679,15 @@ impl RoundCombat {
                             .army_kit_ready_at(uid, &ability)
                             .is_none_or(|next| next <= now + 1e-9);
                         if ready {
-                            if let Some(target) =
-                                army_cast_target(map, state, index, row, &stage, story_gate)
-                            {
+                            if let Some(target) = army_cast_target(
+                                map,
+                                state,
+                                index,
+                                row,
+                                &stage,
+                                story_gate && caster_at_oc,
+                                caster_at_oc,
+                            ) {
                                 let landed = self.army_cast(state, index, row, &target, &mut hits, now);
                                 if landed {
                                     self.lane_armors_valid = false;
@@ -700,22 +721,24 @@ impl RoundCombat {
                     self.ensure_lane_armors(state, now);
                     let mut best_dist = f64::INFINITY;
                     let mut best_lane: Option<(usize, &str)> = None;
-                    for (row_index, lane_row) in state.line.iter().enumerate() {
-                        let d = dist(position, pos_at(lane_row.position));
-                        if d > row.radius {
-                            continue;
-                        }
-                        let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
-                        if !army_targets_allow(map, &row.targets, target_raw) {
-                            continue;
-                        }
-                        if d < best_dist {
-                            best_dist = d;
-                            best_lane = Some((row_index, target_raw));
+                    if !caster_at_oc {
+                        for (row_index, lane_row) in state.line.iter().enumerate() {
+                            let d = dist(position, pos_at(lane_row.position));
+                            if d > row.radius {
+                                continue;
+                            }
+                            let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
+                            if !army_targets_allow(map, &row.targets, target_raw) {
+                                continue;
+                            }
+                            if d < best_dist {
+                                best_dist = d;
+                                best_lane = Some((row_index, target_raw));
+                            }
                         }
                     }
                     let mut hit_stage: Option<(usize, &str)> = None;
-                    if let (Some((stage_index, stage_unit)), true) = (stage, story_gate) {
+                    if let (Some((stage_index, stage_unit)), true) = (stage, story_gate && caster_at_oc) {
                         if let Some(layer_point) = map
                             .spell_layer()
                             .ok()
@@ -791,30 +814,32 @@ impl RoundCombat {
                         now + TORNADO_PULSE_SECONDS,
                     );
                     self.ensure_lane_armors(state, now);
-                    for (row_index, lane_row) in state.line.iter().enumerate() {
-                        let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
-                        if !body_is_structure(map, target_raw) {
-                            continue;
+                    if !caster_at_oc {
+                        for (row_index, lane_row) in state.line.iter().enumerate() {
+                            let target_raw = lane_row.boss_raw.as_deref().unwrap_or(lane_raw);
+                            if !body_is_structure(map, target_raw) {
+                                continue;
+                            }
+                            if dist(position, pos_at(lane_row.position)) > row.radius {
+                                continue;
+                            }
+                            if !army_targets_allow(map, &row.targets, target_raw) {
+                                continue;
+                            }
+                            let armor = self.lane_armors_cache[row_index];
+                            let key = crate::spell::lane_key(row_index, lane_row.sid);
+                            let amount = spell_damage(
+                                map,
+                                row.dps as f32,
+                                crate::spell::ATTACK_TYPE_SPELLS,
+                                crate::spell::DAMAGE_TYPE_FORCE,
+                                target_raw,
+                                armor,
+                            ) * (1.0 + state.spell_damage_increase(key, now));
+                            *hits.entry(row_index).or_insert(0.0) += amount;
                         }
-                        if dist(position, pos_at(lane_row.position)) > row.radius {
-                            continue;
-                        }
-                        if !army_targets_allow(map, &row.targets, target_raw) {
-                            continue;
-                        }
-                        let armor = self.lane_armors_cache[row_index];
-                        let key = crate::spell::lane_key(row_index, lane_row.sid);
-                        let amount = spell_damage(
-                            map,
-                            row.dps as f32,
-                            crate::spell::ATTACK_TYPE_SPELLS,
-                            crate::spell::DAMAGE_TYPE_FORCE,
-                            target_raw,
-                            armor,
-                        ) * (1.0 + state.spell_damage_increase(key, now));
-                        *hits.entry(row_index).or_insert(0.0) += amount;
                     }
-                    if let (Some((stage_index, stage_unit)), true) = (stage, story_gate) {
+                    if let (Some((stage_index, stage_unit)), true) = (stage, story_gate && caster_at_oc) {
                         if body_is_structure(map, stage_unit)
                             && army_targets_allow(map, &row.targets, stage_unit)
                         {
@@ -918,11 +943,15 @@ fn army_cast_target(
     row: &ArmyActive,
     stage: &Option<(usize, &'static str)>,
     story_gate: bool,
+    caster_at_oc: bool,
 ) -> Option<ArmyCastTarget> {
-    if let (Some((_, stage_unit)), true) = (stage, story_gate) {
-        if army_targets_allow(map, &row.targets, stage_unit) {
-            return Some(ArmyCastTarget::Stage);
+    if caster_at_oc {
+        if let (Some((_, stage_unit)), true) = (stage, story_gate) {
+            if army_targets_allow(map, &row.targets, stage_unit) {
+                return Some(ArmyCastTarget::Stage);
+            }
         }
+        return None;
     }
     let lane_raw = map.round_unit(state.round).unwrap_or_default();
     let position = state.army.units[caster].position;

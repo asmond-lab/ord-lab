@@ -240,6 +240,8 @@ pub(crate) struct ActiveAuraExtent {
     /// `Some((army_index, uid, home_pos))` = army unit carrier (`army_index` is always unique even
     /// if lazy `uid == 0` has not yet been assigned via `assign_ids`).
     pub carrier: Option<(usize, UnitId, (f64, f64))>,
+    /// Whether this carrier is currently stationed at `Oc` (zone isolation under `autonomous`).
+    pub carrier_at_oc: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -292,6 +294,18 @@ pub struct RoundCombat {
     /// start from the slowest positive `umvs`. `None` when the track is not `cited-route` or no unit
     /// is mobile; the story phase then never engages.
     pub(crate) story_need: Option<f64>,
+    /// Per-unit Story walk progress (parallel to `state.army.units`, under `autonomous`).
+    pub(crate) unit_story_travel: Vec<f64>,
+    /// Per-unit remaining return walk from `Oc` to `LC` (parallel to `state.army.units`).
+    pub(crate) unit_story_return: Vec<f64>,
+    /// Per-unit remaining return flight from hidden raid (parallel to `state.army.units`).
+    pub(crate) unit_hidden_return: Vec<f64>,
+    /// Whether each army unit is currently stationed at `Oc` (parallel to `state.army.units`).
+    pub(crate) unit_at_oc: Vec<bool>,
+    /// Per-tick flag set when `army_index` acted (chased or swung) on the lane.
+    pub(crate) lane_acted: Vec<bool>,
+    /// Tracks external `state.story_travel` mutations between `RoundCombat::new` and `tick()`.
+    pub(crate) last_state_story_travel: f64,
     /// `mv[r]` for this round - the lane body's own raw, borrowed from the map table once at round
     /// start. Every attack site used to re-create it as a `String` (`map.round_unit(r)`) per hit,
     /// which is a heap allocation on the tick's hottest path for a value fixed for the whole round.
@@ -377,6 +391,60 @@ impl RoundCombat {
         let trait_track =
             parse_trait_track(&state.config.trait_effect_track).unwrap_or(TraitTrack::Verified);
         state.army_live_pos.clear();
+        let armed_init = state.config.profile == "autonomous";
+        let n_units = state.army.units.len();
+        let mut unit_story_travel = vec![0.0; n_units];
+        let mut unit_story_return = vec![0.0; n_units];
+        let mut unit_hidden_return = vec![0.0; n_units];
+        let mut unit_at_oc = vec![false; n_units];
+        let lane_acted = vec![false; n_units];
+        if armed_init {
+            let max_saved = state
+                .unit_story_travel
+                .values()
+                .copied()
+                .fold(0.0f64, f64::max);
+            let external_seed =
+                state.unit_story_travel.is_empty() || state.story_travel > max_saved + 1e-6;
+            let stage_open =
+                state.story_enabled() && state.story_stage < 14 && state.story_pending < 0;
+            for (i, u) in state.army.units.iter().enumerate() {
+                let eligible = !u.has_ability("A0TJ")
+                    && !state.hidden_air_raid.contains(&u.uid)
+                    && map.unit_is_armed(&u.raw)
+                    && map.umvs_or(&u.raw, 0.0) > 0.0;
+                let travel = if !eligible {
+                    0.0
+                } else if external_seed || u.uid == 0 {
+                    state.story_travel
+                } else {
+                    state.unit_story_travel.get(&u.uid).copied().unwrap_or(0.0)
+                };
+                let ret = if u.uid != 0 {
+                    state.unit_story_return.get(&u.uid).copied().unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                let hret = if u.uid != 0 {
+                    state.hidden_return_until.get(&u.uid).copied().unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                let at_oc = eligible
+                    && stage_open
+                    && ret <= 1e-9
+                    && hret <= 1e-9
+                    && story_need.is_some_and(|need| travel + 1e-9 >= need);
+                unit_story_travel[i] = travel;
+                unit_story_return[i] = ret;
+                unit_hidden_return[i] = hret;
+                unit_at_oc[i] = at_oc;
+                if u.uid != 0 && external_seed && travel > 0.0 {
+                    state.unit_story_travel.insert(u.uid, travel);
+                }
+            }
+        }
+        let last_state_story_travel = state.story_travel;
         let mut combat = Self {
             map,
             r,
@@ -418,6 +486,12 @@ impl RoundCombat {
             boss_max_hp: 0.0,
             round_game_t0: state.game_time,
             story_need,
+            unit_story_travel,
+            unit_story_return,
+            unit_hidden_return,
+            unit_at_oc,
+            lane_acted,
+            last_state_story_travel,
             lane_raw,
             trait_track,
             scales: Vec::new(),
@@ -473,6 +547,7 @@ impl RoundCombat {
         now: f64,
         army_index: usize,
         attacker_pos: (f64, f64),
+        attacker_at_oc: bool,
     ) -> (f64, f64, f64) {
         if self.aura_extents.is_empty() && state.spell_auras.is_empty() {
             return (0.0, 0.0, 0.0);
@@ -502,6 +577,9 @@ impl RoundCombat {
             if ext.targets_enemies {
                 continue;
             }
+            if entry.carrier.is_some() && entry.carrier_at_oc != attacker_at_oc {
+                continue;
+            }
             let same_carrier = entry.carrier.map(|(idx, _, _)| idx) == Some(army_index);
             if ext.self_only && !same_carrier {
                 continue;
@@ -512,13 +590,21 @@ impl RoundCombat {
             if !ext.self_only {
                 let cpos = match entry.carrier {
                     Some((_, cuid, home)) => {
-                        if cuid != 0 {
+                        if entry.carrier_at_oc {
+                            crate::story::STORY_OC_CENTER
+                        } else if cuid != 0 {
                             self.bpos.get(&cuid).copied().unwrap_or(home)
                         } else {
                             home
                         }
                     }
-                    None => LC,
+                    None => {
+                        if attacker_at_oc {
+                            crate::story::STORY_OC_CENTER
+                        } else {
+                            LC
+                        }
+                    }
                 };
                 if dist(attacker_pos, cpos) > entry.radius {
                     continue;
@@ -1394,9 +1480,158 @@ impl RoundCombat {
         let difficulty = self.difficulty;
         let dt = self.dt;
         let t = self.t;
+        let armed_tick = state.config.profile == "autonomous";
+        if armed_tick && !state.army_dead.is_empty() {
+            let mut w = 0usize;
+            let len = self.unit_story_travel.len().min(state.army.units.len());
+            for i in 0..len {
+                if !state.army_dead.contains(&state.army.units[i].uid) {
+                    self.unit_story_travel[w] = self.unit_story_travel[i];
+                    self.unit_story_return[w] = self.unit_story_return[i];
+                    self.unit_hidden_return[w] = self.unit_hidden_return[i];
+                    self.unit_at_oc[w] = self.unit_at_oc[i];
+                    w += 1;
+                }
+            }
+            self.unit_story_travel.truncate(w);
+            self.unit_story_return.truncate(w);
+            self.unit_hidden_return.truncate(w);
+            self.unit_at_oc.truncate(w);
+            self.lane_acted.truncate(w);
+        }
         // FOUNDATION checkpoint 49: the army bodies a dispatch killed leave the army here, before
         // this tick's attack loop takes its positions.
         state.reap_army_dead();
+        if armed_tick && self.unit_story_travel.len() != state.army.units.len() {
+            let target_len = state.army.units.len();
+            self.unit_story_travel.resize(target_len, 0.0);
+            self.unit_story_return.resize(target_len, 0.0);
+            self.unit_hidden_return.resize(target_len, 0.0);
+            self.unit_at_oc.resize(target_len, false);
+            self.lane_acted.resize(target_len, false);
+            self.aura_dirty = true;
+            self.lane_armors_valid = false;
+        }
+        self.lane_acted.fill(false);
+        let boss_blocks_story = armed_tick
+            && (state
+                .line
+                .iter()
+                .any(|row| row.boss_raw.is_some() || row.is_mission)
+                || !state.missions.is_empty());
+        if armed_tick {
+            if state.story_travel > self.last_state_story_travel + 1e-6
+                && state.story_enabled()
+                && state.story_stage < 14
+                && state.story_pending < 0
+                && !boss_blocks_story
+            {
+                let seed_travel = state.story_travel;
+                for (i, u) in state.army.units.iter().enumerate() {
+                    let eligible = !u.has_ability("A0TJ")
+                        && !state.hidden_air_raid.contains(&u.uid)
+                        && map.unit_is_armed(&u.raw)
+                        && map.umvs_or(&u.raw, 0.0) > 0.0;
+                    if eligible {
+                        self.unit_story_travel[i] = self.unit_story_travel[i].max(seed_travel);
+                        if self.unit_story_return[i] <= 1e-9
+                            && self.unit_hidden_return[i] <= 1e-9
+                            && self
+                                .story_need
+                                .is_some_and(|need| self.unit_story_travel[i] + 1e-9 >= need)
+                        {
+                            self.unit_at_oc[i] = true;
+                        }
+                        if u.uid != 0 {
+                            state
+                                .unit_story_travel
+                                .insert(u.uid, self.unit_story_travel[i]);
+                        }
+                    }
+                }
+                self.aura_dirty = true;
+                self.lane_armors_valid = false;
+                self.story_world_valid = false;
+            }
+            self.last_state_story_travel = state.story_travel;
+
+            let mut return_changed = false;
+            for (i, u) in state.army.units.iter().enumerate() {
+                if self.unit_hidden_return[i] > 0.0 {
+                    self.unit_hidden_return[i] = (self.unit_hidden_return[i] - dt).max(0.0);
+                    if self.unit_hidden_return[i] <= 1e-9 {
+                        self.unit_hidden_return[i] = 0.0;
+                        return_changed = true;
+                        if u.uid != 0 {
+                            state.hidden_return_until.remove(&u.uid);
+                        }
+                    } else if u.uid != 0 {
+                        state
+                            .hidden_return_until
+                            .insert(u.uid, self.unit_hidden_return[i]);
+                    }
+                }
+                if self.unit_story_return[i] > 0.0 {
+                    self.unit_story_return[i] = (self.unit_story_return[i] - dt).max(0.0);
+                    if self.unit_story_return[i] <= 1e-9 {
+                        self.unit_story_return[i] = 0.0;
+                        return_changed = true;
+                        if u.uid != 0 {
+                            state.unit_story_return.remove(&u.uid);
+                        }
+                    } else if u.uid != 0 {
+                        state
+                            .unit_story_return
+                            .insert(u.uid, self.unit_story_return[i]);
+                    }
+                }
+            }
+            let no_live_stage =
+                !state.story_enabled() || state.story_stage >= 14 || state.story_pending >= 0;
+            let lane_urgent = state.line.len() as u32 >= difficulty.line_limit(r) / 2;
+            let min_spd = map.misc.min_unit_speed();
+            let max_spd = map.misc.max_unit_speed();
+            for (i, u) in state.army.units.iter().enumerate() {
+                if !self.unit_at_oc[i] {
+                    continue;
+                }
+                let lane_threat = u.rng > 0.0
+                    && (lane_urgent || {
+                        let reach = u.rng.max(
+                            map.spell_acquire_range(&u.raw)
+                                .map(f64::from)
+                                .unwrap_or(0.0),
+                        );
+                        state
+                            .line
+                            .iter()
+                            .any(|row| dist(pos_at(row.position), LC) <= reach)
+                    });
+                if boss_blocks_story || no_live_stage || lane_threat {
+                    self.unit_at_oc[i] = false;
+                    self.unit_story_travel[i] = 0.0;
+                    let spd = map.umvs_or(&u.raw, 0.0).clamp(min_spd, max_spd);
+                    let ret = if spd > 0.0 {
+                        map.story_walk_distance / spd
+                    } else {
+                        0.0
+                    };
+                    self.unit_story_return[i] = ret;
+                    if u.uid != 0 {
+                        state.unit_story_travel.insert(u.uid, 0.0);
+                        if ret > 1e-9 {
+                            state.unit_story_return.insert(u.uid, ret);
+                        }
+                    }
+                    return_changed = true;
+                }
+            }
+            if return_changed {
+                self.aura_dirty = true;
+                self.lane_armors_valid = false;
+                self.story_world_valid = false;
+            }
+        }
         // `UnitApplyTimedLife` runs on the game clock; the round tick is the clock the episode
         // charges bodies on (`entity::Spawns::tick`). Bodies created in this tick are charged
         // from the next one.
@@ -1611,21 +1846,35 @@ impl RoundCombat {
                     extent: *extent,
                     radius: *radius,
                     carrier: None,
+                    carrier_at_oc: false,
                 });
             }
+            let armed_aura = state.config.profile == "autonomous";
             for (carrier_idx, attacker) in state.army.units.iter().enumerate() {
+                if armed_aura
+                    && (attacker.has_ability("A0TJ")
+                        || state.hidden_air_raid.contains(&attacker.uid)
+                        || self.unit_hidden_return.get(carrier_idx).copied().unwrap_or(0.0) > 1e-9
+                        || self.unit_story_return.get(carrier_idx).copied().unwrap_or(0.0) > 1e-9)
+                {
+                    continue;
+                }
+                let carrier_at_oc =
+                    armed_aura && self.unit_at_oc.get(carrier_idx).copied().unwrap_or(false);
                 if let Some(rows) = map.auras.get(&attacker.raw) {
-                    for aura in rows {
-                        // Python: self.auras[au.ability] = au - a repeated id overwrites
-                        // the value and keeps the first insertion position.
-                        if let Some(slot) = self
-                            .auras
-                            .iter_mut()
-                            .find(|(name, _)| name == &aura.ability)
-                        {
-                            slot.1 = aura.clone();
-                        } else {
-                            self.auras.push((aura.ability.clone(), aura.clone()));
+                    if !carrier_at_oc {
+                        for aura in rows {
+                            // Python: self.auras[au.ability] = au - a repeated id overwrites
+                            // the value and keeps the first insertion position.
+                            if let Some(slot) = self
+                                .auras
+                                .iter_mut()
+                                .find(|(name, _)| name == &aura.ability)
+                            {
+                                slot.1 = aura.clone();
+                            } else {
+                                self.auras.push((aura.ability.clone(), aura.clone()));
+                            }
                         }
                     }
                 }
@@ -1643,6 +1892,7 @@ impl RoundCombat {
                                 attacker.uid,
                                 state.army_unit_pos(attacker),
                             )),
+                            carrier_at_oc,
                         });
                     }
                 }
@@ -1665,6 +1915,7 @@ impl RoundCombat {
                                 attacker.uid,
                                 state.army_unit_pos(attacker),
                             )),
+                            carrier_at_oc,
                         });
                     }
                 }
@@ -1702,6 +1953,9 @@ impl RoundCombat {
                 for entry in &self.aura_extents {
                     let ext = entry.extent;
                     if !ext.targets_enemies || ext.movement_speed >= 0.0 {
+                        continue;
+                    }
+                    if entry.carrier_at_oc {
                         continue;
                     }
                     if (ext.requires_sapper && !is_sapper)
@@ -1787,7 +2041,22 @@ impl RoundCombat {
                 row.position += moved_spd * dt;
             }
         }
+        let moved_uids: Vec<UnitId> = if armed_tick && !state.unit_move_orders.is_empty() {
+            state.unit_move_orders.keys().copied().collect()
+        } else {
+            Vec::new()
+        };
         state.advance_army_order(dt);
+        if !moved_uids.is_empty() {
+            for uid in moved_uids {
+                if let Some(u) = state.army.get(uid) {
+                    self.bpos.insert(uid, u.position);
+                }
+            }
+            self.aura_dirty = true;
+            self.lane_armors_valid = false;
+            self.story_world_valid = false;
+        }
         if state.config.profile == "autonomous" && !state.a11y_casters.is_empty() {
             self.run_a11y(state, t);
         }
@@ -1860,6 +2129,13 @@ impl RoundCombat {
                 if state.hidden_air_raid.contains(&uid) {
                     continue;
                 }
+                if armed_tick
+                    && (self.unit_hidden_return[army_index] > 1e-9
+                        || self.unit_story_return[army_index] > 1e-9
+                        || self.unit_at_oc[army_index])
+                {
+                    continue;
+                }
                 // A stun's only observable effect in this port: the unit does not act this tick.
                 // The map's War Stomp (`A0JW`, base `AOws`) suspends the target's actions for the
                 // stun duration; nothing else about the unit changes here.
@@ -1901,6 +2177,13 @@ impl RoundCombat {
                         );
                         self.bpos.insert(uid, next_pos);
                         state.army_live_pos.insert(uid, next_pos);
+                        self.lane_acted[army_index] = true;
+                        if armed_tick {
+                            self.unit_story_travel[army_index] = 0.0;
+                            if uid != 0 {
+                                state.unit_story_travel.insert(uid, 0.0);
+                            }
+                        }
                         if map.auras.contains_key(&raw) || map.unit_regen_auras.contains_key(&raw) {
                             self.story_world_valid = false;
                             self.lane_armors_valid = false;
@@ -1951,6 +2234,13 @@ impl RoundCombat {
                         if let Some(position) = step.position {
                             self.bpos.insert(uid, position);
                             state.army_live_pos.insert(uid, position);
+                            self.lane_acted[army_index] = true;
+                            if armed_tick {
+                                self.unit_story_travel[army_index] = 0.0;
+                                if uid != 0 {
+                                    state.unit_story_travel.insert(uid, 0.0);
+                                }
+                            }
                             if map.auras.contains_key(&raw)
                                 || map.unit_regen_auras.contains_key(&raw)
                             {
@@ -1964,12 +2254,19 @@ impl RoundCombat {
                         }
                     }
                 };
+                self.lane_acted[army_index] = true;
+                let armed = state.config.profile == "autonomous";
+                if armed {
+                    self.unit_story_travel[army_index] = 0.0;
+                    if uid != 0 {
+                        state.unit_story_travel.insert(uid, 0.0);
+                    }
+                }
 
                 let bonus = *self
                     .ub
                     .entry(raw.clone())
                     .or_insert_with(|| map.upgrades.bonus(&raw, &state.levels));
-                let armed = state.config.profile == "autonomous";
                 let ub_as = if armed {
                     *self
                         .ub_as
@@ -1988,7 +2285,7 @@ impl RoundCombat {
                 let now_hit = self.round_game_t0 + t;
                 let attacker_pos = state.army_unit_pos(&state.army.units[army_index]);
                 let (aura_flat, aura_dmg_pct, aura_as_ext) = if armed {
-                    self.friendly_aura_bonuses(state, now_hit, army_index, attacker_pos)
+                    self.friendly_aura_bonuses(state, now_hit, army_index, attacker_pos, false)
                 } else {
                     (0.0, 0.0, 0.0)
                 };
@@ -2557,40 +2854,77 @@ impl RoundCombat {
             if state.lost {
                 return true;
             }
-            // `ordr/episode.py:2181-2189`: the gate is computed once per tick, before the attack
-            // loops. `cited-route` charges `dt` of the cited walk (`story_need`, snapshotted at
-            // round start like `ordr/episode.py:2095`) while a stage remains; an army with no
-            // mobile unit never engages (`need is None`), and every completion resets the walk.
-            let story_gate = if state.story_stage < 14 || state.story_pending >= 0 {
-                match self.story_need {
-                    Some(need) => {
-                        state.story_travel += dt;
-                        state.story_travel + 1e-9 >= need
+            if armed_tick && (0..14).contains(&state.story_stage) && state.story_pending < 0 && state.story_hp > 0.0 {
+                let stage_raw = STAGES[state.story_stage as usize].unit;
+                let regen = map.spell_life(stage_raw).map(|(_, r)| r).unwrap_or(0.0);
+                if regen > 0.0 {
+                    let max_hp = state.story_stats(state.story_stage as usize).0;
+                    if state.story_hp < max_hp {
+                        state.story_hp = (state.story_hp + regen * dt).min(max_hp);
                     }
-                    None => false,
                 }
+            }
+            // `ordr/episode.py:2181-2189`: the gate is computed once per tick, before the attack
+            // loops. Under `autonomous`, track per-unit `Oc` walk & isolate `LC` vs `Oc`.
+            if armed_tick {
+                let mut any_newly_at_oc = false;
+                let mut max_travel = 0.0f64;
+                if state.story_stage < 14 && state.story_pending < 0 {
+                    if let Some(need) = self.story_need {
+                        for (i, u) in state.army.units.iter().enumerate() {
+                            let eligible = !u.has_ability("A0TJ")
+                                && !state.hidden_air_raid.contains(&u.uid)
+                                && self.unit_hidden_return[i] <= 1e-9
+                                && self.unit_story_return[i] <= 1e-9
+                                && map.unit_is_armed(&u.raw)
+                                && map.umvs_or(&u.raw, 0.0) > 0.0;
+                            if eligible {
+                                if !self.lane_acted[i] && !boss_blocks_story && !self.unit_at_oc[i] {
+                                    self.unit_story_travel[i] += dt;
+                                    if self.unit_story_travel[i] + 1e-9 >= need {
+                                        self.unit_at_oc[i] = true;
+                                        any_newly_at_oc = true;
+                                    }
+                                    if u.uid != 0 {
+                                        state.unit_story_travel.insert(u.uid, self.unit_story_travel[i]);
+                                    }
+                                }
+                                max_travel = max_travel.max(self.unit_story_travel[i]);
+                            }
+                        }
+                    }
+                }
+                state.story_travel = max_travel;
+                self.last_state_story_travel = max_travel;
+                if any_newly_at_oc {
+                    self.aura_dirty = true;
+                    self.lane_armors_valid = false;
+                    self.story_world_valid = false;
+                }
+                story_contact = state.story_stage < 14
+                    && state.story_pending < 0
+                    && self.unit_at_oc.iter().any(|&v| v);
             } else {
-                false
-            };
-            story_contact = story_gate && state.story_stage < 14 && state.story_pending < 0;
+                let story_gate = if state.story_stage < 14 || state.story_pending >= 0 {
+                    match self.story_need {
+                        Some(need) => {
+                            state.story_travel += dt;
+                            state.story_travel + 1e-9 >= need
+                        }
+                        None => false,
+                    }
+                } else {
+                    false
+                };
+                story_contact = story_gate && state.story_stage < 14 && state.story_pending < 0;
+            }
             if story_contact {
-                // The stage this tick's story phase is fighting. It can fall *inside* this loop
-                // through a route that never sets `killed`: the body's own damage event runs
-                // first (`spell_stage_damaged` below) and may land the stage's last hit itself,
-                // and a stage-side proc's `damage_story_at` return is not read. A completion ends
-                // the tick's story phase (`ordr/episode.py:2348-2352`, `:2374`: at most one stage
-                // falls per tick), so the rest of the army waits for the next tick - and the loop
-                // must not read a stage index that has already moved. Run #44464977752 re-read
-                // `STAGES[14]` here after the last completion and died on `index out of bounds:
-                // the len is 14 but the index is 14`, at update 7 of 40.
                 let tick_stage = state.story_stage;
                 let army_len = state.army.units.len();
                 self.story_world_caching = true;
                 self.story_world_valid = false;
                 for army_index in 0..army_len {
                     if !story_phase_open(state, tick_stage) {
-                        // The stage fell on the swing the previous attacker landed; the army kit
-                        // below reads `story_contact`, and there is no body left to reach.
                         story_contact = false;
                         break;
                     }
@@ -2603,6 +2937,21 @@ impl RoundCombat {
                     }
                     if state.hidden_air_raid.contains(&uid) {
                         continue;
+                    }
+                    if armed_tick && !self.unit_at_oc[army_index] {
+                        continue;
+                    }
+                    if armed_tick
+                        && (state.army.units[army_index].has_ability("A0TJ")
+                            || !map.unit_is_armed(&state.army.units[army_index].raw))
+                    {
+                        continue;
+                    }
+                    if armed_tick && !state.spell_buffs.is_empty() {
+                        let key = crate::spell::body_key(crate::spell::Body::Army(uid));
+                        if state.spell_stunned(key, now) || state.spell_ethereal(key, now).is_some() {
+                            continue;
+                        }
                     }
                     let raw = state.army.units[army_index].raw.clone();
                     let bonus = *self
@@ -2620,9 +2969,13 @@ impl RoundCombat {
                     };
                     let dice = state.army.units[army_index].dice;
                     let sides = state.army.units[army_index].sides;
-                    let attacker_pos = state.army_unit_pos(&state.army.units[army_index]);
+                    let attacker_pos = if armed {
+                        crate::story::STORY_OC_CENTER
+                    } else {
+                        state.army_unit_pos(&state.army.units[army_index])
+                    };
                     let (aura_flat, aura_dmg_pct, aura_as_ext) = if armed {
-                        self.friendly_aura_bonuses(state, now, army_index, attacker_pos)
+                        self.friendly_aura_bonuses(state, now, army_index, attacker_pos, true)
                     } else {
                         (0.0, 0.0, 0.0)
                     };
@@ -2802,28 +3155,68 @@ impl RoundCombat {
                         if state.rng.random() < skill.chance {
                             // FOUNDATION 2026-11-17: a story proc reduces with the same constant
                             // the stage hit above uses.
-                            let proc_k = if state.config.profile == "autonomous" {
+                            let proc_k = if armed {
                                 map.misc.defense_armor()
                             } else {
                                 crate::misc::STOCK_DEFENSE_ARMOR
                             };
-                            let proc = proc_combat_damage(
-                                &skill,
-                                if armed {
-                                    state.stage_armor(map, now)
-                                } else {
-                                    state.story_armor
-                                },
-                                &mut state.shared,
-                                proc_k,
-                            );
-                            self.spell_stage_damaged(state, Some(army_index), proc, now);
-                            state.damage_story_at(proc, IncomingAttack::Magic, now);
+                            if armed && (0..14).contains(&state.story_stage) {
+                                let stage_raw = STAGES[state.story_stage as usize].unit;
+                                let s_key = crate::spell::stage_body_key(state.story_stage as usize);
+                                let ak = skill
+                                    .attack
+                                    .as_deref()
+                                    .and_then(crate::misc::AttackKind::from_jass);
+                                let incoming = match ak {
+                                    Some(
+                                        crate::misc::AttackKind::Spells
+                                        | crate::misc::AttackKind::Magic,
+                                    ) => IncomingAttack::Magic,
+                                    Some(crate::misc::AttackKind::Pierce) => {
+                                        IncomingAttack::Piercing
+                                    }
+                                    _ => IncomingAttack::Other,
+                                };
+                                let type_factor = map.type_multiplier_kind(ak, stage_raw);
+                                let a04r = state.stage_a04r_scale(map, incoming);
+                                let inc = 1.0 + state.spell_damage_increase(s_key, now);
+                                let proc = proc_combat_damage_typed(
+                                    &skill,
+                                    state.stage_armor(map, now),
+                                    &mut state.shared,
+                                    proc_k,
+                                    type_factor,
+                                ) * a04r
+                                    * inc;
+                                self.spell_stage_damaged(state, Some(army_index), proc, now);
+                                if state.damage_story_at(proc, incoming, now) {
+                                    killed = true;
+                                }
+                            } else {
+                                let proc = proc_combat_damage(
+                                    &skill,
+                                    state.story_armor,
+                                    &mut state.shared,
+                                    proc_k,
+                                );
+                                self.spell_stage_damaged(state, Some(army_index), proc, now);
+                                state.damage_story_at(proc, IncomingAttack::Magic, now);
+                            }
                         }
                     }
                     // `ordr/episode.py:2348-2352`, `:2374`: a completion ends the tick's story
                     // phase, so at most one stage falls per tick even with many idle attackers.
-                    if killed {
+                    if killed || !story_phase_open(state, tick_stage) {
+                        if armed {
+                            self.unit_story_travel.fill(0.0);
+                            self.unit_at_oc.fill(false);
+                            state.unit_story_travel.clear();
+                            state.story_travel = 0.0;
+                            self.last_state_story_travel = 0.0;
+                            self.aura_dirty = true;
+                            self.lane_armors_valid = false;
+                            self.story_world_valid = false;
+                        }
                         break;
                     }
                 }
@@ -2942,6 +3335,28 @@ impl RoundCombat {
         state.graduated = self.graduated;
         state.have_r00h = self.have_r00h;
         state.researched = self.researched;
+        if state.config.profile == "autonomous" {
+            for (i, u) in state.army.units.iter().enumerate() {
+                if u.uid == 0 {
+                    continue;
+                }
+                if self.unit_story_travel.get(i).copied().unwrap_or(0.0) > 1e-9 {
+                    state.unit_story_travel.insert(u.uid, self.unit_story_travel[i]);
+                } else {
+                    state.unit_story_travel.remove(&u.uid);
+                }
+                if self.unit_story_return.get(i).copied().unwrap_or(0.0) > 1e-9 {
+                    state.unit_story_return.insert(u.uid, self.unit_story_return[i]);
+                } else {
+                    state.unit_story_return.remove(&u.uid);
+                }
+                if self.unit_hidden_return.get(i).copied().unwrap_or(0.0) > 1e-9 {
+                    state.hidden_return_until.insert(u.uid, self.unit_hidden_return[i]);
+                } else {
+                    state.hidden_return_until.remove(&u.uid);
+                }
+            }
+        }
     }
 
     /// The values the mask needs while a round is live (`available_research` reads them).
@@ -3228,6 +3643,37 @@ pub fn advance_end(state: &mut EpisodeState) {
         if kc_rate > 0.0 {
             let secs = f64::from(state.config.round_seconds(played));
             state.kc.mana = (state.kc.mana + kc_rate * secs).min(crate::episode::H08A_MANA_POOL);
+        }
+        // Hidden target cleanup & living target `uhpr` regen (`n00E` 200/s, `n00F` 25000/s, `n00G` 40000/s).
+        let played_secs = f64::from(state.config.round_seconds(played));
+        let active_target = if state.hidden_air_raid.is_empty() {
+            if state.hidden_active_target.take().is_some() {
+                state.hidden_travel.clear();
+            }
+            None
+        } else {
+            state.hidden_active_target.clone()
+        };
+        for (name, _, _, _, deadline) in crate::episode::HIDDEN_TARGETS {
+            if state.hidden_done.contains(*name) || active_target.as_deref() == Some(*name) {
+                continue;
+            }
+            if deadline.is_some_and(|d| played >= d) {
+                continue;
+            }
+            let Some(raw) = crate::hidden::target_raw(name) else {
+                continue;
+            };
+            let regen = state.map.spell_life(raw).map(|(_, r)| r).unwrap_or(0.0);
+            if regen <= 0.0 {
+                continue;
+            }
+            let max_hp = state.hidden_max_hp(name);
+            if let Some(hp) = state.hidden_hp.get_mut(*name) {
+                if *hp > 0.0 && *hp < max_hp {
+                    *hp = (*hp + regen * played_secs).min(max_hp);
+                }
+            }
         }
     }
 }

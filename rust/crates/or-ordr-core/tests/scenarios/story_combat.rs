@@ -501,9 +501,9 @@ fn the_route_is_the_map_rect_centres_and_measures_2766_5() {
     }
 }
 
-/// A unit with `umvs = 300` and no AHbh/AOcr row: its story hit is exactly `dmg`, and 2,922.3
-/// units of walk at 300 units/s fits inside one 35 s round.
-const POKER_RAW: &str = "o02S";
+/// An armed unit with `umvs = 522` and no AHbh/AOcr/proc row (`h001` has parent `hrif`):
+/// its story hit is exact and 2,922.3 units of walk fits well inside one 35 s round.
+const POKER_RAW: &str = "h001";
 
 fn add_story_pokers(state: &mut EpisodeState, count: usize) {
     state.army.units.clear();

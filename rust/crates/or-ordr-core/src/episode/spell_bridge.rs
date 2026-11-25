@@ -18,14 +18,37 @@ impl RoundCombat {
     pub(crate) fn collect_regen_carriers<'a>(
         state: &'a EpisodeState,
         map: &'a MapData,
-    ) -> Vec<(u32, (f64, f64), &'a [(String, DataRegenAura)])> {
+    ) -> Vec<(u32, (f64, f64), bool, &'a [(String, DataRegenAura)])> {
         if state.config.profile != "autonomous" {
             return Vec::new();
         }
         let mut out = Vec::new();
         for carrier in &state.army.units {
+            if carrier.has_ability("A0TJ")
+                || state.hidden_air_raid.contains(&carrier.uid)
+                || (carrier.uid != 0
+                    && (state
+                        .hidden_return_until
+                        .get(&carrier.uid)
+                        .copied()
+                        .unwrap_or(0.0)
+                        > 1e-9
+                        || state
+                            .unit_story_return
+                            .get(&carrier.uid)
+                            .copied()
+                            .unwrap_or(0.0)
+                            > 1e-9))
+            {
+                continue;
+            }
             if let Some(rows) = map.unit_regen_auras.get(&carrier.raw) {
-                out.push((carrier.uid, state.army_unit_pos(carrier), rows.as_slice()));
+                out.push((
+                    carrier.uid,
+                    state.army_unit_pos(carrier),
+                    state.unit_at_oc(carrier),
+                    rows.as_slice(),
+                ));
             }
         }
         out
@@ -38,7 +61,7 @@ impl RoundCombat {
         at: (f64, f64),
         facing: f64,
         now: f64,
-        regen_carriers: &[(u32, (f64, f64), &[(String, DataRegenAura)])],
+        regen_carriers: &[(u32, (f64, f64), bool, &[(String, DataRegenAura)])],
     ) -> crate::spell::WorldUnit {
         use crate::spell::{body_key, type_id, Body, WorldUnit};
         fn record_max<'a>(seen: &mut Vec<(&'a str, f64)>, ab: &'a str, val: f64) {
@@ -96,7 +119,8 @@ impl RoundCombat {
                             record_max(&mut seen, ab, aura.life_regen);
                         }
                     }
-                    for &(c_uid, cpos, rows) in regen_carriers {
+                    let receiver_oc = state.unit_at_oc(unit);
+                    for &(c_uid, cpos, carrier_oc, rows) in regen_carriers {
                         let same = c_uid != 0 && unit.uid == c_uid;
                         for (ab, aura) in rows {
                             if aura.life_regen <= 0.0 {
@@ -108,7 +132,13 @@ impl RoundCombat {
                             if aura.not_self && same {
                                 continue;
                             }
-                            if aura.self_only || dist((at.0, at.1), cpos) <= aura.radius {
+                            if !same && carrier_oc != receiver_oc {
+                                continue;
+                            }
+                            if aura.self_only
+                                || carrier_oc
+                                || dist((at.0, at.1), cpos) <= aura.radius
+                            {
                                 record_max(&mut seen, ab, aura.life_regen);
                             }
                         }
@@ -151,7 +181,8 @@ impl RoundCombat {
                         record_max(&mut seen, ab, aura.mana_regen);
                     }
                 }
-                for &(c_uid, cpos, rows) in regen_carriers {
+                let receiver_oc = state.unit_at_oc(unit);
+                for &(c_uid, cpos, carrier_oc, rows) in regen_carriers {
                     let same = c_uid != 0 && unit.uid == c_uid;
                     for (ab, aura) in rows {
                         if aura.mana_regen <= 0.0 {
@@ -163,7 +194,13 @@ impl RoundCombat {
                         if aura.not_self && same {
                             continue;
                         }
-                        if aura.self_only || dist((at.0, at.1), cpos) <= aura.radius {
+                        if !same && carrier_oc != receiver_oc {
+                            continue;
+                        }
+                        if aura.self_only
+                            || carrier_oc
+                            || dist((at.0, at.1), cpos) <= aura.radius
+                        {
                             record_max(&mut seen, ab, aura.mana_regen);
                         }
                     }

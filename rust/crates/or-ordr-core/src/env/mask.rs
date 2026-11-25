@@ -222,8 +222,12 @@ fn build_mask_into<S: MaskSink>(
         return;
     }
     if state.config.profile == "autonomous" && !terminated {
-        let stop_ok = state.army_order.is_some();
         for unit in &state.army.units {
+            if unit.has_ability("A0TJ") || state.map.umvs_or(&unit.raw, 0.0) <= 0.0 {
+                continue;
+            }
+            let stop_ok = state.army_order.is_some()
+                || state.unit_move_orders.contains_key(&unit.uid);
             sink.insert_if(stop_ok, || format!("stop:{}", unit.uid));
             for target in MOVE_TARGETS {
                 sink.insert_owned(format!("move:{}:{target}", unit.uid), "allowed");
@@ -242,6 +246,9 @@ fn build_mask_into<S: MaskSink>(
         // is the player's (the agent's) press. Offered once the row's `acdn` is up; a body with more
         // than one active also gets one token per row.
         for unit in &state.army.units {
+            if unit.has_ability("A0TJ") {
+                continue;
+            }
             let Some(rows) = state.map.army_actives.get(&unit.raw) else {
                 continue;
             };
@@ -384,16 +391,16 @@ fn build_mask_into<S: MaskSink>(
         return;
     }
     let hidden_on = state.config.hidden_track == "cited-air";
-    let any_air = state
-        .army
-        .units
-        .iter()
-        .any(|unit| is_air_unit(state, &unit.raw));
     for (name, _, _, _, deadline) in crate::episode::HIDDEN_TARGETS {
-        let ready = *name != "admiral" || state.hidden_done.contains("door");
+        let ready = hidden_target_allowed(state, name);
+        let has_raider = state
+            .army
+            .units
+            .iter()
+            .any(|unit| raider_eligible(state, name, unit));
         let allowed = hidden_on
             && !terminated
-            && any_air
+            && has_raider
             && ready
             && !state.hidden_done.contains(*name)
             && state.hidden_hp.get(*name).copied().unwrap_or(0.0) > 0.0

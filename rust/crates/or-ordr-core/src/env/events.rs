@@ -87,7 +87,7 @@ pub(crate) fn search(state: &mut EpisodeState) {
     for _ in hits {
         apply_xj_search_payout(state);
         state.treasure_searches += 1;
-        if state.treasure_searches == crate::hidden::TREASURE_HUNTER_SEARCHES {
+        if state.treasure_searches == crate::hidden::TREASURE_HUNTER_SOLO_SEARCHES {
             state.lumber += crate::hidden::TREASURE_HUNTER_LUMBER;
             state.hero_aa_step();
             record_shared_mission(state);

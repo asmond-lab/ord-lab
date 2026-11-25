@@ -200,6 +200,21 @@ pub struct EpisodeState {
     pub story_rv_delta: i32,
     /// Units currently detached into a hidden mission (skip lane attacks).
     pub hidden_air_raid: BTreeSet<UnitId>,
+    /// Active hidden raid target name (autonomous: clearing/switching clears `hidden_travel`).
+    #[serde(skip)]
+    pub hidden_active_target: Option<String>,
+    /// Remaining return-flight seconds into next round for air/blink raiders.
+    #[serde(skip)]
+    pub hidden_return_until: BTreeMap<UnitId, f64>,
+    /// Active per-unit walked polylines issued by `move:<uid>:<target>`.
+    #[serde(skip)]
+    pub unit_move_orders: BTreeMap<UnitId, Vec<(f64, f64)>>,
+    /// Per-unit Story walk progress (`Oc`), persisted across rounds under `autonomous`.
+    #[serde(skip)]
+    pub unit_story_travel: BTreeMap<UnitId, f64>,
+    /// Per-unit remaining return-walk seconds from `Oc` back to `LC`.
+    #[serde(skip)]
+    pub unit_story_return: BTreeMap<UnitId, f64>,
     /// Live combat engine in event step mode.
     #[serde(skip)]
     pub rc: Option<Box<RoundCombat>>,
@@ -784,6 +799,11 @@ impl EpisodeState {
             gorosei_active: 0,
             story_rv_delta: 0,
             hidden_air_raid: BTreeSet::new(),
+            hidden_active_target: None,
+            hidden_return_until: BTreeMap::new(),
+            unit_move_orders: BTreeMap::new(),
+            unit_story_travel: BTreeMap::new(),
+            unit_story_return: BTreeMap::new(),
             rc: None,
             line_gold_mult: 0.0,
             ifct_lv: 0,
@@ -1005,6 +1025,11 @@ impl EpisodeState {
         self.gorosei_active = 0;
         self.story_rv_delta = 0;
         self.hidden_air_raid.clear();
+        self.hidden_active_target = None;
+        self.hidden_return_until.clear();
+        self.unit_move_orders.clear();
+        self.unit_story_travel.clear();
+        self.unit_story_return.clear();
         self.rc = None;
         self.line_gold_mult = 0.0;
         self.ifct_lv = 0;
@@ -2307,6 +2332,94 @@ impl EpisodeState {
         taken
     }
 
+    /// Base + difficulty-scaled max HP of hidden target `name` (mirrors [`initial_hidden_hp`]).
+    pub fn hidden_max_hp(&self, name: &str) -> f64 {
+        let Some((_, hp, _, _, _)) = HIDDEN_TARGETS.iter().find(|row| row.0 == name) else {
+            return 0.0;
+        };
+        if self.config.profile == "autonomous" {
+            if let Some(raw) = crate::hidden::target_raw(name) {
+                let techs = player5_techs_for(self.config.difficulty, true);
+                let (hp_mult, _) = self.map.tech_mods_with(raw, &techs, true);
+                return *hp * hp_mult;
+            }
+        }
+        *hp
+    }
+
+    /// Whether `unit` is currently stationed at the Story Stage (`Oc`) under `autonomous`.
+    pub fn unit_at_oc(&self, unit: &Attacker) -> bool {
+        if self.config.profile != "autonomous"
+            || !self.story_enabled()
+            || self.story_stage >= 14
+            || self.story_pending >= 0
+        {
+            return false;
+        }
+        if unit.has_ability("A0TJ")
+            || self.hidden_air_raid.contains(&unit.uid)
+            || !self.map.unit_is_armed(&unit.raw)
+            || self.map.umvs_or(&unit.raw, 0.0) <= 0.0
+        {
+            return false;
+        }
+        if unit.uid != 0
+            && (self
+                .hidden_return_until
+                .get(&unit.uid)
+                .copied()
+                .unwrap_or(0.0)
+                > 1e-9
+                || self
+                    .unit_story_return
+                    .get(&unit.uid)
+                    .copied()
+                    .unwrap_or(0.0)
+                    > 1e-9)
+        {
+            return false;
+        }
+        let Some(need) = self.story_walk_seconds() else {
+            return false;
+        };
+        if self.unit_story_travel.is_empty() {
+            return self.story_travel + 1e-9 >= need;
+        }
+        if unit.uid != 0 {
+            self.unit_story_travel
+                .get(&unit.uid)
+                .copied()
+                .unwrap_or(0.0)
+                + 1e-9
+                >= need
+        } else {
+            self.story_travel + 1e-9 >= need
+        }
+    }
+
+    /// Whether `unit` is absent from the lane (`A0TJ` warehouse, hidden raid, returning, or at `Oc`).
+    pub fn unit_unavailable_for_lane(&self, unit: &Attacker) -> bool {
+        if self.config.profile != "autonomous" {
+            return false;
+        }
+        unit.has_ability("A0TJ")
+            || self.hidden_air_raid.contains(&unit.uid)
+            || (unit.uid != 0
+                && (self
+                    .hidden_return_until
+                    .get(&unit.uid)
+                    .copied()
+                    .unwrap_or(0.0)
+                    > 1e-9
+                    || self
+                        .unit_story_return
+                        .get(&unit.uid)
+                        .copied()
+                        .unwrap_or(0.0)
+                        > 1e-9))
+            || self.unit_at_oc(unit)
+    }
+
     /// `A04R` (`AIsr` `1.0 - isr2`) magic amplification multiplier on the live Story Stage.
     pub fn stage_a04r_scale(&self, map: &MapData, incoming: IncomingAttack) -> f64 {
         if incoming != IncomingAttack::Magic || !(0..14).contains(&self.story_stage) {
@@ -2379,6 +2492,9 @@ impl EpisodeState {
                 }
             }
             for carrier in &self.army.units {
+                if self.unit_unavailable_for_lane(carrier) {
+                    continue;
+                }
                 let Some(rows) = map.auras.get(&carrier.raw) else {
                     continue;
                 };
@@ -2488,6 +2604,9 @@ impl EpisodeState {
                 ));
             }
             for carrier in &self.army.units {
+                if self.unit_unavailable_for_lane(carrier) {
+                    continue;
+                }
                 let Some(rows) = map.auras.get(&carrier.raw) else {
                     continue;
                 };
@@ -2670,9 +2789,12 @@ impl EpisodeState {
                 && (!aura.excludes_ancient || !is_ancient)
         };
         let default_bhad = i64::from(crate::spell::type_id("BHad"));
-        let engaged = self
-            .story_walk_seconds()
-            .is_some_and(|need| self.story_travel + 1e-9 >= need);
+        let engaged = if self.unit_story_travel.is_empty() {
+            self.story_walk_seconds()
+                .is_some_and(|need| self.story_travel + 1e-9 >= need)
+        } else {
+            self.army.units.iter().any(|u| self.unit_at_oc(u))
+        };
         let mut seen: Vec<(i64, f64)> = Vec::new();
         fn record_min(seen: &mut Vec<(i64, f64)>, buff_key: i64, val: f64) {
             if let Some(slot) = seen.iter_mut().find(|(id, _)| *id == buff_key) {
@@ -2696,9 +2818,28 @@ impl EpisodeState {
             }
         }
         for carrier in &self.army.units {
+            if carrier.has_ability("A0TJ")
+                || self.hidden_air_raid.contains(&carrier.uid)
+                || (carrier.uid != 0
+                    && (self
+                        .hidden_return_until
+                        .get(&carrier.uid)
+                        .copied()
+                        .unwrap_or(0.0)
+                        > 1e-9
+                        || self
+                            .unit_story_return
+                            .get(&carrier.uid)
+                            .copied()
+                            .unwrap_or(0.0)
+                            > 1e-9))
+            {
+                continue;
+            }
             let Some(rows) = map.auras.get(&carrier.raw) else {
                 continue;
             };
+            let carrier_oc = self.unit_at_oc(carrier);
             let cpos = self.army_unit_pos(carrier);
             for aura in rows {
                 if !aura_allows(aura) {
@@ -2706,7 +2847,7 @@ impl EpisodeState {
                 }
                 let level = self.army_ability_level(carrier, &aura.ability);
                 let radius = aura_effective_radius(aura, level);
-                if radius > 0.0 && (engaged || dist(p, cpos) <= radius) {
+                if radius > 0.0 && (carrier_oc || dist(p, cpos) <= radius) {
                     let key_id = if aura.buff != 0 {
                         i64::from(aura.buff)
                     } else {
@@ -2838,7 +2979,28 @@ impl EpisodeState {
                     record_max(&mut seen, ab, aura.life_regen);
                 }
             }
+            let at_oc_query =
+                dist((x, y), crate::story::STORY_OC_CENTER) < dist((x, y), LC);
             for carrier in &self.army.units {
+                if carrier.has_ability("A0TJ")
+                    || self.hidden_air_raid.contains(&carrier.uid)
+                    || (carrier.uid != 0
+                        && (self
+                            .hidden_return_until
+                            .get(&carrier.uid)
+                            .copied()
+                            .unwrap_or(0.0)
+                            > 1e-9
+                            || self
+                                .unit_story_return
+                                .get(&carrier.uid)
+                                .copied()
+                                .unwrap_or(0.0)
+                                > 1e-9))
+                {
+                    continue;
+                }
+                let carrier_oc = self.unit_at_oc(carrier);
                 let Some(rows) = self.map.unit_regen_auras.get(&carrier.raw) else {
                     continue;
                 };
@@ -2854,7 +3016,10 @@ impl EpisodeState {
                     if aura.not_self && same {
                         continue;
                     }
-                    if aura.self_only || dist((x, y), cpos) <= aura.radius {
+                    if !same && carrier_oc != at_oc_query {
+                        continue;
+                    }
+                    if aura.self_only || carrier_oc || dist((x, y), cpos) <= aura.radius {
                         record_max(&mut seen, ab, aura.life_regen);
                     }
                 }
@@ -2905,7 +3070,28 @@ impl EpisodeState {
                     record_max(&mut seen, ab, aura.mana_regen);
                 }
             }
+            let at_oc_query =
+                dist((x, y), crate::story::STORY_OC_CENTER) < dist((x, y), LC);
             for carrier in &self.army.units {
+                if carrier.has_ability("A0TJ")
+                    || self.hidden_air_raid.contains(&carrier.uid)
+                    || (carrier.uid != 0
+                        && (self
+                            .hidden_return_until
+                            .get(&carrier.uid)
+                            .copied()
+                            .unwrap_or(0.0)
+                            > 1e-9
+                            || self
+                                .unit_story_return
+                                .get(&carrier.uid)
+                                .copied()
+                                .unwrap_or(0.0)
+                                > 1e-9))
+                {
+                    continue;
+                }
+                let carrier_oc = self.unit_at_oc(carrier);
                 let Some(rows) = self.map.unit_regen_auras.get(&carrier.raw) else {
                     continue;
                 };
@@ -2921,7 +3107,10 @@ impl EpisodeState {
                     if aura.not_self && same {
                         continue;
                     }
-                    if aura.self_only || dist((x, y), cpos) <= aura.radius {
+                    if !same && carrier_oc != at_oc_query {
+                        continue;
+                    }
+                    if aura.self_only || carrier_oc || dist((x, y), cpos) <= aura.radius {
                         record_max(&mut seen, ab, aura.mana_regen);
                     }
                 }
@@ -3026,6 +3215,10 @@ impl EpisodeState {
         // that happens to reuse the id is not handed an order it never received.
         self.army_cast_orders.retain(|uid, _| !dead.contains(uid));
         self.army_kit_next.retain(|(uid, _), _| !dead.contains(uid));
+        self.hidden_return_until.retain(|uid, _| !dead.contains(uid));
+        self.unit_move_orders.retain(|uid, _| !dead.contains(uid));
+        self.unit_story_travel.retain(|uid, _| !dead.contains(uid));
+        self.unit_story_return.retain(|uid, _| !dead.contains(uid));
     }
 
     /// Slowest positive `umvs` in the army (`env._speed` per unit): the order walk moves the army
@@ -3098,26 +3291,52 @@ impl EpisodeState {
     /// order ends and the army holds the destination as its new station (the engine's own
     /// behaviour on order completion is not cited, so no `stop` order is claimed).
     pub fn advance_army_order(&mut self, dt: f64) {
-        let Some(order) = self.army_order.clone() else {
-            return;
-        };
-        let Some(speed) = self.army_speed() else {
-            self.army_order = None;
-            return;
-        };
-        let (_xy, _rest, _visited) = advance_along(self.army_xy, &order.points, speed * dt);
-        self.army_xy = _xy;
-        // Each unit walks the same polyline from its OWN position (`unit::advance_positions`), so
-        // the anchor above and the per-unit stations advance on one rule and cannot drift.
-        let rest = crate::unit::advance_positions(&mut self.army.units, &order.points, speed, dt);
-        if rest.len() <= 1 {
-            self.army_xy = order.destination;
-            self.army_order = None;
-        } else {
-            self.army_order = Some(ArmyOrder {
-                points: rest,
-                ..order
-            });
+        if let Some(order) = self.army_order.clone() {
+            if let Some(speed) = self.army_speed() {
+                let (_xy, _rest, _visited) = advance_along(self.army_xy, &order.points, speed * dt);
+                self.army_xy = _xy;
+                // Each unit walks the same polyline from its OWN position (`unit::advance_positions`), so
+                // the anchor above and the per-unit stations advance on one rule and cannot drift.
+                let rest =
+                    crate::unit::advance_positions(&mut self.army.units, &order.points, speed, dt);
+                if rest.len() <= 1 {
+                    self.army_xy = order.destination;
+                    self.army_order = None;
+                } else {
+                    self.army_order = Some(ArmyOrder {
+                        points: rest,
+                        ..order
+                    });
+                }
+            } else {
+                self.army_order = None;
+            }
+        }
+        if !self.unit_move_orders.is_empty() {
+            let orders = std::mem::take(&mut self.unit_move_orders);
+            let min_spd = self.map.misc.min_unit_speed();
+            let max_spd = self.map.misc.max_unit_speed();
+            for (uid, points) in orders {
+                let Some(unit) = self.army.units.iter_mut().find(|u| u.uid == uid) else {
+                    continue;
+                };
+                if unit.has_ability("A0TJ") {
+                    continue;
+                }
+                let raw_spd = self.map.umvs_or(&unit.raw, 0.0);
+                if raw_spd <= 0.0 {
+                    continue;
+                }
+                let speed = raw_spd.clamp(min_spd, max_spd);
+                let (next_xy, rest, _) = advance_along(unit.position, &points, speed * dt);
+                if rest.len() <= 1 {
+                    unit.position = *points.last().unwrap_or(&next_xy);
+                } else {
+                    unit.position = next_xy;
+                    self.unit_move_orders.insert(uid, rest);
+                }
+                self.army_live_pos.insert(uid, unit.position);
+            }
         }
     }
 
@@ -3128,15 +3347,19 @@ impl EpisodeState {
     /// after the round starts is not retro-charged.
     pub fn story_walk_seconds(&self) -> Option<f64> {
         let min_speed = if self.config.profile == "autonomous" {
-            // Exclude non-combat bundle boxes (`h0BR`, `umvs=300`) and immobile/totem/stand
-            // bodies (`umvs <= 50`, e.g. `h09S` Jotaro stand `umvs=1`, `h056` decoy `umvs=10`)
-            // when mobile combatants exist, so a single stand/totem never freezes the army's
-            // walk for 2,922 seconds. If the army holds ONLY `0 < umvs <= 50` units, fall back
-            // to those positive speeds so an immobile-only army still behaves consistently.
+            // Exclude non-combat bundle boxes (`h0BR`, `umvs=300`), warehoused commons (`A0TJ`),
+            // hidden raiders, unarmed helpers, and immobile/totem/stand bodies (`umvs <= 50`)
+            // when mobile combatants exist, falling back to `0 < umvs <= 50` among eligible units.
+            let eligible = |unit: &&Attacker| {
+                !unit.has_ability("A0TJ")
+                    && !self.hidden_air_raid.contains(&unit.uid)
+                    && unit.raw != crate::entity::H0BR_RAW
+                    && self.map.unit_is_armed(&unit.raw)
+            };
             self.army
                 .units
                 .iter()
-                .filter(|unit| unit.raw != crate::entity::H0BR_RAW)
+                .filter(eligible)
                 .map(|unit| self.map.umvs_or(&unit.raw, 0.0))
                 .filter(|speed| *speed > 50.0)
                 .reduce(f64::min)
@@ -3144,7 +3367,7 @@ impl EpisodeState {
                     self.army
                         .units
                         .iter()
-                        .filter(|unit| unit.raw != crate::entity::H0BR_RAW)
+                        .filter(eligible)
                         .map(|unit| self.map.umvs_or(&unit.raw, 0.0))
                         .filter(|speed| *speed > 0.0)
                         .reduce(f64::min)
@@ -3226,6 +3449,24 @@ impl EpisodeState {
         // `L7F` :71398-71409 for n000). `pay_story_reward`
         // gates on `pays_stage_table`, so an off/legacy track pays nothing.
         self.pay_story_reward(killed as usize);
+        if self.config.profile == "autonomous" && self.config.hidden_track == "cited-air" {
+            // `pqt` :64871 (Stage 1 `n002`, `Dk < 9`) & `ilt` :55296 (Stage 10 `n00C`, `Dk < 30`)
+            // are Story-kill shared missions, never separate air raids.
+            if killed == 1 && self.round < 9 && !self.hidden_done.contains("alabasta") {
+                self.hidden_done.insert("alabasta".to_owned());
+                self.hidden_hp.insert("alabasta".to_owned(), 0.0);
+                self.pending_wisps += 1;
+                self.hero_aa_step();
+                crate::env::record_shared_mission(self);
+            } else if killed == 10 && self.round < 30 && !self.hidden_done.contains("dressrosa") {
+                self.hidden_done.insert("dressrosa".to_owned());
+                self.hidden_hp.insert("dressrosa".to_owned(), 0.0);
+                self.lumber += 2;
+                self.dig_stack = (self.dig_stack + 1).min(10);
+                self.hero_aa_step();
+                crate::env::record_shared_mission(self);
+            }
+        }
         // `T5F` `:70465` grants `R01N` on killing Stage 4 (`n005` 스릴러바크), unlocking `h069` &
         // `H0B0` (`buy_rare`); `Z4F` `:28325` grants `R01S` on Stage 11 (`n00D`), unlocking `H0AS`.
         if crate::story::STAGES[killed as usize].unit == "n005" {
@@ -3237,6 +3478,7 @@ impl EpisodeState {
         // `ctx.story_travel = 0.0` at every completion (`ordr/episode.py:2362`, `:2449`): the next
         // stage body is a fresh walk from the lane waypoint.
         self.story_travel = 0.0;
+        self.unit_story_travel.clear();
         match killed {
             0..=11 => {
                 // The next spawn body pays its own `set rv=rv+1` (STAGES[k+1].rv_line).

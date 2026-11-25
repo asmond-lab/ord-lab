@@ -355,6 +355,12 @@ pub const fn treasure_hunter_threshold(ss: i64) -> i64 {
 /// The `lOF` gate at the single-player `SS` value: 14 finds.
 pub const TREASURE_HUNTER_SEARCHES: i64 = treasure_hunter_threshold(TREASURE_HUNTER_SS);
 
+/// Solo 1-player `SS` after `b9o` `:36570` (`set SS = SS + M9o` with `M9o = 1`): `SS = 5`.
+pub const TREASURE_HUNTER_SOLO_SS: i64 = 5;
+
+/// `lOF` (`:58667` `if Jp < 2*SS + 6`) threshold in 1-player solo: `2*5 + 6 = 16`.
+pub const TREASURE_HUNTER_SOLO_SEARCHES: i64 = treasure_hunter_threshold(TREASURE_HUNTER_SOLO_SS);
+
 /// `lOF` (:58663) admits the `UO` body once `Jp` has reached [`TREASURE_HUNTER_SEARCHES`].
 pub fn treasure_hunter_ready(searches: i64) -> bool {
     searches >= TREASURE_HUNTER_SEARCHES
