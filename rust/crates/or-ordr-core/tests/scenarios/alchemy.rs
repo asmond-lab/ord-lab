@@ -21,6 +21,8 @@ fn env(seed: u64) -> EpisodeEnv {
 #[test]
 fn an_owned_special_unit_is_a_legal_alchemy_target() {
     let mut env = env(500);
+    env.state.kc.levels.insert("A0J2".to_owned(), 1);
+    env.state.kc.mana = 100.0;
     let unit = env.state.make_unit("h01C");
     env.state.army.add(unit).expect("army slot");
     let mask = env.mask();
@@ -63,6 +65,8 @@ fn a_plain_common_unit_is_not_an_alchemy_target() {
 #[test]
 fn alchemy_consumes_the_target_and_returns_its_ingredients() {
     let mut env = env(500);
+    env.state.kc.levels.insert("A0J2".to_owned(), 1);
+    env.state.kc.mana = 100.0;
     let unit = env.state.make_unit("h01C");
     env.state.army.add(unit).expect("army slot");
     let token = env

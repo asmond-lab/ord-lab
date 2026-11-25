@@ -127,7 +127,18 @@ pub(crate) fn recycle(state: &mut EpisodeState, victim: Option<UnitId>) {
 }
 
 /// `env._buy_rare` (JnF): 99% pool nU (A0YE unless h05X), else kU. Map: :17597-:17603.
+/// `war3map.w3u` `H0B0`: `ugol=5000, usma=1, usrg=3600, ureq=R01N` (once per game after Thriller Bark).
 pub(crate) fn buy_rare(state: &mut EpisodeState) {
+    if state.config.profile == "autonomous" {
+        if state.rare_stock <= 0
+            || !state.graduated
+            || !state.mission_techs.contains("R01N")
+            || state.gold < 5000
+        {
+            return;
+        }
+        state.rare_stock -= 1;
+    }
     let map = state.map;
     // w3u H0B0 ugol=5000
     state.gold -= 5000;
@@ -141,26 +152,43 @@ pub(crate) fn buy_rare(state: &mut EpisodeState) {
     state.grant_army_unit(unit).expect("rare shop unit");
 }
 
-/// `Vso` `:31721-:31760`: the `A0P5` fortune cast, registered `Kdt(12,$41305045,u1)` `:82163` and
-/// fired from the `RF[12]` spell table `:53121`. One `Mto(1,$64)` roll selects a single branch:
-/// `<=2` grants `e015` (`DUt($65303135)`, `:31731`), `<=3` grants `e019` (`:31737`), `<=5` grants
-/// `e016` (`:31743`), `<=12` grants `e017` (`mUt`, `:31746`), `<=25` grants two `e018` (`yEt`,
-/// `:31749`). Every `e015` handler in this map runs `Cho` `:8683-:8704`, which consumes the wisp
-/// and places one uniform `cW` member `:8699`; `cW` is the only pool that carries an
-/// armour-reduction aura reachable by a real player (`h02W` `A09J -45` + `A09K -10`, `h03B`
-/// `A06H -45` + `A06I -15`, `:83606-:83666`).
+/// `Vso` `:31721-:31760`: the `A0PE` (점 치기, `acdn=88.0`) fortune cast, registered
+/// `Kdt(12,$41305045,u1)` `:82163` and carried ONLY by `H094` / `h08L`. Five sequential
+/// independent `Mto(1,100)` rolls select a single payout (`e015`/`e019`/`e016`/`e017`/`yEt` 1x
+/// random `e0IX`), followed by a `1/3` (`Mto(1,3)==2`) instant cooldown reset (`:31754-:31758`).
 pub(crate) fn fortune(state: &mut EpisodeState) {
-    let roll = mto(state, 1, 100);
-    if roll <= 2 {
+    if state.config.profile != "autonomous" {
+        return;
+    }
+    let now = state.game_time;
+    let Some(uid) = state
+        .army
+        .units
+        .iter()
+        .find(|unit| {
+            unit.has_ability("A0PE")
+                && !unit.removed.contains("A0PE")
+                && state.fortune_ready_at.get(&unit.uid).copied().unwrap_or(0.0) <= now + 1e-9
+        })
+        .map(|unit| unit.uid)
+    else {
+        return;
+    };
+    if mto(state, 1, 100) <= 2 {
         state.held_e015 += 1;
-    } else if roll <= 3 {
+    } else if mto(state, 1, 100) <= 3 {
         state.held_e019 += 1;
-    } else if roll <= 5 {
+    } else if mto(state, 1, 100) <= 5 {
         state.held_e016 += 1;
-    } else if roll <= 12 {
+    } else if mto(state, 1, 100) <= 12 {
         state.held_e017 += 1;
-    } else if roll <= 25 {
-        state.select_wisps += 2;
+    } else if mto(state, 1, 100) <= 25 {
+        random_wisp(state);
+    }
+    if mto(state, 1, 3) == 2 {
+        state.fortune_ready_at.remove(&uid);
+    } else {
+        state.fortune_ready_at.insert(uid, now + 88.0);
     }
 }
 /// `env._buy_h06f` (Eoo). Map: :10753.

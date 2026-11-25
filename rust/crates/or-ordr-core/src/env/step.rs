@@ -129,15 +129,39 @@ pub fn apply_action_with(
             }
         }
         ActionKind::BuySupply => {
-            // w3u h0AX ugol=100
+            if state.config.profile == "autonomous" {
+                if state.graduated
+                    || state.stock_supply <= 0
+                    || state.h0ax_stock <= 0
+                    || state.gold < 100
+                {
+                    return rejected(state, token);
+                }
+                state.stock_supply -= 1;
+                state.h0ax_stock -= 1;
+            } else {
+                state.stock_supply -= 1;
+            }
+            // w3u h0AX ugol=100, OCF :22435 +30g refund = -70g net.
             state.gold -= 70;
-            state.stock_supply -= 1;
             let raw = supply_pick(&mut state.rng);
             let unit = state.make_unit(&raw);
             state.army.add(unit).expect("supply unit");
         }
         ActionKind::BuyH0Ax => {
-            state.h0ax_stock -= 1;
+            if state.config.profile == "autonomous" {
+                if state.graduated
+                    || state.stock_supply <= 0
+                    || state.h0ax_stock <= 0
+                    || state.gold < 100
+                {
+                    return rejected(state, token);
+                }
+                state.stock_supply -= 1;
+                state.h0ax_stock -= 1;
+            } else {
+                state.h0ax_stock -= 1;
+            }
             state.gold -= 70;
             let raw = roll_h0ax(&mut state.rng);
             let unit = state.make_unit(&raw);

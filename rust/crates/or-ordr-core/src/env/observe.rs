@@ -101,8 +101,13 @@ impl EpisodeEnv {
     /// `env._reset_impl`: `QS.QuestState(yto_state)` under the autonomous profile only. The deal
     /// runs `t5t` :4906-:4913 for `Player(0..3)` (:5190-:5195), i.e. 12 draws from the shared OI.
     pub(crate) fn deal_quests(&mut self) {
-        self.quest = (self.state.config.profile == "autonomous")
-            .then(|| QuestState::deal(&mut self.state.shared, crate::quest::PLAYERS));
+        self.quest = (self.state.config.profile == "autonomous").then(|| {
+            QuestState::deal_cited(
+                &mut self.state.shared,
+                crate::quest::PLAYERS,
+                self.state.config.mode == "isekai",
+            )
+        });
         self.state.oi = self.state.shared.state();
         // Q000 고고학자 is open for a player while one of that player's dealt slots holds it
         // (`aE[p]`, tested at :64634). The compat profile has no dealt quest state, so no slot

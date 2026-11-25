@@ -814,6 +814,30 @@ fn set_ability_calls(text: &str) -> Vec<(String, u32)> {
         .collect()
 }
 
+fn disabled_abilities_for(text: &str, spell: &str) -> Vec<String> {
+    let mut out = decode_all(disabled_abilities(text));
+    let mut spell_vars: BTreeSet<String> = BTreeSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(at) = trimmed.find("=GetSpellAbilityId()") {
+            if let Some(name) = trimmed[..at].trim().strip_prefix("set ") {
+                spell_vars.insert(name.trim().to_owned());
+            }
+        }
+    }
+    let self_disabled = call_arguments(text, "SetPlayerAbilityAvailable")
+        .into_iter()
+        .any(|args| {
+            args.len() == 3
+                && args[2].trim() == "false"
+                && (args[1].trim() == "GetSpellAbilityId()" || spell_vars.contains(args[1].trim()))
+        });
+    if self_disabled && !out.iter().any(|entry| entry == spell) {
+        out.push(spell.to_owned());
+    }
+    out
+}
+
 fn disabled_abilities(text: &str) -> Vec<String> {
     scan_hex_arguments(text, "SetPlayerAbilityAvailable(")
         .into_iter()
@@ -933,7 +957,7 @@ pub fn extract_rows(
                     .into_iter()
                     .filter_map(|(hex, level)| h(&hex).ok().map(|raw| (raw, level)))
                     .collect(),
-                disables: decode_all(disabled_abilities(&joined)),
+                disables: disabled_abilities_for(&joined, spell),
                 creates: decode_all(created_units(&joined)),
                 replaces_unit: joined.contains("RemoveUnit("),
                 trigger_executes: trigger_executes(&joined),

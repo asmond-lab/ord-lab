@@ -69,6 +69,13 @@ pub(crate) fn alchemy(state: &mut EpisodeState, token: &str) {
         Some(uid) => uid,
         None => return,
     };
+    if !state.kc.levels.contains_key("A0J2")
+        || state.kc.removed.contains("A0J2")
+        || state.kc.mana < 100.0
+        || state.kc.cooldowns.get("A0J2").copied().unwrap_or(0.0) > state.game_time + 1e-9
+    {
+        return;
+    }
     let Some(index) = state.army.units.iter().position(|unit| unit.uid == uid) else {
         return;
     };
@@ -77,6 +84,11 @@ pub(crate) fn alchemy(state: &mut EpisodeState, token: &str) {
     if !crate::nav::alchemy_target_legal(&raw, &abilities) {
         return;
     }
+    state.kc.mana -= 100.0;
+    state
+        .kc
+        .cooldowns
+        .insert("A0J2".to_owned(), state.game_time + 5.0);
     state.army.units.remove(index);
     let recipes: Vec<&crate::fusion::Recipe> =
         state.map.recipes.iter().map(|(_, recipe)| recipe).collect();

@@ -134,18 +134,28 @@ fn build_mask_into<S: MaskSink>(
     let wood = i64::from(state.lumber);
     let status = |ok: bool| if ok { "allowed" } else { "unavailable" };
 
+    let autonomous = state.config.profile == "autonomous";
     sink.insert("noop", status(!terminated));
     sink.insert("advance", status(!terminated));
-    sink.insert(
-        "buy_supply",
-        status(!terminated && state.stock_supply > 0 && gold >= 100),
-    );
+    let supply_ok = if autonomous {
+        !terminated
+            && !state.graduated
+            && state.stock_supply > 0
+            && state.h0ax_stock > 0
+            && gold >= 100
+    } else {
+        !terminated && state.stock_supply > 0 && gold >= 100
+    };
+    sink.insert("buy_supply", status(supply_ok));
+    let has_r009 = !autonomous || state.mission_techs.contains("R009") || state.search_unlocked;
+    let has_r00g = !autonomous || state.mission_techs.contains("R00G") || state.round >= 15;
+    let has_r01n = !autonomous || state.mission_techs.contains("R01N");
     let gamble = |kind: &str, g: i64, w: i64| {
         !terminated && !state.locked_shops.contains(kind) && gold >= g && wood >= w
     };
     sink.insert("gamble", status(gamble("h06B", 200, 1)));
     sink.insert("gamble_h06B", status(gamble("h06B", 200, 1)));
-    sink.insert("gamble_h06C", status(gamble("h06C", 1000, 2)));
+    sink.insert("gamble_h06C", status(gamble("h06C", 1000, 2) && has_r009));
     sink.insert(
         "isekai_gamble",
         status(
@@ -156,10 +166,10 @@ fn build_mask_into<S: MaskSink>(
                 && wood >= 5,
         ),
     );
-    sink.insert("gamble_h06D", status(gamble("h06D", 2000, 4)));
+    sink.insert("gamble_h06D", status(gamble("h06D", 2000, 4) && has_r00g));
     sink.insert(
         "gamble_h069",
-        status(!terminated && gold >= 500 && wood >= 1),
+        status(!terminated && gold >= 500 && wood >= 1 && has_r01n),
     );
     sink.insert(
         "fuse",
@@ -265,23 +275,27 @@ fn build_mask_into<S: MaskSink>(
     );
     sink.insert(
         "buy_rare",
-        status(!terminated && state.graduated && gold >= 5000),
+        status(if autonomous {
+            !terminated && state.graduated && state.rare_stock > 0 && has_r01n && gold >= 5000
+        } else {
+            !terminated && state.graduated && gold >= 5000
+        }),
     );
-    // `Vso` :31721-:31760 answers `GetSpellAbilityId()==$41305045` (`A0P5`), and the only units
-    // that carry `A0P5` are `H09A` and `H0AY` (`diag_fortune_ability.rs`). A cast therefore needs a
-    // live caster in the army, not merely an autonomous profile.
-    let fortune_caster = state
-        .army
-        .units
-        .iter()
-        .any(|unit| unit.has_ability("A0P5"));
+    // `Vso` :31721-:31760 answers `GetSpellAbilityId()==$41305045` (`A0PE`, `acdn=88.0`), carried
+    // ONLY by `H094` (Hawkins) and `h08L` (Mini Strawman).
+    let fortune_caster = state.army.units.iter().any(|unit| {
+        unit.has_ability("A0PE")
+            && !unit.removed.contains("A0PE")
+            && state.fortune_ready_at.get(&unit.uid).copied().unwrap_or(0.0)
+                <= state.game_time + 1e-9
+    });
     sink.insert(
         "fortune",
-        status(!terminated && state.config.profile == "autonomous" && fortune_caster),
+        status(!terminated && autonomous && fortune_caster),
     );
     sink.insert(
         "buy_h0az",
-        status(!terminated && !state.graduated && state.high > 0 && gold >= 500),
+        status(!terminated && !state.graduated && state.high > 0 && gold >= 500 && has_r009),
     );
     sink.insert(
         "buy_h0aw",
@@ -293,13 +307,14 @@ fn build_mask_into<S: MaskSink>(
                 && (state.config.profile != "autonomous" || state.config.mode == "isekai"),
         ),
     );
+    let search_ready = if autonomous {
+        state.game_time + 1e-9 >= state.search_ready_at
+    } else {
+        state.round >= state.search_ready_round
+    };
     sink.insert(
         "search",
-        status(
-            !terminated
-                && state.search_unlocked
-                && (state.round >= state.search_ready_round || state.search_bonus > 0),
-        ),
+        status(!terminated && state.search_unlocked && (search_ready || state.search_bonus > 0)),
     );
     sink.insert("dig", status(!terminated && state.dig_stack > 0));
     sink.insert(
@@ -310,10 +325,7 @@ fn build_mask_into<S: MaskSink>(
         "buy_h0al",
         status(!terminated && state.graduated && state.h0al_stock > 0 && gold >= 15_000),
     );
-    sink.insert(
-        "buy_h0ax",
-        status(!terminated && !state.graduated && state.h0ax_stock > 0 && gold >= 100),
-    );
+    sink.insert("buy_h0ax", status(supply_ok));
     // `war3map.w3u` `h07A`'s seven `useu` rows. The shop charges nothing (`ugol=0`) and keeps one
     // of each in stock (`usma=1`) on a 3,600 s replenish (`usrg=3600`), so the only gates are the
     // ticket's `ureq` research, the two `SetPlayerUnitAvailableBJ` retirements (`:62248`, `:62314`)
@@ -484,9 +496,16 @@ fn build_mask_into<S: MaskSink>(
         return;
     }
     if state.config.profile == "autonomous" {
-        let cost = 500.0;
-        let level = state.kc.levels.get("A0BZ").copied().unwrap_or(1);
-        let affordable = !terminated && state.kc.mana >= cost && level <= 2;
+        let kc_ready = |ability: &str, level: u32| -> bool {
+            let held = state.kc.levels.contains_key(ability) && !state.kc.removed.contains(ability);
+            let cd_ok = state.kc.cooldowns.get(ability).copied().unwrap_or(0.0)
+                <= state.game_time + 1e-9;
+            let mana_ok = super::events::kc_mana_cost(ability, level)
+                .is_some_and(|cost| state.kc.mana >= cost);
+            !terminated && held && cd_ok && mana_ok
+        };
+        let bz_level = state.kc.levels.get("A0BZ").copied().unwrap_or(1);
+        let affordable = kc_ready("A0BZ", bz_level) && bz_level <= 2;
         if affordable || sink.wants_unavailable() {
             for step in 0..8 {
                 let place = crate::episode::pos_at(f64::from(step) * 900.0);
@@ -498,14 +517,13 @@ fn build_mask_into<S: MaskSink>(
         if state.kc.levels.contains_key("A0UY") && !state.kc.removed.contains("A0UY") {
             sink.insert("kc_cast:A0UY", status(!terminated));
         }
-        for (ability, cost) in [("A07W", 100.0), ("A081", 90.0), ("A07T", 320.0)] {
+        for ability in ["A07W", "A081", "A07T"] {
             let held = state.kc.levels.contains_key(ability) && !state.kc.removed.contains(ability);
             if !held {
                 continue;
             }
             let level = state.kc.levels.get(ability).copied().unwrap_or(1);
-            let ok = !terminated
-                && state.kc.mana >= cost
+            let ok = kc_ready(ability, level)
                 && (ability != "A07W" || level >= 2)
                 && (ability != "A07T" || level <= 2);
             if ok || sink.wants_unavailable() {
@@ -518,7 +536,8 @@ fn build_mask_into<S: MaskSink>(
             }
         }
         if state.kc.levels.contains_key("A07U") && !state.kc.removed.contains("A07U") {
-            let ok = !terminated && state.kc.mana >= 200.0;
+            let level = state.kc.levels.get("A07U").copied().unwrap_or(1);
+            let ok = kc_ready("A07U", level);
             if ok || sink.wants_unavailable() {
                 for step in 0..8 {
                     let place = crate::episode::pos_at(f64::from(step) * 900.0);
@@ -527,9 +546,10 @@ fn build_mask_into<S: MaskSink>(
             }
         }
         if state.kc.levels.contains_key("A082") && !state.kc.removed.contains("A082") {
+            let level = state.kc.levels.get("A082").copied().unwrap_or(1);
             sink.insert(
                 "kc_cast:A082",
-                status(!terminated && state.kc.mana >= 80.0 && state.population > 0),
+                status(kc_ready("A082", level) && state.population > 0),
             );
         }
     }
@@ -588,7 +608,13 @@ fn build_mask_into<S: MaskSink>(
     if sink.done() {
         return;
     }
-    if state.config.profile == "autonomous" && !terminated {
+    if state.config.profile == "autonomous"
+        && !terminated
+        && state.kc.levels.contains_key("A0J2")
+        && !state.kc.removed.contains("A0J2")
+        && state.kc.mana >= 100.0
+        && state.kc.cooldowns.get("A0J2").copied().unwrap_or(0.0) <= state.game_time + 1e-9
+    {
         for unit in &state.army.units {
             if crate::nav::alchemy_target_legal_any(&unit.raw, unit.abilities.iter().map(String::as_str))
             {
@@ -721,7 +747,9 @@ fn build_mask_into<S: MaskSink>(
                     if crate::item_flags::nv_trait(spell).is_some() {
                         continue;
                     }
-                    if state.map.traits.can_use(unit, spell, points as u32) {
+                    if !state.player_disabled_abilities.contains(spell)
+                        && state.map.traits.can_use(unit, spell, points as u32)
+                    {
                         sink.insert(format!("trait:{spell}@{}", unit.uid), "allowed");
                     }
                 }
@@ -801,11 +829,28 @@ pub fn executable_with(state: &mut EpisodeState, token: &str, dealt: Option<&Que
     }
     // `env._executable` calls `self.mask()` for every other token, and `_mask_impl` assigns ids.
     state.ensure_ids();
+    let autonomous = state.config.profile == "autonomous";
     match token {
         "noop" | "advance" => true,
-        "buy_supply" => state.stock_supply > 0 && state.gold >= 100,
-        "buy_h0ax" => !state.graduated && state.h0ax_stock > 0 && state.gold >= 100,
-        "gamble" | "gamble_h06B" => state.gold >= 200 && state.lumber >= 1,
+        "buy_supply" => {
+            if autonomous {
+                !state.graduated
+                    && state.stock_supply > 0
+                    && state.h0ax_stock > 0
+                    && state.gold >= 100
+            } else {
+                state.stock_supply > 0 && state.gold >= 100
+            }
+        }
+        "buy_h0ax" => {
+            !state.graduated
+                && state.h0ax_stock > 0
+                && (!autonomous || state.stock_supply > 0)
+                && state.gold >= 100
+        }
+        "gamble" | "gamble_h06B" => {
+            !state.locked_shops.contains("h06B") && state.gold >= 200 && state.lumber >= 1
+        }
         "fuse" => state.config.control_mode == "legacy" && can_fuse(state),
         other => mask_allows_with(state, dealt, other),
     }

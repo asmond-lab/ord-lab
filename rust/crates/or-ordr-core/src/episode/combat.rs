@@ -525,69 +525,107 @@ impl RoundCombat {
     /// moved this out of the attack loop unchanged so the `A11Y` blast shares it): the evolution
     /// clock, the boss payout, the kill-gold roll and `p0o`.
     pub(crate) fn lane_row_died(&mut self, state: &mut EpisodeState, dead: &LaneRow, t: f64) {
-        let r = self.r;
-        let owner_rank = dead.a9a1;
-        state.evolution_kill_at(dead.a9a1, self.round_game_t0 + t);
-        if !dead.is_mission {
-            if let Some(boss) = &dead.boss_raw {
-                if let Some((gold, wood, tech)) = boss_reward(boss) {
-                    state.gold += gold as i32;
-                    state.lumber += wood as i32;
+        self.have_r00h |= on_lane_row_died(state, dead, self.r, self.round_game_t0 + t);
+    }
+}
+
+/// Everything a lane body's death runs once it leaves `state.line`: evolution timer, boss payout,
+/// kill-gold roll, `p0o` bounty roll, and per-kill hero XP. Returns whether this kill granted
+/// `R00H` (`o01W` Round-20 boss).
+pub(crate) fn on_lane_row_died(
+    state: &mut EpisodeState,
+    dead: &LaneRow,
+    round: u32,
+    now: f64,
+) -> bool {
+    let mut granted_r00h = false;
+    let owner_rank = dead.a9a1;
+    state.evolution_kill_at(dead.a9a1, now);
+    if !dead.is_mission {
+        if let Some(boss) = &dead.boss_raw {
+            if let Some((gold, wood, tech)) = boss_reward(boss) {
+                state.gold += gold as i32;
+                state.lumber += wood as i32;
+                if state.config.profile != "autonomous" {
                     state.lumber_gathered += wood;
-                    self.have_r00h |= tech == Some("R00H");
-                    if boss == "o01V" {
-                        state.search_unlocked = true;
+                }
+                granted_r00h |= tech == Some("R00H");
+                if boss == "o01V" {
+                    state.search_unlocked = true;
+                    state.mission_techs.insert("R009".to_owned());
+                    if state.config.profile == "autonomous" {
+                        // `Lgt :19601-19612`: 5% (`Mto(1,100)<=5`) chance of `AI10` (`myo`),
+                        // never an unconditional dig stack (`DAo`).
+                        if crate::env::mto(state, 1, 100) <= 5 {
+                            if let Some(idx) =
+                                state.item_pool_unique.iter().position(|raw| raw == "AI10")
+                            {
+                                if let Some(item) =
+                                    crate::nav::unique_pool_take(&mut state.item_pool_unique, idx)
+                                {
+                                    state.hv[0] += 1;
+                                    state.item_flags.insert(item.clone());
+                                    crate::env::apply_item_effect(state, &item);
+                                    crate::env::pay_archaeologist(state, 0);
+                                }
+                            }
+                        }
+                    } else {
                         state.dig_stack = (state.dig_stack + 1).min(10);
                     }
                 }
             }
         }
-        if state.rng.randint(1, 4) == 3 {
-            let r_f = r as f64;
-            let kill = (1.0 + 2.0 * (r_f / 5.0) + 3.0 * (r_f / 6.0) - r_f / 10.0) as i64;
-            let kill = (kill as f64 * 2.0 * (1.0 + state.line_gold_mult)) as i64;
-            state.gold += kill as i32;
-        }
-        // `p0o` `:63841-:63863` is a Player(6) unit-death event (`rF` registration
-        // `:85458`), so `GetTriggerUnit()` (`:63842`) is the DYING LANE UNIT, not the
-        // attacker. `:8592-8593` stamps every spawned body with `A901` at level
-        // `mZo+1`, so `N0o = GetUnitAbilityLevel(x0o,$41393031)` (`:63843`) minus one
-        // (`:63851`) is the OWNING PLAYER index, and `vv[N0o]==2` (`:63857`) is the
-        // per-player gate. `Mto(1,$2710)<=1+Zp[N0o]` (`:63858`) resets the pity and
-        // creates `$68303735`=`h075`; otherwise the counter grows by
-        // `BOUNTY_PITY_STEP` (`:63863`).
-        if state.config.profile == "autonomous" {
-            // `:63857`: `if vv[N0o]==2 and GetUnitAbilityLevel(x0o,$41393133)==0 then`
-            // Only players who selected 바운티헌터 (`navi:gPo:2`, `vv == 2`) roll `p0o` bounty chests,
-            // and bodies carrying `$41393133` (`A913`) are excluded.
-            let dead_raw = dead
-                .boss_raw
-                .as_deref()
-                .or_else(|| state.map.round_ids.get(&r).map(String::as_str));
-            let has_a913 = dead_raw
-                .is_some_and(|raw| state.map.unit_abilities(raw).iter().any(|ab| ab == "A913"));
-            if state.vv == 2 && !has_a913 {
-                let owner_rank = u32::from(owner_rank);
-                let pity = state.bounty_pity.get(&owner_rank).copied().unwrap_or(0);
-                let roll = state.shared.mto(1, crate::nav::BOUNTY_DENOMINATOR);
-                let result = crate::nav::bounty_roll(roll, pity);
-                state.bounty_pity.insert(owner_rank, result.next_pity);
-                if result.success {
-                    state.bounties += 1;
-                    // `:63851` `set N0o=N0o-1`: `a9a1` is the A901 level, so the
-                    // body's player index is the tag minus one and `vj[N0o]`
-                    // (`:63860`) indexes the four start rects from 0.
-                    let _ = state.spawn_bounty_chest(owner_rank.saturating_sub(1));
-                }
-            }
-            // `:63866` `ForGroup(cO[gv[N0o]],OH)`, `OH` = `h0o` (`:53501`):
-            // `AddHeroXP(hero, 1+WJ[p])` on every hero of the player's group. `WJ` has exactly one
-            // writer, `QhF`'s tail (`:25335` `set WJ[GetPlayerId(lJF)]=WJ[GetPlayerId(lJF)]+2`), and
-            // the port carries it as [`EpisodeState::hero_wj`], so the per-kill grant is the map's
-            // 1+`WJ` and not a constant 1.
-            state.hero_xp_group(1.0 + state.hero_wj as f64);
-        }
     }
+    if state.rng.randint(1, 4) == 3 {
+        let r_f = round as f64;
+        let kill = (1.0 + 2.0 * (r_f / 5.0) + 3.0 * (r_f / 6.0) - r_f / 10.0) as i64;
+        let kill = (kill as f64 * 2.0 * (1.0 + state.line_gold_mult)) as i64;
+        state.gold += kill as i32;
+    }
+    // `p0o` `:63841-:63863` is a Player(6) unit-death event (`rF` registration
+    // `:85458`), so `GetTriggerUnit()` (`:63842`) is the DYING LANE UNIT, not the
+    // attacker. `:8592-8593` stamps every spawned body with `A901` at level
+    // `mZo+1`, so `N0o = GetUnitAbilityLevel(x0o,$41393031)` (`:63843`) minus one
+    // (`:63851`) is the OWNING PLAYER index, and `vv[N0o]==2` (`:63857`) is the
+    // per-player gate. `Mto(1,$2710)<=1+Zp[N0o]` (`:63858`) resets the pity and
+    // creates `$68303735`=`h075`; otherwise the counter grows by
+    // `BOUNTY_PITY_STEP` (`:63863`).
+    if state.config.profile == "autonomous" {
+        // `:63857`: `if vv[N0o]==2 and GetUnitAbilityLevel(x0o,$41393133)==0 then`
+        // Only players who selected 바운티헌터 (`navi:gPo:2`, `vv == 2`) roll `p0o` bounty chests,
+        // and bodies carrying `$41393133` (`A913`) are excluded.
+        let dead_raw = dead
+            .boss_raw
+            .as_deref()
+            .or_else(|| state.map.round_ids.get(&round).map(String::as_str));
+        let has_a913 = dead_raw
+            .is_some_and(|raw| state.map.unit_abilities(raw).iter().any(|ab| ab == "A913"));
+        if state.vv == 2 && !has_a913 {
+            let owner_rank = u32::from(owner_rank);
+            let pity = state.bounty_pity.get(&owner_rank).copied().unwrap_or(0);
+            let roll = state.shared.mto(1, crate::nav::BOUNTY_DENOMINATOR);
+            let result = crate::nav::bounty_roll(roll, pity);
+            state.bounty_pity.insert(owner_rank, result.next_pity);
+            if result.success {
+                state.bounties += 1;
+                // `:63851` `set N0o=N0o-1`: `a9a1` is the A901 level, so the
+                // body's player index is the tag minus one and `vj[N0o]`
+                // (`:63860`) indexes the four start rects from 0.
+                let _ = state.spawn_bounty_chest(owner_rank.saturating_sub(1));
+            }
+        }
+        // `:63866` `ForGroup(cO[gv[N0o]],OH)`, `OH` = `h0o` (`:53501`):
+        // `AddHeroXP(hero, 1+WJ[p])` on every hero of the player's group. `WJ` has exactly one
+        // writer, `QhF`'s tail (`:25335` `set WJ[GetPlayerId(lJF)]=WJ[GetPlayerId(lJF)]+2`), and
+        // the port carries it as [`EpisodeState::hero_wj`], so the per-kill grant is the map's
+        // 1+`WJ` and not a constant 1.
+        state.hero_xp_group(1.0 + state.hero_wj as f64);
+    }
+    granted_r00h
+}
+
+impl RoundCombat {
 
     /// FOUNDATION checkpoint 44: charge every swing due on a script dummy's attack channel
     /// ([`ScriptAttacker`], created by [`crate::spell::Effect::ScriptAttack`]).
@@ -2628,7 +2666,10 @@ impl RoundCombat {
                 self.high += 1;
                 self.high_t = t;
             }
-            if self.auto_shop && self.high > 0 && i64::from(state.gold) >= HIGH_COST {
+            let high_unlocked = state.config.profile != "autonomous"
+                || state.mission_techs.contains("R009")
+                || state.search_unlocked;
+            if self.auto_shop && high_unlocked && self.high > 0 && i64::from(state.gold) >= HIGH_COST {
                 if self.high == HIGH_STOCK {
                     self.high_t = t;
                 }
@@ -2892,6 +2933,23 @@ pub fn advance_end(state: &mut EpisodeState) {
     state.game_time += f64::from(state.config.round_seconds(played));
     state.advance_evolution();
     state.story_tick(state.game_time);
+    // `qfo` (`:66170`) grants `R00G` on `bk` at round 15; also populate here on transitioning
+    // 14 -> 15 so round-15 shop decisions (`gamble_h06D`, `mission:H0AU`) see `R00G` immediately.
+    if state.round == 15 {
+        state.mission_techs.insert("R00G".to_owned());
+    }
+    // `qfo` `:66137-:66139`: at rounds 10, 20, 30, 40, 50 (`Dk` divisible by 10, <=50), spawn `SS`
+    // (`:934` 4 + `:36570` `M9o=1` = 5) buried treasures inside `Xc` (`Vwt :66077-:66087`).
+    if state.config.profile == "autonomous" && matches!(state.round, 10 | 20 | 30 | 40 | 50) {
+        for _ in 0..5 {
+            state.treasures.push_rect(
+                crate::hidden::TREASURE_RECT.0,
+                crate::hidden::TREASURE_RECT.1,
+                &mut state.shared,
+            );
+        }
+        state.oi = state.shared.state();
+    }
     // `qfo` (`:66148-:66190`, `:80830` on round-start trigger `bk` alongside `M0o` `:80841`):
     // - `Hfo == 10` calls `r5t(Player(0))` (`:66088-:66112`): +1 trait at `eE >= 5`, +1 `e0IX` wisp
     //   at `eE >= 10`, +1 trait at `eE >= 15`, +1 lumber at `eE >= 20`, +1 trait at `eE >= 25`.
@@ -2925,11 +2983,17 @@ pub fn advance_end(state: &mut EpisodeState) {
             }
         }
     }
-    // `M0o` (:19844-:19874) runs on the round-start trigger `bk` at `Dk==50`, and only when `gp`
-    // (Lp>=3: :5033/:5059/:5092/:5127): `set wp[u0o]=0` zeroes the death credits, retires mission
-    // tickets `H0AO..H0AU`, grants `AUt(Player, Gp)` (`e015` legendary wisps: 2 Hard/Hell, 1 God,
-    // 0 Nightmare), and on God/Nightmare triggers `Fft` Gorosei unless Nika (`nv == 2`) is built.
-    if state.round == 50
+    // `M0o` (:19844-:19891, `:80841`, `:84045`): attached to round-END trigger `yk` (NOT `bk`), so
+    // it fires after `Dk==50` (`played == 50`, post-Sengoku) when `gp` (`Lp>=3`): zeroes `wp` death
+    // credits, retires `H0AO..H0AU`, grants `AUt(Player, Gp)` (`e015` legendary wisps: 2 Hard/Hell,
+    // 1 God, 0 Nightmare), starts the 70 s New World countdown (`TimerStart(Mk,70.,false,CH)` :19888),
+    // and on God/Nightmare triggers `Fft` Gorosei unless Nika (`nv == 2`) is built.
+    let m0o_due = if state.config.oracle_compat {
+        state.round == 50
+    } else {
+        played == 50
+    };
+    if m0o_due
         && matches!(
             state.config.difficulty,
             Difficulty::Hard | Difficulty::Hell | Difficulty::God | Difficulty::Nightmare
@@ -2952,6 +3016,9 @@ pub fn advance_end(state: &mut EpisodeState) {
             ) {
                 state.activate_gorosei();
             }
+            state.game_time += 70.0;
+            state.advance_evolution();
+            state.story_tick(state.game_time);
         }
     }
     // `o0o` `:62234-:62242`: `elseif ffo==24 then` with `if (not Wv[t0o])and CO[t0o]then call mco(t0o)`.

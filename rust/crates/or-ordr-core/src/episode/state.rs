@@ -162,6 +162,15 @@ pub struct EpisodeState {
     pub search_unlocked: bool,
     pub search_ready_round: u32,
     pub search_bonus: i64,
+    /// Remaining `H0B0` (`buy_rare`, `usma=1`, `usrg=3600`) stock for the episode.
+    #[serde(skip, default)]
+    pub rare_stock: i64,
+    /// Per-caster next-ready `game_time` for `A0PE` (`fortune`, `acdn=88.0`).
+    #[serde(skip, default)]
+    pub fortune_ready_at: BTreeMap<UnitId, f64>,
+    /// Next-ready `game_time` for `A05D` (`search`, `acdn=100.0`/`80.0` with `AI10`).
+    #[serde(skip, default)]
+    pub search_ready_at: f64,
     pub item_dmg: f64,
     pub item_as: f64,
     /// Item-granted auras (dig AI03); inserted before army auras like Python.
@@ -743,6 +752,9 @@ impl EpisodeState {
             search_unlocked: false,
             search_ready_round: 0,
             search_bonus: 0,
+            rare_stock: 1,
+            fortune_ready_at: BTreeMap::new(),
+            search_ready_at: 0.0,
             item_dmg: 0.0,
             item_as: 0.0,
             item_auras: Vec::new(),
@@ -958,6 +970,12 @@ impl EpisodeState {
         self.search_unlocked = false;
         self.search_ready_round = 0;
         self.search_bonus = 0;
+        self.rare_stock = 1;
+        self.fortune_ready_at.clear();
+        self.search_ready_at = 0.0;
+        self.population = 0;
+        self.boss_hp_left = None;
+        self.boss_max_hp = 0.0;
         self.item_dmg = 0.0;
         self.item_as = 0.0;
         self.item_auras.clear();
@@ -1029,11 +1047,33 @@ impl EpisodeState {
         self.pc_hero = None;
         self.hero_group.clear();
         self.a11y_casters.clear();
-        // FOUNDATION checkpoint 45: a damage-over-time channel is a timed effect of the round it
-        // was cast in, so it does not outlive one (`script_attackers` and the per-body buff stores
-        // keep checkpoint 44's reading and are left alone here).
+        self.script_attackers.clear();
         self.spell_dots.clear();
         self.spell_phoenix.clear();
+        self.spell_vm = None;
+        self.spell_dispatches = 0;
+        self.spell_errors.clear();
+        self.spell_rollbacks.clear();
+        self.spell_timer_fires = 0;
+        self.lane_sid = 0;
+        self.spell_mana.clear();
+        self.spell_life.clear();
+        self.spell_user_data.clear();
+        self.spell_body_orders.clear();
+        self.spell_body_order_goals.clear();
+        self.spell_prop_windows.clear();
+        self.spell_facings.clear();
+        self.spell_offsets.clear();
+        self.spell_ability_levels.clear();
+        self.spell_morphs.clear();
+        self.spell_buffs.clear();
+        self.spell_auras.clear();
+        self.spell_stage_events = 0;
+        self.bounty_pity.clear();
+        self.bounties = 0;
+        self.spawns = crate::entity::Spawns::default();
+        self.wisp_grants = 0;
+        self.lumber_gathered = 0;
         self.treasure_searches = 0;
         self.treasures = crate::hidden::TreasureList::new();
         self.ponegryph_unlocked = false;
@@ -1060,6 +1100,7 @@ impl EpisodeState {
         self.combat_log.clear();
         self.history.clear();
         self.config = config;
+        self.config.seed = seed;
         // Five starting `e0IX` (랜덤위습, wts STRING 848) via `DUt` (`:4734-:4744`) at `:36426`
         // inside `b9o` (`:36379`); each is replaced immediately by `Zyt` (`:34969-:35011`).
         // `env.py:159` is the oracle's mirror of the same grant.
@@ -3047,9 +3088,11 @@ impl EpisodeState {
         // `L7F` :71398-71409 for n000). `pay_story_reward`
         // gates on `pays_stage_table`, so an off/legacy track pays nothing.
         self.pay_story_reward(killed as usize);
-        // The `n00D` completion handler `Z4F` (`:28249`) also grants `R01S`
-        // (`:28325 call SetPlayerTechResearched(Player(L4F),$52303153,1)`), and `H0AS` (모리아) is the
-        // ticket whose `ureq` is `R01S`. Stages are killed in order, so this fires once.
+        // `T5F` `:70465` grants `R01N` on killing Stage 4 (`n005` 스릴러바크), unlocking `h069` &
+        // `H0B0` (`buy_rare`); `Z4F` `:28325` grants `R01S` on Stage 11 (`n00D`), unlocking `H0AS`.
+        if crate::story::STAGES[killed as usize].unit == "n005" {
+            self.mission_techs.insert("R01N".to_owned());
+        }
         if killed == 11 {
             self.mission_techs.insert("R01S".to_owned());
         }

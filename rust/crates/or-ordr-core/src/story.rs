@@ -1194,7 +1194,9 @@ impl crate::episode::EpisodeState {
     pub(crate) fn pay_reward_grant(&mut self, grant: RewardGrant) {
         self.gold += grant.gold;
         self.lumber += grant.wood;
-        self.lumber_gathered += i64::from(grant.wood);
+        if self.config.profile != "autonomous" {
+            self.lumber_gathered += i64::from(grant.wood);
+        }
         self.select_wisps += grant.e018;
         self.pending_wisps += i64::from(grant.y_et);
         if self.config.profile == "autonomous" {

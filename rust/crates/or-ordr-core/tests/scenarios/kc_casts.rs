@@ -147,8 +147,8 @@ fn three_potions_fund_the_nuke_which_then_needs_income_again() {
     assert!(outcome.2);
     assert_eq!(
         env.state.kc.mana,
-        before - 500.0,
-        "the 500-cost nuke spends exactly its amcs"
+        before - 333.0,
+        "CPo:1 raises A0BZ to level 2 whose war3map.w3a amcs is 333"
     );
 }
 
