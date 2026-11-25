@@ -513,7 +513,8 @@ fn build_mask_into<S: MaskSink>(
             !terminated && held && cd_ok && mana_ok
         };
         let bz_level = state.kc.levels.get("A0BZ").copied().unwrap_or(1);
-        let affordable = kc_ready("A0BZ", bz_level) && bz_level <= 2;
+        let h089_ready = !terminated && super::events::ready_h089_a0bz(state).is_some();
+        let affordable = (kc_ready("A0BZ", bz_level) && bz_level <= 2) || h089_ready;
         if affordable || sink.wants_unavailable() {
             for step in 0..8 {
                 let place = crate::episode::pos_at(f64::from(step) * 900.0);
@@ -782,7 +783,11 @@ fn build_mask_into<S: MaskSink>(
         if state.config.profile == "autonomous" {
             let points = state.traits;
             let aj = state.hero_aj.max(1);
-            let has_a912 = state.army.units.iter().any(|u| u.has_ability("A912"));
+            let has_other_a912 = state
+                .army
+                .units
+                .iter()
+                .any(|u| u.raw != "h08S" && u.has_ability("A912"));
             for unit in &state.army.units {
                 for spell in state.map.traits.spells() {
                     // A186 is both a `Kdt(12)` row and an Nv setter; the Nv block below owns it
@@ -826,7 +831,7 @@ fn build_mask_into<S: MaskSink>(
                     && !unit.removed.contains("A114")
                     && !state.player_disabled_abilities.contains("A114")
                     && points >= 1
-                    && has_a912
+                    && has_other_a912
                 {
                     sink.insert(format!("trait:A114@{}", unit.uid), "allowed");
                 }
