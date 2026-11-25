@@ -273,6 +273,18 @@ pub struct Observation {
     /// `0.5..=1.0` over the 240 s kill deadline once live).
     #[serde(default)]
     pub story_egghead_urgency: f64,
+    /// Normal dig luck stack (`state.normal_dig_stack`).
+    #[serde(default)]
+    pub dig_stack: f64,
+    /// Number of active/equipped help/dig items (`state.active_items.len()`).
+    #[serde(default)]
+    pub active_items_count: f64,
+    /// Helpshop KC mana (`state.kc_mana`).
+    #[serde(default)]
+    pub kc_mana: f64,
+    /// Vegapunk Lab passive stack (`state.hero_aj`).
+    #[serde(default)]
+    pub hero_aj: f64,
 }
 
 impl Observation {
@@ -6595,6 +6607,10 @@ mod tests {
             h0aw_tickets: 0.0,
             held_e015: 0.0,
             story_egghead_urgency: 0.0,
+            dig_stack: 0.0,
+            active_items_count: 0.0,
+            kc_mana: 0.0,
+            hero_aj: 0.0,
         }
     }
 
