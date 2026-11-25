@@ -910,7 +910,13 @@ fn round_35_deadline_eliminates_hard_and_up_only() {
 
 #[test]
 fn round_50_zeroes_the_credits_on_hard_and_up() {
-    // `M0o` :19844-:19859: at Dk==50 and `gp` (Lp>=3) `set wp[u0o]=0`.
+    // `M0o` :19844-:19859 / `yk` :84045: at end of Dk==50 (`played == 50`) and `gp` (Lp>=3) `set wp[u0o]=0`.
+    let mut pre = map_rule_state(Difficulty::Hard);
+    pre.round = 49;
+    pre.deaths = 20;
+    advance_end(&mut pre);
+    assert_eq!(pre.round, 50);
+    assert_eq!(pre.deaths, 20, "entering round 50 must not fire M0o early");
     for difficulty in [
         Difficulty::Hard,
         Difficulty::Hell,
@@ -918,15 +924,15 @@ fn round_50_zeroes_the_credits_on_hard_and_up() {
         Difficulty::Nightmare,
     ] {
         let mut state = map_rule_state(difficulty);
-        state.round = 49;
+        state.round = 50;
         state.deaths = 20;
         advance_end(&mut state);
-        assert_eq!(state.round, 50);
-        assert_eq!(state.deaths, 0, "{difficulty:?}: 신세계 zeroes the credits");
+        assert_eq!(state.round, 51);
+        assert_eq!(state.deaths, 0, "{difficulty:?}: 신세계 zeroes the credits at end of R50");
     }
     for difficulty in [Difficulty::Easy, Difficulty::Normal] {
         let mut state = map_rule_state(difficulty);
-        state.round = 49;
+        state.round = 50;
         state.deaths = 20;
         advance_end(&mut state);
         assert_eq!(state.deaths, 20, "{difficulty:?}: `gp` is false");
@@ -937,7 +943,7 @@ fn round_50_zeroes_the_credits_on_hard_and_up() {
 fn deaths_suffered_counts_spent_credits_across_the_reset() {
     let mut state = map_rule_state(Difficulty::Hard);
     state.deaths_lost = 0;
-    state.round = 49;
+    state.round = 50;
     state.deaths = 20;
     advance_end(&mut state);
     assert_eq!(state.deaths, 0);

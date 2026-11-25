@@ -55,8 +55,14 @@ pub(crate) fn quest_met(state: &EpisodeState, code: &str) -> bool {
     match code {
         // `pkF` :64631-:64647: `Q000` (`고고학자`) completes on `hv[WkF] >= 2` (:64637).
         "Q000" => return state.hv[0] >= crate::nav::ARCHAEOLOGIST_UNIQUES,
-        // `fjF` :51986-:52006: `Q001` (`오늘만산다`) completes on `qt[djF] >= 11` (:51995).
-        "Q001" => return state.qt >= 11,
+        // `fjF` :51986-:52006: `Q001` (`오늘만산다`) completes on `Dk < 15 and qt[djF] >= 11` (:51992, :51995).
+        "Q001" => {
+            return if state.config.profile == "autonomous" {
+                state.round < 15 && state.qt >= 11
+            } else {
+                state.qt >= 11
+            };
+        }
         // `QIo` :24933-:24952: `Q002` (`목재수집`) completes on `EJ[FIo] >= 9` (:24938).
         "Q002" => return state.lumber_gathered >= 9,
         // `pro` :64960-:64976: `Q003` (`도박중독`) completes on `PE[Wro] >= 4 and rE[Wro] >= 4 and EE[Wro] >= 4` (:64966).
@@ -344,9 +350,15 @@ pub(crate) fn use_trait(state: &mut EpisodeState, token: &str) {
     // Nv setters, not rows of the ability table. A186 disables itself for the whole player
     // (:32677); A0DE removes itself from the casting unit (:62061).
     if crate::item_flags::nv_trait(spell).is_some() {
+        if state.traits < crate::item_flags::NV_TRAIT_COST
+            || state.player_disabled_abilities.contains(spell)
+        {
+            return;
+        }
         let Some(applied) = state
             .army
             .get(uid)
+            .filter(|unit| unit.has_ability(spell) && !unit.removed.contains(spell))
             .and_then(|unit| crate::item_flags::apply_nv_trait(spell, &unit.ability_levels))
         else {
             return;
@@ -368,15 +380,18 @@ pub(crate) fn use_trait(state: &mut EpisodeState, token: &str) {
 
     let map = state.map;
     if state.config.profile == "autonomous" && map.traits.handler(spell).is_some() {
-        // `CQF` (`A0RS`, :8192-:8218): `PC`, `XC` and `SetHeroXP` run before the body's
-        // `UnitAddAbility(A0RU)` (:8214), so they go ahead of `apply_use`'s writes. `apply_use`
-        // fails only on an unknown spell or a non-caster, the same test made here.
-        if spell == "A0RS"
-            && state
+        if state.traits < i64::from(traits::TRAIT_COST_POINTS)
+            || state.player_disabled_abilities.contains(spell)
+            || !state
                 .army
                 .get(uid)
-                .is_some_and(|unit| map.traits.can_use(unit, spell, traits::TRAIT_COST_POINTS))
+                .is_some_and(|unit| map.traits.can_use(unit, spell, state.traits as u32))
         {
+            return;
+        }
+        // `CQF` (`A0RS`, :8192-:8218): `PC`, `XC` and `SetHeroXP` run before the body's
+        // `UnitAddAbility(A0RU)` (:8214), so they go ahead of `apply_use`'s writes.
+        if spell == "A0RS" {
             cqf_dismisses_the_seaking(state);
             state.hero_cqf(uid);
         }
@@ -386,10 +401,6 @@ pub(crate) fn use_trait(state: &mut EpisodeState, token: &str) {
             .traits
             .handler(spell)
             .is_some_and(|handler| handler.handler == "TWF")
-            && state
-                .army
-                .get(uid)
-                .is_some_and(|unit| map.traits.can_use(unit, spell, traits::TRAIT_COST_POINTS))
         {
             state.hero_add_xp(uid, 3000.0);
         }
@@ -401,6 +412,13 @@ pub(crate) fn use_trait(state: &mut EpisodeState, token: &str) {
             None => return,
         };
         let lifecycle = traits::handler_lifecycle(&map.script, plan.handler_line, spell);
+        // `Tso` :29056 removes `A0PE` (점 치기) from casting `H094` when summoning `h08L`.
+        if plan.handler == "Tso" {
+            if let Some(unit) = state.army.get_mut(uid) {
+                unit.removed.insert("A0PE".to_owned());
+                unit.abilities.remove("A0PE");
+            }
+        }
         // FOUNDATION checkpoint 12: `U6o` (:29489-:29512) sets `Hk` to the caster (:29503) and
         // runs `TriggerExecute(tn)` (:29504) = `o3o` (:62346), whose phase 0 arms the first timer
         // `.03` later (:62354). The episode clock then drives it in `RoundCombat::run_a11y`.
@@ -441,6 +459,9 @@ pub(crate) fn use_trait(state: &mut EpisodeState, token: &str) {
             if let Some(unit) = state.army.get_mut(uid) {
                 unit.removed.insert(spell.to_owned());
             }
+        }
+        for disabled in &plan.disables {
+            state.player_disabled_abilities.insert(disabled.clone());
         }
         if lifecycle.writes_nv {
             // `nmo` :62058: the A04E body also raises the ET02 command gate, which is outside the

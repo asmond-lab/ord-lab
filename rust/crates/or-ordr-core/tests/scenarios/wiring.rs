@@ -54,9 +54,27 @@ fn autonomous_deals_three_quest_slots_per_player_from_the_shared_oi() {
         .collect();
     seen.extend(dealt.pool().iter().copied());
     seen.sort_unstable();
-    let mut want = or_ordr_core::quest::POOL.to_vec();
+    let mut want: Vec<&str> = or_ordr_core::quest::POOL
+        .iter()
+        .copied()
+        .filter(|code| *code != "Q017")
+        .collect();
     want.sort_unstable();
     assert_eq!(seen, want);
+    // Isekai deals include Q017 (all 18 codes).
+    let mut isekai = autonomous();
+    let isekai_seed = isekai.state.config.seed;
+    isekai.state.config.mode = "isekai".to_owned();
+    isekai.reset(isekai_seed, Difficulty::Hell);
+    let isekai_dealt = isekai.quest.as_ref().expect("isekai autonomous deal");
+    let mut isekai_seen: Vec<&str> = (0..or_ordr_core::quest::PLAYERS)
+        .flat_map(|player| isekai_dealt.slots(player).into_iter().flatten())
+        .collect();
+    isekai_seen.extend(isekai_dealt.pool().iter().copied());
+    isekai_seen.sort_unstable();
+    let mut isekai_want = or_ordr_core::quest::POOL.to_vec();
+    isekai_want.sort_unstable();
+    assert_eq!(isekai_seen, isekai_want);
     // Compat never deals (`env.quest_state is None` for that profile).
     assert!(compat().quest.is_none());
 }

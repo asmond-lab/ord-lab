@@ -1413,6 +1413,7 @@ fn cqf_arms_the_aa_tail_and_the_uo_bodies_pay_the_pc_hero() {
         .clone();
     let uid = hero_in_army(&mut env, &caster);
     let in_group = env.state.army.get(uid).unwrap().has_ability("A07O");
+    env.state.traits = 8;
     env.state.hero_aa = 3;
     let missions = env.state.shared_missions;
     let gold = env.state.gold;
@@ -1468,6 +1469,7 @@ fn aif_adds_ten_to_each_attribute_at_hero_level_twenty() {
         .clone();
     let pc = hero_in_army(&mut env, &caster);
     let other = hero_in_army(&mut env, &caster);
+    env.state.traits = 4;
     super::use_trait(&mut env.state, &format!("trait:A0RS@{pc}"));
     env.state.hero_add_xp(pc, 1.0e9);
     env.state.hero_add_xp(other, 1.0e9);
@@ -1568,6 +1570,7 @@ fn a11y_phase_effects_berserk_stun_and_lock_a_deep_armour_break_body() {
     env.state.army.add(unit).unwrap();
     env.state.army.assign_ids().unwrap();
     let uid = env.state.army.units[0].uid;
+    env.state.traits = 4;
     super::use_trait(&mut env.state, &format!("trait:A11Y@{uid}"));
     let t0 = env.state.game_time;
     env.state.line.clear();
@@ -1723,6 +1726,7 @@ fn the_a11y_trait_drives_the_o3o_pulse_through_the_combat_clock() {
         env.state.army.add(unit).unwrap();
         env.state.army.assign_ids().unwrap();
         let uid = env.state.army.units[0].uid;
+        env.state.traits = 4;
         super::use_trait(&mut env.state, &format!("trait:A11Y@{uid}"));
         env.state.line.clear();
         env.state.line.push(crate::episode::LaneRow {
@@ -2391,6 +2395,8 @@ fn q003_gamble_addiction_requires_four_gambles_each_and_pays_two_select_wisps() 
     ));
     env.state.gold = 500_000;
     env.state.lumber = 500;
+    env.state.mission_techs.insert("R009".to_owned());
+    env.state.mission_techs.insert("R00G".to_owned());
     push(&mut env, "H0BK");
     assert!(
         !quest_met(&env.state, "Q003"),
@@ -2598,4 +2604,201 @@ fn bell_hidden_reward_grants_dig_stack_and_rolls_five_percent_myo_ai01_in_autono
     assert!(!claim_myo(&mut hit.state, "AI01"));
     assert_eq!(hit.state.hv[0], hv_before + 1);
     assert!((hit.state.item_dmg - (dmg_before + 0.14)).abs() < 1e-12);
+}
+
+#[test]
+fn wave1_shop_tech_gates_and_shared_stock_and_rare_one_cap() {
+    let mut env = autonomous_env(701);
+    env.state.gold = 100_000;
+    env.state.lumber = 500;
+    env.state.graduated = true;
+
+    // 1. Gamble/random shops require R009 (h06C), R00G (h06D), R01N (h069, H0B0/buy_rare).
+    assert!(!step(&mut env, "gamble_h06C").accepted, "needs R009");
+    assert!(!step(&mut env, "gamble_h06D").accepted, "needs R00G");
+    assert!(!step(&mut env, "gamble_h069").accepted, "needs R01N");
+    assert!(!step(&mut env, "buy_rare").accepted, "needs R01N");
+
+    // Killing R10 boss (o01V) sets R009 without adding a fake dig_stack.
+    let dead = crate::episode::LaneRow {
+        boss_raw: Some("o01V".to_owned()),
+        ..Default::default()
+    };
+    let dig_before = env.state.dig_stack;
+    env.state.shared = oi_state_rolling_at_least(6);
+    assert!(!crate::episode::on_lane_row_died(&mut env.state, &dead, 10, 10.0), "o01V does not grant R00H");
+    assert!(env.state.mission_techs.contains("R009"));
+    assert_eq!(env.state.dig_stack, dig_before, "o01V must not grant fake dig_stack");
+    assert!(step(&mut env, "gamble_h06C").accepted);
+
+    // R15 transition grants R00G -> unlocks gamble_h06D.
+    env.state.round = 14;
+    crate::episode::advance_end(&mut env.state);
+    assert_eq!(env.state.round, 15);
+    assert!(env.state.mission_techs.contains("R00G"));
+    assert!(step(&mut env, "gamble_h06D").accepted);
+
+    // Thriller Bark stage (n005) or R01N unlocks h069 and buy_rare (stock = 1 max).
+    env.state.mission_techs.insert("R01N".to_owned());
+    assert!(step(&mut env, "gamble_h069").accepted);
+    assert_eq!(env.state.rare_stock, 1);
+    assert!(step(&mut env, "buy_rare").accepted, "first buy_rare allowed");
+    assert_eq!(env.state.rare_stock, 0);
+    assert!(!step(&mut env, "buy_rare").accepted, "second buy_rare blocked");
+
+    // 2. buy_supply & buy_h0ax share the 2-unit h0AX stock and lock on graduation.
+    assert!(!step(&mut env, "buy_supply").accepted, "graduated locks h0AX");
+    assert!(!step(&mut env, "buy_h0ax").accepted, "graduated locks h0AX");
+    env.state.graduated = false;
+    assert!(step(&mut env, "buy_supply").accepted);
+    assert_eq!((env.state.stock_supply, env.state.h0ax_stock), (1, 1));
+    assert!(step(&mut env, "buy_h0ax").accepted);
+    assert_eq!((env.state.stock_supply, env.state.h0ax_stock), (0, 0));
+    assert!(!step(&mut env, "buy_supply").accepted, "shared stock depleted");
+    assert!(!step(&mut env, "buy_h0ax").accepted, "shared stock depleted");
+
+    // 3. executable_with enforces locked_shops ("h06B").
+    env.state.locked_shops.insert("h06B".to_owned());
+    assert!(!step(&mut env, "gamble").accepted);
+    assert!(!step(&mut env, "gamble_h06B").accepted);
+}
+
+#[test]
+fn wave1_fortune_alchemy_traits_kc_and_search_gates() {
+    // 1. fortune (A0PE) requires carrier, runs 1 roll, obeys 88s cooldown (unless reset).
+    let mut env = autonomous_env(702);
+    env.state.gold = 50_000;
+    env.state.lumber = 500;
+    assert!(!step(&mut env, "fortune").accepted, "no A0PE carrier");
+    let h094 = env.state.make_unit("H094");
+    env.state.army.add(h094).unwrap();
+    env.state.army.assign_ids().unwrap();
+    let uid = env.state.army.units.last().unwrap().uid;
+    assert!(env.state.army.get(uid).unwrap().has_ability("A0PE"));
+    // Force mto(1,3) != 2 by pinning fortune_ready_at test cleanly via game_time step if cooldown set.
+    assert!(step(&mut env, "fortune").accepted);
+    if env.state.fortune_ready_at.get(&uid).copied().unwrap_or(0.0) > env.state.game_time {
+        assert!(!step(&mut env, "fortune").accepted, "88s cooldown active");
+        env.state.game_time += 88.0;
+        assert!(step(&mut env, "fortune").accepted, "ready again after 88s");
+    }
+
+    // 2. alchemy requires A0J2, >= 100 mana, and 5s cooldown.
+    let mut aenv = autonomous_env(703);
+    let h01c = aenv.state.make_unit("h01C");
+    aenv.state.army.add(h01c).unwrap();
+    aenv.state.army.assign_ids().unwrap();
+    let c_uid = aenv.state.army.units.last().unwrap().uid;
+    assert!(!step(&mut aenv, &format!("alchemy:{c_uid}")).accepted, "needs A0J2");
+    aenv.state.kc.levels.insert("A0J2".to_owned(), 1);
+    aenv.state.kc.mana = 99.0;
+    assert!(!step(&mut aenv, &format!("alchemy:{c_uid}")).accepted, "needs 100 mana");
+    aenv.state.kc.mana = 250.0;
+    assert!(step(&mut aenv, &format!("alchemy:{c_uid}")).accepted);
+    assert!((aenv.state.kc.mana - 150.0).abs() < 1e-6);
+    let h01c_b = aenv.state.make_unit("h01C");
+    aenv.state.army.add(h01c_b).unwrap();
+    aenv.state.army.assign_ids().unwrap();
+    let b_uid = aenv.state.army.units.last().unwrap().uid;
+    assert!(!step(&mut aenv, &format!("alchemy:{b_uid}")).accepted, "5s alchemy CD");
+    aenv.state.game_time += 5.0;
+    assert!(step(&mut aenv, &format!("alchemy:{b_uid}")).accepted);
+
+    // 3. player_disabled_abilities blocks repeat trait use for A0VO / A11Y.
+    let mut tenv = autonomous_env(704);
+    let a11y_raw = tenv
+        .state
+        .map
+        .traits
+        .handler("A11Y")
+        .unwrap()
+        .casters
+        .iter()
+        .next()
+        .unwrap()
+        .clone();
+    let u1 = hero_in_army(&mut tenv, &a11y_raw);
+    let u2 = hero_in_army(&mut tenv, &a11y_raw);
+    tenv.state.traits = 8;
+    assert!(step(&mut tenv, &format!("trait:A11Y@{u1}")).accepted);
+    assert!(tenv.state.player_disabled_abilities.contains("A11Y"));
+    assert!(
+        !step(&mut tenv, &format!("trait:A11Y@{u2}")).accepted,
+        "A11Y SetPlayerAbilityAvailable(false) locks player-wide"
+    );
+
+    // 4. kc_cast: CPo:3 removes A0BZ, cooldown enforced, damage_point calls on_lane_row_died.
+    let mut kenv = autonomous_env(705);
+    kenv.state.kc.mana = 2000.0;
+    kenv.state.line.push(crate::episode::LaneRow {
+        hp: 100.0,
+        position: 0.0,
+        boss_raw: Some("o01V".to_owned()),
+        ..Default::default()
+    });
+    let aim = crate::episode::pos_at(0.0);
+    let cast_tok = format!("kc_cast:A0BZ:{:.1}:{:.1}", aim.0, aim.1);
+    assert!(step(&mut kenv, &cast_tok).accepted);
+    assert!(kenv.state.mission_techs.contains("R009"), "damage_point kill runs on_lane_row_died");
+    assert!(!step(&mut kenv, &cast_tok).accepted, "A0BZ cooldown active");
+    kenv.state.round = 20;
+    assert!(step(&mut kenv, "navi:CPo:3").accepted);
+    kenv.state.game_time += 200.0;
+    assert!(!step(&mut kenv, &cast_tok).accepted, "CPo:3 removed A0BZ");
+
+    // 5. search unlock + cooldown & buried treasures at round 10.
+    let mut senv = autonomous_env(706);
+    assert!(!step(&mut senv, "search").accepted, "needs search_unlocked");
+    senv.state.search_unlocked = true;
+    assert!(step(&mut senv, "search").accepted);
+    assert!(!step(&mut senv, "search").accepted, "search cooldown active");
+    senv.state.round = 9;
+    let t_before = senv.state.treasures.len();
+    crate::episode::advance_end(&mut senv.state);
+    assert_eq!(senv.state.round, 10);
+    assert_eq!(senv.state.treasures.len(), t_before + 5, "R10 spawns 5 buried treasures");
+
+    // 6. Q001 only meets before round 15.
+    let mut qenv = autonomous_env(707);
+    qenv.state.qt = 11;
+    qenv.state.round = 15;
+    assert!(!quest_met(&qenv.state, "Q001"), "Q001 only before R15");
+    qenv.state.round = 14;
+    assert!(quest_met(&qenv.state, "Q001"), "Q001 met before R15");
+}
+
+#[test]
+fn wave1_episode_reset_clears_all_leaked_fields() {
+    let mut env = autonomous_env(708);
+    env.state.population = 10;
+    env.state.rare_stock = 0;
+    env.state.search_ready_at = 500.0;
+    env.state.fortune_ready_at.insert(1, 500.0);
+    env.state.kc.cooldowns.insert("A0BZ".to_owned(), 500.0);
+    env.state.bounty_pity.insert(0, 4);
+    env.state.bounties = 3;
+    env.state.wisp_grants = 7;
+    env.state.lumber_gathered = 5;
+    env.state.lane_sid = 42;
+    env.state.spell_dispatches = 11;
+    env.state.spell_timer_fires = 12;
+    env.state.spell_stage_events = 13;
+    env.state.player_disabled_abilities.insert("A11Y".to_owned());
+
+    env.state.reset(999);
+    assert_eq!(env.state.config.seed, 999);
+    assert_eq!(env.state.population, 0);
+    assert_eq!(env.state.rare_stock, 1);
+    assert_eq!(env.state.search_ready_at, 0.0);
+    assert!(env.state.fortune_ready_at.is_empty());
+    assert!(env.state.kc.cooldowns.is_empty());
+    assert!(env.state.bounty_pity.is_empty());
+    assert_eq!(env.state.bounties, 0);
+    assert_eq!(env.state.wisp_grants, 0);
+    assert_eq!(env.state.lumber_gathered, 0);
+    assert_eq!(env.state.lane_sid, 0);
+    assert_eq!(env.state.spell_dispatches, 0);
+    assert_eq!(env.state.spell_timer_fires, 0);
+    assert_eq!(env.state.spell_stage_events, 0);
+    assert!(env.state.player_disabled_abilities.is_empty());
 }

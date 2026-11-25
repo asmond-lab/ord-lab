@@ -12,18 +12,7 @@ pub(crate) const ASCEND_ABILITY: &str = "A0VO";
 /// The body `EZt` `:10353` summons: `$68303449` = `h04I`, NOT `h049` (`$68303439`).
 pub(crate) const ASCEND_SUMMON: &str = "h04I";
 
-/// `env._search` (xjF). Map: :22708-:22712, :22719, :22743.
-pub(crate) fn search(state: &mut EpisodeState) {
-    if !state.search_unlocked {
-        return;
-    }
-    if state.search_bonus > 0 {
-        state.search_bonus -= 1;
-    } else {
-        let cd = state.search_cooldown.unwrap_or(100.0);
-        let per_round = f64::from(state.config.round_seconds(state.round));
-        state.search_ready_round = state.round + (cd / per_round).ceil().max(1.0) as u32;
-    }
+fn apply_xj_search_payout(state: &mut EpisodeState) {
     let branch = if state.round < 50 {
         mto(state, 1, 2)
     } else {
@@ -61,29 +50,47 @@ pub(crate) fn search(state: &mut EpisodeState) {
     if state.config.profile == "autonomous" {
         let roll = mto(state, 1, 1000);
         state.berries += crate::berry::search_gain(roll as i32, state.lost);
-        // `eqo` `:50993` `call bqt(Yqo,GetSpellTargetLoc(),JS[Yqo],Mqo,true)`: the find walk.
-        // The radius is `JS[0]` = 850 (`:57271`); the loop consumes every live entry
-        // (`:22775-:22800`) and `xjF` charges `Jp` once per entry (`:22707`). `lOF` (`:58663`) is
-        // `jQ`'s condition (`set Ed=function lOF`, `:79628`), re-evaluated at the end of every
-        // `xjF` (`:22747`), so the 14th find runs it and `NE` (`:58673`) keeps it one-shot.
-        let hits = crate::hidden::treasure_walk(
-            &mut state.treasures,
-            state.army_xy,
-            crate::hidden::TREASURE_ABILITY_RADIUS,
-        );
-        for _ in hits {
-            state.treasure_searches += 1;
-            if state.treasure_searches == crate::hidden::TREASURE_HUNTER_SEARCHES {
-                // :58683 the payout is two lumber to every connected player; the single-player
-                // port has one connected player. :58690-:58693 is the `AA` tail: it pays
-                // `AddHeroXP(PC,270)` only once `CQF` (`:8212`) has set `AA` to -11, so the arm is
-                // reachable in `autonomous` (FOUNDATION checkpoint 11); compat keeps its golden.
-                state.lumber += crate::hidden::TREASURE_HUNTER_LUMBER;
-                if state.config.profile == "autonomous" {
-                    state.hero_aa_step();
-                }
-                record_shared_mission(state);
-            }
+    }
+}
+
+/// `env._search` (`eqo` :50985 -> `bqt` :22750 -> `xjF` :22706).
+pub(crate) fn search(state: &mut EpisodeState) {
+    if !state.search_unlocked {
+        return;
+    }
+    let autonomous = state.config.profile == "autonomous";
+    if autonomous && state.search_bonus <= 0 && state.game_time + 1e-9 < state.search_ready_at {
+        return;
+    }
+    if state.search_bonus > 0 {
+        state.search_bonus -= 1;
+    } else {
+        let cd = state.search_cooldown.unwrap_or(100.0);
+        state.search_ready_at = state.game_time + cd;
+        let per_round = f64::from(state.config.round_seconds(state.round));
+        state.search_ready_round = state.round + (cd / per_round).ceil().max(1.0) as u32;
+    }
+    if !autonomous {
+        apply_xj_search_payout(state);
+        return;
+    }
+    let has_nami = state.army.units.iter().any(|unit| unit.raw == "h02P");
+    let has_robin = state.army.units.iter().any(|unit| unit.raw == "h0BG");
+    let radius = if has_nami && has_robin {
+        1125.0
+    } else if has_nami || has_robin {
+        978.0
+    } else {
+        crate::hidden::TREASURE_ABILITY_RADIUS
+    };
+    let hits = crate::hidden::treasure_walk(&mut state.treasures, state.army_xy, radius);
+    for _ in hits {
+        apply_xj_search_payout(state);
+        state.treasure_searches += 1;
+        if state.treasure_searches == crate::hidden::TREASURE_HUNTER_SEARCHES {
+            state.lumber += crate::hidden::TREASURE_HUNTER_LUMBER;
+            state.hero_aa_step();
+            record_shared_mission(state);
         }
     }
 }
@@ -291,7 +298,21 @@ pub(crate) fn damage_point(state: &mut EpisodeState, point: (f64, f64), radius: 
             row.hp -= damage * row.a11y.damage_taken(state_now);
         }
     }
-    state.line.retain(|row| row.hp > 0.0);
+    let mut dead_rows = Vec::new();
+    let mut survivors = Vec::with_capacity(state.line.len());
+    for row in std::mem::take(&mut state.line) {
+        if row.hp > 0.0 {
+            survivors.push(row);
+        } else {
+            dead_rows.push(row);
+        }
+    }
+    state.line = survivors;
+    for dead in &dead_rows {
+        if crate::episode::on_lane_row_died(state, dead, state.round, state_now) {
+            state.have_r00h = true;
+        }
+    }
 }
 
 /// `Uyo` `:30898-:30931`: spend one `Jv` stack and swap-remove one entry from the unique pool. The
@@ -363,8 +384,69 @@ pub(crate) fn stun_army(state: &mut EpisodeState, point: (f64, f64)) {
     }
 }
 
-/// `Kdt(12,...)` `:83279-:83289`: the 도움소 casts. Each handler is quoted at its arm; the engine
-/// deducts `amcs` automatically on the real map, so the spend is modelled here.
+pub(crate) fn kc_mana_cost(ability: &str, level: u32) -> Option<f64> {
+    match ability {
+        "A0BZ" => Some(if level >= 3 {
+            0.0
+        } else if level == 2 {
+            333.0
+        } else {
+            500.0
+        }),
+        "A0BY" => Some(700.0),
+        "A07X" => Some(620.0),
+        "A07T" => Some(320.0),
+        "A07U" => Some(200.0),
+        "A095" => Some(300.0),
+        "A0UY" => Some(0.0),
+        "A0J2" => Some(100.0),
+        "A07W" => Some(100.0),
+        "A082" => Some(80.0),
+        "A07Z" => Some(150.0),
+        "A07V" => Some(25.0),
+        "A081" => Some(90.0),
+        _ => None,
+    }
+}
+
+pub(crate) fn kc_cooldown(ability: &str, level: u32) -> f64 {
+    match ability {
+        "A0BZ" => {
+            if level >= 3 {
+                150.0
+            } else if level == 2 {
+                66.0
+            } else {
+                100.0
+            }
+        }
+        "A07T" => {
+            if level >= 2 {
+                100.0
+            } else {
+                150.0
+            }
+        }
+        "A07U" => 30.0,
+        "A07W" => {
+            if level >= 2 {
+                25.0
+            } else {
+                17.0
+            }
+        }
+        "A082" => 30.0,
+        "A081" => 4.0,
+        "A095" => 150.0,
+        "A07X" => 170.0,
+        "A0J2" => 5.0,
+        "A0UY" => 0.0,
+        _ => 0.0,
+    }
+}
+
+/// `Kdt(12,...)` `:83279-:83289`: the 도움소 casts. Each handler is quoted at its arm; `amcs`
+/// and `acdn` are engine-side, so mana spend and cooldowns are modelled here.
 pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
     let mut parts = token.split(':');
     parts.next();
@@ -378,28 +460,20 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
         },
         _ => None,
     };
+    if !state.kc.levels.contains_key(ability) || state.kc.removed.contains(ability) {
+        return;
+    }
+    if state.kc.cooldowns.get(ability).copied().unwrap_or(0.0) > state.game_time + 1e-9 {
+        return;
+    }
     let level = state.kc.levels.get(ability).copied().unwrap_or(1);
-    // `navigation.HELPSHOP_MANA` = the `amcs` level-1 cost of every 도움소 skill the script adds or
-    // removes. `amcs` is engine-side, so the spend is modelled at the cast.
-    let cost = match ability {
-        "A0BZ" => 500.0,
-        "A0BY" => 700.0,
-        "A07X" => 620.0,
-        "A07T" => 320.0,
-        "A07U" => 200.0,
-        "A095" => 300.0,
-        "A0UY" => 0.0,
-        "A0J2" => 100.0,
-        "A07W" => 100.0,
-        "A082" => 80.0,
-        "A07Z" => 150.0,
-        "A07V" => 25.0,
-        "A081" => 90.0,
-        _ => return,
+    let Some(cost) = kc_mana_cost(ability, level) else {
+        return;
     };
     if state.kc.mana < cost {
         return;
     }
+    let mut cast_fired = false;
     match ability {
         // `DMt` `:9235-9248`: 450 radius, 10000000. at level 2 else 7000000., CHAOS/UNIVERSAL.
         "A0BZ" => {
@@ -411,6 +485,7 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
                 7_000_000.0
             };
             damage_point(state, point, 450.0, damage);
+            cast_fired = true;
         }
         // `Qro` `:25502-:25511`: the mana potion grants 300 (`:25510`) and steps its own ability
         // level, removing it at level 3 (`:25504-:25508`). Cost 0, so it is the enabler for the rest.
@@ -422,6 +497,7 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             } else {
                 state.kc.levels.insert("A0UY".to_owned(), level + 1);
             }
+            cast_fired = true;
         }
         // `gvF` `:53405-:53418`: at level 2, 2200000 DAMAGE_TYPE_UNIVERSAL plus a max-life rider on the
         // target. The target's tag is a single-unit property, so this is a point cast of that damage
@@ -432,6 +508,7 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             if level >= 2 {
                 damage_point(state, point, 0.0, 2_200_000.0);
             }
+            cast_fired = true;
         }
         // `dwt` `:49752-:49765`: one FOOD_USED (a trait point) buys one 선택위습 `XEt` (`:49763`).
         "A082" => {
@@ -441,11 +518,13 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             state.kc.mana -= cost;
             state.population -= 1;
             state.wisp_grants += 1;
+            cast_fired = true;
         }
         // `OSt` `:22888-:22901`: instant-kill the target unless it carries the tag set at `:22890`.
         // The map issues `stop` and refuses in that case, so the cast has no effect there.
         "A081" => {
             state.kc.mana -= cost;
+            cast_fired = true;
         }
         // `JHt` `:16879-:16886` calls `hft(EHt,625.,UHt,Condition(kb),nb)` `:16882`, which is
         // `GroupEnumUnitsInRangeOfLoc(cO[Cft],Eft,Sft,Uft)` `:6135`, and the per-unit body is `JIF`
@@ -456,6 +535,7 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             let Some(point) = point else { return };
             state.kc.mana -= cost;
             damage_point(state, point, 625.0, 2_250_000.0);
+            cast_fired = true;
         }
         // `Uxt` = `RNF` (`:80595`, registered for A07U by `Kdt(12,$41303755,Uxt)` `:83289`): the
         // handler creates h0F5 at the spell target for `go`=Player(4) (`:78810`, `:26302`), orders
@@ -471,12 +551,22 @@ pub(crate) fn kc_cast(state: &mut EpisodeState, token: &str) {
             state.kc.mana -= cost;
             let _ = state.spawn_h0f5(point);
             stun_army(state, point);
+            cast_fired = true;
         }
         // `U5o` `:29480-:29488` damages only the CASTER itself, the h08A helper. The helper's
         // war3map.w3u row has no uhpm override and its uabi carries Avul (invulnerable), so the
         // self-damage is inert. This cast is NOT offered by the mask.
         "A0BY" => {}
         _ => {}
+    }
+    if cast_fired {
+        let cd = kc_cooldown(ability, level);
+        if cd > 0.0 {
+            state
+                .kc
+                .cooldowns
+                .insert(ability.to_owned(), state.game_time + cd);
+        }
     }
 }
 

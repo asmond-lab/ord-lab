@@ -210,11 +210,11 @@ fn finding_2_story_hp_r50_m0o_and_gorosei_modifiers() {
         (Difficulty::Nightmare, 0),
     ] {
         let mut state = autonomous_state(diff, 711);
-        state.round = 49;
+        state.round = 50;
         state.gorosei_drawn = 1;
         let e015_before = state.held_e015;
         advance_end(&mut state);
-        assert_eq!(state.round, 50);
+        assert_eq!(state.round, 51);
         assert_eq!(state.deaths, 0);
         assert_eq!(state.held_e015 - e015_before, gp, "{diff:?} R50 Gp e015 grant");
         for ticket in ["H0AO", "H0AP", "H0AQ", "H0AR", "H0AS", "H0AT", "H0AU"] {

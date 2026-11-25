@@ -488,6 +488,10 @@ pub struct KcState {
     /// `GetUnitState(KC[p], UNIT_STATE_MANA)` (`:22164`): a live real on the map's helper unit, so a
     /// cast must spend it. `amcs` is engine-side, so the spend is modelled here.
     pub mana: f64,
+    /// Per-ability next-ready `game_time` from `war3map.w3a` `acdn`. Runtime-only so compat
+    /// serialised state stays unchanged.
+    #[serde(skip, default)]
+    pub cooldowns: BTreeMap<String, f64>,
 }
 
 /// `war3map.w3u` h08A `umpm=10000`: the 도움소's mana pool. `:22164` adds `sro` to the live value and
@@ -507,6 +511,7 @@ impl Default for KcState {
             added: BTreeSet::new(),
             removed: BTreeSet::new(),
             mana: 0.0,
+            cooldowns: BTreeMap::new(),
         }
     }
 }
