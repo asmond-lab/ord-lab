@@ -753,7 +753,7 @@ pub(crate) fn dig(state: &mut EpisodeState) {
 pub(crate) fn convert_dig(state: &mut EpisodeState) {
     if state.config.profile != "autonomous"
         || state.dig_stack < 4
-        || state.unique_dig_stack >= i64::from(crate::nav::UNIQUE_DIG_STACK_MAX)
+        || state.unique_dig_stack >= crate::nav::UNIQUE_DIG_STACK_MAX
     {
         return;
     }

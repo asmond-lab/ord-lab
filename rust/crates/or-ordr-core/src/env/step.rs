@@ -17,27 +17,28 @@ pub(crate) fn research(state: &mut EpisodeState, uid: &str) {
             state.techs.insert(lab.id.to_owned());
             state.levels.0.insert(lab.id.to_owned(), 1);
             if lab.is_regen {
+                let fallback = match lab.aura_ability {
+                    "A0PA" => crate::episode::DataRegenAura {
+                        mana_regen: 0.0,
+                        life_regen: 0.45,
+                        radius: 99_999.0,
+                        self_only: false,
+                        not_self: false,
+                    },
+                    _ => crate::episode::DataRegenAura {
+                        mana_regen: 0.80,
+                        life_regen: 0.0,
+                        radius: 99_999.0,
+                        self_only: false,
+                        not_self: false,
+                    },
+                };
                 let aura = state
                     .map
                     .regen_aura_rows
                     .get(lab.aura_ability)
                     .copied()
-                    .unwrap_or_else(|| match lab.aura_ability {
-                        "A0PA" => crate::episode::DataRegenAura {
-                            mana_regen: 0.0,
-                            life_regen: 0.45,
-                            radius: 99_999.0,
-                            self_only: false,
-                            not_self: false,
-                        },
-                        _ => crate::episode::DataRegenAura {
-                            mana_regen: 0.80,
-                            life_regen: 0.0,
-                            radius: 99_999.0,
-                            self_only: false,
-                            not_self: false,
-                        },
-                    });
+                    .unwrap_or(fallback);
                 if !state
                     .item_regen_auras
                     .iter()

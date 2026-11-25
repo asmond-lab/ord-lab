@@ -601,7 +601,7 @@ fn build_mask_into<S: MaskSink>(
             status(
                 !terminated
                     && state.dig_stack >= 4
-                    && state.unique_dig_stack < i64::from(crate::nav::UNIQUE_DIG_STACK_MAX),
+                    && state.unique_dig_stack < crate::nav::UNIQUE_DIG_STACK_MAX,
             ),
         );
         // `o9F` `:62547`: the A0KQ interaction is legal exactly while a live h075 body exists.
