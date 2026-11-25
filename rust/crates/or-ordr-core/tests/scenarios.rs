@@ -77,6 +77,8 @@ mod unique_dig;
 mod units;
 #[path = "scenarios/upgrades.rs"]
 mod upgrades;
+#[path = "scenarios/wave4_economy.rs"]
+mod wave4_economy;
 #[path = "scenarios/wildcard.rs"]
 mod wildcard;
 #[path = "scenarios/wiring.rs"]

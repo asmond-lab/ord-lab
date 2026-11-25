@@ -44,8 +44,56 @@ pub(crate) fn open_bundle(state: &mut EpisodeState, cast: &str) {
     };
     state.hv[0] = claim.hv_after;
     state.lumber += claim.lumber as i32;
+    state.item_flags.insert(requested.to_owned());
+    apply_item_effect(state, requested);
+    pay_archaeologist(state, 0);
     // :23273 the wrapper kills the box it opened. Only after the claim, so a refusal keeps it.
     state.army.units.remove(index);
+}
+
+/// `Nbo` `:21630-:21642`: `A0KA` consumes 1 `h0BR` and pays `Mto(15000, 30000)` gold
+/// and `Mto(14, 20)` lumber.
+pub(crate) fn bundle_gold(state: &mut EpisodeState) {
+    if state.config.profile != "autonomous" {
+        return;
+    }
+    let Some(index) = state
+        .army
+        .units
+        .iter()
+        .position(|unit| unit.raw == crate::entity::H0BR_RAW)
+    else {
+        return;
+    };
+    state.army.units.remove(index);
+    state.gold += mto(state, 15_000, 30_000) as i32;
+    state.lumber += mto(state, 14, 20) as i32;
+}
+
+/// `dvF` `:49677-:49751`: `A0K9` removes 3 `h06G` tokens and rolls `mto(1, 100)`:
+/// `<= 80` -> `held_e016 += 1`, else `held_e019 += 1`.
+pub(crate) fn combine_token(state: &mut EpisodeState) {
+    if state.config.profile != "autonomous" {
+        return;
+    }
+    let count = state.army.units.iter().filter(|u| u.raw == "h06G").count();
+    if count < 3 {
+        return;
+    }
+    let mut removed = 0;
+    state.army.units.retain(|u| {
+        if removed < 3 && u.raw == "h06G" {
+            removed += 1;
+            false
+        } else {
+            true
+        }
+    });
+    if mto(state, 1, 100) <= 80 {
+        state.held_e016 += 1;
+    } else {
+        state.held_e019 += 1;
+    }
 }
 
 // ---------------------------------------------------------------------------

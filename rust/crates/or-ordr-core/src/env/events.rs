@@ -574,20 +574,40 @@ pub(crate) fn dig(state: &mut EpisodeState) {
     if state.dig_stack <= 0 {
         return;
     }
+    let autonomous = state.config.profile == "autonomous";
     state.dig_stack -= 1;
-    let roll = state.rng.randint(1, 100);
+    let roll = if autonomous {
+        mto(state, 1, 100)
+    } else {
+        state.rng.randint(1, 100)
+    };
     let use_normal =
         (roll <= 90 && !state.item_pool_normal.is_empty()) || state.item_pool_unique.is_empty();
-    let pool = if use_normal {
-        &mut state.item_pool_normal
+    let pool_len = if use_normal {
+        state.item_pool_normal.len()
     } else {
-        &mut state.item_pool_unique
+        state.item_pool_unique.len()
     };
-    if pool.is_empty() {
+    if pool_len == 0 {
         return;
     }
-    let index = state.rng.randint(0, pool.len() as i64 - 1) as usize;
-    let item = pool.remove(index);
+    let index = if autonomous {
+        mto(state, 0, pool_len as i64 - 1) as usize
+    } else {
+        state.rng.randint(0, pool_len as i64 - 1) as usize
+    };
+    let item = {
+        let pool = if use_normal {
+            &mut state.item_pool_normal
+        } else {
+            &mut state.item_pool_unique
+        };
+        if autonomous {
+            crate::nav::unique_pool_take(pool, index).expect("non-empty pool")
+        } else {
+            pool.remove(index)
+        }
+    };
     if !use_normal {
         // `:56185` `set hv[pyo]=hv[pyo]+1`; the normal branch writes the separate `jv` (`:56176`).
         // The port is single-player, so the grant is attributed to player 0.
@@ -598,6 +618,18 @@ pub(crate) fn dig(state: &mut EpisodeState) {
     if !use_normal {
         pay_archaeologist(state, 0);
     }
+}
+
+/// `Mpo` `:20893-:20925`: `A0KP` converts 4 normal dig stacks (`Ov`) into 1 unique dig stack (`Jv`).
+pub(crate) fn convert_dig(state: &mut EpisodeState) {
+    if state.config.profile != "autonomous"
+        || state.dig_stack < 4
+        || state.unique_dig_stack >= i64::from(crate::nav::UNIQUE_DIG_STACK_MAX)
+    {
+        return;
+    }
+    state.dig_stack -= 4;
+    state.unique_dig_stack += 1;
 }
 
 /// `o9F` :62547-:62595, the `A0KQ` treasure-box open. `ShowUnit(unit,false)` + `KillUnit` always
@@ -706,12 +738,35 @@ pub(crate) fn claim_myo(state: &mut EpisodeState, item: &str) -> bool {
 /// Shared with the story reward rolls (`story.rs::pay_story_roll`), which call the same `Gvo`
 /// branches as the dig path.
 pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
+    let autonomous = state.config.profile == "autonomous";
     match item {
         "AI00" => state.item_as += 0.10,
         // `Gvo` :15180-:15181: `elseif Lvo==$41493031 then call UnitAddAbility(y[mvo],$41304e58)`
         // (`war3map.w3a` `A0NX`, base `ACac`, `Cac1@1 = 0.14`, `aare@1 = 99999`).
-        "AI01" if state.config.profile == "autonomous" => state.item_dmg += 0.14,
-        "AI02" => state.item_dmg += 0.14,
+        "AI01" if autonomous => state.item_dmg += 0.14,
+        // `Gvo` `:15182-:15183`: `AI02` grants `A0NZ` (`AUau` +0.5/s flat HP regen, radius 99999);
+        // `compat` keeps the legacy `+0.14 item_dmg`.
+        "AI02" => {
+            if autonomous {
+                if !state.item_regen_auras.iter().any(|(id, _)| id == "A0NZ") {
+                    let aura = state
+                        .map
+                        .regen_aura_rows
+                        .get("A0NZ")
+                        .copied()
+                        .unwrap_or(crate::episode::DataRegenAura {
+                            mana_regen: 0.0,
+                            life_regen: 0.5,
+                            radius: 99_999.0,
+                            self_only: false,
+                            not_self: false,
+                        });
+                    state.item_regen_auras.push(("A0NZ".to_owned(), aura));
+                }
+            } else {
+                state.item_dmg += 0.14;
+            }
+        }
         "AI03" => {
             state.item_auras.push(DataAura {
                 ability: "A0O0".to_owned(),
@@ -726,19 +781,51 @@ pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
                 excludes_ancient: false,
             });
         }
+        // `Gvo` `:15186-:15197`: `AI04`->`A0O1`, `AI07`->`A0O4`, `AI08`->`A0O5`, `AI09`->`A0O6`.
+        "AI04" | "AI07" | "AI08" | "AI09" if autonomous => {
+            let ab = match item {
+                "AI04" => "A0O1",
+                "AI07" => "A0O4",
+                "AI08" => "A0O5",
+                _ => "A0O6",
+            };
+            if let Some(&(ext, rad)) = state.map.aura_ext_rows.get(ab) {
+                if !state.item_aura_extents.iter().any(|(id, _, _)| id == ab) {
+                    state.item_aura_extents.push((ab.to_owned(), ext, rad));
+                }
+            }
+        }
         // `Gvo` `:15188-15191`: `AI05` grants `A0O2` (`AHab` +0.5/s mana regen), `AI06` grants
         // `A0O3` (`AUau` +0.3/s flat HP regen), both 99,999 radius on `y[mvo]`.
-        "AI05" if state.config.profile == "autonomous" => {
+        "AI05" if autonomous => {
             if let Some(&aura) = state.map.regen_aura_rows.get("A0O2") {
                 state.item_regen_auras.push(("A0O2".to_owned(), aura));
             }
         }
-        "AI06" if state.config.profile == "autonomous" => {
+        "AI06" if autonomous => {
             if let Some(&aura) = state.map.regen_aura_rows.get("A0O3") {
                 state.item_regen_auras.push(("A0O3".to_owned(), aura));
             }
         }
         "AI10" => state.search_cooldown = Some(80.0),
+        "AI11" | "AI12" | "AI16" | "AI17" | "AI21" if autonomous => {
+            state.active_items.insert(item.to_owned());
+        }
+        // `Gvo` `:15209-15210`: `AI14` grants `A0O7` (`AHad`, -3.0 armor, radius 1850, buff `B04S`).
+        "AI14" if autonomous => {
+            state.item_auras.push(DataAura {
+                ability: "A0O7".to_owned(),
+                armor: -3.0,
+                radius: 1850.0,
+                armor_levels: vec![-3.0],
+                radius_levels: vec![1850.0],
+                buff: crate::spell::type_id("B04S"),
+                effective_radius_levels: vec![1850.0],
+                requires_sapper: false,
+                excludes_sapper: false,
+                excludes_ancient: false,
+            });
+        }
         // `Gvo` `:15211-15216`: `AI15` researches `R035` (+0.2/s 도움소 mana regen) and `AI18`
         // researches `R03A` (+0.5/s 도움소 mana regen).
         "AI15" => {
@@ -753,6 +840,60 @@ pub(crate) fn apply_item_effect(state: &mut EpisodeState, item: &str) {
         "AI13" => {
             state.line_gold_mult += 1.0;
             state.wood_stock += 2;
+        }
+        _ => {}
+    }
+}
+
+/// Activate one held one-shot dig item (`AI11`/`AI12`/`AI16`/`AI17`/`AI21`) under `autonomous`.
+pub(crate) fn use_dig_item(state: &mut EpisodeState, id: &str) {
+    if state.config.profile != "autonomous" || !state.active_items.remove(id) {
+        return;
+    }
+    match id {
+        // `Wvo` `:32643-:32665`: 3x `mto(1, 3)` -> 1: e0IX, 2: select_wisps, 3: e017.
+        "AI11" => {
+            for _ in 0..3 {
+                match mto(state, 1, 3) {
+                    1 => grant_e0ix(state, 1),
+                    2 => state.select_wisps += 1,
+                    _ => state.held_e017 += 1,
+                }
+            }
+        }
+        // `cvo` `:38574-:38580`: +`mto(2, 4)` lumber.
+        "AI12" => {
+            state.lumber += mto(state, 2, 4) as i32;
+        }
+        // `Qvo` `:25526-:25542`: spawn `h060` and `h05Y`.
+        "AI16" => {
+            let h060 = state.make_unit("h060");
+            state.grant_army_unit(h060).expect("AI16 h060");
+            let h05y = state.make_unit("h05Y");
+            state.grant_army_unit(h05y).expect("AI16 h05Y");
+        }
+        // `Jvo` `:17634-:17675`: 1 `e016`, then 2x (`pvo=mto(1,3)`, `vvo=mto(1,100)`).
+        "AI17" => {
+            state.held_e016 += 1;
+            for _ in 0..2 {
+                let pvo = mto(state, 1, 3);
+                let vvo = mto(state, 1, 100);
+                if vvo <= 5 {
+                    state.held_e019 += 1;
+                } else if pvo == 1 {
+                    state.held_e016 += 1;
+                } else if pvo == 2 {
+                    state.select_wisps += 1;
+                } else {
+                    state.held_e017 += 1;
+                }
+            }
+        }
+        // `Bpo` `:7294-:7303`: spawn `h089` with `A0BZ` at level 3.
+        "AI21" => {
+            let mut unit = state.make_unit("h089");
+            unit.ability_levels.insert("A0BZ".to_owned(), 3);
+            state.grant_army_unit(unit).expect("AI21 h089");
         }
         _ => {}
     }

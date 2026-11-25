@@ -579,6 +579,25 @@ fn build_mask_into<S: MaskSink>(
                     ),
             ),
         );
+        let token_count = state
+            .army
+            .units
+            .iter()
+            .filter(|unit| unit.raw == "h06G")
+            .count();
+        sink.insert("combine_token", status(!terminated && token_count >= 3));
+        sink.insert(
+            "lumber_gamble",
+            status(!terminated && state.config.wisp_track == "held" && state.held_wisps >= 1),
+        );
+        sink.insert(
+            "convert_dig",
+            status(
+                !terminated
+                    && state.dig_stack >= 4
+                    && state.unique_dig_stack < i64::from(crate::nav::UNIQUE_DIG_STACK_MAX),
+            ),
+        );
         // `o9F` `:62547`: the A0KQ interaction is legal exactly while a live h075 body exists.
         sink.insert(
             "open_chest",
@@ -589,10 +608,19 @@ fn build_mask_into<S: MaskSink>(
         // (:23273), so one held box pays at most one cast. Every cast is listed, not only the ones
         // whose item the pool still holds, because the map's own refusal (:23228, `-1`) is a
         // reachable outcome the policy must be able to take.
-        if state.army.units.iter().any(|unit| unit.raw == crate::entity::H0BR_RAW) {
+        let has_bundle_box = state
+            .army
+            .units
+            .iter()
+            .any(|unit| unit.raw == crate::entity::H0BR_RAW);
+        if has_bundle_box {
             for (cast, _) in crate::berry::BUNDLE_BOX_SPELLS {
                 sink.insert_if(!terminated, || format!("open_bundle:{cast}"));
             }
+        }
+        sink.insert("bundle_gold", status(!terminated && has_bundle_box));
+        for id in &state.active_items {
+            sink.insert_if(!terminated, || format!("use_item:{id}"));
         }
         // `xao` `:77108-:77160` via `ScF(ei,gNt)` `:83451` with `gNt=function xao` `:80658`:
         // the ritual starts on entering region `ei` (`:81332` `Rect(-8896.,6304.,-8640.,6592.)`)

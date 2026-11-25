@@ -334,7 +334,10 @@ pub fn apply_action_with(
                     } else {
                         "h010"
                     };
-                    let unit = state.make_unit(raw);
+                    let mut unit = state.make_unit(raw);
+                    if state.config.profile == "autonomous" && raw == "h00H" {
+                        unit.abilities.insert("A09G".to_owned());
+                    }
                     state.army.add(unit).expect("h069 unit");
                 }
                 _ => {}
@@ -641,11 +644,15 @@ pub fn apply_action_with(
                 return rejected(state, token);
             }
         }
-        ActionKind::CombineToken
-        | ActionKind::LumberGamble
-        | ActionKind::ConvertDig
-        | ActionKind::BundleGold
-        | ActionKind::UseItem => {}
+        ActionKind::CombineToken => combine_token(state),
+        ActionKind::LumberGamble => lumber_gamble(state),
+        ActionKind::ConvertDig => convert_dig(state),
+        ActionKind::BundleGold => bundle_gold(state),
+        ActionKind::UseItem => {
+            if let Some(id) = token.strip_prefix("use_item:") {
+                use_dig_item(state, id);
+            }
+        }
         ActionKind::Wait => {
             return rejected(state, token);
         }
