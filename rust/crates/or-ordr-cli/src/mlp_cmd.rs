@@ -1489,7 +1489,7 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
 /// Build the full replay supervision `OrderMap` from `MapData::global()`:
 /// shops, researches, missions, all modeled ability buttons, all fusion recipe abilities
 /// (`recipes` + `gated_recipes`), all trait cast abilities (`traits.spells()` + `NV_TRAITS` +
-/// `SUPPORTED_TRAITS`), and army movement orders.
+/// `SUPPORTED_TRAITS` + Wave 4 special traits), and army movement orders.
 pub(crate) fn build_full_order_map() -> Result<OrderMap, Box<dyn Error>> {
     let map = or_ordr_core::episode::MapData::global()?;
     let fusion_abilities: Vec<String> = map
@@ -1498,11 +1498,14 @@ pub(crate) fn build_full_order_map() -> Result<OrderMap, Box<dyn Error>> {
         .chain(map.gated_recipes.iter())
         .map(|(ability, _)| ability.clone())
         .collect();
+    let mut seen_traits = std::collections::BTreeSet::new();
     let trait_abilities: Vec<String> = map
         .traits
         .spells()
         .chain(or_ordr_core::item_flags::NV_TRAITS.iter().map(|row| row.spell))
         .chain(or_ordr_core::traits::SUPPORTED_TRAITS.iter().map(|row| row.spell))
+        .chain(["A14Q", "A14R", "A14U", "A0FO", "A114"])
+        .filter(|spell| seen_traits.insert(*spell))
         .map(str::to_owned)
         .collect();
     Ok(OrderMap::simulator_full(fusion_abilities, trait_abilities))
@@ -1665,4 +1668,47 @@ fn dump_policy_actions(
         eval.forced_advances
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_full_order_map_includes_wave4_traits_and_abilities() {
+        let map = build_full_order_map().expect("build_full_order_map");
+        for spell in ["A14Q", "A14R", "A14U", "A0FO", "A114"] {
+            assert_eq!(
+                map.lookup(spell).as_deref(),
+                Some(format!("trait:{spell}@*").as_str()),
+                "{spell} must map to trait:{spell}@*"
+            );
+            assert!(map.order_matches(spell, &format!("trait:{spell}@7")));
+        }
+        assert_eq!(map.lookup("A0PE").as_deref(), Some("fortune"));
+        assert_eq!(map.lookup("A0P5"), None);
+        for lab in ["Rhra", "Rhfc", "Rhgb", "Rhpt"] {
+            assert_eq!(
+                map.lookup(lab).as_deref(),
+                Some(format!("research:{lab}").as_str())
+            );
+        }
+        for (ability, expected) in [
+            ("A095", "kc_cast:A095:-4960.0:5632.0"),
+            ("A07X", "kc_cast:A07X:-4960.0:5632.0"),
+            ("A0K9", "combine_token"),
+            ("A0KP", "convert_dig"),
+            ("A0KA", "bundle_gold"),
+            ("AI11", "use_item:AI11"),
+            ("AI12", "use_item:AI12"),
+            ("AI16", "use_item:AI16"),
+            ("AI17", "use_item:AI17"),
+            ("AI21", "use_item:AI21"),
+        ] {
+            assert!(
+                map.order_matches(ability, expected),
+                "{ability} must match {expected}"
+            );
+        }
+    }
 }

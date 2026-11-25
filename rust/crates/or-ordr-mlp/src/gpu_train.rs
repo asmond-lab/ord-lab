@@ -1,7 +1,7 @@
 //! Zero-OOM Fixed-Arena Whole-Update RTX 3080 Ti Custom WGSL Sparse Compute Engine.
 //!
 //! Replaces generic dense tensor/autodiff padding with a purpose-built `wgpu` + WGSL sparse compute
-//! engine tailored to [`PolicyValueNet`] (`1118 -> 512 -> 256 -> 1`):
+//! engine tailored to [`PolicyValueNet`] (`1142 -> 512 -> 256 -> 1`):
 //!
 //! 1. **Zero Runtime VRAM Allocation (`0.0%` OOM by construction)**:
 //!    All GPU storage buffers (`~1.4–1.8 GB` total on RTX 3080 Ti 12 GB) are pre-allocated once and
@@ -36,13 +36,13 @@ use crate::net::{ParamRow, HIDDEN};
 use crate::ppo::{PpoConfig, UpdateMetrics, EARLY_STOP_KL_FACTOR};
 use crate::MlpError;
 
-const _: () = assert!(FEATURE_WIDTH == 1118, "gpu_kernels.wgsl assumes FEATURE_WIDTH == 1118");
+const _: () = assert!(FEATURE_WIDTH == 1142, "gpu_kernels.wgsl assumes FEATURE_WIDTH == 1142");
 const _: () = assert!(HIDDEN[0] == 512 && HIDDEN[1] == 256, "gpu_kernels.wgsl assumes 512x256");
 
 const H0: usize = HIDDEN[0];
 const H1: usize = HIDDEN[1];
 const POLICY_PARAMS: usize = FEATURE_WIDTH * H0 + H0 + H0 + H0 + H0 * H1 + H1 + H1 + H1 + H1 + 1;
-const TOTAL_PARAMS: usize = POLICY_PARAMS * 2; // 1,412,098 f32s (5.65 MB)
+const TOTAL_PARAMS: usize = POLICY_PARAMS * 2; // 1,436,674 f32s (5.75 MB)
 
 const N_STRIPES: u32 = 80;
 const MAX_LEGAL_ACTIONS: usize = 1024;

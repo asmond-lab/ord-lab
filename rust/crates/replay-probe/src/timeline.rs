@@ -764,8 +764,9 @@ pub fn fourcc_label(fourcc: &[u8; 4]) -> String {
 
 /// True when a decoded fourcc is shaped like a map rawcode rather than a coordinate fragment.
 ///
-/// `R` covers the research ids too, which are `R` + a digit + two alphanumerics (`R000`, `R00H`), so
-/// a letter suffix is not rejected while a hero-ability order (`Rhfc`) is.
+/// `R` covers the numbered research ids (`R` + a digit + two alphanumerics, e.g. `R000`, `R00H`)
+/// plus the four `h06S` Lab researches (`Rhra`, `Rhfc`, `Rhgb`, `Rhpt`); other `R`+letter fourccs
+/// remain rejected so coordinate fragments and unmodelled orders do not leak in.
 pub fn is_plausible_order(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     if bytes.len() != 4 {
@@ -774,7 +775,9 @@ pub fn is_plausible_order(raw: &str) -> bool {
     match bytes[0] {
         b'h' | b'H' => bytes[1..].iter().all(|byte| byte.is_ascii_alphanumeric()),
         b'R' => {
-            bytes[1].is_ascii_digit() && bytes[2..].iter().all(|byte| byte.is_ascii_alphanumeric())
+            (bytes[1].is_ascii_digit()
+                && bytes[2..].iter().all(|byte| byte.is_ascii_alphanumeric()))
+                || matches!(raw, "Rhra" | "Rhfc" | "Rhgb" | "Rhpt")
         }
         _ => false,
     }
@@ -904,10 +907,12 @@ pub fn press_from_action(action: &Action, time_ms: u32, player_id: u8) -> Option
 
 /// An ability/order fourcc, kept only when it looks like a rawcode.
 ///
-/// Ability-facing ids such as `A0IW` and `Rhfc` are rejected on purpose: the simulator has no action
-/// for them, and accepting them would put an unmappable order in the label bucket. They are also not
-/// what a `0x7B` record carries — its `ability_id` field holds the button and its `order_id` holds
-/// the purchase, and this function is only ever given the latter.
+/// Unmodelled ability-facing ids such as `A0IW` and non-Lab `R`+letter fourccs (`Rhxx`) are
+/// rejected on purpose: the simulator has no action for them, and accepting them would put an
+/// unmappable order in the label bucket. They are also not what a `0x7B` record carries — its
+/// `ability_id` field holds the button and its `order_id` holds the purchase, and this function is
+/// only ever given the latter. The four `h06S` Lab researches (`Rhra`, `Rhfc`, `Rhgb`, `Rhpt`) are
+/// accepted because the simulator models them as `research:<id>`.
 pub fn named_order(fourcc: &[u8; 4]) -> Option<String> {
     let raw = fourcc_label(fourcc);
     is_plausible_order(&raw).then_some(raw)
@@ -1066,10 +1071,39 @@ mod tests {
         assert!(is_plausible_order("H0AZ"));
         assert!(is_plausible_order("R000"));
         assert!(is_plausible_order("R00H")); // research ids are not all digits
-        assert!(!is_plausible_order("Rhfc")); // a hero-ability order, not a research id
+        assert!(is_plausible_order("Rhra"));
+        assert!(is_plausible_order("Rhfc"));
+        assert!(is_plausible_order("Rhgb"));
+        assert!(is_plausible_order("Rhpt"));
+        assert!(!is_plausible_order("Rhxx")); // non-Lab R+letter orders stay rejected
+        assert!(!is_plausible_order("Rabc"));
         assert!(!is_plausible_order("A0IW")); // an ability, not a shop/unit order
         assert!(!is_plausible_order("h06"));
         assert!(!is_plausible_order("\u{ac00}ab"));
+    }
+
+    #[test]
+    fn lab_research_fourccs_decode_as_rawcode_orders() {
+        for (raw, le) in [
+            ("Rhra", [b'a', b'r', b'h', b'R']),
+            ("Rhfc", [b'c', b'f', b'h', b'R']),
+            ("Rhgb", [b'b', b'g', b'h', b'R']),
+            ("Rhpt", [b't', b'p', b'h', b'R']),
+        ] {
+            let action = Action::UnitBuildingAbilityNoParams {
+                ability_flags: 0x0011,
+                order_id: le,
+            };
+            assert_eq!(order_from_action(&action).as_deref(), Some(raw));
+            let event = event_from_action(&action, 10_000, 1).expect("Lab research event");
+            assert_eq!(event.order, raw);
+            assert!(event.is_rawcode());
+        }
+        let unmodelled = Action::UnitBuildingAbilityNoParams {
+            ability_flags: 0x0011,
+            order_id: [b'x', b'x', b'h', b'R'],
+        };
+        assert_eq!(order_from_action(&unmodelled), None);
     }
 
     #[test]
