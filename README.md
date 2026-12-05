@@ -9,7 +9,11 @@
 
 <p align="center">
   <b>A 100% pure-Rust deterministic simulator and neural RL engine for One Piece Random Defense R 2.331 (ORDR)</b><br>
-  <sub>Powering the AI strategy research behind <a href="https://randypick.com"><b>RandyPick</b></a> · 원피스랜덤디펜스 R 2.331 순수 Rust 시뮬레이터 &amp; 강화학습 엔진</sub>
+  <sub>Powering the AI strategy research behind <a href="https://randypick.com"><b>RandyPick</b></a></sub>
+</p>
+
+<p align="center">
+  <strong>English</strong> | <a href="README.ko.md">한국어</a>
 </p>
 
 <p align="center">
@@ -32,28 +36,26 @@
 
 ---
 
-## Overview · 소개
+## Overview
 
 **ORD LAB** is a synchronous, pure-Rust simulator and reinforcement learning laboratory for the Warcraft III custom map *One Piece Random Defense R 2.331[R]* (ORDR), built directly from the map's recovered JASS source (`waves/ordr-2331-rules/unpack/war3map-recovered.j`, 3.1 MB) alongside documented Warcraft III engine semantics (`docs/engine-external-evidence.md`).
 
-Every gameplay subsystem — round clocks, economy, recipes, shops, quests, story bosses, combat, and on-attack spells — carries source-line citations (`war3map-recovered.j:LINE`) and is audited by `or-ordr-core` against golden fixtures, scenario tests, and 272 pinned embedded JASS VM spell handlers. On top of the simulator sits a GPU-accelerated neural policy/value RL pipeline (`or-ordr-mlp`, Burn + WGPU) designed to train agents across the six-stage curriculum from **Easy** to **Nightmare (Isekai)** without leaking hidden game state.
-
-워크래프트 III 커스텀 맵 《원피스랜덤디펜스 R 2.331[R]》(ORDR)의 복원된 JASS 원문과 문서화된 엔진 근거를 바탕으로 구축한 **순수 Rust 동기 시뮬레이터 및 신경망 강화학습 실험실**입니다. [RandyPick](https://randypick.com) AI 전략 코치의 시뮬레이션·정책 학습 기반 연구 저장소이며, 라운드·경제·조합·상점·스토리·전투·스펠 레이어 전체에 맵 원문 줄 번호 인용과 정합성 감사 게이트를 적용합니다.
+Every gameplay subsystem — round clocks, economy, recipes, shops, quests, story bosses, combat, and on-attack spells — carries source-line citations (`war3map-recovered.j:LINE`) and is audited by `or-ordr-core` against frozen golden fixtures, scenario tests, and 272 pinned embedded JASS VM spell handlers. On top of the simulator sits a GPU-accelerated neural policy/value RL pipeline (`or-ordr-mlp`, Burn + WGPU) designed to train agents across the six-stage curriculum from **Easy** to **Nightmare (Isekai)** without leaking hidden game state.
 
 ---
 
-## Key Highlights · 주요 특징
+## Key Highlights
 
 | Pillar | Details |
 |---|---|
-| **100% Pure Safe Rust**<br>순수 Rust 스택 | Simulator, feature encoder, linear/BC learner, Burn/WGPU GPU neural trainer, `.w3g` replay parser, and CLI are all Rust (`rustc 1.93.1`). `or-ordr-core`, `or-ordr-learn`, and `or-ordr-mlp` enforce `#![forbid(unsafe_code)]`. |
-| **Map-Cited Deterministic Core**<br>원문 인용 시뮬레이터 | Built-in JASS VM with **272** pinned on-attack spell handlers and **65** audited action families (`Off` and `Isekai` modes). Verified by frozen golden episode/action fixtures (`rust/oracle/*.json`), citation audits, and scenario tests. |
-| **Honest Evaluation & Seed Contract**<br>엄격한 시드 분리·평가 계약 | Hard-coded seed isolation prevents holdout leakage: training `2000..2599`, confirm `2600..2799`, check `2800..2999`, model selection `4000..4019`, and final holdout `3000..3019` (or 100-seed `3000..3099`). Includes paired McNemar evaluation (`compare-evals`) and value calibration diagnostics (`value-probe`). |
-| **Burn/WGPU PPO + GRPO + SIL + Replay-DAgger**<br>GPU 강화학습·리플레이 파이프라인 | `replay-probe` extracts orders, fusions, traits, abilities, and movement from 15 Nightmare (Isekai) clear `.w3g` replays. `or-ordr-mlp` trains a Policy/Value MLP (`1142 -> 512(LN) -> 256(LN) -> 1` on `main`, `SCHEMA_VERSION = 30`) with CPU parallel rollouts, GPU updates, GAE (`λ=0.95`), Self-Imitation Learning (SIL), optional GRPO (`--grpo-group`), and soft-label Replay-DAgger. |
+| **100% Pure Safe Rust** | Simulator, feature encoder, linear/BC learner, Burn/WGPU GPU neural trainer, `.w3g` replay parser, and CLI are all written in Rust (`rustc 1.93.1`). `or-ordr-core`, `or-ordr-learn`, and `or-ordr-mlp` enforce `#![forbid(unsafe_code)]`. |
+| **Map-Cited Deterministic Core** | Built-in JASS VM with **272** pinned on-attack spell handlers and **65** audited action families (`Off` and `Isekai` modes). Verified by frozen golden episode/action fixtures (`rust/oracle/*.json`), citation audits, and scenario tests. |
+| **Honest Evaluation & Seed Contract** | Hard-coded seed isolation prevents holdout leakage: training `2000..2599`, confirm `2600..2799`, check `2800..2999`, model selection `4000..4019`, and final holdout `3000..3019` (or 100-seed `3000..3099`). Includes paired McNemar evaluation (`compare-evals`) and value calibration diagnostics (`value-probe`). |
+| **Burn/WGPU PPO + GRPO + SIL + Replay-DAgger** | `replay-probe` extracts orders, fusions, traits, abilities, and movement from 15 Nightmare (Isekai) clear `.w3g` replays. `or-ordr-mlp` trains a Policy/Value MLP (`1142 -> 512(LN) -> 256(LN) -> 1` on `main`, `SCHEMA_VERSION = 30`) with CPU parallel rollouts, GPU updates, GAE (`λ=0.95`), Self-Imitation Learning (SIL), optional GRPO (`--grpo-group`), and soft-label Replay-DAgger. |
 
 ---
 
-## Architecture & Workspace Layout · 저장소 구조
+## Architecture & Workspace Layout
 
 ```text
 rust/
@@ -86,7 +88,7 @@ docs/                      Engine evidence, honest evaluation design, and CI run
 
 ---
 
-## Six-Stage Curriculum & Active R&D · 커리큘럼 및 연구 현황
+## Six-Stage Curriculum & Active R&D
 
 Policies advance strictly in order across six difficulty stages, gated on unit-count-0 (zero-leak) clear rate over unseen holdout seeds (`3000..3099`):
 
@@ -96,11 +98,11 @@ Easy (off) -> Normal (off) -> Hard (off) -> Hell (isekai) -> God (isekai) -> Nig
 ```
 
 - **On `main`**: Full v8 (1,142-dim) simulator, 65 audited action families, 272 JASS VM spell handlers, honest train/confirm/check/holdout evaluation pipeline (`compare-evals`, `value-probe`), GPU PPO/GRPO/SIL/Replay-DAgger trainer, and baseline checkpoints (`checkpoints/easy-off-v6.json`, `checkpoints/normal-off-v6.json`).
-- **Active R&D (upcoming merge)**: v12 (1,248-dim) observation schema, Dr. GRPO + custom WGPU compute kernels, lossless 10.6x combat rollout optimization, live Warcraft III / RandyPick multi-difficulty neural coach export, and 100-seed holdout (`3000..3099`, `argmax`, 0 spell errors) curriculum promotion passes across all six stages (`Easy 100%`, `Normal 98%`, `Hard 100%`, `Hell Isekai 99%`, `God Isekai 99%`, `Nightmare Isekai 99%`).
+- **Active R&D (upcoming merge)**: v12 (1,248-dim) observation schema, Dr. GRPO + custom WGPU compute kernels, lossless 10.6x combat rollout optimization, live Warcraft III / [RandyPick](https://randypick.com) multi-difficulty neural coach export, and 100-seed holdout (`3000..3099`, `argmax`, 0 spell errors) curriculum promotion passes across all six stages (`Easy 100%`, `Normal 98%`, `Hard 100%`, `Hell Isekai 99%`, `God Isekai 99%`, `Nightmare Isekai 99%`).
 
 ---
 
-## Quick Start · 시작하기
+## Quick Start
 
 Requires **Rust 1.93.1** (pinned in `rust/rust-toolchain.toml`).
 
@@ -141,7 +143,7 @@ cargo run --release -p or-ordr-cli -- play
 
 See `cargo run -p or-ordr-cli -- --help` and `cargo run -p or-ordr-cli -- train-mlp --help` for full CLI documentation.
 
-### Seed Split Contract · 시드 분리 계약
+### Seed Split Contract
 
 | Split | Seed Range | Purpose |
 |---|---|---|
@@ -155,7 +157,7 @@ Contaminated historical seed ranges (`0..300`, `500..700`, `10000..10300`) are r
 
 ---
 
-## CI & Workflows · CI 및 워크플로
+## CI & Workflows
 
 | Workflow | Trigger | Runner | Purpose |
 |---|---|---|---|
@@ -167,7 +169,7 @@ Self-hosted runner setup instructions are documented in [`docs/ci/README.md`](do
 
 ---
 
-## Documentation · 문서
+## Documentation
 
 - [`RULE_AUDIT.md`](RULE_AUDIT.md) — Map-rule citation audit summary
 - [`FIDELITY_STATUS.md`](FIDELITY_STATUS.md) — Module-by-module fidelity parity ledger
