@@ -1,4 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#d97706"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">OL</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="ORD-LAB">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#131D30"/>
+      <stop offset="100%" stop-color="#080C14"/>
+    </radialGradient>
+    <linearGradient id="cyanGrad" x1="14" y1="12" x2="34" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="rustGrad" x1="50" y1="18" x2="29" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="52%" stop-color="#EA580C"/>
+      <stop offset="100%" stop-color="#9A3412"/>
+    </linearGradient>
+    <filter id="coreGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="1.3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Obsidian Rounded Tile -->
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bg)" stroke="#1E293B" stroke-width="1.2"/>
+
+  <!-- Left + Top Electric-Cyan Isometric "O" Frame -->
+  <path
+    d="M 25.8 48.0 L 15.6 42.1 A 2.4 2.4 0 0 1 14.4 40.0 L 14.4 23.6 A 2.4 2.4 0 0 1 15.6 21.5 L 30.8 12.7 A 2.4 2.4 0 0 1 33.2 12.7 L 38.4 15.7 A 2.0 2.0 0 0 1 38.4 19.2 L 27.0 25.8 A 2.4 2.4 0 0 0 25.8 27.9 L 25.8 48.0 Z"
+    fill="none"
+    stroke="url(#cyanGrad)"
+    stroke-width="3.9"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+  />
+  <!-- Inner cyan top-left rib -->
+  <path
+    d="M 15.6 22.5 L 25.6 28.3"
+    fill="none"
+    stroke="#7DD3FC"
+    stroke-width="2.9"
+    stroke-linecap="round"
+  />
+
+  <!-- Right + Bottom Forged Rust-Copper Isometric "L" Frame -->
+  <path
+    d="M 44.4 19.4 L 48.4 21.7 A 2.4 2.4 0 0 1 49.6 23.8 L 49.6 40.0 A 2.4 2.4 0 0 1 48.4 42.1 L 33.2 50.9 A 1.8 1.8 0 0 1 32.0 51.1 L 32.0 39.2 L 39.2 35.1 A 2.2 2.2 0 0 0 40.3 33.2 L 40.3 27.8 L 48.4 23.1"
+    fill="none"
+    stroke="url(#rustGrad)"
+    stroke-width="3.9"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+  />
+
+  <!-- Center Luminous Isometric Mini-Cube Core -->
+  <g filter="url(#coreGlow)">
+    <polygon points="32.2,27.0 35.7,29.0 32.2,31.0 28.7,29.0" fill="#F8FAFC"/>
+    <polygon points="28.7,29.0 32.2,31.0 32.2,35.0 28.7,33.0" fill="#BAE6FD"/>
+    <polygon points="32.2,31.0 35.7,29.0 35.7,33.0 32.2,35.0" fill="#38BDF8"/>
+  </g>
 </svg>
